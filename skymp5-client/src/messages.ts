@@ -37,5 +37,6 @@ export enum MsgType {
 
   // the fork's own, appended after SkyMP's (skymp-wire wire-schema)
   SetGameTime = 34,
-  RestIntent = 35
+  RestIntent = 35,
+  MapMarkerDiscovered = 36
 }

@@ -5,6 +5,7 @@
 #include "DynamicFields.h"
 #include "Equipment.h"
 #include "Faction.h"
+#include "Favorite.h"
 #include "FormDesc.h"
 #include "IngredientEffects.h"
 #include "Inventory.h"
@@ -136,6 +137,9 @@ public:
   // Ingredient effects the player learned
   std::optional<std::vector<IngredientEffects>> ingredientEffects;
 
+  // The player's favorites
+  std::optional<std::vector<Favorite>> favorites;
+
   // Please update 'ActorTest.cpp' when adding new Actor-related rows
 
   DynamicFields dynamicFields;
@@ -151,7 +155,7 @@ public:
       magickaRespawnPercentage, staminaRespawnPercentage, spawnPoint,
       dynamicFields, spawnDelay, learnedSpells, templateChain, lastAnimation,
       setNodeTextureSet, setNodeScale, displayName, mapMarkers,
-      ingredientEffects);
+      ingredientEffects, favorites);
   }
 
   static nlohmann::json ToJson(const MpChangeFormREFR& changeForm);

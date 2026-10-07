@@ -5,6 +5,7 @@
 //! need no server.
 
 pub mod activation;
+pub mod actor_values;
 pub mod appearance;
 pub mod clock;
 pub mod damage;

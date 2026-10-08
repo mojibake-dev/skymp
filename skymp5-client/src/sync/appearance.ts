@@ -160,9 +160,20 @@ export const applyAppearance = (appearance: Appearance): ActorBase => {
 };
 
 export const applyAppearanceToPlayer = (appearance: Appearance): void => {
+  // The actor's own race pointer follows the appearance's race, through the
+  // game's live race change (Actor.SetRace, what the vampire scripts use):
+  // setNpcRace below changes the base only, and a player whose actor loaded
+  // as another race keeps it until a reload. RaceMenu builds its menu's
+  // slider list from the actor's race, not its base's.
+  const player = Game.getPlayer() as Actor;
+  const race = Race.from(Game.getFormEx(appearance.raceId));
+  const actorRace = player.getRace();
+  if (race && (!actorRace || actorRace.getFormID() !== race.getFormID())) {
+    player.setRace(race);
+  }
   applyAppearanceCommon(
     appearance,
-    ActorBase.from((Game.getPlayer() as Actor).getBaseObject()) as ActorBase,
+    ActorBase.from(player.getBaseObject()) as ActorBase,
   );
   applyTints(null, appearance);
   (Game.getPlayer() as Actor).queueNiNodeUpdate();

@@ -5,5 +5,8 @@ export interface PlayerBowShotMessage {
     weaponId: number,
     ammoId: number,
     power: number,
-    isSunGazing: boolean
+    isSunGazing: boolean,
+    // the aim when the arrow left, radians
+    aimAngle: number,
+    aimHeading: number
 };

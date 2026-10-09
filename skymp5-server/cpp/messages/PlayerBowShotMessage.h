@@ -15,11 +15,16 @@ struct PlayerBowShotMessage : public MessageBase<PlayerBowShotMessage>
       .Serialize("weaponId", weaponId)
       .Serialize("ammoId", ammoId)
       .Serialize("power", power)
-      .Serialize("isSunGazing", isSunGazing);
+      .Serialize("isSunGazing", isSunGazing)
+      .Serialize("aimAngle", aimAngle)
+      .Serialize("aimHeading", aimHeading);
   }
 
   uint32_t weaponId = 0;
   uint32_t ammoId = 0;
   float power = 0.f;
   bool isSunGazing = false;
+  // the aim when the arrow left, radians
+  float aimAngle = 0.f;
+  float aimHeading = 0.f;
 };

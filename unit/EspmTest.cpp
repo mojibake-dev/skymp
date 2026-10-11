@@ -625,8 +625,7 @@ TEST_CASE("MGEF parsing", "[espm]")
 // Skyrim.esm's records: Sparks' and Frostbite's dual
 // effects, the healing potion's
 // shader and art
-TEST_CASE("MGEF second actor value, its weight, hit shader and art",
-          "[espm]")
+TEST_CASE("MGEF second actor value, its weight, hit shader and art", "[espm]")
 {
   MyEspmProvider provider;
   auto shock = espm::GetData<espm::MGEF>(0x13CAB, &provider).data;

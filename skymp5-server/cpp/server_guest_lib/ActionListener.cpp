@@ -11,6 +11,7 @@
 #include "MpObjectReference.h"
 #include "MsgType.h"
 #include "Overloaded.h"
+#include "ShoutSnippets.h"
 #include "WorldState.h"
 #include "gamemode_events/CustomEvent.h"
 #include "gamemode_events/EatItemEvent.h"
@@ -197,7 +198,8 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
     // the first movement after a login
     // means the player's own world is up, so its map can be shown, what it
     // learned of its ingredients taught again, its favorites marked again, its
-    // RaceMenu look applied again, and its actor values and progress
+    // RaceMenu look applied again, its actor values and progress, and its
+    // shouts and words of power
     if (actor == partOne.serverState.ActorByUser(rawMsgData.userId) &&
         actor->TakeMapMarkersPending()) {
       SendMapMarkers(*actor);
@@ -205,6 +207,7 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
       SendFavorites(*actor);
       SendRaceMenuPreset(*actor);
       SendActorValues(*actor);
+      SendShoutRecord(*actor);
     }
 
     if (!msg.data.isBlocking) {

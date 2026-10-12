@@ -543,6 +543,9 @@ void PartOne::HandlePacket(void* partOneInstance, Networking::UserId userId,
           this_->animationSystem.ClearInfo(actor);
           // a departing caster's streams end with it
           this_->pImpl->spellCasts->forget(actor->GetFormId());
+          // TGM and TIM are the session's
+          actor->SetGodMode(false);
+          actor->SetImmortal(false);
         }
         this_->serverState.Disconnect(userId);
         this_->serverState.disconnectingUserId = Networking::InvalidUserId;

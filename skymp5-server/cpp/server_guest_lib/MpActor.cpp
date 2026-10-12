@@ -567,6 +567,21 @@ bool MpActor::OnEquip(uint32_t baseId)
     return false;
   }
 
+  // what arrives when a player puts a poison on
+  // a weapon (the game's own box, which the lab cannot answer:
+  // no probe reaches it), logged for a traced check
+  if (isPotion) {
+    try {
+      if (espm::GetData<espm::ALCH>(baseId, GetParent()).isPoison) {
+        spdlog::info("MpActor::OnEquip {:x} - poison {:x} equipped (held {})",
+                     GetFormId(), baseId, GetInventory().GetItemCount(baseId));
+      }
+    } catch (std::exception& e) {
+      spdlog::warn("MpActor::OnEquip {:x} - {:x}: {}", GetFormId(), baseId,
+                   e.what());
+    }
+  }
+
   bool spellLearned = false;
   if (isIngredient || isPotion) {
     // observers see a drink's effects

@@ -36,12 +36,11 @@ export class RagdollService extends ClientListener {
 
     // ADR-028: the server computes all damage one actor deals another,
     // so a hit from any actor counts nothing to the player here; the
-    // server's ChangeValues carry it. At 1, a figure's attack or spell that
-    // landed in this game hurt the player locally, and the client's health
-    // report carried that to the server as world damage on top of the
-    // server's own count (Unrelenting Force
-    // took 50, the server's hit 10). The world's
-    // damage (a fall) goes through no actor's multiplier and stays the
-    // game's own
+    // server's ChangeValues carry it. At 1, a figure's spell that landed in
+    // this game hurt the player locally on top of the server's count: a
+    // relayed Fire Breath took test 2's own game to 0.34 while the server
+    // counted half.
+    // The world's damage (a fall) goes through no actor's multiplier and
+    // stays the game's own
     private readonly defaultLocalDamageMult = 0;
 }

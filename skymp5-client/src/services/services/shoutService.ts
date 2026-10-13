@@ -9,7 +9,10 @@ import { ClientListener, CombinedController, Sp } from "./clientListener";
 // a shout fires no spellCast, so the server heard none. The player's game
 // plays
 // shoutStart, then MT_BreathExhaleShort at the release, whichever variation
-// it was, and sets the voice recovery: the variation's
+// it was, or CombatReady_BreathExhaleShort with magic
+// readied or a weapon drawn (the release
+// went unseen in those states, Unrelenting Force with
+// Flames readied among them), and sets the voice recovery: the variation's
 // recovery time times ShoutRecoveryMult, which names the variation. The hooks
 // only note the release (no
 // script function runs inside a hook); the next frames read the recovery
@@ -58,16 +61,18 @@ export class ShoutService extends ClientListener {
             enter: () => { },
             leave: () => { this.shoutStartedAt = Date.now(); },
         }, this.playerId, this.playerId, "shoutStart");
-        this.sp.hooks.sendAnimationEvent.add({
-            enter: () => { },
-            leave: () => {
-                if (Date.now() - this.shoutStartedAt <= ShoutService.chargeMs) {
-                    this.releasedAt = Date.now();
-                    shoutGate.pending = true;
-                }
-                this.shoutStartedAt = 0;
-            },
-        }, this.playerId, this.playerId, "MT_BreathExhale*");
+        for (const release of ["MT_BreathExhale*", "CombatReady_BreathExhale*"]) {
+            this.sp.hooks.sendAnimationEvent.add({
+                enter: () => { },
+                leave: () => {
+                    if (Date.now() - this.shoutStartedAt <= ShoutService.chargeMs) {
+                        this.releasedAt = Date.now();
+                        shoutGate.pending = true;
+                    }
+                    this.shoutStartedAt = 0;
+                },
+            }, this.playerId, this.playerId, release);
+        }
     }
 
     private onUpdate() {

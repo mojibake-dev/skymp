@@ -24,7 +24,9 @@ enum HookID
   // ActorMediator::PerformAction, the engine's action entry
   HOOK_PERFORM_ACTION,
   // every projectile launch
-  HOOK_PROJECTILE_LAUNCH
+  HOOK_PROJECTILE_LAUNCH,
+  // and an arrow's final angles on its first update
+  HOOK_PROJECTILE_INIT_VELOCITY
 };
 
 struct Hook

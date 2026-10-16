@@ -22,7 +22,9 @@ enum HookID
   CONSOLE_VPRINT,
   NATIVE_FUNCTION_CTOR,
   // ActorMediator::PerformAction, the engine's action entry
-  HOOK_PERFORM_ACTION
+  HOOK_PERFORM_ACTION,
+  // every projectile launch
+  HOOK_PROJECTILE_LAUNCH
 };
 
 struct Hook

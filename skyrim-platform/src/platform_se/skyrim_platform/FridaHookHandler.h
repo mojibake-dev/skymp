@@ -26,7 +26,10 @@ enum HookID
   // every projectile launch
   HOOK_PROJECTILE_LAUNCH,
   // and an arrow's final angles on its first update
-  HOOK_PROJECTILE_INIT_VELOCITY
+  HOOK_PROJECTILE_INIT_VELOCITY,
+  // where a
+  // target-location cast places its explosion
+  HOOK_PLACE_AREA_EFFECT
 };
 
 struct Hook

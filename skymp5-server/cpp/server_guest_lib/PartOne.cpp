@@ -1395,6 +1395,13 @@ void PartOne::RecordBond(uint32_t casterFormId, uint32_t targetFormId,
                casterFormId, targetFormId, spellFormId);
 }
 
+namespace {
+// how long the swap's places are held against
+// the mod's own script move in the caster's game (its poll is 0.2 s;
+// assuming the second move comes within this)
+constexpr uint64_t kBondPinMs = 1'500;
+}
+
 bool PartOne::BreakBondsOf(uint32_t actorFormId)
 {
   const auto broken = pImpl->bonds->break_of(actorFormId, SteadyNowMs());

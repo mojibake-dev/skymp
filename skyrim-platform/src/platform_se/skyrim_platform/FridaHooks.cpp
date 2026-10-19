@@ -120,6 +120,17 @@ void OnSendEventEnter(GumInvocationContext* ic)
           // cast spends its magicka and moves nobody.
           blockEvents = false;
           break;
+        } else if (!stricmp(name, "WB_DestroyAfterDelay_Script")) {
+          // Apocalypse's placed visuals (target location):
+          // Lightning Strike's bolt and Fingers of the Mountain's are
+          // activators an explosion places, whose one script waits WB_Delay
+          // (0.3 s) at OnLoad, then disables and deletes the reference.
+          // Blocked, the bolt stays in the sky of whichever game placed it
+          // and hangs there.
+          // The script touches no state but its own reference's
+          // life: R3, visual, in every game
+          blockEvents = false;
+          break;
         } else if (!stricmp(name, "defaultDisableHavokOnLoad")) {
           // Maybe worth unblocking events only for this script, not for all
           blockEvents = false;

@@ -24,6 +24,7 @@
 namespace skymp::rules {
 struct RestSettings; // wire-bridge's (ADR-020), opaque here
 struct Fights;       // wire-bridge's (ADR-023), opaque here
+struct BondBreak;    // wire-bridge's bond facts (wire-rules bonds), opaque here
 }
 
 using ProfileId = int32_t;

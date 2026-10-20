@@ -227,8 +227,11 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
     // the first movement after a login
     // means the player's own world is up, so its map can be shown, what it
     // learned of its ingredients taught again, its favorites marked again, its
-    // RaceMenu look applied again, its actor values and progress, its shouts
-    // and words of power, and its own globals
+    // RaceMenu look applied again, its actor values and progress, and its
+    // shouts and words of power. Its own globals go at the login itself
+    // (PartOne::SetUserActor): the client
+    // holds them until its first in-game update, ahead of the scripts
+    // that read them at their first check.
     if (actor == partOne.serverState.ActorByUser(rawMsgData.userId) &&
         actor->TakeMapMarkersPending()) {
       SendMapMarkers(*actor);
@@ -237,7 +240,6 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
       SendRaceMenuPreset(*actor);
       SendActorValues(*actor);
       SendShoutRecord(*actor);
-      SendPlayerGlobals(*actor);
     }
 
     if (!msg.data.isBlocking) {

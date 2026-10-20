@@ -227,8 +227,11 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
     // the first movement after a login
     // means the player's own world is up, so its map can be shown, what it
     // learned of its ingredients taught again, its favorites marked again, its
-    // RaceMenu look applied again, its actor values and progress, its shouts
-    // and words of power, and its own globals
+    // RaceMenu look applied again, its actor values and progress, and its
+    // shouts and words of power. Its own globals go at the login itself
+    // (PartOne::SetUserActor): the client
+    // holds them until its first in-game update, ahead of the scripts
+    // that read them at their first check.
     if (actor == partOne.serverState.ActorByUser(rawMsgData.userId) &&
         actor->TakeMapMarkersPending()) {
       SendMapMarkers(*actor);
@@ -237,7 +240,6 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
       SendRaceMenuPreset(*actor);
       SendActorValues(*actor);
       SendShoutRecord(*actor);
-      SendPlayerGlobals(*actor);
     }
 
     if (!msg.data.isBlocking) {
@@ -2881,6 +2883,7 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
     // targets once each), a stream by the time it held its target (a hosted
     // actor's casts are its host's game's, M3)
     float magnitudeScale = 1.f;
+    bool dualCast = false;
     if (aggressor == myActor) {
       const auto claim =
         partOne.ClaimCast(aggressor->GetFormId(), hitData.source,
@@ -2896,6 +2899,7 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
         return;
       }
       magnitudeScale = claim.scale;
+      dualCast = claim.dual;
       // a bond spell's claimed hit bonds
       // the two until either acts, or the spell's duration ends
       if (targetRef->GetFormId() != aggressor->GetFormId() &&
@@ -2923,7 +2927,7 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
         }
       }
     }
-    OnSpellHit(aggressor, targetRef, hitData, magnitudeScale);
+    OnSpellHit(aggressor, targetRef, hitData, magnitudeScale, dualCast);
     return;
   }
 
@@ -2986,7 +2990,7 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
                  "claimed as a spell its cast reaches",
                  aggressor->GetFormId(), targetRef->GetFormId(),
                  hitData.source);
-    OnSpellHit(aggressor, targetRef, hitData, claim.scale);
+    OnSpellHit(aggressor, targetRef, hitData, claim.scale, claim.dual);
     return;
   }
 
@@ -3247,7 +3251,7 @@ void ActionListener::OnSpellCast(const RawMessageData& rawMsgData,
       return;
     }
     partOne.StartCast(caster->GetFormId(), spellCastData.spell, hand,
-                      caster->GetPos());
+                      caster->GetPos(), spellCastData.isDualCasting);
     spdlog::info("ActionListener::OnSpellCast - {:x} shouts {:x}, variation "
                  "{} (spell {:x}); recovers in {:.1f} s",
                  caster->GetFormId(), *shout, facts.variation,
@@ -3271,8 +3275,9 @@ void ActionListener::OnSpellCast(const RawMessageData& rawMsgData,
   // actor) is drawn there only once its first hit names the target (playtest
   // twenty-three: the caster's guess at
   // the target was 0 at every Shadowbond and Azure Reconstruction cast)
-  const bool relayAtFirstHit = partOne.StartCast(
-    caster->GetFormId(), spellCastData.spell, hand, caster->GetPos());
+  const bool relayAtFirstHit =
+    partOne.StartCast(caster->GetFormId(), spellCastData.spell, hand,
+                      caster->GetPos(), spellCastData.isDualCasting);
   EndConcealment(partOne, *caster, spellCastData.spell);
   RunSelfSpell(partOne.worldState, *caster, spellCastData.spell);
 
@@ -3349,7 +3354,8 @@ void ActionListener::OnUnknown(const RawMessageData& rawMsgData)
 
 void ActionListener::OnSpellHit(MpActor* aggressor,
                                 MpObjectReference* targetRef,
-                                const HitData& hitData, float magnitudeScale)
+                                const HitData& hitData, float magnitudeScale,
+                                bool dualCast)
 {
   SendPapyrusOnHitEvent(aggressor, targetRef, hitData);
 
@@ -3390,7 +3396,7 @@ void ActionListener::OnSpellHit(MpActor* aggressor,
     return;
   }
   targetActorPtr->ApplyEffects(hitData.source, effects, scale,
-                               aggressor->GetFormId(), stream);
+                               aggressor->GetFormId(), stream, dualCast);
 
   // a spell's Stagger effect (Unrelenting
   // Force's push) staggers its target by the effect's magnitude, played in

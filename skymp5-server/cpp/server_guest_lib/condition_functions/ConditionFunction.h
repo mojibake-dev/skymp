@@ -17,4 +17,17 @@ public:
   virtual float Execute(MpActor& actor, uint32_t parameter1,
                         uint32_t parameter2,
                         const ConditionEvaluatorContext& context) = 0;
+
+  // Whether parameter `index` (1 or 2) is a form id. A condition record
+  // stores a form parameter in the file's own index space (Hailstone's
+  // HasMagicEffect names its MGEF as 0x030B2C7F, Apocalypse's third
+  // master byte), so the reader maps it to the
+  // global id through the owning record before any function compares it
+  // (MpActor::EffectConditionsHold). Functions that take no form leave it
+  // false; the older ones compare their parameter raw, which holds only
+  // for Skyrim.esm's forms.
+  virtual bool IsFormParameter([[maybe_unused]] int index) const
+  {
+    return false;
+  }
 };

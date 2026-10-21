@@ -348,6 +348,16 @@ void PartOne::SetUserActor(Networking::UserId userId, uint32_t actorFormId)
     // won it; another run lost it).
     GetActionListener().SendPlayerGlobals(actor);
 
+    // as at a
+    // test 2 relaunch: the login's record holds from the login itself, not
+    // from its send at the first movement, so a fresh session's report that
+    // lands first is refused instead of recorded over the player's skills
+    // (a relaunch probe saw one); the client's
+    // echo of the applied record ends the hold
+    if (actor.GetActorValueRecord()) {
+      actor.SetActorValuesLoginPending(true);
+    }
+
     // We do the same in MpActor::ApplyChangeForm for non-player characters
     if (actor.IsDead() && !actor.IsRespawning()) {
       spdlog::info("PartOne::SetUserActor {} {:x} - respawning dead actor",

@@ -68,8 +68,14 @@ UpdatePropertyMessage MpObjectReference::PreparePropertyMessage_(
   res.dataDump = valueDump;
 
   // See 'perf: improve game framerate #1186'
-  // Client needs to know if it is DOOR or not
-  if (baseRecordType == "DOOR") {
+  // Client needs to know if it is DOOR or not,
+  // and whether it is an actor from the game files (NPC_), whose properties
+  // reach its form model like a copy's; without the type the client takes a
+  // game-file id for a plain engine reference and keeps only inventory,
+  // isOpen, isHarvested and disabled, so the hosted word of a handoff never
+  // arrived (with Riverwood granted to one game,
+  // Sigrid's AI off on every screen)
+  if (baseRecordType == "DOOR" || baseRecordType == "NPC_") {
     res.baseRecordType = baseRecordType;
   }
 

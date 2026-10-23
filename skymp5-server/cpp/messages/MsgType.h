@@ -59,6 +59,8 @@ enum class MsgType : uint8_t
   HostRelease = 49,    // the same, id 8
   ActorSightings = 50, // the npc-puppet verb: a host's roster of
                        // game-file actors the server does not hold
+  ActorFate = 51,      // the npc-fate verb (ADR-049): the server's
+                       // roll for a placement, ahead of the engine's own
 
   Max
 };

@@ -52,5 +52,6 @@ export enum MsgType {
   CellLoaded = 47,
   HostGrant = 48,
   HostRelease = 49,
-  ActorSightings = 50 // a host's roster of engine actors the server does not hold
+  ActorSightings = 50, // a host's roster of engine actors the server does not hold
+  ActorFate = 51 // ADR-049: the server's roll for a placement, ahead of the engine's own
 }

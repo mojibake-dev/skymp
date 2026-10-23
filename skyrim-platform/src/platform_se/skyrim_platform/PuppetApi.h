@@ -17,9 +17,15 @@ Napi::Value IsPuppet(const Napi::CallbackInfo& info);
 // host's latest movement sample, which the Move detour writes every frame
 // where the graph's Speed, Direction and TurnDelta channels read
 Napi::Value SetPuppetLocomotion(const Napi::CallbackInfo& info);
+// getHighProcessActors(): the engine's high-process actors by form id, the
+// game thread's latest snapshot (Puppets.h)
+Napi::Value GetHighProcessActors(const Napi::CallbackInfo& info);
 
 inline void Register(Napi::Env env, Napi::Object& exports)
 {
+  exports.Set("getHighProcessActors",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(GetHighProcessActors)));
   exports.Set(
     "setPuppet",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPuppet)));

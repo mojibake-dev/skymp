@@ -53,5 +53,6 @@ export enum MsgType {
   HostGrant = 48,
   HostRelease = 49,
   ActorSightings = 50, // a host's roster of engine actors the server does not hold
-  ActorFate = 51 // ADR-049: the server's roll for a placement, ahead of the engine's own
+  ActorFate = 51, // ADR-049: the server's roll for a placement, ahead of the engine's own
+  ActorDeath = 52 // ADR-048: a host's death report for a game-file actor, checked by the server
 }

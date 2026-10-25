@@ -93,9 +93,13 @@ void Promote(RE::Actor& actor)
   actor.SetActivationBlocked(false);
   actor.EnableAI(true);
   actor.EvaluatePackage(false, false);
+  // a live actor
+  // with no model (on the compass, detecting,
+  // invisible); said here so a lab read places the order of the fate's
+  // reload and the promote
   logger::info("[verb:npc-puppet] live {:x}: AI on, package evaluated, "
-               "activation unblocked",
-               actor.formID);
+               "activation unblocked (3D loaded {})",
+               actor.formID, actor.Is3DLoaded());
 }
 }
 

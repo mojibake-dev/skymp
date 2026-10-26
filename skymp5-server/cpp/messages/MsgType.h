@@ -63,6 +63,9 @@ enum class MsgType : uint8_t
                        // roll for a placement, ahead of the engine's own
   ActorDeath = 52,     // the npc-fate verb (ADR-048's option B, R1): a host's
                        // death report for a game-file actor, checked
+  HostedActorState = 53, // the npc-stream verb (ADR-050): a host's
+                         // values, combat target and package for an actor it
+                         // simulates
 
   Max
 };

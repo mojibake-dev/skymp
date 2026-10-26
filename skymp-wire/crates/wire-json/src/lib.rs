@@ -320,6 +320,18 @@ mod tests {
     /// to the same JSON. The C++ core's unit test (unit/WireJsonContractTest)
     /// reads the same files through ReadJson and WriteJson and must do the
     /// same, so the two sides agree on every message's shape.
+    /// slice 3: an equipment entry's count is
+    /// u32 on the wire, so the -1 an ExtraCount delta once produced
+    /// is refused at the shape and never carried; a worn
+    /// entry of one is the shape a host sends for an actor it simulates.
+    #[test]
+    fn an_equipment_count_below_one_is_no_shape() {
+        let refused = r#"{"t":5,"idx":3,"data":{"numChanges":1,"inv":{"entries":[{"baseId":77495,"count":-1}]}}}"#;
+        assert!(matches!(recognize(refused), Err(JsonError::Shape(_))));
+        let worn = r#"{"t":5,"idx":3,"data":{"numChanges":1,"inv":{"entries":[{"baseId":77495,"count":1,"worn":true}]}}}"#;
+        assert!(recognize(worn).is_ok());
+    }
+
     #[test]
     fn fixtures_round_trip() {
         let mut n = 0;

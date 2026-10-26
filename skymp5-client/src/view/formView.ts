@@ -588,8 +588,13 @@ export class FormView {
       // container: its inventory is the record's, applied
       // before the OpenContainer that follows it
       const asActor = Actor.from(refr);
-      if (!asActor || (this.refrId < 0xff000000 && asActor.isDead())) {
-        ModelApplyUtils.applyModelInventory(refr, model.inventory);
+      const deadBody = !!asActor && this.refrId < 0xff000000 && asActor.isDead();
+      if (!asActor || deadBody) {
+        // a body keeps
+        // the engine's dressing (the pin made the worn sets equal); the
+        // server's list is the loot rows, laid in as a diff alone, never
+        // through resetBase's removeAllItems and resetContainer
+        ModelApplyUtils.applyModelInventory(refr, model.inventory, !deadBody);
         model.inventory = undefined;
       }
     }
@@ -798,6 +803,10 @@ export class FormView {
         this.eqState.lastEqMoment = Date.now();
       }
     }
+    // ADR-050 decision 3: a server-made copy this
+    // game hosts is never dressed by this view (no once-dress either);
+    // reverted here); the server's roll is pinned into it the way
+    // a game-file actor's fate does, so Rule A holds from the first apply
     if (model.equipment && !alreadyHosted && !engineDressed) {
       // ADR-046, decision 2: a figure's spells stay the server's. A
       // distributor adds its abilities at the actor's load, after the

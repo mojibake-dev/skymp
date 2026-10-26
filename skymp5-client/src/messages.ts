@@ -55,5 +55,6 @@ export enum MsgType {
   ActorSightings = 50, // a host's roster of engine actors the server does not hold
   ActorFate = 51, // ADR-049: the server's roll for a placement, ahead of the engine's own
   ActorDeath = 52, // ADR-048: a host's death report for a game-file actor, checked by the server
-  HostedActorState = 53 // ADR-050: a host's values, combat target and package for an actor it simulates
+  HostedActorState = 53, // ADR-050: a host's values, combat target and package for an actor it simulates
+  ActorSpeech = 54 // the same verb's voice slice: a spoken line begins on an actor the host simulates
 }

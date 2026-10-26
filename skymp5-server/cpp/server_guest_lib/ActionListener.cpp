@@ -250,7 +250,11 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
                        : passed                              ? "passes"
                                                              : "moves",
                      moved->GetFormId(), *destCell,
-                     verdict == PartOne::MoveVerdict::Follow ? "nobody hosts"
+                     verdict == PartOne::MoveVerdict::Follow
+                       ? (partOne.GetCellHost(*destCell).hosted
+                            ? "another game hosts, within the pass margin "
+                              "(the crossing host keeps it)"
+                            : "nobody hosts")
                        : passed ? "another game hosts (the "
                                   "simulation passes with it)"
                                 : "it hosts");

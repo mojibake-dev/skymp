@@ -1012,6 +1012,9 @@ mod ffi {
         adjacent: bool,
         /// Whether the destination is an interior entered by a persistent actor.
         door: bool,
+        /// Units from the reported position to the destination square's nearest
+        /// edge (u32::MAX for an interior): the pass margin's fact.
+        edge_units: u32,
     }
 
     /// A follow (ADR-047): `player`
@@ -2120,6 +2123,7 @@ impl Cells {
             dest: report.dest,
             adjacent: report.adjacent,
             door: report.door,
+            edge_units: report.edge_units,
         };
         match self.0.judge(&m, now_ms) {
             cells::MoveVerdict::Refuse => 0,
@@ -2137,6 +2141,7 @@ impl Cells {
             dest: report.dest,
             adjacent: report.adjacent,
             door: report.door,
+            edge_units: report.edge_units,
         };
         match self.0.may_move(&m, now_ms) {
             cells::MoveVerdict::Refuse => 0,

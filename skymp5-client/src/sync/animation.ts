@@ -460,7 +460,9 @@ export const setupHooks = (): void => {
           if (allowedAnims.has(animKey)) {
             allowedAnims.delete(animKey);
           } else {
-            printConsole("block anim " + ctx.animEventName);
+            // the actor named, so a seat's count can be scoped to one (a creature's
+            // blocked attack would otherwise count against another actor)
+            printConsole("block anim " + ctx.animEventName + " on " + ctx.selfId.toString(16));
             return (ctx.animEventName = "");
           }
         }

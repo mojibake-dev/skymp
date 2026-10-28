@@ -125,6 +125,11 @@ export class PuppetService extends ClientListener {
             // puppet)
             ac.clearLookAt();
             ac.setHeadTracking(true);
+            // and the expression override the puppet period may have left
+            // (the engine never sets it
+            // itself, and while set it blocks the line's own expression on
+            // the live NPC)
+            ac.clearExpressionOverride();
             this.sp.setPuppet(localId, false);
             if (localId < 0xff000000 && ac.isDead()) {
                 // the deaths: a corpse stays the

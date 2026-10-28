@@ -1,5 +1,6 @@
 // @ts-expect-error (TODO: Remove in 2.10.0)
-import { Actor, Form, FormType, MagicEffect, Menu, interruptCast, castSpellImmediate, placeAreaEffect, printConsole, applyAnimationVariablesToActor, getAnimationVariablesFromActor, ActorAnimationVariables } from 'skyrimPlatform';
+import { Ui, Actor, Form, FormType, MagicEffect, Menu, interruptCast, castSpellImmediate, placeAreaEffect, printConsole, applyAnimationVariablesToActor, getAnimationVariablesFromActor, ActorAnimationVariables } from 'skyrimPlatform';
+import * as sp from 'skyrimPlatform';
 import { figureAimHeading } from "../../sync/figureAim";
 import { landsOnItsTarget } from "../../sync/spellDelivery";
 import {
@@ -832,6 +833,18 @@ export class RemoteServer extends ClientListener {
         }
         if (msg.propName === 'inventory') {
           ModelApplyUtils.applyModelInventory(refr, msgData as Inventory);
+          // this is the path a shared
+          // chest's re-sent inventory takes while this seat's ContainerMenu is
+          // open on it (one seat's addItemEx landing within 0.4 s of another's puts and
+          // take); the engine does not redraw the menu from the apply,
+          // so the platform's refreshContainerMenu is asked (it checks the menu's
+          // own target; absent on an older dist)
+          if (Ui.isMenuOpen('ContainerMenu')) {
+            const api = sp as unknown as Record<string, unknown>;
+            const refresh = api['refreshContainerMenu'];
+            const asked = typeof refresh === 'function' ? !!(refresh as (id: number) => boolean)(refrId) : false;
+            logTrace(this, `live chest ${refrId.toString(16)}: inventory applied under the open ContainerMenu, redraw ${asked ? 'asked' : 'unavailable on this dist'}`);
+          }
         } else if (msg.propName === 'isOpen') {
           ModelApplyUtils.applyModelIsOpen(refr, !!msgData);
         } else if (msg.propName === 'isHarvested') {

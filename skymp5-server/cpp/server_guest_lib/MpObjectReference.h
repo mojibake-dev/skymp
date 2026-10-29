@@ -101,8 +101,9 @@ public:
   const FormDesc& GetCellOrWorld() const;
   const uint32_t& GetBaseId() const;
   const std::string& GetBaseType() const;
-  // the deaths: a dead game-file actor, a
-  // container to the player beside it
+  // the deaths: a dead NPC, a game-file actor
+  // or a server-made copy alike, a container to the
+  // player beside it; a player's dead actor is none
   bool IsCorpse();
   const Inventory& GetInventory() const;
   // a container whose inventory the server

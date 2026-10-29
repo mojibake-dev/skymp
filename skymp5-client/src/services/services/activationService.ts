@@ -17,11 +17,24 @@ export class ActivationService extends ClientListener {
     }
 
     private onActivate(e: ActivateEvent) {
-        const lastInvService = this.controller.lookupListener(LastInvService);
-        lastInvService.lastInv = getInventory(this.sp.Game.getPlayer() as Actor);
-
         let caster = e.caster ? e.caster.getFormID() : 0;
         let target = e.target ? e.target.getFormID() : 0;
+
+        // the live chest's second test: the baseline the container diff runs
+        // against
+        // (containersService: a take or put is the engine's player inventory
+        // against this) was taken at EVERY activation in the game, any
+        // actor's (a resident's door, a puppet's replayed activation, a
+        // trap's firing of itself), so an activation landing between the
+        // player's take and the containerChanged event's delivery re-read the
+        // inventory with the taken item already in it and the diff came out
+        // empty: a take never left as a TakeItem while a put, with no activation in
+        // its window, did. The baseline is the player's own activation's alone.
+        // Assumed to hold for a take under a busy cell's activations.
+        if (caster === 0x14) {
+            const lastInvService = this.controller.lookupListener(LastInvService);
+            lastInvService.lastInv = getInventory(this.sp.Game.getPlayer() as Actor);
+        }
 
         if (!target || !caster) {
           return;

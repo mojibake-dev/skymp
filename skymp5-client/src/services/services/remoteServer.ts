@@ -968,6 +968,8 @@ export class RemoteServer extends ClientListener {
           });
         } catch (e) {
           if (e instanceof RespawnNeededError) {
+            // a player's figure alone (deathService: an NPC's copy stands up
+            // through resurrectActor):
             // disabled first, deleted once the engine has let it go (the
             // engine crashes on a delete before that; formView.destroy)
             const id = actor.getFormID();

@@ -403,6 +403,13 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
       serverSettings.contains("sharedQuests")
         ? serverSettings.at("sharedQuests").dump()
         : std::string("[]"));
+    // the objects the server places at an accepted cast of a listed spell
+    // (ADR-057):
+    // `spellPlacedObjects`, the same way
+    partOne->SetSpellPlacedObjectsSettings(
+      serverSettings.contains("spellPlacedObjects")
+        ? serverSettings.at("spellPlacedObjects").dump()
+        : std::string("[]"));
     // the food effects that lower the needs the server keeps (the needs):
     // `survivalFood`, the same way
     partOne->SetSurvivalFoodSettings(

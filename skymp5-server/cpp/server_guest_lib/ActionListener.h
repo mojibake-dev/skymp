@@ -178,7 +178,26 @@ public:
   // the login itself, ahead of the other login sends.
   void SendPlayerGlobals(MpActor& actor);
 
+  // player globals, the needs: listed globals written
+  // into a player's record by the server's word (a food's effect, an
+  // admin's SetGlobal), the written values sent to its game with the list
+  // to watch (the client takes the list from every message), and the
+  // settings' killAt read as for a report. Returns whether the
+  // record changed. An unlisted global is the caller's to refuse beforehand.
+  bool RecordPlayerGlobals(MpActor& actor,
+                           const std::vector<PlayerGlobal>& values,
+                           const char* why);
+
 private:
+  // player globals, the needs: the eaten
+  // record's listed effects lower the recorded needs as the Creation's own
+  // script would in the eater's game
+  void ApplySurvivalFood(MpActor& actor, uint32_t baseId);
+  // a recorded global at or past its settings' killAt kills the
+  // player by the server's word, the respawn following as for any death
+  void KillByPlayerGlobals(MpActor& actor,
+                           const std::vector<PlayerGlobal>& merged);
+
   // magnitudeScale: the claimed cast's factor on the spell's magnitude: 1 for
   // a fire-and-forget hit, seconds
   // for a stream's

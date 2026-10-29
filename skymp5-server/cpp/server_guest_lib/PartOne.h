@@ -401,6 +401,14 @@ public:
   // the caster stands now (`casterAt`)
   CastClaim ClaimReached(uint32_t actorFormId, uint32_t spell, uint32_t target,
                          const NiPoint3& at, const NiPoint3& casterAt);
+  // a creature's cloak (a flame atronach's):
+  // the ability among the actor's record's spells (MpActor::KnownBaseSpells;
+  // a constant effect the engine runs from the actor's birth and never
+  // casts) whose records reach `spell` (a Cloak effect's associated spell,
+  // ReachedSpells), or nothing. Its standing cast is what a hosted
+  // creature's cloak hit claims (ActionListener::OnHit)
+  std::optional<uint32_t> AbilityReaching(const MpActor& actor,
+                                          uint32_t spell);
 
   // what the server knows of a shout a player's
   // game reported, and its verdict (wire-rules shouts); an accepted shout

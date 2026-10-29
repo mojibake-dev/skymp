@@ -32,7 +32,10 @@ enum HookID
   HOOK_PLACE_AREA_EFFECT,
   // the engine's reanimation of a body
   // (Address Library 38820)
-  HOOK_REANIMATE
+  HOOK_REANIMATE,
+  // the player's character controller's
+  // contact with a prop's body (Address Library 79131)
+  HOOK_PROP_CONTACT
 };
 
 struct Hook

@@ -27,6 +27,8 @@ struct Fights;       // wire-bridge's (ADR-023), opaque here
 struct BondBreak;    // wire-bridge's (wire-rules bonds), opaque here
 struct CellHost;     // wire-bridge's (ADR-035), opaque here
 struct HostDecision; // wire-bridge's (ADR-035), opaque here
+struct PlacementRow; // wire-bridge's (wire-rules placements), opaque
+                     // here
 }
 
 using ProfileId = int32_t;

@@ -122,7 +122,15 @@ export class HostedStateService extends ClientListener {
             }
             const localId = remoteIdToLocalId(remoteId);
             const actor = localId ? this.sp.Actor.from(this.sp.Game.getFormEx(localId)) : null;
-            if (!actor || actor.isDead()) {
+            // the
+            // engine dresses a copy at its model's load (the biped init);
+            // polled before it the copy wears nothing
+            // and its hands are empty, and that report emptied the record's
+            // worn set, the fate's source, so the next fate redressed the
+            // copy naked. The server keeps its outfit against such a report
+            // now; the poll waits for the model all the same. Assumed
+            // until a trace: the dressing precedes the 3D-loaded flag
+            if (!actor || actor.isDead() || !actor.is3DLoaded()) {
                 continue;
             }
             const right = actor.getEquippedObject(1)?.getFormID() ?? 0;

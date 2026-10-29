@@ -29,7 +29,10 @@ enum HookID
   HOOK_PROJECTILE_INIT_VELOCITY,
   // where a
   // target-location cast places its explosion
-  HOOK_PLACE_AREA_EFFECT
+  HOOK_PLACE_AREA_EFFECT,
+  // the engine's reanimation of a body
+  // (Address Library 38820)
+  HOOK_REANIMATE
 };
 
 struct Hook

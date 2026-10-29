@@ -25,6 +25,9 @@ void EventManager::InitCustom()
   // a custom event without this line refuses every subscription, and the
   // client's startup chain broke on it
   manager->EmplaceEvent("areaEffectPlaced");
+  // ADR-058: the player's character
+  // controller touched a prop's Havok body (FridaHooks' propContact)
+  manager->EmplaceEvent("propContact");
   manager->EmplaceEvent("ipcMessage");
 
   // skse messages

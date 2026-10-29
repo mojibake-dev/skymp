@@ -1737,7 +1737,8 @@ void MpObjectReference::ProcessActivateNormal(
         // hosts is a follow, "let embry cross and hand him to
         // the inn's host": the record moves with the host's report and the
         // word flips to the destination's host, a hand-off pass; a stranger's
-        // actor is refused) and asks
+        // actor is refused; any actor's door, a non-persistent
+        // resident's into her own house too) and asks
         // the host's game to perform the activation for the actor
         // (ObjectReference.Activate with default processing, the engine's
         // own door transit); the record follows the host's next report

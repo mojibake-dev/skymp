@@ -982,14 +982,10 @@ export class PropService extends ClientListener {
         return this.controller.lookupListener(RemoteServer).getMyRemoteRefrId();
     }
 
-    // Off unless the client setting propPhysics is true: the verb has no green
-    // T3 scenario yet, so parity's players run the
-    // engine's own physics as before while the lab's probes switch it on
-    // through their relaunch files; the default flips in the commit whose
-    // push test passes
+    // On unless the client setting propPhysics is false.
     private enabled(): boolean {
         const s = this.sp.settings["skymp5-client"] as Record<string, unknown> | undefined;
-        return s !== undefined && s["propPhysics"] === true;
+        return !s || s["propPhysics"] !== false;
     }
 
     // the proximity stand-in for the contact, off by default now that the

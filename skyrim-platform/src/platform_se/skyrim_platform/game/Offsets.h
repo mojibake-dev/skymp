@@ -46,6 +46,16 @@ inline REL::Relocation<std::uintptr_t> PerformAction{ REL::ID(38949) };
 // CommonLibSSE-NG, the
 // SE id unread: AE only, as PerformAction.
 inline REL::Relocation<std::uintptr_t> DamageActor{ REL::ID(37335) };
+// the player's UseSkill, PlayerCharacter's
+// vtable slot 0xF7 (CommonLibSSE-NG include/RE/A/Actor.h:445; the same
+// address CommonLibSSE-NG's src/RE/P/PlayerCharacter.cpp:238-243 names
+// AddSkillExperience, RELOCATION_ID(39413, 40488)): (PlayerCharacter* this,
+// ActorValue skill, float points in XMM2, TESForm* source) -> void, called
+// once per landed hit with the weapon's base damage as the points, the
+// skill's use mult applied inside (the
+// lab's `just addr 40488` reads 0x736e20 on 1.6.1170). AE only, as
+// DamageActor.
+inline REL::Relocation<std::uintptr_t> UseSkill{ REL::ID(40488) };
 // the voice slice: DialogueItem::SendTopicInfoEvent, (DialogueItem* item,
 // uint32_t type: 0 the BEGIN, 1 the END, bool force), the one sender of the
 // TESTopicInfoEvent that runs an info's script fragments (through 25616 to

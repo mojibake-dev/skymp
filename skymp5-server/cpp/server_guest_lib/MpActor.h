@@ -489,12 +489,15 @@ public:
   // the caster (the engine's reading for a magic effect's conditions,
   // as the code assumes; CK wiki "Condition
   // Functions"). A function the server cannot evaluate refuses the effect
-  // and logs E_CONDITION_UNKNOWN; no conditions hold trivially
+  // and logs E_CONDITION_UNKNOWN; no conditions hold trivially. A refusal
+  // names the rows that fail on their own (failedRow, the text its line
+  // carries after "failing:"; the pile's "refusal line naming its row")
   static bool EffectConditionsHold(WorldState* worldState,
                                    const espm::Effects::Effect& effect,
                                    uint32_t source, const MpActor& victim,
                                    const MpActor& caster,
-                                   bool dualCast = false);
+                                   bool dualCast = false,
+                                   std::string* failedRow = nullptr);
   // TGM and TIM, the server's flags for the
   // player's session (cleared at its departure). A god actor takes no
   // damage from another actor and spends no arrow; an immortal actor's

@@ -1045,6 +1045,12 @@ void PartOne::Init()
   worldState.simulatorOf = [this](uint32_t actor, uint32_t cell) {
     return pImpl->cells->simulator_of(actor, cell);
   };
+  // the skill table's cost of a level, for a
+  // server set of a skill (MpActor::SetActorValueBaseByServer moves the
+  // progress entry with the base)
+  worldState.skillLevelCost = [this](uint8_t skillAv, uint8_t level) {
+    return SkillLevelCost(skillAv, level);
+  };
   // and a hosted NPC's door (a pass between two hosts through a door
   // included): the crossing judged by the move verdict for its
   // simulator before the host's engine walks it

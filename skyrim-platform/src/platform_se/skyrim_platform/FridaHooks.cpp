@@ -1177,6 +1177,55 @@ void InstallDamageActorHook()
     reinterpret_cast<void**>(&g_damageActorOriginal));
 }
 
+/**
+ * The player's skill experience is the
+ * server's. The engine's one funnel for it is PlayerCharacter::UseSkill
+ * (game/Offsets.h UseSkill, 40488), called once per landed hit, cast or
+ * craft with the skill, the action's base amount (an iron sword's 7, the
+ * weapon's base damage) and the source form, the skill's use mult applied
+ * inside. Replaced through Gum: the
+ * replacement raises `skillUse` to JS on the next tick (the skill as its
+ * ActorValue, the points, the source's form id) and calls the original, whose
+ * write is nothing under skymp5-client's zeroed mults
+ * (DisableSkillAdvanceService); skillUseService batches a second's uses into
+ * SkillUse (MsgType 63) for the server's formulas (wire-rules leveling).
+ */
+namespace {
+using UseSkillFn = void (*)(RE::PlayerCharacter* self, RE::ActorValue skill,
+                            float points, RE::TESForm* source);
+UseSkillFn g_useSkillOriginal = nullptr;
+
+void UseSkillReplacement(RE::PlayerCharacter* self, RE::ActorValue skill,
+                         float points, RE::TESForm* source)
+{
+  const uint32_t skillId = static_cast<uint32_t>(skill);
+  const uint32_t sourceId = source ? source->formID : 0;
+  SkyrimPlatform::GetSingleton()->AddTickTask(
+    [skillId, points, sourceId](Napi::Env env) {
+      auto obj = Napi::Object::New(env);
+      AddObjProperty(&obj, "skill", skillId);
+      AddObjProperty(&obj, "points", points);
+      AddObjProperty(&obj, "source", sourceId);
+      EventsApi::SendEvent("skillUse", { obj });
+    });
+  if (g_useSkillOriginal) {
+    g_useSkillOriginal(self, skill, points, source);
+  }
+}
+}
+
+void InstallUseSkillHook()
+{
+  // AE only: the id is 1.6.1170's (game/Offsets.h)
+  if (!REL::Module::IsAE()) {
+    return;
+  }
+  Frida::HookHandler::GetSingleton()->Replace(
+    Offsets::Hooks::UseSkill.address(),
+    reinterpret_cast<void*>(&UseSkillReplacement),
+    reinterpret_cast<void**>(&g_useSkillOriginal));
+}
+
 // The NPC stream's voice slice: a relayed
 // line a puppet says here runs its info's script
 // fragments on this game too, because the engine's only sender of the
@@ -1681,6 +1730,8 @@ void Frida::InstallHooks()
   InstallProjectileInitVelocityHook();
   InstallPlaceAreaEffectHook();
   InstallDamageActorHook();
+  // the player's skill uses to JS
+  InstallUseSkillHook();
   InstallSendTopicInfoEventHook();
   // a relayed stage's fragment
   InstallQuestStageSinkHook();

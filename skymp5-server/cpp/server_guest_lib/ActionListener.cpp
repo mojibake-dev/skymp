@@ -2015,6 +2015,13 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
                            static_cast<uint32_t>(msg.data.target));
         return;
       }
+      // a caster that is no form and no record is untrusted input:
+      // refused by name, never the hosted caster rule's throw
+      spdlog::info("[verb:traps] E_TRAP_NO_REF: {:x} reports {:x} activating "
+                   "{:x}, no such caster",
+                   ac->GetFormId(), casterId,
+                   static_cast<uint32_t>(msg.data.target));
+      return;
     }
   }
   // a hosted caster is its cell's host's;

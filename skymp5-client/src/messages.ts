@@ -72,5 +72,6 @@ export enum MsgType {
   PerkPick = 67, // the perk this game's Skills menu took, for the server to judge
   PerkState = 68, // the same verb: the server's whole perk set and the points left for this player
   WordWall = 69, // the word wall trigger this game fired, its word the server's
-  RelayedActivation = 70 // a linked activation the cell's host reported, for this game's engine to play
+  RelayedActivation = 70, // a linked activation the cell's host reported, for this game's engine to play
+  ObjectAnimation = 71 // ADR-059 decision 3: a world object's animation event the cell's host reported, recorded and relayed
 }

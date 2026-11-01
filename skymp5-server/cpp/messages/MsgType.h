@@ -103,5 +103,8 @@ enum class MsgType : uint8_t
                    // player
   WordWall = 69,   // the word-wall verb: the word wall trigger
                    // a player's game fired, its word the server's
+  RelayedActivation =
+    70, // the traps verb: a linked activation
+        // the cell's host reported, to the cell's other games
   Max
 };

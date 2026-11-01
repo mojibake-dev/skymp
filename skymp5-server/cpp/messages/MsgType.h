@@ -89,7 +89,17 @@ enum class MsgType : uint8_t
                       // its engine stands a listed spell's placed objects
   PlacedReport = 62,  // the same verb: the caster's answer for one base,
                       // validated and placed for every other seat
-  SkillUse = 63, // the leveling verb (to the server): a player's skill uses
-                 // of the last second, batched, for the server's formulas
+  SkillUse = 63,   // the leveling verb (to the server): a player's skill uses
+                   // of the last second, batched, for the server's formulas
+  LockReport = 64, // the locks verb: how a player's
+                   // lockpicking attempt ended, judged into the record
+  LockPrompt = 65, // the same verb: the server's word that an activation met a
+                   // lock, so the game runs the engine's own on it
+  SetWeather = 66, // the weather verb: the server's weather
+                   // for the place a player is in, or a release
+  PerkPick = 67,   // the perks verb: the perk a player's menu
+                   // took, judged into the record
+  PerkState = 68,  // the same verb: the server's perk set and points to the
+                   // player
   Max
 };

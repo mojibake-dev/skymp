@@ -924,13 +924,16 @@ Napi::Value PuppetApi::RefreshContainerMenu(const Napi::CallbackInfo& info)
                    refId, target ? target->formID : 0u);
       return;
     }
-    const auto first = ItemMenuRefresh::TryPost(*target);
-    const auto second = first == ItemMenuRefresh::PostResult::kPosted
-      ? ItemMenuRefresh::TryPost(*target)
-      : first;
+    // every such press was a
+    // book in the player's pane that the engine ran as EquipItem (the
+    // server's ReadBook on a stored book), the selection repoint
+    // after a rebuild. One accepted message rebuilds both sides
+    // so this posts once, not twice, and
+    // remoteServer coalesces a batch's changes into one call
+    const auto second = ItemMenuRefresh::TryPost(*target);
     if (second == ItemMenuRefresh::PostResult::kPosted) {
       logger::info("[verb:containers] refreshContainerMenu {:x}: the engine's "
-                   "inventory update posted twice",
+                   "inventory update posted once",
                    refId);
     } else {
       // the reason with both handles: a "not posted" with the menu open and

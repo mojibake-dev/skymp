@@ -229,6 +229,7 @@ export class PuppetService extends ClientListener {
             // thread)
             logTrace(this, `puppet ${localId.toString(16)}`);
         }
+        this.stopLocalScene(localId, ac);
         if (ac.isDead()) {
             // a corpse carries no ability on the engine either
             this.stopCloakLook(localId, ac);
@@ -329,6 +330,33 @@ export class PuppetService extends ClientListener {
 
     isHiddenByCell(localId: number): boolean {
         return this.hiddenByCell.has(localId);
+    }
+
+    // a scene such as DialogueRiverwoodIntroScene (quest 0x954d9) can start
+    // on BOTH
+    // engines when each player arrives; the host's
+    // runs its phases over its live actors and relays their lines, faces and
+    // idles, while this seat's own copy drives the same actors as puppets with
+    // no AI, holds their behavior against the relayed idles, and restarts at
+    // the walk-up. Scenes are the host's (no engine system a host client
+    // runs is reimplemented here; a guest renders the relay), so a scene
+    // the engine plays here on a puppet is stopped (Papyrus Scene.Stop), once
+    // per scene and actor until the engine starts it again (the poll re-stops
+    // it). A live actor's scene (this seat hosts it) is left alone.
+    private stopLocalScene(localId: number, ac: Actor): void {
+        const scene = ac.getCurrentScene();
+        if (!scene || !scene.isPlaying()) {
+            this.scenesStopped.delete(localId);
+            return;
+        }
+        const sceneId = scene.getFormID();
+        if (this.scenesStopped.get(localId) === sceneId) {
+            return;
+        }
+        this.scenesStopped.set(localId, sceneId);
+        const quest = scene.getOwningQuest();
+        scene.stop();
+        logTrace(this, `scene ${sceneId.toString(16)} of quest ${quest ? quest.getFormID().toString(16) : "none"} stopped on this seat: ${localId.toString(16)} is the host's puppet`);
     }
 
     // Whether this game switched the actor's AI off (by its local form id):
@@ -539,6 +567,7 @@ export class PuppetService extends ClientListener {
         this.deferredArmed.delete(localId);
         this.unloadedSince.delete(localId);
         this.hiddenByCell.delete(localId);
+        this.scenesStopped.delete(localId);
     }
 
     // An actor attaching to a cell is loaded here from this moment, whatever
@@ -618,6 +647,8 @@ export class PuppetService extends ClientListener {
     // the engine references disabled here because their
     // record stands in a cell this game has not loaded, each with that cell
     private readonly hiddenByCell = new Map<number, number>();
+    // the scene this seat last stopped on each puppet
+    private readonly scenesStopped = new Map<number, number>();
     private lastPoll = 0;
     private static readonly pollMs = 2000;
     // two polls: a 3D the late fate dropped comes back within it (train-47b

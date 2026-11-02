@@ -56,6 +56,13 @@ inline REL::Relocation<std::uintptr_t> DamageActor{ REL::ID(37335) };
 // lab's `just addr 40488` reads 0x736e20 on 1.6.1170). AE only, as
 // DamageActor.
 inline REL::Relocation<std::uintptr_t> UseSkill{ REL::ID(40488) };
+// ADR-059 decision 4: the Papyrus native
+// ObjectReference.ProcessTrapHit's registered callback, the one place the
+// trap, the hit reference and the script's damage meet before the engine's
+// own hit path (a static read of 1.6.1170:
+// the registration pairs the string "ProcessTrapHit" with it; 56212
+// at 0xa2f3b0). AE only, as DamageActor; the SE id is unread.
+inline REL::Relocation<std::uintptr_t> ProcessTrapHit{ REL::ID(56212) };
 // the voice slice: DialogueItem::SendTopicInfoEvent, (DialogueItem* item,
 // uint32_t type: 0 the BEGIN, 1 the END, bool force), the one sender of the
 // TESTopicInfoEvent that runs an info's script fragments (through 25616 to

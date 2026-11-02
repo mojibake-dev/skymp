@@ -35,7 +35,10 @@ enum HookID
   HOOK_REANIMATE,
   // the player's character controller's
   // contact with a prop's body (Address Library 79131)
-  HOOK_PROP_CONTACT
+  HOOK_PROP_CONTACT,
+  // ADR-059 decision 4: the Papyrus native
+  // ObjectReference.ProcessTrapHit's callback (Address Library 56212)
+  HOOK_PROCESS_TRAP_HIT
 };
 
 struct Hook

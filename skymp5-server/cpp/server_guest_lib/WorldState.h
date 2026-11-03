@@ -403,6 +403,12 @@ public:
   // when asked, since the settings are read before the game files load
   std::set<FormDesc> propStaticBases;
   bool IsPropStatic(uint32_t baseId) const;
+  // ADR-061 decision 3: one occupant per
+  // container, a chest's or a corpse's, when true (server-settings.json's
+  // containerSharing "exclusive"); false
+  // (the default, "shared") keeps the live view, every player who opens a
+  // container in it
+  bool containerSharingExclusive = false;
   // the permit, M5: the races the
   // race menu offers only to listed profiles, keyed as server-settings.json's
   // restrictedRaces names them ("<shortid>:<plugin>"), each with its profile

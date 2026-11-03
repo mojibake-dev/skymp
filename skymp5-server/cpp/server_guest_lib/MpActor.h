@@ -383,6 +383,7 @@ public:
   // before any live sample of its stands it (a fresh process's first sample
   // stood Hilde up)
   void NoteHoster(uint32_t hosterId);
+  uint32_t HosterNoted() const;
   // when this
   // body last stood again by its host's engine on the server's word
   // (ActionListener::OnHostedActorState's resurrection branch). A reanimated

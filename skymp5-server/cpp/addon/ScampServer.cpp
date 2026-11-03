@@ -295,6 +295,12 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
     if (serverSettings.find("perks") != serverSettings.end()) {
       partOne->SetPerksEnabled(serverSettings.at("perks").get<bool>());
     }
+    // The NPC hand-off's settle: the window after a pass
+    // in which the new host's report back is a stale copy's; 0 off
+    if (serverSettings.find("handoffPassSettleMs") != serverSettings.end()) {
+      partOne->SetPassSettleMs(
+        serverSettings.at("handoffPassSettleMs").get<uint64_t>());
+    }
     // ADR-061 decision 3: "exclusive" (the
     // default, one occupant per container) or "shared" (the live view)
     if (serverSettings.find("containerSharing") != serverSettings.end()) {

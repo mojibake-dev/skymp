@@ -58,7 +58,8 @@ use bounded::{String, Vec};
 /// 30: ObjectAnimation (ADR-059 decision 3):
 /// a world object's animation event the cell's host
 /// reported, recorded as its lastAnimation and told to the cell's other games.
-/// 31: TrapHit. 32: SpellCast's `decal` (the rune's glyph).
+/// 31: TrapHit. 32: the rune's
+/// `decal` on SpellCast alone (the rune's glyph on the observer).
 /// 33: ChangeForm, ChangeFormAck and ChangeFormApply (ADR-065 system 1,
 /// the wire half): an
 /// actor's change form as the owner's engine serialized it, recorded by the
@@ -69,7 +70,11 @@ use bounded::{String, Vec};
 /// the branch that lands on parity second renumbers, the ids shifting with
 /// the variant order either way. 33 so that no two builds at 31 disagree on
 /// what a 72 means.
-pub const SCHEMA_VERSION: u16 = 33;
+/// 34: 33's three messages with 32's `decal` on SpellCast, merged on
+/// one branch; a 33 image without the field is on the lab, so
+/// the union is a new
+/// number.
+pub const SCHEMA_VERSION: u16 = 34;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1092,6 +1097,7 @@ mod tests {
                         floats: alloc::vec![u8::MAX; cap::ANIM_VARS].try_into().unwrap_or_default(),
                         integers: alloc::vec![u8::MAX; cap::ANIM_VARS].try_into().unwrap_or_default(),
                     },
+                    decal: Some(skymp::SpellDecal { normal_x: f32::MAX, normal_y: f32::MAX, normal_z: f32::MAX, material_id: u32::MAX }),
                 },
                 ..Default::default()
             }),

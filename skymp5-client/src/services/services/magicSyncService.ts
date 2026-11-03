@@ -597,7 +597,7 @@ export class MagicSyncService extends ClientListener {
     // an actor this game hosts (its cell
     // granted here, the server marking it nobody else's)
     private isHostedByMe(localId: number): boolean {
-        return this.controller.lookupListener(HostService).isMineLocal(localId);
+        return this.controller.lookupListener(HostService).isReportable(localId);
     }
 
     // H-53b: a hosted caster's cast

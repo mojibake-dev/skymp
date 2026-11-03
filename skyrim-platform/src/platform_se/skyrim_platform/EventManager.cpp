@@ -30,6 +30,9 @@ void EventManager::InitCustom()
   manager->EmplaceEvent("propContact");
   // the player's UseSkill (FridaHooks' skillUse)
   manager->EmplaceEvent("skillUse");
+  // ADR-062 decision 2: a script's call of a native
+  // that changes server-owned state (ScriptNatives.cpp)
+  manager->EmplaceEvent("scriptNative");
   manager->EmplaceEvent("ipcMessage");
 
   // skse messages

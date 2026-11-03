@@ -231,7 +231,8 @@ export class PuppetService extends ClientListener {
         // and restamped it). The ragdoll settle
         // clock forgets the death that was undone, so a later death gets its
         // whole settle (the release came
-        // 1 to 1.85 s into the second fall and froze the skeleton)
+        // 0.75 to 1.0 s into the second fall and froze the skeleton, and would
+        // still have come 1.0 to 1.85 s into it with the clear in onResurrected)
         this.deadFlaggedSince.delete(localId);
         if (!has3D) {
             return;

@@ -199,9 +199,28 @@ export class PuppetService extends ClientListener {
             // on for the call) stands it up as a live actor, which the next
             // pass makes a puppet as before.
             if (flagged) {
+                // a body
+                // released at the instant of its death has its AI off and
+                // its flag cleared, so neither the engine (its kProcessMe
+                // gate skips AI-off actors) nor the puppet detour (flagged
+                // actors alone) ticks its animation graph, and the death
+                // ragdoll never runs: the mesh freezes mid-pose and sinks.
+                // The flag stays through the ragdoll's settle, the detour
+                // keeps the graph ticking, then the release as before
+                // (assumed: the detour's job
+                // drives the ragdoll; the settle fits ragdollSettleMs)
+                const since = this.deadFlaggedSince.get(localId);
+                if (since === undefined) {
+                    this.deadFlaggedSince.set(localId, now);
+                    return;
+                }
+                if (now - since < PuppetService.ragdollSettleMs) {
+                    return;
+                }
+                this.deadFlaggedSince.delete(localId);
                 this.sp.setPuppet(localId, false);
                 this.puppets.delete(localId);
-                logTrace(this, `body ${localId.toString(16)}: released from the puppet state, its activation the engine's`);
+                logTrace(this, `body ${localId.toString(16)}: released from the puppet state after the ragdoll's ${((now - since) / 1000).toFixed(1)} s, its activation the engine's`);
             }
             return;
         }
@@ -229,6 +248,7 @@ export class PuppetService extends ClientListener {
             // thread)
             logTrace(this, `puppet ${localId.toString(16)}`);
         }
+        this.stopLocalScene(localId, ac);
         if (ac.isDead()) {
             // a corpse carries no ability on the engine either
             this.stopCloakLook(localId, ac);
@@ -329,6 +349,33 @@ export class PuppetService extends ClientListener {
 
     isHiddenByCell(localId: number): boolean {
         return this.hiddenByCell.has(localId);
+    }
+
+    // a scene such as DialogueRiverwoodIntroScene (quest 0x954d9) can start
+    // on BOTH
+    // engines when each player arrives; the host's
+    // runs its phases over its live actors and relays their lines, faces and
+    // idles, while this seat's own copy drives the same actors as puppets with
+    // no AI, holds their behavior against the relayed idles, and restarts at
+    // the walk-up. Scenes are the host's (no engine system a host client
+    // runs is reimplemented here; a guest renders the relay), so a scene
+    // the engine plays here on a puppet is stopped (Papyrus Scene.Stop), once
+    // per scene and actor until the engine starts it again (the poll re-stops
+    // it). A live actor's scene (this seat hosts it) is left alone.
+    private stopLocalScene(localId: number, ac: Actor): void {
+        const scene = ac.getCurrentScene();
+        if (!scene || !scene.isPlaying()) {
+            this.scenesStopped.delete(localId);
+            return;
+        }
+        const sceneId = scene.getFormID();
+        if (this.scenesStopped.get(localId) === sceneId) {
+            return;
+        }
+        this.scenesStopped.set(localId, sceneId);
+        const quest = scene.getOwningQuest();
+        scene.stop();
+        logTrace(this, `scene ${sceneId.toString(16)} of quest ${quest ? quest.getFormID().toString(16) : "none"} stopped on this seat: ${localId.toString(16)} is the host's puppet`);
     }
 
     // Whether this game switched the actor's AI off (by its local form id):
@@ -539,6 +586,8 @@ export class PuppetService extends ClientListener {
         this.deferredArmed.delete(localId);
         this.unloadedSince.delete(localId);
         this.hiddenByCell.delete(localId);
+        this.scenesStopped.delete(localId);
+        this.deadFlaggedSince.delete(localId);
     }
 
     // An actor attaching to a cell is loaded here from this moment, whatever
@@ -613,11 +662,21 @@ export class PuppetService extends ClientListener {
     private readonly deferredArmed = new Set<number>();
     // the puppet flag's grace after a resurrect
     private readonly resurrectedAt = new Map<number, number>();
-    private static readonly resurrectGraceMs = 1_500;
+    // "resurrection appears as broken as before": the
+    // 1.5 s grace ended before the engine's get-up, and
+    // the demote's AI off left the body lying in its ragdoll, sliding on the
+    // stream; a get-up from a ragdoll takes several seconds, so the grace is
+    // six (the get-up's time is unmeasured)
+    private static readonly resurrectGraceMs = 6_000;
+    // the moment a dead puppet was first seen dead here (the flag's settle)
+    private readonly deadFlaggedSince = new Map<number, number>();
+    private static readonly ragdollSettleMs = 4_000;
     private readonly unloadedSince = new Map<number, number>();
     // the engine references disabled here because their
     // record stands in a cell this game has not loaded, each with that cell
     private readonly hiddenByCell = new Map<number, number>();
+    // the scene this seat last stopped on each puppet
+    private readonly scenesStopped = new Map<number, number>();
     private lastPoll = 0;
     private static readonly pollMs = 2000;
     // two polls: a 3D the late fate dropped comes back within it (train-47b

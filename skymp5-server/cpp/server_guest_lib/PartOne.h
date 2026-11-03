@@ -303,12 +303,12 @@ public:
   void SetPerksEnabled(bool on);
   bool PerksEnabled() const;
 
-  // ADR-061 decision 3: server-settings.json's containerSharing, "shared" (the
-  // default: every
-  // player who opens a container is in it) or "exclusive" (one
-  // occupant at a time; a second player's activation is refused with
-  // E_CONTAINER_BUSY and a notification on its seat, the occupant's close
-  // frees the container)
+  // ADR-061 decision 3: server-settings.json's containerSharing, "exclusive"
+  // (the default: one
+  // occupant at a time, a chest's or a corpse's; a second player's activation
+  // is refused with E_CONTAINER_BUSY and a notification on its seat, the
+  // occupant's close frees the container) or "shared" (every player who opens
+  // a container is in it, the live view)
   void SetContainerSharing(const std::string& mode);
 
   // M4: what a wall trigger reference's

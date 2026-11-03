@@ -393,11 +393,12 @@ public:
   // false (the default) drops every pick and lets no perk state leave the
   // server, the console's and the natives' writes included
   bool perksEnabled = false;
-  // ADR-061 decision 3: one occupant per
-  // container when true (server-settings.json's containerSharing
-  // "exclusive"); false (the default, "shared") keeps the shared live
-  // view, every player who opens a container in it
-  bool containerSharingExclusive = false;
+  // ADR-061 decision 3, and no menu is ever closed and reopened under a player
+  // to sync it: one
+  // occupant per container, a chest's or a corpse's, the default
+  // (server-settings.json's containerSharing "exclusive"); "shared" keeps
+  // the shared live view for a later attempt
+  bool containerSharingExclusive = true;
   // the permit, M5: the races the
   // race menu offers only to listed profiles, keyed as server-settings.json's
   // restrictedRaces names them ("<shortid>:<plugin>"), each with its profile

@@ -449,6 +449,9 @@ void PartOne::SetUserActor(Networking::UserId userId, uint32_t actorFormId)
     actor.RemoveFromGridAndUnsubscribeAll();
 
     serverState.actorsMap.Set(userId, &actor);
+    // the login generation: a dead-sample stamp's witness names it, so a
+    // relaunch or a reconnect is a new witness (MpActor::HostSampledDeadBy)
+    actor.BumpLoginGeneration();
 
     // The clock first, so the client knows the time before its own
     // CreateActor loads the save
@@ -804,16 +807,6 @@ void PartOne::HandlePacket(void* partOneInstance, Networking::UserId userId,
           }
           // every cell it hosts starts its grace; the clock passes them on
           this_->pImpl->cells->gone(actor->GetFormId(), SteadyNowMs());
-          // and the dead-sample stamps of the actors it hosted: a clean quit
-          // sends no Release flip, and the same id may host again after a
-          // reconnect, so whoever hosts them next must sample the body dead
-          // first
-          for (MpObjectReference* emitter : actor->GetEmitters()) {
-            auto* hosted = dynamic_cast<MpActor*>(emitter);
-            if (hosted && hosted->HosterNoted() == actor->GetFormId()) {
-              hosted->NoteHoster(0);
-            }
-          }
           // and its props fall back to their cells' hosts
           this_->pImpl->props->props_gone(actor->GetFormId());
           // and the sightings it held for a grant that never came (finding

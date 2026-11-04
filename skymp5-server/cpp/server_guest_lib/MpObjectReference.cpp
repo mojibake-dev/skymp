@@ -718,8 +718,10 @@ void MpObjectReference::SetOpen(bool open)
                                GetInventory().ToJson().dump()),
         true);
     }
-    // the lab reads a container's state here
-    if (baseType == "CONT") {
+    // the lab reads a container's state here,
+    // a chest's and a corpse's alike (the body's
+    // open never printed, the claim could not hold)
+    if (container) {
       if (open) {
         spdlog::info("[verb:containers] {:x} open with {} occupant(s)",
                      GetFormId(), containerOccupants.size());

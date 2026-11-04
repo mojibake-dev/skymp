@@ -354,19 +354,30 @@ void RerollOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
   const bool had3D = actor->Is3DLoaded();
   REL::Relocation<ActorRerollFn> reroll{ Offsets::Fate::ActorReroll };
   reroll(actor, -1);
-  // the re-roll drops the 3D (Set3D(nullptr, true))
-  // and nothing reloads it on an attached actor: a live actor with no
-  // model, on the compass and detecting. The model is asked back
-  // through the reference's own loader (TESObjectREFR::Load3D,
-  // include/RE/T/TESObjectREFR.h:302, Actor's override A/Actor.h:315);
-  // its fallback is Disable then Enable(false), the resurrect path's shape
-  if (had3D && !actor->Is3DLoaded()) {
-    actor->Load3D(false);
+  // A loaded copy's re-roll (39fe1, the host's own
+  // live bandit naked and headless after "rerolled ... from pick 37c06
+  // toward 9a549"). The engine's
+  // attach caller pairs 37323 with ResetInventory and loads the 3D whole
+  // afterwards; on a LOADED copy 37323 drops the
+  // 3D and Load3D(false) built the base model alone, no biped pass, no
+  // facegen head. The engine's own rebuild for a living actor with a
+  // process instead: the inventory reset (TESObjectREFR::ResetInventory,
+  // include/RE/T/TESObjectREFR.h:338, Actor's override A/Actor.h:335; its
+  // init rolls through the detours, which dress the fate's worn), the
+  // record's dress and rows (RedressOnGameThread), then Actor::DoReset3D
+  // (A/Actor.h:520), which flags the process's model, skin, head and face
+  // passes (RESET_3D_FLAGS, M/MiddleHighProcessData.h:39-50) for the next
+  // update; the race is the resolver's own SwitchRace.
+  actor->ResetInventory(false);
+  RedressOnGameThread(refrId, fate);
+  if (had3D) {
+    actor->DoReset3D(false);
   }
   logger::info("[verb:npc-fate] rerolled {:x} through the engine from pick "
-               "{:x} toward the fate's {:x} (3D loaded {} before, {} after "
-               "the reload)",
-               refrId, pickedId, fate.baseId, had3D, actor->Is3DLoaded());
+               "{:x} toward the fate's {:x} (3D loaded {} before; the "
+               "inventory reset, the record dressed, the 3D reset for the "
+               "process's rebuild)",
+               refrId, pickedId, fate.baseId, had3D);
 }
 }
 

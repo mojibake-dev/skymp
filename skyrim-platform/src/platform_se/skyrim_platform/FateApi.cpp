@@ -422,14 +422,36 @@ void RerollOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
   // update; the race is the resolver's own SwitchRace.
   actor->ResetInventory(false);
   RedressOnGameThread(refrId, fate);
+  bool reloaded = false;
+  bool updated = false;
   if (had3D) {
     actor->DoReset3D(false);
+    // the first login at roll 25 that
+    // survived: on a copy that had just stood up the process never rebuilt
+    // the model DoReset3D dropped (is3DLoaded false 25 s later, the copy
+    // invisible on both seats, worn and race the fate's). The model is
+    // asked back through the reference's own loader (Actor::Load3D,
+    // A/Actor.h:315), now that
+    // the inventory and the dress are the record's, and the flagged skin,
+    // head and face passes run on it at once (Actor::Update3DModel,
+    // A/Actor.h:633, through AIProcess::Update3DModel, AIProcess.h:191,
+    // which wants the process: ACTOR_RUNTIME_DATA::currentProcess behind
+    // GetActorRuntimeData, A/Actor.h:651, 710).
+    if (!actor->Is3DLoaded()) {
+      actor->Load3D(false);
+      reloaded = true;
+    }
+    if (actor->Is3DLoaded() && actor->GetActorRuntimeData().currentProcess) {
+      actor->Update3DModel();
+      updated = true;
+    }
   }
   logger::info("[verb:npc-fate] rerolled {:x} through the engine from pick "
-               "{:x} toward the fate's {:x} (3D loaded {} before; the "
-               "inventory reset, the record dressed, the 3D reset for the "
-               "process's rebuild)",
-               refrId, pickedId, fate.baseId, had3D);
+               "{:x} toward the fate's {:x} (3D loaded {} before, {} after; "
+               "the inventory reset, the record dressed, the 3D reset, "
+               "reloaded {}, the model passes run {})",
+               refrId, pickedId, fate.baseId, had3D, actor->Is3DLoaded(),
+               reloaded, updated);
 }
 }
 

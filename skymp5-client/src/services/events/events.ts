@@ -129,11 +129,6 @@ type EventTypes = {
     'actorFateMessage': [ConnectionMessage<ActorFateMessage>],
     // HostService's grant or release of a cell, for PuppetService
     'cellHostChanged': [{ cell: number; hosted: boolean }],
-    // PuppetService's release of a dead body from the puppet state once its
-    // ragdoll has settled (ragdollSettleMs after it was first seen dead
-    // there); ChangeFormService lays a held record on the settled body
-    // (ADR-067 decision 4)
-    'bodyReleased': [{ localId: number; settledMs: number }],
     'hostReleaseMessage': [ConnectionMessage<HostReleaseMessage>],
     // ADR-065: the server's ack of this seat's record, and a record served for a reference here
     'changeFormAckMessage': [ConnectionMessage<ChangeFormAckMessage>],

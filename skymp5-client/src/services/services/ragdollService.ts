@@ -40,7 +40,7 @@ export class RagdollService extends ClientListener {
             }
             done = true;
             this.controller.once("update", () => {
-                this.setLocalDamageMult(this.defaultLocalDamageMult);
+                this.setLocalDamageMult(this.defaultLocalDamageMult());
                 const callbacks = this.pending.get(id) ?? [];
                 this.pending.delete(id);
                 if (how !== "answered") {
@@ -65,7 +65,7 @@ export class RagdollService extends ClientListener {
     private static readonly deadlineMs = 1000;
 
     private onceUpdate() {
-        this.setLocalDamageMult(this.defaultLocalDamageMult);
+        this.setLocalDamageMult(this.defaultLocalDamageMult());
     }
 
     private setLocalDamageMult(damageMult: number) {
@@ -77,13 +77,21 @@ export class RagdollService extends ClientListener {
         this.sp.Game.setGameSettingFloat("fDiffMultHPToPCVH", damageMult);
     }
 
-    // ADR-028: the server computes all damage one actor deals another,
-    // so a hit from any actor counts nothing to the player here; the
-    // server's ChangeValues carry it. At 1, a figure's spell that landed in
-    // this game hurt the player locally on top of the server's count: a
-    // relayed Fire Breath took test 2's own game to 0.34 while the server
-    // counted half.
-    // The world's damage (a fall) goes through no actor's multiplier and
-    // stays the game's own
-    private readonly defaultLocalDamageMult = 0;
+    // ADR-028: the server computes all damage one actor deals another, and the
+    // platform's DamageActor replacement cuts it on this engine whoever the
+    // attacker (FridaHooks.cpp), so these six multipliers scale the WORLD's
+    // damage to the player alone: a hit with no attacker (a trap, a fall,
+    // lava) or the player's own. They were 0, the old way of keeping an
+    // actor's hit off the player's own engine (a relayed Fire Breath took
+    // test 2's own game to 0.34 while the server counted half), which zeroed
+    // the world's damage
+    // too: a spike wall's hit cost the player nothing. The client setting
+    // worldDamageMult sets
+    // them, 1 by default (the game's own base); the
+    // ragdoll removal still writes 0 for its window and this value after it
+    private defaultLocalDamageMult(): number {
+        const s = this.sp.settings["skymp5-client"] as Record<string, unknown> | undefined;
+        const v = s ? s["worldDamageMult"] : undefined;
+        return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 1;
+    }
 }

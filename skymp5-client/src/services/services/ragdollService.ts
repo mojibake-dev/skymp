@@ -158,12 +158,13 @@ export class RagdollService extends ClientListener {
     // damage to the player alone: a hit with no attacker (a trap's) or the
     // player's own. They were 0, the old way of keeping an
     // actor's hit off the player's own engine (a relayed Fire Breath took
-    // test 2's own game to 0.34 while the server counted half), which zeroed
-    // the world's damage
-    // too: a spike wall's hit cost the player nothing. Traps scale with difficulty: the six keep
-    // the engine's own values, the
+    // test 2's own game to 0.34 while the server counted half), which zeroed the world's
+    // damage
+    // too: a spike wall's hit cost the player nothing. The six keep the engine's
+    // own values, the
     // game's table for the difficulty in force (Update.esm's
-    // fDiffMultHPToPCL 3.0 for Legendary, which skymp5-client pins,
+    // fDiffMultHPToPCL 3.0 for Legendary; the difficulty in force is the
+    // player's own field, which the INI pin never reaches,
     // DisableDifficultySelectionService), so this returns no number and
     // nothing is written. A fall read unzeroed under the old 0, so
     // a fall may not pass through these at all, and

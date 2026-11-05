@@ -16,16 +16,21 @@ export class DisableDifficultySelectionService extends ClientListener {
         }
     }
 
-    // so it stages and does not merge
-    // without it: the difficulty this client pins, from the client setting
-    // difficulty, an integer from 0 (Novice) to 5 (Legendary), so the pin
-    // moves with a settings line instead of a build; upstream's 5 when the
-    // setting is absent or refused (logged once, read once here). By design
-    // the world's damage to the player is meant to follow it (RagdollService:
-    // the engine's own fDiffMultHPToPC* for the difficulty in force). This
-    // writes the INI setting, while DamageActor (37335) indexes
-    // the player's own difficulty field (CommonLib
-    // PlayerCharacter.h:399), the write assumed to reach that field. The
+    // "at testing everything should be set to adept": the difficulty this
+    // client pins, from the client setting difficulty, an integer from 0
+    // (Novice) to 5 (Legendary), so the pin moves with a settings line instead
+    // of a build; Adept (2) when the setting is absent or refused (logged once,
+    // read once here), not upstream's 5, until the server applies the one
+    // difficulty to every hit a player takes or deals (at Adept both
+    // tables read 1, so traps and bandits agree meanwhile). This writes the
+    // INI setting alone, and that never reaches the player's own difficulty
+    // field, which DamageActor (37335) indexes (CommonLib
+    // PlayerCharacter.h:399, GetGameStatsData's
+    // difficulty): CONFIRMED, a
+    // spike wall's hit cost 59 at the pin's 5 and at a laid 2 alike, the six
+    // fDiffMultHPToPC* at the engine's own table, so the difficulty in force is
+    // the seat's own and upstream's pin never pinned
+    // the damage. The
     // damage one actor deals another is the server's and takes no difficulty
     // yet (TES5DamageFormula.cpp's TODO)
     private readDifficulty(): number {
@@ -41,7 +46,7 @@ export class DisableDifficultySelectionService extends ClientListener {
         return DisableDifficultySelectionService.defaultDifficulty;
     }
 
-    private static readonly defaultDifficulty = 5;
+    private static readonly defaultDifficulty = 2;
 
     private readonly difficulty: number;
 

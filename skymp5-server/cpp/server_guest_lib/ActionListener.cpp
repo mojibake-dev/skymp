@@ -3714,15 +3714,16 @@ void ActionListener::OnObjectAnimation(const RawMessageData& rawMsgData,
 }
 
 // ADR-068 (the one seam): the core gathers the subject's facts (the
-// reference the server holds, its kind, the host of its cell and that host's
-// epoch; no load: a reference the server never loaded stands in no cell a
-// player hosts), and the rule judges the shape alone. An accepted action
-// goes at once (SpSnippet::Relay, never the deferred queue) to the subject's
-// listeners but the reporter as the row's relay native (PlayAnimationAndWait
-// as PlayAnimation), with the subject's sequence; the PlayAnimation pair's
-// event stays the reference's lastAnimation until rung 7, and a call relayed
-// as a graph event writes ObjectAnimation's "animates" line byte for byte
-// before the call's own line.
+// reference the server holds, loaded as OnObjectAnimation loads it: the
+// server loads references by chunk around players, so a far gate a lever
+// turns may not be loaded yet), its kind, the
+// host of its cell and that host's epoch, and the rule judges the shape alone.
+// An accepted action goes at once (SpSnippet::Relay, never the deferred queue)
+// to the subject's listeners but the reporter as the row's relay native
+// (PlayAnimationAndWait as PlayAnimation), with the subject's sequence; the
+// PlayAnimation pair's event stays the reference's lastAnimation until rung 7,
+// and a call relayed as a graph event writes ObjectAnimation's "animates" line
+// byte for byte before the call's own line.
 void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
                                   const ScriptCallMessage& msg)
 {
@@ -3751,7 +3752,7 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
     // the reporter's own player, an actor: its animations are the streams'
     facts.subject_kind = 3;
   } else if (at.subject != 0) {
-    const auto& form = partOne.worldState.LookupFormByIdNoLoad(at.subject);
+    const auto& form = partOne.worldState.LookupFormById(at.subject);
     subject = form ? form->AsObjectReference() : nullptr;
     if (!subject) {
       facts.subject_kind = 0;

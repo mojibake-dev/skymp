@@ -38,7 +38,7 @@ export class RagdollService extends ClientListener {
         // damage meanwhile (gap 2)
         const isPlayer = id === 0x14;
         if (isPlayer) {
-            this.setLocalDamageMult(0);
+            this.setLocalDamageMults(0);
         }
         let done = false;
         const finish = (how: string) => {
@@ -48,7 +48,7 @@ export class RagdollService extends ClientListener {
             done = true;
             this.controller.once("update", () => {
                 if (isPlayer) {
-                    this.setLocalDamageMult(this.defaultLocalDamageMult());
+                    this.restoreLocalDamageMults();
                 }
                 const callbacks = this.pending.get(id) ?? [];
                 this.pending.delete(id);
@@ -74,16 +74,65 @@ export class RagdollService extends ClientListener {
     private static readonly deadlineMs = 1000;
 
     private onceUpdate() {
-        this.setLocalDamageMult(this.defaultLocalDamageMult());
+        this.captureEngineDamageMults();
+        const override = this.localDamageMultOverride();
+        if (override === null) {
+            logLab("verb:traps", `world damage multipliers: the engine's own for the difficulty in force: ${this.describeEngineDamageMults()}`);
+            return;
+        }
+        logLab("verb:traps", `world damage multipliers: ${override} on all six, the engine's own being ${this.describeEngineDamageMults()}`);
+        this.setLocalDamageMults(override);
     }
 
-    private setLocalDamageMult(damageMult: number) {
-        this.sp.Game.setGameSettingFloat("fDiffMultHPToPCE", damageMult);
-        this.sp.Game.setGameSettingFloat("fDiffMultHPToPCH", damageMult);
-        this.sp.Game.setGameSettingFloat("fDiffMultHPToPCL", damageMult);
-        this.sp.Game.setGameSettingFloat("fDiffMultHPToPCN", damageMult);
-        this.sp.Game.setGameSettingFloat("fDiffMultHPToPCVE", damageMult);
-        this.sp.Game.setGameSettingFloat("fDiffMultHPToPCVH", damageMult);
+    // the six damage-taken multipliers, one per difficulty, listed Novice
+    // (VE) to Legendary (L); DamageActor takes the one of the player's
+    // difficulty
+    private static readonly damageMultSettings: ReadonlyArray<string> = [
+        "fDiffMultHPToPCVE", "fDiffMultHPToPCE", "fDiffMultHPToPCN",
+        "fDiffMultHPToPCH", "fDiffMultHPToPCVH", "fDiffMultHPToPCL",
+    ];
+
+    // the engine's own six, read once, before this client's first
+    // write of them (skymp5-client writes them at its first update and in the
+    // player's own removal window alone; the platform never does), whichever
+    // comes first
+    private captureEngineDamageMults() {
+        if (this.engineDamageMults !== null) {
+            return;
+        }
+        this.engineDamageMults = RagdollService.damageMultSettings.map(
+            (name) => this.sp.Game.getGameSettingFloat(name));
+    }
+
+    private setLocalDamageMults(damageMult: number) {
+        this.captureEngineDamageMults();
+        for (const name of RagdollService.damageMultSettings) {
+            this.sp.Game.setGameSettingFloat(name, damageMult);
+        }
+    }
+
+    // after the player's own removal window: the override, 0 without the
+    // cut, or the engine's own six as captured
+    private restoreLocalDamageMults() {
+        const override = this.localDamageMultOverride();
+        if (override !== null) {
+            this.setLocalDamageMults(override);
+            return;
+        }
+        const engine = this.engineDamageMults;
+        if (engine === null) {
+            return;
+        }
+        RagdollService.damageMultSettings.forEach((name, i) => {
+            this.sp.Game.setGameSettingFloat(name, engine[i]);
+        });
+    }
+
+    private describeEngineDamageMults(): string {
+        const engine = this.engineDamageMults ?? [];
+        return RagdollService.damageMultSettings
+            .map((name, i) => `${name} ${engine[i]}`)
+            .join(", ");
     }
 
     // ADR-028: the server computes all damage one actor deals another, and the
@@ -94,18 +143,24 @@ export class RagdollService extends ClientListener {
     // actor's hit off the player's own engine (a relayed Fire Breath took
     // test 2's own game to 0.34 while the server counted half), which zeroed
     // the world's damage
-    // too: a spike wall's hit cost the player nothing. A fall read unzeroed
-    // under that 0,
-    // so a fall may not pass through these at all, and
+    // too: a spike wall's hit cost the player nothing. Traps scale with difficulty: the six keep
+    // the engine's own values, the
+    // game's table for the difficulty in force (Update.esm's
+    // fDiffMultHPToPCL 3.0 for Legendary, which skymp5-client pins,
+    // DisableDifficultySelectionService), so this returns no number and
+    // nothing is written. A fall read unzeroed under the old 0, so
+    // a fall may not pass through these at all, and
     // DamageActor (37335) skips them for a fall at 1.0
-    // or more: a worldDamageMult above 1 would scale a trap's hit and not a
-    // fall's. The client setting worldDamageMult sets them, 1 by default
-    // (the game's own base), a per-seat lever (R3, as
+    // or more: a multiplier above 1 scales a trap's hit and not a fall's.
+    // The client setting worldDamageMult, a number of 0 or more, writes that
+    // one value to all six instead: a per-seat lever for the lab (R3, as
     // every client setting is); the player's own ragdoll removal
-    // writes 0 for its window and this value after it. Without the platform's
-    // DamageActor replacement (an older platform, or a replace that failed)
-    // nothing cuts another actor's damage to the player, so they stay 0 then
-    private defaultLocalDamageMult(): number {
+    // writes 0 for its window and the same choice after it. Without the
+    // platform's DamageActor replacement (an older platform, or a replace
+    // that failed) nothing cuts another actor's damage to the player, so they
+    // stay 0 then. A plugin reloaded in a running game (client-hot) reads
+    // what the instance before it left
+    private localDamageMultOverride(): number | null {
         if (!RagdollService.cutInstalled()) {
             if (!this.cutMissingSaid) {
                 this.cutMissingSaid = true;
@@ -116,16 +171,16 @@ export class RagdollService extends ClientListener {
         const s = this.sp.settings["skymp5-client"] as Record<string, unknown> | undefined;
         const v = s ? s["worldDamageMult"] : undefined;
         if (v === undefined) {
-            return 1;
+            return null;
         }
         if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
             return v;
         }
         if (!this.multRefusedSaid) {
             this.multRefusedSaid = true;
-            logError(this, `worldDamageMult ${JSON.stringify(v)} refused (a number of 0 or more); 1 instead`);
+            logError(this, `worldDamageMult ${JSON.stringify(v)} refused (a number of 0 or more); the engine's own instead`);
         }
-        return 1;
+        return null;
     }
 
     private static cutInstalled(): boolean {
@@ -136,6 +191,7 @@ export class RagdollService extends ClientListener {
         }
     }
 
+    private engineDamageMults: number[] | null = null;
     private cutMissingSaid = false;
     private multRefusedSaid = false;
 }

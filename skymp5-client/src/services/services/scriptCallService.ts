@@ -6,6 +6,7 @@ import { SpSnippetArgument } from "../messages/spSnippetMessage";
 import { localIdToRemoteId } from "../../view/worldViewMisc";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { HostService } from "./hostService";
+import { ObjectAnimationService } from "./objectAnimationService";
 
 // ADR-068 (rung 2, the one seam): the platform's one hook on the
 // VM's native dispatch (NativeFunctionBase::Call, a replacement keyed by
@@ -75,6 +76,12 @@ export class ScriptCallService extends ClientListener {
             }
             if (call.kind === "action") {
                 this.pending.push(call);
+                // the hooks never see an owned call's animation (the seam's
+                // mark), so a pillar's side is noted from the call itself
+                const event = call.args[0];
+                if (ScriptCallService.isAnimationRow(call) && typeof event === "string") {
+                    this.controller.lookupListener(ObjectAnimationService).noteScriptSide(call.self, event);
+                }
             }
         }
     }

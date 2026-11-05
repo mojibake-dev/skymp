@@ -21,8 +21,11 @@ export class DisableDifficultySelectionService extends ClientListener {
     // difficulty, an integer from 0 (Novice) to 5 (Legendary), so the pin
     // moves with a settings line instead of a build; upstream's 5 when the
     // setting is absent or refused (logged once, read once here). By design
-    // the world's damage to the player follows it (RagdollService: the
-    // engine's own fDiffMultHPToPC* for the difficulty in force), while the
+    // the world's damage to the player is meant to follow it (RagdollService:
+    // the engine's own fDiffMultHPToPC* for the difficulty in force). This
+    // writes the INI setting, while DamageActor (37335) indexes
+    // the player's own difficulty field (CommonLib
+    // PlayerCharacter.h:399), the write assumed to reach that field. The
     // damage one actor deals another is the server's and takes no difficulty
     // yet (TES5DamageFormula.cpp's TODO)
     private readDifficulty(): number {

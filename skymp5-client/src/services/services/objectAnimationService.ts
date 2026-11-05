@@ -140,18 +140,19 @@ export class ObjectAnimationService extends ClientListener {
     if (typeof event === 'string' && msg.refrId !== undefined && msg.refrId < 0xff000000) {
       this.noteRecord(remoteIdToLocalId(msg.refrId), event);
     }
-    if (typeof event !== 'string' || msg.refrId === undefined || msg.refrId >= 0xff000000) {
-      return;
-    }
-    this.markSelfPlayed(msg.refrId, event);
+    // no self-played mark here: the replay this message announces comes two seconds or more
+    // later and a hosting seat never replays, so a mark set now could be used up by the seat's own genuine event (its
+    // OnCellLoad jump) and drop it; playRelayed marks each play at play time
   }
 
+  // the marks key on the event's lower case: the engine's strings are case-blind, so a seat may intern another casing than the
+  // relay's
   private markSelfPlayed(localId: number, event: string) {
-    this.selfPlayed.set(`${localId}:${event}`, Date.now() + SELF_PLAYED_MS);
+    this.selfPlayed.set(`${localId}:${event.toLowerCase()}`, Date.now() + SELF_PLAYED_MS);
   }
 
   private wasSelfPlayed(localId: number, event: string): boolean {
-    const key = `${localId}:${event}`;
+    const key = `${localId}:${event.toLowerCase()}`;
     const until = this.selfPlayed.get(key);
     if (until === undefined) {
       return false;
@@ -181,29 +182,23 @@ export class ObjectAnimationService extends ClientListener {
       if (!took && !pillarTrigger) {
         continue;
       }
+      // every genuine hook event on a pillar is the local script's own act
+      // (a TypeScript play never re-enters the hook): StartState0N at a cell
+      // load puts the script on side N, its own Trigger0N moves it to N+1,
+      // so the LAST side-naming event is the script's side, which a seat
+      // that hosted, turned and walked out keeps in its Papyrus state;
+      // script's, not the graph's)
       this.notePillar(selfId, event);
+      const side = sideOfRecord(event);
+      if (side !== undefined) {
+        this.scriptSide.set(selfId, side);
+      }
       if (this.wasSelfPlayed(selfId, event)) {
         // the mark's hit is logged so a run says whether a replay
         // ever re-enters the hook (zero lines with a record present means
         // the marks can go)
         logTrace(this, `object animation ${selfId.toString(16)} ${event} dropped as self-played`);
         continue;
-      }
-      // a hook event on a pillar that this seat did not play itself is the
-      // local script's own act: StartState0N at a cell load puts the script
-      // on side N, its own Trigger0N moves it to N+1, so the LAST such
-      // side-naming event is the script's side, which a seat that hosted,
-      // turned and walked out keeps in its Papyrus state (the review of
-      // its own act). A TypeScript play (the relay's, the record's replay)
-      // DOES re-enter the hook and is marked self-played, so it is dropped
-      // above before it can name the script's side: one run
-      // read a guest's relayed Trigger01 setting the side to
-      // 2 while its script still stood on 1, so the inheriting host fed no
-      // turn, jumped the graph to Side02, and its first press (the script's
-      // Trigger01) was refused there: busy for good, no report
-      const side = sideOfRecord(event);
-      if (side !== undefined) {
-        this.scriptSide.set(selfId, side);
       }
       const refr = ObjectReference.from(this.sp.Game.getFormEx(selfId));
       if (!refr || this.sp.Actor.from(refr)) {

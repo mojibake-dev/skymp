@@ -392,7 +392,7 @@ void OnSendEventEnter(GumInvocationContext* ic)
   // for one. The family's verdict is cached per class
   const bool trapFamily = blockEvents && worldObject && !lifecycle &&
     (!inHostedCell || TrapFamily::Destroyed(selfRef)) &&
-    TrapFamily::IsFamily(handle);
+    TrapFamily::IsFamily(selfRef, handle);
   const bool hostedWorldScript =
     (worldObject && (inHostedCell || lifecycle || trapFamily)) ||
     simulatedActor;
@@ -431,9 +431,9 @@ void OnSendEventEnter(GumInvocationContext* ic)
   // state, and possibly the destroying stage's own event (the code does not
   // assume whether the engine sets the destroyed flag before it raises that
   // stage's event; passed either way, the stage's handler keeps its
-  // consequence, the oil pool's explosion once TrapExplosiveGas comes
-  // into the family). JS still hears the event (the hook above); trapFamily
-  // is never asked for a lifecycle event
+  // consequence, the oil pool's explosion among them, TrapExplosiveGas being
+  // in the family). JS still hears the event (the hook above);
+  // trapFamily is never asked for a lifecycle event
   if (trapFamily && TrapFamily::Destroyed(selfRef) &&
       _stricmp(eventNameStr.c_str(), "OnDestructionStageChanged") != 0) {
     static std::atomic<uint64_t> s_spentBlanked{ 0 };

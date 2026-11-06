@@ -179,6 +179,71 @@ export class RaceMenuService extends ClientListener {
         this.persist();
     }
 
+    // The race menu a login finds open in the record.
+    // A game that crashes with the menu open leaves isRaceMenuOpen true in
+    // the record, since only the appearance its close sends clears it
+    // (MpActor::SetRaceMenuOpen), so the next login opens the menu again:
+    // a game relaunched after a crash in RaceMenu logs in to the race's
+    // default face, its appearanceDump intact on
+    // the server, and closing that menu would record the
+    // default over it. remoteServer opens the menu about 0.3 s after the first
+    // update, before these passes have taken RaceMenu's additions off and put
+    // the server's look on, which comes after the first movement (some 2.4 s
+    // after the login on the server's clock). The menu puts RaceMenu's own
+    // copy of the tints and the hair color back as it opens (onMenuOpen),
+    // and that copy is the one a look's load takes (load's
+    // RSM_RequestTintSave), so it was no copy of the character's. Assumed:
+    // the passes then run inside the menu
+    // (update fires there with the menu open) and take the copy from the defaults it
+    // shows. The menu stays reachable at a login on purpose (a new
+    // character's creation, the lab's open-race-menu), so a recorded
+    // character's (its CreateActor carries an appearance) opens here, on the
+    // pass after the one that put the server's look on, when RaceMenu's
+    // scripts have taken the copy in, or once the player's world has been
+    // up sameLookWaitMs with no look on it (a record without one, a load
+    // RaceMenu refused); without RaceMenu, at the first pass. A new
+    // character (no appearance) still opens on the race's defaults at once,
+    // in remoteServer. Every own CreateActor sets or drops it, so a menu
+    // waiting from an earlier login never opens over a later one.
+    openRaceMenuAfterOwnLook(open: (() => void) | null) {
+        this.menuAfterLook = open ? { open, since: 0 } : null;
+    }
+
+    // The waiting race menu opens once the passes before this one put the
+    // server's look on the player (the reset through, the look applied), or
+    // once the player's world has been up sameLookWaitMs without it: the
+    // server sends the look at the player's first movement, and the wait
+    // starts with the world, since a fresh launch's CreateActor comes
+    // before its load (the bound UNMEASURED beyond one login's 2.4 s)
+    private openRaceMenuIfLookOn() {
+        const due = this.menuAfterLook;
+        if (!due) {
+            return;
+        }
+        const me = this.myId();
+        let why = "RaceMenu is not here, the appearance alone is the record";
+        if (this.available()) {
+            if (!this.resetPending && this.applied.has(me)) {
+                why = "the recorded look is on the player";
+            } else {
+                if (!this.sp.Game.getPlayer() || this.sp.Ui.isMenuOpen("Loading Menu")) {
+                    return; // the wait starts with the player's world
+                }
+                if (due.since === 0) {
+                    due.since = Date.now();
+                }
+                if (Date.now() - due.since < RaceMenuService.sameLookWaitMs) {
+                    return;
+                }
+                why = (this.wanted.has(me) ? "the server's look did not go on the player" : "no RaceMenu look came for the player")
+                    + ` in ${RaceMenuService.sameLookWaitMs} ms`;
+            }
+        }
+        this.menuAfterLook = null;
+        logTrace(this, `the race menu the record kept open opens: ${why}`);
+        due.open();
+    }
+
     private onUpdate() {
         if (Date.now() - this.lastCheck < 2000) {
             return;
@@ -190,6 +255,9 @@ export class RaceMenuService extends ClientListener {
         if (!this.resetPending && !this.sp.Ui.isMenuOpen("Loading Menu")) {
             this.alignRace();
         }
+        // the race menu a login found open waits for the look the passes
+        // before this one put on (openRaceMenuAfterOwnLook)
+        this.openRaceMenuIfLookOn();
         if (!this.available() || (this.wanted.size === 0 && !this.resetPending)) {
             return;
         }
@@ -524,5 +592,9 @@ export class RaceMenuService extends ClientListener {
     private resetFor = 0;
     private ownLook: { refrId: number; preset: string } | null = null;
     private static readonly sameLookWaitMs = 10000;
+    // the race menu a login found open in a recorded character's record,
+    // waiting for the player's look (openRaceMenuAfterOwnLook), and when its
+    // wait saw the player's world up first
+    private menuAfterLook: { open: () => void; since: number } | null = null;
     private raceMenu: boolean | undefined = undefined;
 }

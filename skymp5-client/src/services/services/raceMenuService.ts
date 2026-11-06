@@ -192,8 +192,9 @@ export class RaceMenuService extends ClientListener {
     // after the login on the server's clock). The menu puts RaceMenu's own
     // copy of the tints and the hair color back as it opens (onMenuOpen),
     // and that copy is the one a look's load takes (load's
-    // RSM_RequestTintSave), so it was no copy of the character's. Assumed:
-    // the passes then run inside the menu
+    // RSM_RequestTintSave). Assumed: with no load having taken a copy of
+    // the player's in that game, the menu puts
+    // the race's defaults back, and the passes then run inside the menu
     // (update fires there with the menu open) and take the copy from the defaults it
     // shows. The menu stays reachable at a login on purpose (a new
     // character's creation, the lab's open-race-menu), so a recorded

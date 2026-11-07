@@ -12,6 +12,9 @@ const gameDayId = 0x37;
 const gameHourId = 0x38;
 const gameDaysPassedId = 0x39;
 const timeScaleId = 0x3a;
+// the six above: the clock is this service's (the server's word, ADR-021),
+// so the world's stream of globals never carries them (WorldGlobalService)
+export const clockGlobalIds: readonly number[] = [gameYearId, gameMonthId, gameDayId, gameHourId, gameDaysPassedId, timeScaleId];
 
 // RE::SleepWaitMenu::MENU_NAME (CommonLibSSE-NG include/RE/S/SleepWaitMenu.h)
 const sleepWaitMenu = "Sleep/Wait Menu";

@@ -49,6 +49,14 @@ Napi::Value IsPerformingAction(const Napi::CallbackInfo& info);
 // trap body), and null for an id that names no reference or one
 // with no attached script
 Napi::Value GetTrapRole(const Napi::CallbackInfo& info);
+// ADR-068 (the presser rule,
+// FridaHooks.h): setTriggerPresserRule(on), the Papyrus event gate's rule over
+// a world object's OnTriggerEnter and OnTriggerLeave on or off, off by
+// default (every seat's own firing): on, an entry whose presser this seat
+// does not own is blanked, and an owned one on a trap family trigger, or on
+// a scripted trigger in a cell this seat does not host, raises triggerEntry
+// on the next tick. Stored with no game call; true when stored
+Napi::Value SetTriggerPresserRule(const Napi::CallbackInfo& info);
 // setPropFollowed(formId, followed): a trap body another seat streams (true)
 // or no longer (false), kept in the set the native seam reads, where this
 // seat's script SetMotionType and ApplyHavokImpulse on the body run
@@ -177,6 +185,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "getTrapRole",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(GetTrapRole)));
+  exports.Set("setTriggerPresserRule",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetTriggerPresserRule)));
   exports.Set(
     "setPropFollowed",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPropFollowed)));

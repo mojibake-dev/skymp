@@ -79,7 +79,9 @@ export class SpSnippetService extends ClientListener {
   // animation <refr> <event> played" line. That
   // play is ObjectAnimationService.playRelayed(refr, event, "relayed", remoteRefr): the
   // side jump first and the "played (relayed, ...)" line.
-  // change here. Every other snippet runs as it always has
+  // The play carries the call's seq, the kept last animation's
+  // (rung 3: ObjectAnimationService plays it again at each 3D load on a seat
+  // that does not host the cell). Every other snippet runs as it always has
   private apply(snippet: SpSnippetMessage): Promise<unknown> {
     const event = snippet.arguments[0];
     if (typeof snippet.seq === "number"
@@ -87,7 +89,7 @@ export class SpSnippetService extends ClientListener {
       && snippet.function.toLowerCase() === "playanimation"
       && snippet.selfId > 0 && snippet.selfId < 0xff000000
       && typeof event === "string") {
-      this.controller.lookupListener(ObjectAnimationService).play(snippet.selfId, event);
+      this.controller.lookupListener(ObjectAnimationService).play(snippet.selfId, event, snippet.seq);
       return Promise.resolve(undefined);
     }
     return this.run(snippet);

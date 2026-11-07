@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace RE {
 class TESObjectREFR;
@@ -53,13 +55,19 @@ bool Destroyed(const RE::TESObjectREFR* ref);
 // script. Read on the calling thread: the form table under its own lock, the
 // attached scripts under the VM's. trigger: any attached script reaches
 // TrapTriggerBase in its parent chain (the per-class verdict IsFamilyType
-// keeps), read whether or not the reference is in the family
+// keeps), read whether or not the reference is in the family. exempt
+// (ADR-068's fallback lever, Exempt below): a script attached to it
+// is of a class the exempt list names, chain-matched without case, read
+// whether or not the reference is in the family (the presser rule applies
+// the list to family references alone), so skymp5-client skips its root
+// report for a trigger every seat fires itself
 struct Role
 {
   bool family = false;
   bool playerOnly = false;
   bool destroyed = false;
   bool trigger = false;
+  bool exempt = false;
 };
 std::optional<Role> RoleOf(uint32_t formId);
 
@@ -84,6 +92,51 @@ size_t Count();
 // any reference in the set, one atomic read: the gate asks it on every
 // event before it resolves the event's self
 bool Any();
+}
+
+// ADR-068's fallback lever (setTriggerPresserExempt,
+// PuppetApi.cpp):
+// the script classes whose trap family references still follow the
+// interaction under the
+// presser rule (FridaHooks.cpp OnSendEventEnter: a non-owned press to such a
+// reference passes as before the rule, and an owned one opens no look
+// window, so no look crosses and every seat fires its own copy), and which
+// getTrapRole names exempt. Chain-matched without case, the gate's
+// admitted-script walk. Empty by default and replaced whole at each Set; a
+// list, the design law's debt, used only on a red. Written on the JS thread,
+// read on any: the names are one immutable snapshot swapped under a mutex,
+// so no read holds that mutex beside the VM's lock
+namespace Exempt {
+void Set(const std::vector<std::string>& classes);
+// any class named, one atomic read
+bool Any();
+// a script attached to the handle is of an exempt class (the VM's attached
+// scripts under its own lock)
+bool Is(RE::VMHandle handle);
+// the names as stored (lowercased), comma-separated, for the setter's line
+std::string Names();
+}
+
+// ADR-068: the trap family triggers whose
+// owned trigger event the presser rule passed on this seat (FridaHooks.cpp
+// OnSendEventEnter, its owned branch, on an enter and on a leave alike), by
+// form id with the time of the last one: the window in which a trigger's own
+// calls on itself are its firing seat's look (ScriptNatives.cpp
+// OnFamilyCall), so the plate's 'Up' after its owner's leave is inside. In
+// Hosted.h's idiom: mutex-guarded, the size kept for a read with no lock,
+// cleared at a game load (PapyrusTESModPlatform.cpp's load sink)
+namespace Firing {
+// LOOK_MS, UNMEASURED (the code assumes a trigger's look calls fall inside
+// it; the look lines against the presser rule's would show it)
+constexpr uint64_t kLookMs = 10000;
+void Note(uint32_t formId, uint64_t nowMs);
+// within kLookMs of the reference's last note
+bool Open(uint32_t formId, uint64_t nowMs);
+// any reference noted since the last clear, one atomic read: the seam asks
+// it before it takes the lock
+bool Any();
+void Clear();
+size_t Count();
 }
 
 // the install line (once per process, at kDataLoaded beside the seam's

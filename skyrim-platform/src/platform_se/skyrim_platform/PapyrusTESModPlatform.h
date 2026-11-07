@@ -228,6 +228,15 @@ RE::BSFixedString SendScriptEvent(IVM* vm, StackID stackId,
                                   RE::StaticFunctionTag*,
                                   RE::TESObjectREFR* refr,
                                   std::string_view name, bool unseenOnly);
+// ADR-068: a relayed trigger entry, OnTriggerEnter
+// or OnTriggerLeave sent to the trigger's scripts and relayed to its aliases
+// with actionRef as akActionRef, SendScriptEvent's mechanism (a JSON string:
+// formId, event, sent, scripts, reason; ScriptState.h)
+RE::BSFixedString SendTriggerEvent(IVM* vm, StackID stackId,
+                                   RE::StaticFunctionTag*,
+                                   RE::TESObjectREFR* trigger,
+                                   std::string_view name,
+                                   RE::TESObjectREFR* actionRef);
 
 // ADR-068 rung 4 (the state rows): the world globals this
 // seat's engine changed since its last answer, the world streamer's

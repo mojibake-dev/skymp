@@ -38,6 +38,15 @@ void EventManager::InitCustom()
   // seam's 30 s census (ScriptNatives.cpp)
   manager->EmplaceEvent("scriptCalls");
   manager->EmplaceEvent("scriptCensus");
+  // ADR-068 (the presser rule): an
+  // entry this seat's presser made into a trap family trigger or into a
+  // scripted trigger in a cell this seat does not host (FridaHooks'
+  // triggerEntry, the Papyrus event gate's)
+  manager->EmplaceEvent("triggerEntry");
+  // The furniture branch:
+  // an engine event to a furniture's own graph (FridaHooks'
+  // furnitureAnimation, the animation hook's)
+  manager->EmplaceEvent("furnitureAnimation");
   manager->EmplaceEvent("ipcMessage");
 
   // skse messages

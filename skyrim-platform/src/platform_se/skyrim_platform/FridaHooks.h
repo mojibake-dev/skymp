@@ -45,6 +45,9 @@ bool IsCellHosted(uint32_t cellFormId);
 // never sets it changes nothing. skymp5-client's setting triggerPresser
 // turns it on through setTriggerPresserRule (PuppetApi.cpp). Threadsafe
 void SetTriggerPresserRule(bool on);
+// the presser rule's switch as last set: the firing window's look acts only
+// with it on (ScriptNatives.cpp OnFamilyCall)
+bool TriggerPresserRuleOn();
 
 // The furniture branch:
 // the animation hook's rule over a furniture's own graph event on or off

@@ -22,15 +22,16 @@
 #include <spdlog/logger.h>
 
 namespace skymp::rules {
-struct RestSettings; // wire-bridge's (ADR-020), opaque here
-struct Fights;       // wire-bridge's (ADR-023), opaque here
-struct BondBreak;    // wire-bridge's (wire-rules bonds), opaque here
-struct CellHost;     // wire-bridge's (ADR-035), opaque here
-struct HostDecision; // wire-bridge's (ADR-035), opaque here
-struct PlacementRow; // wire-bridge's (wire-rules placements), opaque
-                     // here
-struct ScriptCalls;  // wire-bridge's (ADR-068), opaque here
-struct ScriptStates; // wire-bridge's (ADR-068 rung 3), opaque here
+struct RestSettings;   // wire-bridge's (ADR-020), opaque here
+struct Fights;         // wire-bridge's (ADR-023), opaque here
+struct BondBreak;      // wire-bridge's (wire-rules bonds), opaque here
+struct CellHost;       // wire-bridge's (ADR-035), opaque here
+struct HostDecision;   // wire-bridge's (ADR-035), opaque here
+struct PlacementRow;   // wire-bridge's (wire-rules placements), opaque
+                       // here
+struct ScriptCalls;    // wire-bridge's (ADR-068), opaque here
+struct ScriptStates;   // wire-bridge's (ADR-068 rung 3), opaque here
+struct TriggerEntries; // wire-bridge's (ADR-068 triggers), opaque here
 }
 
 using ProfileId = int32_t;
@@ -642,6 +643,12 @@ public:
   // the release and the grant); ActionListener::OnScriptState asks it for
   // each reported record
   skymp::rules::ScriptStates& GetScriptStates();
+
+  // ADR-068's trigger entry channel: each presser's accepted
+  // enters it has not left, by trigger (wire-rules trigger_entry::Entries;
+  // the disconnect forgets a player's); ActionListener::OnTriggerEntry asks
+  // it for each reported entry, so a leave pairs with its enter
+  skymp::rules::TriggerEntries& GetTriggerEntries();
 
   // ADR-035: the cell host table (wire-rules
   // cells, through the bridge). The facts: a game's CellLoaded report

@@ -237,6 +237,14 @@ RE::BSFixedString SendTriggerEvent(IVM* vm, StackID stackId,
                                    RE::TESObjectREFR* trigger,
                                    std::string_view name,
                                    RE::TESObjectREFR* actionRef);
+// ADR-068: the presser rule's
+// held entries (an NPC's enter to a world trigger blanked at this seat's own
+// load, its owner undecided then) whose presser is this seat's now, with the
+// trigger in a cell this seat hosts, each replayed once through
+// SendTriggerEvent's body under the platform's mark; the expired ones dropped
+// (a JSON string: replayed, refused, expired, held; FridaHooks.cpp)
+RE::BSFixedString ReplayHeldEntries(IVM* vm, StackID stackId,
+                                    RE::StaticFunctionTag*);
 // ADR-068 rung 5: a quest's or a
 // reference's script variables read by name for ScriptVariables 81 (a JSON
 // string: per key { form, script, var, k, i|f|b } or { form, script, var,

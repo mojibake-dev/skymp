@@ -1568,29 +1568,23 @@ std::string SendTriggerImpl(RE::TESObjectREFR* refr, std::string_view name,
   RE::TESObjectREFR* akActionRef = actionRef;
   RE::FunctionArguments<RE::TESObjectREFR*> args{ std::move(akActionRef) };
   // ADR-068 rung 5 (the acting scope, ActingScope.h):
-  // a figure presser, an actor at
-  // 0xff000000 and up (a player's figure as this seat holds it), arms the
-  // trigger's own scope before the send, so the handler's stack, rooted at
-  // the trigger's script, joins it and reads Game.GetPlayer() as that figure
+  // the trigger's own scope is armed
+  // before the send only when the client asked for it, an entry request
+  // (setActingPlayer with stage ActingScope::kEntry) naming this presser as
+  // the acting player's figure, so the handler's stack, rooted at the
+  // trigger's script, joins it and reads Game.GetPlayer() as that figure
   // (akActionRef == Game.GetPlayer() holds on the host for the guest;
-  // an assumption), and a stage it sets names the guest. The
-  // presser's server id is the client's entry request's (setActingPlayer
-  // with stage ActingScope::kEntry, naming this figure), 0 when none was made
-  if (actionRef->GetFormType() == RE::FormType::ActorCharacter &&
-      actionRefId >= 0xff000000) {
-    ActingScope::Player player;
-    player.figure = actionRefId;
-    if (const auto taken = ActingScope::Take(formId, ActingScope::kEntry)) {
-      if (taken->player.figure == actionRefId) {
-        player.serverId = taken->player.serverId;
-      }
-    }
-    ActingScope::Arm(formId, player, ActingScope::kArmMs);
+  // an assumption), and a stage it sets names the guest. Any other
+  // presser, a server NPC's local copy at 0xff000000 and up among them, arms
+  // nothing
+  if (const auto taken = ActingScope::Take(formId, ActingScope::kEntry);
+      taken && taken->player.figure == actionRefId) {
+    ActingScope::Arm(formId, taken->player, ActingScope::kArmMs);
     if (LogThis(g_triggerArmLines)) {
       logger::info("[verb:quests] SendTriggerEvent {} to {:x} by {:x}: the "
                    "presser's scope armed for {} ms (acting player {:x})",
                    event, formId, actionRefId, ActingScope::kArmMs,
-                   player.serverId);
+                   taken->player.serverId);
     }
   }
   SendAndRelay(target, event, &args);

@@ -7,6 +7,12 @@
 //! RecordKind::PlayerOwn, its subject 0x14), carried by ScriptCall 75 after
 //! the row's shape and owner steps, and judged here before the core moves
 //! the player's record. R1, over facts the core gathers from the game files.
+//! A seventh row in the six's shape, Actor.ChangeHeadPart, is a
+//! script's swap of its own player's head part: past the
+//! kind and the bound, the head part must be one the player's recorded race
+//! may wear (its HDPT's valid-race FormList, RNAM, holds the race), else
+//! `E_SCRIPTCALL_UNNAMED`; one the look wears already folds, any other is
+//! recorded on the look (the core swaps the part of the same HDPT type).
 //!
 //! The kind first: the call's form (its first argument) must be a record of
 //! the row's type, a RACE for SetRace, a SPEL for AddSpell and RemoveSpell,
@@ -54,10 +60,10 @@
 
 use std::collections::BTreeMap;
 
-/// The six rows, by Papyrus class and name (natives_table.rs's order).
-pub const ROWS: [(&str, &str); 6] = [("Actor", "SetRace"), ("Actor", "AddSpell"), ("Actor", "RemoveSpell"), ("Actor", "AddShout"), ("Actor", "RemoveShout"), ("Actor", "EquipItem")];
+/// The seven rows, by Papyrus class and name (natives_table.rs's order).
+pub const ROWS: [(&str, &str); 7] = [("Actor", "SetRace"), ("Actor", "AddSpell"), ("Actor", "RemoveSpell"), ("Actor", "AddShout"), ("Actor", "RemoveShout"), ("Actor", "EquipItem"), ("Actor", "ChangeHeadPart")];
 
-/// One of the six natives.
+/// One of the seven natives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     /// Actor.SetRace(Race akRace).
@@ -72,6 +78,8 @@ pub enum Row {
     RemoveShout,
     /// Actor.EquipItem(Form akItem, Bool abPreventRemoval, Bool abSilent).
     EquipItem,
+    /// Actor.ChangeHeadPart(HeadPart hPart).
+    ChangeHeadPart,
 }
 
 impl Row {
@@ -80,7 +88,7 @@ impl Row {
     #[must_use]
     pub fn of(cls: &str, func: &str) -> Option<Self> {
         let at = ROWS.iter().position(|(c, f)| c.eq_ignore_ascii_case(cls) && f.eq_ignore_ascii_case(func))?;
-        [Row::SetRace, Row::AddSpell, Row::RemoveSpell, Row::AddShout, Row::RemoveShout, Row::EquipItem].get(at).copied()
+        [Row::SetRace, Row::AddSpell, Row::RemoveSpell, Row::AddShout, Row::RemoveShout, Row::EquipItem, Row::ChangeHeadPart].get(at).copied()
     }
 }
 
@@ -135,8 +143,11 @@ pub struct Facts {
     pub held: bool,
     /// The form's record is the row's kind: a RACE (SetRace), a SPEL
     /// (AddSpell, RemoveSpell), a SHOU (AddShout, RemoveShout), an item
-    /// (EquipItem).
+    /// (EquipItem), an HDPT (ChangeHeadPart).
     pub kind: bool,
+    /// ChangeHeadPart's head part may be worn by the recorded race: its
+    /// HDPT's valid-race FormList (RNAM) holds the race.
+    pub race_valid: bool,
 }
 
 /// An open overlay: the race the player wears beyond its record and what
@@ -188,6 +199,7 @@ impl Row {
             Row::AddSpell | Row::RemoveSpell => "SPEL",
             Row::AddShout | Row::RemoveShout => "SHOU",
             Row::EquipItem => "item",
+            Row::ChangeHeadPart => "HDPT",
         }
     }
 }
@@ -251,6 +263,14 @@ impl PlayerOverlays {
         if row == Row::SetRace {
             return self.set_race(player, form, properties, facts);
         }
+        if row == Row::ChangeHeadPart {
+            // the look's, overlay or not (an overlay's race is worn
+            // over the look, whose head parts are the record's)
+            if !facts.race_valid {
+                return Verdict::Refuse(Code::Unnamed, format!("{form:x} is no head part the recorded race {:x} may wear (its HDPT's valid-race list, RNAM, lacks the race)", facts.recorded_race));
+            }
+            return if facts.held { Verdict::Fold } else { Verdict::Record { ended: None } };
+        }
         let Some(overlay) = self.open.get_mut(&player) else {
             // no overlay: the record's, an add of what it holds or a removal
             // of what it lacks folding; an item the record lacks is minted by
@@ -265,7 +285,7 @@ impl PlayerOverlays {
         let list = match row {
             Row::AddSpell | Row::RemoveSpell => &mut overlay.spells,
             Row::AddShout | Row::RemoveShout => &mut overlay.shouts,
-            Row::EquipItem | Row::SetRace => &mut overlay.items,
+            Row::EquipItem | Row::SetRace | Row::ChangeHeadPart => &mut overlay.items,
         };
         let in_overlay = list.contains(&form);
         match row {
@@ -353,7 +373,8 @@ mod tests {
         assert_eq!(Row::of("Actor", "EquipSpell"), None);
         assert_eq!(Row::of("ObjectReference", "AddItem"), None);
         assert_eq!((Code::Args.name(), Code::Unnamed.name(), Code::Race.name()), ("E_SCRIPTCALL_ARGS", "E_SCRIPTCALL_UNNAMED", "E_SCRIPTCALL_RACE"));
-        assert_eq!([Row::SetRace, Row::RemoveSpell, Row::AddShout, Row::EquipItem].map(Row::kind), ["RACE", "SPEL", "SHOU", "item"]);
+        assert_eq!([Row::SetRace, Row::RemoveSpell, Row::AddShout, Row::EquipItem, Row::ChangeHeadPart].map(Row::kind), ["RACE", "SPEL", "SHOU", "item", "HDPT"]);
+        assert_eq!(Row::of("actor", "changeheadpart"), Some(Row::ChangeHeadPart));
     }
 
     #[test]
@@ -402,6 +423,31 @@ mod tests {
         // inside one the item is the overlay's, as before
         assert_eq!(o.judge(PLAYER_B, Row::SetRace, BEAST, &script, nord), Verdict::Overlay);
         assert_eq!(o.judge(PLAYER_B, Row::EquipItem, SKIN, &script, nord), Verdict::Overlay);
+    }
+
+    #[test]
+    fn a_head_part_the_recorded_race_may_wear_is_recorded_and_any_other_refused() {
+        // PresetsEyesMora for PresetsEyes, both
+        // HDPTs whose valid-race list holds the custom race below
+        const RECORDED_RACE: u32 = 0x0e00_aa00;
+        const EYES: u32 = 0x0e01_4c06;
+        const MORA: u32 = 0x0e02_3f0e;
+        let mut o = PlayerOverlays::default();
+        let script = [Named { form: MORA, members: Vec::new() }, Named { form: EYES, members: Vec::new() }];
+        let worn = Facts { recorded_race: RECORDED_RACE, kind: true, race_valid: true, ..Facts::default() };
+        assert_eq!(o.judge(PLAYER_B, Row::ChangeHeadPart, MORA, &script, worn), Verdict::Record { ended: None });
+        assert_eq!(o.judge(PLAYER_B, Row::ChangeHeadPart, EYES, &script, Facts { held: true, ..worn }), Verdict::Fold);
+        // a race the part's list lacks, an unnamed part, another kind
+        match o.judge(PLAYER_B, Row::ChangeHeadPart, MORA, &script, Facts { race_valid: false, ..worn }) {
+            Verdict::Refuse(Code::Unnamed, why) => assert_eq!(why, "e023f0e is no head part the recorded race e00aa00 may wear (its HDPT's valid-race list, RNAM, lacks the race)"),
+            other => panic!("not refused: {other:?}"),
+        }
+        assert!(matches!(o.judge(PLAYER_B, Row::ChangeHeadPart, 0x0e01_0001, &script, worn), Verdict::Refuse(Code::Unnamed, _)));
+        assert!(matches!(o.judge(PLAYER_B, Row::ChangeHeadPart, MORA, &script, Facts { kind: false, ..worn }), Verdict::Refuse(Code::Args, _)));
+        // an open overlay leaves it the look's
+        assert_eq!(o.judge(PLAYER_B, Row::SetRace, BEAST, &[Named { form: BEAST, members: Vec::new() }], worn), Verdict::Overlay);
+        assert_eq!(o.judge(PLAYER_B, Row::ChangeHeadPart, MORA, &script, worn), Verdict::Record { ended: None });
+        assert_eq!(o.overlay(PLAYER_B).map(|v| v.items.len()), Some(0));
     }
 
     #[test]

@@ -5,8 +5,8 @@ import { logTrace } from '../../logging';
 
 // M4: a word wall's word is the server's.
 // The engine sends OnTrigger to the wall's trigger reference twice every
-// half second for as long as the player stands in its primitive (86 lines in
-// 10 s and no OnTriggerEnter,
+// half second for as long as the player stands in its primitive (86 lines in 10
+// s and no OnTriggerEnter,
 // since a seat that spawns or loads inside the ~4,000-unit box never sees an
 // entry); this service hears that through Skyrim Platform's Papyrus event
 // hook (filtered in native to game-file references and that exact event,
@@ -19,6 +19,15 @@ import { logTrace } from '../../logging';
 // this game as the console's TeachWord does; a repeat teaches nothing there.
 // The wall's own scripts (the chant, the glow, the camera) stay behind the
 // Papyrus block until the layer admits them by name.
+//
+// A guest's own walk in: the presser rule (activationService.ts)
+// tells this game's own entry into a world trigger of a cell another game
+// hosts as the platform's triggerEntry, which this service takes too. OnTrigger
+// alone misses it: the guest's engine can send its
+// trigger an enter and a leave 338 ms apart (the leave 12 ms after a
+// setPosition, the player inside the 2,065-unit sphere throughout) and no
+// OnTrigger. The host hears no triggerEntry for its own cell's trigger and a
+// game that logs in inside hears no entry; both keep OnTrigger.
 //
 // Lines for the lab: "word wall <id> entered", "word wall <id> reported".
 export class WordWallService extends ClientListener {
@@ -46,6 +55,18 @@ export class WordWallService extends ClientListener {
       WordWallService.lastGameFileId,
       'OnTrigger',
     );
+    // the presser rule's entry (a tick task, JS state alone here): this game's
+    // own player stepping into a world trigger; the base is checked on the
+    // update as for OnTrigger. A platform without the event keeps OnTrigger
+    try {
+      this.controller.on('triggerEntry', (e) => {
+        if (e.enter === true && e.presserId === 0x14 && typeof e.refrId === 'number') {
+          self.pending.add(e.refrId);
+        }
+      });
+    } catch (e) {
+      logTrace(this, `triggerEntry unavailable on this platform (${e}); OnTrigger alone`);
+    }
     this.controller.on('update', () => this.onUpdate());
   }
 

@@ -1287,7 +1287,9 @@ void PackFigure(RE::BSScript::Variable& v, RE::Actor* figure)
 // and its alias scripts carry the quest's id there (the code assumes a
 // relayed stage's fragment stack roots at the QF script's Fragment_N with
 // the quest's object as self; the alias half is AliasIdOfHandle's
-// encoding), a trigger's script the trigger's; 0 for a root with no object
+// encoding), a trigger's script the trigger's; 0 for a root with no object,
+// or one whose handle is of a kind other than 0 (an inventory item's or an
+// active effect's, per ScriptState.cpp), which no arm's subject names
 constexpr std::uint32_t kMaxRootFrames = 1024;
 
 std::uint32_t RootSubjectOf(const RE::BSScript::Stack* stack)
@@ -1298,7 +1300,11 @@ std::uint32_t RootSubjectOf(const RE::BSScript::Stack* stack)
     frame = frame->previousFrame;
   }
   const RE::BSScript::Object* object = frame ? ObjectOf(frame->self) : nullptr;
-  return object ? FormIdOfHandle(object->GetHandle()) : 0;
+  if (!object) {
+    return 0;
+  }
+  const RE::VMHandle handle = object->GetHandle();
+  return (handle >> 48) == 0 ? FormIdOfHandle(handle) : 0;
 }
 
 // step (0)'s scope: the stack's own once it joined one (kept for its life,

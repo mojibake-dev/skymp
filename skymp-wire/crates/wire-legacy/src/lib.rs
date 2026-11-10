@@ -124,6 +124,10 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     // graphVars sit on MsgTypes 70 and 77, past SkyMP's, which the legacy
     // format never carried (decode_packet reads SkyMP's 33 alone)
     ("ActivateData", "entry"),
+    // ADR-068 rung 5: a player figure's race overlay
+    // (SCHEMA_VERSION 41)
+    ("CreateActorProps", "overlay"),
+    ("UpdateAppearance", "overlay"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,
@@ -415,6 +419,8 @@ mod tests {
                 // the permit's two
                 assert_eq!(m.props.restricted_races, None);
                 assert_eq!(m.props.permitted_races, None);
+                // ADR-068 rung 5: the race overlay
+                assert_eq!(m.props.overlay, None);
             }
             other => panic!("{other:?}"),
         }

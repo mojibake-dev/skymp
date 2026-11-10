@@ -12,7 +12,8 @@
 // the Sound; CreateDetectionEvent on the trigger itself), then rung 5's six,
 // a player's own race, spells, shouts and equipment, each a state row on the
 // seat's own player (the batching on the seat's own player is the
-// platform's 5b head).
+// platform's 5b head), and
+// a seventh in their shape, ChangeHeadPart (a player's eyes).
 // kind: Action (the call itself is the message), State (the owner's record
 // carries it), Everyone (no owner: every seat runs it), Local (never
 // crosses). subject: Self (the frame's self), Arg0 (a static native's first
@@ -68,3 +69,4 @@
 { "Actor", "AddShout", NativeKind::State, NativeSubject::Self, "none" },
 { "Actor", "RemoveShout", NativeKind::State, NativeSubject::Self, "none" },
 { "Actor", "EquipItem", NativeKind::State, NativeSubject::Self, "none" },
+{ "Actor", "ChangeHeadPart", NativeKind::State, NativeSubject::Self, "none" },

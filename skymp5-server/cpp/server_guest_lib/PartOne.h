@@ -334,6 +334,20 @@ public:
   // plain line in OnQuestStage) and whose login serves none of them; its
   // stages still cross. One line names the nodes and quests read
   void SetQuestStoryInstancesSettings(const std::string& settingJson);
+  // server-settings.json's
+  // `questPlayerAliasCause`, its value's JSON
+  // text ("seat", the default, or "world"); a bad value
+  // stops the server here, named. Under "seat" a report whose world cause a
+  // player alias's event roots (the root's function one of wire-rules
+  // quest_runs' PLAYER_ALIAS_EVENTS, its script one the index below marks)
+  // is judged with the seat's own cause (OnQuestStage)
+  void SetQuestPlayerAliasCauseSettings(const std::string& settingJson);
+  bool QuestPlayerAliasCauseSeat() const;
+  // whether the script class `script` (compared without case) rides
+  // at least one QUST alias of the game files and every alias it rides, over
+  // every quest, is the player's (wire-rules quest_scope::is_players over the
+  // quest's aliases); false without the game files. Indexed at AttachEspm
+  bool ScriptRidesPlayerAliasesOnly(const std::string& script) const;
   // the Story Manager quest nodes naming the quest, "<editor id> <hex id>"
   // (the first, and how many more), empty for none or without the game
   // files: the nodes the line keeping such a quest's run to its seat names
@@ -398,6 +412,12 @@ public:
   // false when it wears it already or `part` is no HDPT
   bool HeadPartFitsRace(uint32_t part, uint32_t race);
   bool WearHeadPart(Appearance& look, uint32_t part);
+  // the bases the leveled
+  // list `list` can roll (LeveledListUtils::Reach over the game files: its
+  // entries, nested lists followed), read once per list and kept until the
+  // next AttachEspm; empty for a form that is no leveled list or without the
+  // game files. A landing of a seat's reported roll must be one of them
+  const std::vector<uint32_t>& LeveledReach(uint32_t list);
   // a RaceMenu look's "<plugin>|<id>" as a form id in the server's load
   // order, light plugins numbered as the engine numbers them; 0 for a plugin
   // the server does not load

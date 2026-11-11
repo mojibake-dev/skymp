@@ -494,6 +494,11 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
     // default) or "world", a one-line flip of this file
     partOne->SetQuestStoryInstancesSettings(
       settingOr("questStoryInstances", "\"seat\""));
+    // whether a player alias's
+    // OnLocationChange roots its seat's own cause, `questPlayerAliasCause`
+    // "seat" (the default) or "world", the same way
+    partOne->SetQuestPlayerAliasCauseSettings(
+      settingOr("questPlayerAliasCause", "\"seat\""));
     // the objects the server places at an accepted cast of a listed spell
     // (ADR-057):
     // `spellPlacedObjects`, the same way

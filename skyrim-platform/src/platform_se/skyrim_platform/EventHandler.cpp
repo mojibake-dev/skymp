@@ -390,6 +390,12 @@ EventResult EventHandler::ProcessEvent(
   auto itemCount = event->itemCount;
   auto uniqueID = event->uniqueID;
 
+  // The leveled roll (ScriptNatives.h): an add inside an
+  // AddItemFunctor's window, on its thread, is that stack's leveled roll; one
+  // thread_local read outside a window
+  ScriptNatives::NoteContainerChange(oldContainerId, newContainerId, baseObjId,
+                                     itemCount);
+
   SkyrimPlatform::GetSingleton()->AddUpdateTask(
     [refrId, oldContainerId, newContainerId, baseObjId, itemCount,
      uniqueID](Napi::Env env) {

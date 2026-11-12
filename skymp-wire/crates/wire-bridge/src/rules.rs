@@ -786,9 +786,9 @@ mod ffi {
         /// A state that changes no value (Invisibility, Light,
         /// Etherealize).
         State,
-        /// Archetype 22, reanimate: the thrall's state; a full thrall's keeps
-        /// its record's
-        /// duration (wire-rules magic::FULL_THRALL_MIN_S).
+        /// Archetype 22, reanimate: the thrall's state, which its actor's
+        /// death alone ends
+        /// (wire-rules magic::EffectKind::Reanimate).
         Reanimate,
     }
 

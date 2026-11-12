@@ -1,15 +1,28 @@
-import { CellAttachDetachEvent, CellFullyLoadedEvent, ObjectReference } from "skyrimPlatform";
+import { Actor, Cell, CellAttachDetachEvent, CellFullyLoadedEvent, Game, ObjectReference, TESModPlatform, WorldSpace } from "skyrimPlatform";
 import { MsgType } from "../../messages";
-import { logError, logTrace } from "../../logging";
+import { logError, logLab, logTrace } from "../../logging";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { CreateActorMessage } from "../messages/createActorMessage";
 import { HostGrantMessage } from "../messages/hostGrantMessage";
 import { HostReleaseMessage } from "../messages/hostReleaseMessage";
 import { ActorSightingsMessage } from "../messages/actorSightingsMessage";
 import { FormModel } from "../../view/model";
+import { Movement } from "../../sync/movement";
+import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
 import { localIdToRemoteId, remoteIdToLocalId } from "../../view/worldViewMisc";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
+import { LoginCellService } from "./loginCellService";
+import { RefStateService } from "./refStateService";
 import { RemoteServer } from "./remoteServer";
+import { ScriptStateService } from "./scriptStateService";
+
+// one actor's hold: the record to stand at, the word's arrival, the asks made
+// (the gate's move counts as the first), the checks run and the reports
+// deferred past it
+type PendingPlacement = { since: number; record: Movement; asks: number; askedAt: number; checks: number; deferred: Array<() => void>; dead: boolean; loadedAt: number };
+// deferred reports released by a hold run on the next update, never inline
+// (a release from the tick thread)
+type Released = { remoteId: number; deferred: Array<() => void> };
 
 // The storage key of the state a plugin reload must not lose (sp.storage
 // survives one, ADR-041)
@@ -17,7 +30,9 @@ const HOST_STORAGE_KEY = "hostServiceState";
 
 // ADR-035: one player's game runs a cell's
 // NPCs and the server decides which. This game reports its loaded set, one
-// CellLoaded per cell as the engine fully loads it (cellFullyLoaded) and as
+// CellLoaded per cell as the engine fully loads it (cellFullyLoaded, or the
+// once-a-second read of a recently detached cell standing attached again,
+// since a re-attach from the engine's buffer fires no event) and as
 // it leaves the loaded set (Cell.isAttached read once a second); the server
 // elects from those reports and its own grid, and tells this game with
 // HostGrant and HostRelease, each carrying the cell's epoch. The hosted set
@@ -53,6 +68,7 @@ export class HostService extends ClientListener {
         // the engine's actors in reach, for the roster (ActorSightings): an actor
         // the server does not hold is reported to it
         // while this game hosts the cell the actor stands in
+        this.controller.on("update", () => this.checkPlacements());
         this.controller.on("cellAttach", (e) => this.onActorAttach(e));
         this.controller.on("cellDetach", (e) => this.onActorDetach(e));
         this.restore();
@@ -112,6 +128,14 @@ export class HostService extends ClientListener {
             if (remoteId === undefined) {
                 return;
             }
+            // a promoted actor's reports
+            // wait until its copy STANDS at the record (checkPlacements), so
+            // the first report never carries the engine's stale position
+            // (065955, 070357: the day copy at the mill reported 88 ms after
+            // the gate's decision and before its move landed)
+            if (this.pendingPlacement.has(remoteId)) {
+                return;
+            }
             const refr = this.sp.ObjectReference.from(this.sp.Game.getFormEx(remoteIdToLocalId(remoteId)));
             if (refr && this.sp.Actor.from(refr) && this.isMine(form, refr)) {
                 out.push(remoteId);
@@ -136,6 +160,8 @@ export class HostService extends ClientListener {
         }
         if (!this.sp.setHosted(localId, hosted)) {
             logError(this, `setHosted(${localId.toString(16)}, ${hosted}) refused`);
+        } else if (hosted) {
+            this.noteOwnerFlip();
         }
     }
 
@@ -143,14 +169,29 @@ export class HostService extends ClientListener {
         return this.streamEnabled;
     }
 
+    // ADR-068's held entries: a count of this
+    // seat's own hosting state gaining an owner here, as the platform was told
+    // it (a cell's gate opened, an actor marked hosted, PuppetService's
+    // promote, a reload's restore), read by ActivationService, which asks the
+    // platform to replay its held trigger entries at the first update after a
+    // change (the platform's gate held them while their presser's owner was
+    // undecided here); compared, never read as a total
+    ownerFlips(): number {
+        return this.ownerFlipCount;
+    }
+
+    noteOwnerFlip(): void {
+        this.ownerFlipCount += 1;
+    }
+
     // ADR-059 decision 1: the platform's event block
     // admits a host-scoped script's events only to references in a cell this
     // game hosts; the hosted set is told to it at every grant, release, clear
     // and restore, on the next update (a message handler may call no native).
     // A platform without the native (an older dist) throws: harmless, logged
-    // once.
-    private tellPlatform(cell: number, hosted: boolean) {
-        this.controller.once("update", () => {
+    // once. `now` from an update's own context (a grant's gate, openGate)
+    private tellPlatform(cell: number, hosted: boolean, now = false) {
+        const tell = () => {
             try {
                 this.sp.callNative("TESModPlatform", "SetCellHosted", undefined, cell, hosted);
             } catch (e) {
@@ -159,9 +200,77 @@ export class HostService extends ClientListener {
                     logTrace(this, `SetCellHosted unavailable on this platform: ${e}`);
                 }
             }
-        });
+        };
+        if (now) {
+            tell();
+        } else {
+            this.controller.once("update", tell);
+        }
     }
     private platformToldOnce = false;
+
+    // ADR-062 decision 1: the engine's own activation
+    // of the cell's scripted world objects (activators and movable statics) is
+    // lifted on the host at the grant and blocked again at the release, so a
+    // plate's activation parents fire its spike wall and a lever's its
+    // portcullis on the hosting seat alone (objectReferenceEx.dealWithRef
+    // reads the same rule at a reference's creation). The pass walks the
+    // cell's references by kind (Cell.getNumRefs and getNthRef, Papyrus's
+    // own), on the next update (natives need the game thread). A trap family
+    // reference is passed over both ways (ADR-068's trap rule, point 1: every seat
+    // fires the family itself, so its activation is never lifted here nor
+    // blocked again; objectReferenceEx.dealWithRef keeps the same rule).
+    // `now` from an update's own context, as tellPlatform's
+    private liftCellActivation(cell: number, hosted: boolean, now = false) {
+        const lift = () => {
+            const form = this.sp.Game.getFormEx(cell);
+            const cellForm = form ? this.sp.Cell.from(form) : null;
+            if (!cellForm) {
+                return;
+            }
+            let touched = 0;
+            let traps = 0;
+            for (const kind of [this.sp.FormType.Activator, this.sp.FormType.MovableStatic]) {
+                const n = cellForm.getNumRefs(kind);
+                for (let i = 0; i < n; i++) {
+                    const ref = cellForm.getNthRef(i, kind);
+                    if (!ref) {
+                        continue;
+                    }
+                    if (ObjectReferenceEx.isTrapFamily(ref.getFormID())) {
+                        traps++;
+                        continue;
+                    }
+                    ref.blockActivation(!hosted);
+                    touched++;
+                }
+            }
+            logTrace(this, `cell ${cell.toString(16)}: the engine's activation ${hosted ? "lifted" : "blocked"} on ${touched} scripted world object(s) (ADR-062)${traps > 0 ? `, ${traps} trap reference(s) left to the engine (D-S3)` : ""}`);
+        };
+        if (now) {
+            lift();
+        } else {
+            this.controller.once("update", lift);
+        }
+    }
+
+    // a grant's gate, from ScriptStateService's pass in an update's context
+    // (ADR-068 rung 3, the script record): the platform's hosted set
+    // and the activation lift at once, after the cell's script records are
+    // applied; a grant released or replaced meanwhile opens nothing (its
+    // release told the platform already). Rung 4 (amendment B): the cell's
+    // held ref state words go on first, inside the same pass, so the new
+    // host's engine starts from the record (RefStateService)
+    private openGate(cell: number, epoch: number) {
+        if (this.hosted.get(cell) !== epoch) {
+            logTrace(this, `cell ${cell.toString(16)}: the gate of the grant at epoch ${epoch} stays shut, the grant is gone`);
+            return;
+        }
+        this.controller.lookupListener(RefStateService).applyAtGrant(cell);
+        this.tellPlatform(cell, true, true);
+        this.liftCellActivation(cell, true, true);
+        this.noteOwnerFlip();
+    }
 
     // The cells this game hosts, with their epochs.
     hostedCells(): ReadonlyMap<number, number> {
@@ -174,8 +283,298 @@ export class HostService extends ClientListener {
         return cellId !== 0 && this.hosted.has(cellId);
     }
 
+    // ADR-065, Ownership: the epoch a
+    // report of an actor's record carries, the host epoch this client holds
+    // for the actor's cell (ADR-066's stamp): its parent cell's grant; for a
+    // persistent reference, whose parent cell is the worldspace's persistent
+    // cell (isMine's note above), the player's own cell's grant when both
+    // stand in one worldspace and one 4096-unit grid square (the exterior
+    // cell's size, movementApply's cellWidth); 0 when neither names a hosted
+    // cell, which the server refuses (E_CHANGEFORM_EPOCH) and the sender's
+    // line says
+    epochForActor(refr: ObjectReference): number {
+        const cell = refr.getParentCell();
+        const own = cell ? this.hosted.get(cell.getFormID()) : undefined;
+        if (own !== undefined) {
+            return own;
+        }
+        const player = this.sp.Game.getPlayer();
+        const playerCell = player ? player.getParentCell() : null;
+        const world = refr.getWorldSpace();
+        const playerWorld = player ? player.getWorldSpace() : null;
+        if (!player || !playerCell || !world || !playerWorld || world.getFormID() !== playerWorld.getFormID()) {
+            return 0;
+        }
+        const sameSquare = Math.floor(refr.getPositionX() / 4096) === Math.floor(player.getPositionX() / 4096)
+            && Math.floor(refr.getPositionY() / 4096) === Math.floor(player.getPositionY() / 4096);
+        return sameSquare ? (this.hosted.get(playerCell.getFormID()) ?? 0) : 0;
+    }
+
+    // the word named this
+    // seat for `remoteId`, and its reports hold until the engine's copy
+    // STANDS at the record (the engine's cell the record's and the position
+    // within placedWithinUnits), checked each update. One mover per
+    // promotion: the hold (the view's gate defers to a standing hold,
+    // formView); the hold asks the move on its second check and asks again
+    // every reaskAfterMs while an ask has not landed, up to maxAsks (the last
+    // at about 6 s, past a cold login's load block, where MoveRefrToPosition
+    // is a no-op for 50 Papyrus updates of 80 ms or more, LoadGame.cpp: at
+    // least 4 s, 5 by its own comment); the timeout counts from the last ask,
+    // so a late landing is waited for and a stuck one is released with a
+    // line naming both positions. A body is never moved: a dead record is not
+    // held and a copy found dead is released unmoved (item 2). A missing form
+    // or record releases at once, so no actor is held for good. Reports
+    // deferred past the hold (a death) run at its release (item 4).
+    holdUntilPlaced(remoteId: number, record: Movement | undefined, deadByTheWord = false): void {
+        if (!record) {
+            logTrace(this, `hold for ${remoteId.toString(16)}: no record held, nothing to place at`);
+            return;
+        }
+        const live = this.pendingPlacement.get(remoteId);
+        // the word's own dead flag (the create word's isDead, the model's), not
+        // the movement's, which the create word builds false (review item 2); a
+        // dead word ends a live hold unmoved, its deferred reports dropped (the
+        // server's word stands)
+        if (deadByTheWord || record.isDead) {
+            // a dead word: no move ever, but the reports hold until the
+            // engine's copy IS dead here (formView's bind kill at its first
+            // check with 3D) or deadBindTimeoutMs pass, so a fresh process whose
+            // engine loaded the body alive never sends an alive sample of a dead
+            // record (the server
+            // took such a sample as a resurrection by the host's engine)
+            if (live) {
+                live.record = record;
+                live.dead = true;
+                logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: dead at the word, a body is never moved; the hold waits for the body to be dead here${live.deferred.length > 0 ? `, ${live.deferred.length} deferred report(s) dropped (the server's word stands)` : ""}`);
+                live.deferred = [];
+            } else {
+                this.pendingPlacement.set(remoteId, { since: Date.now(), record, asks: 0, askedAt: 0, checks: 0, deferred: [], dead: true, loadedAt: 0 });
+                logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: dead at the word, a body is never moved; the reports wait for the body to be dead here`);
+            }
+            return;
+        }
+        if (live) {
+            // a re-sent word mid-hold refreshes the record and keeps the hold's
+            // deferred reports and its asks (review item 7); a live word on a
+            // dead hold turns it back into a placing hold (round six's
+            // review, item 6)
+            live.record = record;
+            if (live.dead) {
+                live.dead = false;
+                live.since = Date.now();
+                live.asks = 0;
+                live.askedAt = 0;
+                live.checks = 0;
+                logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: the word is live again, the hold places`);
+            }
+            return;
+        }
+        this.pendingPlacement.set(remoteId, { since: Date.now(), record, asks: 0, askedAt: 0, checks: 0, deferred: [], dead: false, loadedAt: 0 });
+    }
+
+    // a demote (the word names another game) or any other end of the
+    // reason to hold: the hold ends with its deferred reports run
+    releaseHold(remoteId: number, why: string): void {
+        const hold = this.pendingPlacement.get(remoteId);
+        if (!hold) {
+            return;
+        }
+        this.pendingPlacement.delete(remoteId);
+        // a demote: this seat is no longer the actor's reporter, so a death it
+        // deferred cannot be reported by it (the server would refuse it,
+        // E_DEATH_NOT_HOST); the new host's engine or the server's word carries
+        // it, and the drop is said (review item 1)
+        logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: released after ${Date.now() - hold.since} ms, ${why}${hold.deferred.length > 0 ? `; ${hold.deferred.length} deferred report(s) dropped with it (not this seat's to send)` : ""}`);
+    }
+
+    // the live word (isDead false, the RespawnEvent): a dead hold turns back
+    // into a placing hold with the record refreshed, never a bare release (a
+    // teleporting respawn lands frames later behind the ragdoll's removal)
+    reviveHold(remoteId: number, record: Movement | undefined): void {
+        const live = this.pendingPlacement.get(remoteId);
+        if (!live || !live.dead) {
+            return;
+        }
+        if (record) {
+            live.record = record;
+        }
+        live.dead = false;
+        live.since = Date.now();
+        live.asks = 0;
+        live.askedAt = 0;
+        live.checks = 0;
+        logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: the record is alive again (the live word), the hold places`);
+    }
+
+    // the senders of a report that carries a position (a death, a shot's or a
+    // cast's origin): the word and the placement
+    isReportable(localId: number): boolean {
+        return this.isMineLocal(localId) && !this.pendingPlacement.has(localIdToRemoteId(localId));
+    }
+
+    isHeld(localId: number): boolean {
+        return this.pendingPlacement.has(localIdToRemoteId(localId));
+    }
+
+    // a report that can wait (a death: the engine's kill stands on this seat
+    // and the server's word is late, never lost) runs when the hold ends,
+    // placed or not; true when deferred, false when there is no hold
+    deferPastHold(localId: number, what: string, run: () => void): boolean {
+        const remoteId = localIdToRemoteId(localId);
+        const hold = this.pendingPlacement.get(remoteId);
+        if (!hold) {
+            return false;
+        }
+        hold.deferred.push(run);
+        logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: ${what} deferred past the hold`);
+        return true;
+    }
+
+    // queued for the next update (never run inline: a release can come from
+    // the tick thread, where natives are refused)
+    private runDeferred(remoteId: number, deferred: Array<() => void>): void {
+        if (deferred.length > 0) {
+            this.released.push({ remoteId, deferred });
+        }
+    }
+
+    private runReleased(): void {
+        if (this.released.length === 0) {
+            return;
+        }
+        const batch = this.released;
+        this.released = [];
+        for (const r of batch) {
+            for (const run of r.deferred) {
+                try {
+                    run();
+                } catch (e) {
+                    logError(this, `hold ${r.remoteId.toString(16)}: a deferred report threw: ${e}`);
+                }
+            }
+        }
+    }
+
+    private checkPlacements(): void {
+        this.runReleased();
+        if (this.pendingPlacement.size === 0) {
+            return;
+        }
+        const now = Date.now();
+        this.pendingPlacement.forEach((hold, remoteId) => {
+            // a throw inside one hold's check must not stop the others' or
+            // hold this actor for good (item 8)
+            try {
+                this.checkPlacement(hold, remoteId, now);
+            } catch (e) {
+                this.pendingPlacement.delete(remoteId);
+                logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: the check threw (${e}); released`);
+                this.runDeferred(remoteId, hold.deferred);
+            }
+        });
+    }
+
+    private checkPlacement(hold: PendingPlacement, remoteId: number, now: number): void {
+        hold.checks += 1;
+        const refr = ObjectReference.from(Game.getFormEx(remoteIdToLocalId(remoteId)));
+        if (!refr) {
+            // a server-made copy's form follows its create word by frames (the
+            // client places it); the hold waits for it and releases only when
+            // none appears within the whole budget (review item 7)
+            if (now - hold.since >= HostService.noFormTimeoutMs) {
+                this.pendingPlacement.delete(remoteId);
+                logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: no form here after ${now - hold.since} ms, released`);
+                this.runDeferred(remoteId, hold.deferred);
+            }
+            return;
+        }
+        if (hold.dead) {
+            // the bind needs the copy's 3D, so the budget counts from the 3D
+            // load, not the word (round six's review, item 5), under a far cap
+            const body = Actor.from(refr);
+            if (hold.loadedAt === 0 && refr.is3DLoaded()) {
+                hold.loadedAt = now;
+            }
+            if (body && body.isDead()) {
+                this.pendingPlacement.delete(remoteId);
+                logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: the body is dead here after ${now - hold.since} ms; released`);
+                this.runDeferred(remoteId, hold.deferred);
+            } else if ((hold.loadedAt !== 0 && now - hold.loadedAt >= HostService.deadBindTimeoutMs) || now - hold.since >= HostService.deadHoldCapMs) {
+                this.pendingPlacement.delete(remoteId);
+                logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: dead at the word but alive here after ${now - hold.since} ms${hold.loadedAt !== 0 ? ` (${now - hold.loadedAt} ms since its 3D loaded)` : " (its 3D never loaded)"}; released, the server's rules decide`);
+                this.runDeferred(remoteId, hold.deferred);
+            }
+            return;
+        }
+        const r = hold.record;
+        const engineCell = ObjectReferenceEx.getWorldOrCell(refr);
+        const ex = refr.getPositionX(), ey = refr.getPositionY(), ez = refr.getPositionZ();
+        const dist = Math.sqrt((ex - r.pos[0]) ** 2 + (ey - r.pos[1]) ** 2 + (ez - r.pos[2]) ** 2);
+        const engineAt = `(${ex.toFixed(0)}, ${ey.toFixed(0)}, ${ez.toFixed(0)}) in ${engineCell.toString(16)}`;
+        const recordAt = `(${r.pos[0].toFixed(0)}, ${r.pos[1].toFixed(0)}, ${r.pos[2].toFixed(0)}) in ${r.worldOrCell.toString(16)}`;
+        const asked = hold.asks === 0 ? "never asked" : `asked ${hold.asks} time(s), the last at +${hold.askedAt - hold.since} ms`;
+        if (engineCell === r.worldOrCell && dist <= HostService.placedWithinUnits) {
+            this.pendingPlacement.delete(remoteId);
+            logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: placed at the record after ${now - hold.since} ms (${asked}), the engine at ${engineAt}, the record at ${recordAt}; released`);
+            this.runDeferred(remoteId, hold.deferred);
+            return;
+        }
+        const actor = Actor.from(refr);
+        if (actor && actor.isDead()) {
+            this.pendingPlacement.delete(remoteId);
+            logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: dead on this seat after ${now - hold.since} ms, a body is never moved, the engine at ${engineAt}, the record at ${recordAt}; released unmoved`);
+            this.runDeferred(remoteId, hold.deferred);
+            return;
+        }
+        // the hold is the one mover while it stands (the view's gate defers to
+        // it, formView): the first check leaves a frame for the word's apply,
+        // the second asks, and an ask that did not land is repeated every
+        // reaskAfterMs up to maxAsks (a cold login's first 50 Papyrus updates
+        // make the move a no-op, LoadGame.cpp, 4 to 5 s: the load block)
+        const askNow = (hold.asks === 0 && hold.checks >= 2) ||
+            (hold.asks >= 1 && hold.asks < HostService.maxAsks && now - hold.askedAt >= HostService.reaskAfterMs);
+        if (askNow) {
+            hold.asks += 1;
+            hold.askedAt = now;
+            const target = Game.getFormEx(r.worldOrCell);
+            if (target) {
+                TESModPlatform.moveRefrToPosition(refr, Cell.from(target), WorldSpace.from(target), r.pos[0], r.pos[1], r.pos[2],
+                    r.rot[0] * Math.PI / 180, r.rot[1] * Math.PI / 180, r.rot[2] * Math.PI / 180);
+            }
+            logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: ${hold.asks === 1 ? "asked" : "re-asked"} the move at +${now - hold.since} ms${target ? "" : " (the record's cell is not a form here)"}, the engine at ${engineAt}`);
+            return;
+        }
+        if (hold.asks >= HostService.maxAsks && now - hold.askedAt >= HostService.placementTimeoutMs) {
+            this.pendingPlacement.delete(remoteId);
+            logLab("verb:npc-handoff", `hold ${remoteId.toString(16)}: not placed after ${now - hold.since} ms (${asked}), the engine at ${engineAt}, the record at ${recordAt}; released on the timeout`);
+            this.runDeferred(remoteId, hold.deferred);
+        }
+    }
+
+    private readonly pendingPlacement = new Map<number, PendingPlacement>();
+    private released: Released[] = [];
+    private static readonly placedWithinUnits = 64;
+    // another ask every 1.5 s while the last did not land, up to five asks
+    // (the last at about 6 s, past a cold login's load block of at least 4 s,
+    // 5 by LoadGame.cpp's own comment); the release two seconds after the
+    // last ask, so a stuck placement holds the actor for about 8 s at most; a
+    // copy whose form never appears is released at noFormTimeoutMs. Known
+    // limit (review item 6): a death deferred that long carries the engine's
+    // position at the hold's end and may miss the server's hit window or its
+    // 2048-unit bound, where the server's refusal line says so.
+    private static readonly reaskAfterMs = 1500;
+    private static readonly maxAsks = 5;
+    private static readonly placementTimeoutMs = 2000;
+    private static readonly noFormTimeoutMs = 5000;
+    // a dead word's hold: the bind kill runs within formView's 2 s check once
+    // the 3D loads; past this the server's host stamp holds the death anyway
+    private static readonly deadBindTimeoutMs = 8000;
+    // a dead hold whose copy never loads 3D is released at this cap
+    private static readonly deadHoldCapMs = 120000;
+
     private onCellFullyLoaded(e: CellFullyLoadedEvent) {
         const id = e.cell.getFormID();
+        this.detached.delete(id);
         if (this.loaded.has(id)) {
             return;
         }
@@ -202,8 +601,17 @@ export class HostService extends ClientListener {
             const cell = this.sp.Cell.from(this.sp.Game.getFormEx(id));
             if (cell === null || !cell.isAttached()) {
                 this.loaded.delete(id);
+                this.detached.set(id, now);
                 this.report(id, false);
             }
+        }
+        while (this.detached.size > HostService.reattachMaxCells) {
+            // Map iteration is insertion order: the oldest detach goes first
+            const oldest = this.detached.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.detached.delete(oldest);
         }
         // the player's own cell, without waiting for an event: at a teleport
         // the engine's cellFullyLoaded for the destination cell itself can go
@@ -219,6 +627,34 @@ export class HostService extends ClientListener {
             this.loaded.add(id);
             this.report(id, true);
             logTrace(this, `own cell ${id.toString(16)} reported without its load event`);
+            // a login inside a cell (a save
+            // load) gets no load event for it, so its entry events are sent
+            // once after the grant and the records' apply (LoginCellService)
+            this.controller.lookupListener(LoginCellService).noteWithoutLoadEvent(id);
+        }
+        // a cell the engine re-attaches from its buffer fires no cellFullyLoaded
+        // either (a warm exit
+        // from an interior re-attaches the exterior with no event, so only
+        // its own cell is re-reported and the rest stay unhosted,
+        // while a cold exit fires them),
+        // so a cell detached within the window is read again
+        // each second and reported when it stands attached again
+        for (const [id, at] of Array.from(this.detached.entries())) {
+            if (now - at > HostService.reattachWindowMs || this.loaded.has(id)) {
+                this.detached.delete(id);
+                continue;
+            }
+            if (at === now) {
+                // detached in this very poll: read again next second
+                continue;
+            }
+            const cell = this.sp.Cell.from(this.sp.Game.getFormEx(id));
+            if (cell !== null && cell.isAttached()) {
+                this.detached.delete(id);
+                this.loaded.add(id);
+                this.report(id, true);
+                logLab("verb:cell-host", `cell ${id.toString(16)} re-attached without its load event, reported ${now - at} ms after its detach`);
+            }
         }
         if (now - this.lastRefresh >= HostService.refreshMs) {
             this.lastRefresh = now;
@@ -238,7 +674,17 @@ export class HostService extends ClientListener {
         }
         this.lastEpoch.set(cell, epoch);
         this.hosted.set(cell, epoch);
-        this.tellPlatform(cell, true);
+        // ADR-068 decision 5 and amendment A (the script record): the gate (the
+        // platform's hosted set, the activation lift)
+        // opens once the cell's script records are applied, ScriptStateService's
+        // pass on the next update, so this seat's scripts start from the
+        // record and its graphs from the record's view before an event or an
+        // activation of the cell reaches them; with no record held, the switch
+        // scriptRecord off or an older platform, the pass opens it on the next
+        // update, as tellPlatform and liftCellActivation did here. The cell's
+        // ref state words wait for the same gate (rung 4, RefStateService)
+        this.controller.lookupListener(RefStateService).holdForGrant(cell);
+        this.controller.lookupListener(ScriptStateService).beforeHosting(cell, () => this.openGate(cell, epoch));
         this.persist();
         logTrace(this, `hosting cell ${cell.toString(16)} at epoch ${epoch}`);
         // the roster that raced this grant was
@@ -259,6 +705,11 @@ export class HostService extends ClientListener {
         }
         this.hosted.delete(cell);
         this.tellPlatform(cell, false);
+        this.liftCellActivation(cell, false);
+        // the cell's known references read once more under the released
+        // epoch, the server's release read while the cell is unhosted
+        // (ScriptStateService, rung 3)
+        this.controller.lookupListener(ScriptStateService).onRelease(cell, epoch);
         if (epoch > (this.lastEpoch.get(cell) ?? 0)) {
             this.lastEpoch.set(cell, epoch);
         }
@@ -278,6 +729,7 @@ export class HostService extends ClientListener {
         for (const cell of Array.from(this.hosted.keys())) {
             this.controller.emitter.emit("cellHostChanged", { cell, hosted: false });
             this.tellPlatform(cell, false);
+            this.liftCellActivation(cell, false);
         }
         this.hosted.clear();
         this.lastEpoch.clear();
@@ -392,6 +844,13 @@ export class HostService extends ClientListener {
             message: { t: MsgType.CellLoaded, cell, loaded },
             reliability: "reliable",
         });
+        // the grace read: an unload report of a cell
+        // this seat hosts starts the cell's grace on the server, and the grant
+        // stands through it, so the cell's script records are read now at this
+        // seat's own epoch, ahead of the release (ScriptStateService.onUnloaded)
+        if (!loaded && this.hosted.has(cell)) {
+            this.controller.lookupListener(ScriptStateService).onUnloaded(cell);
+        }
     }
 
     private static readonly pollMs = 1000;
@@ -408,6 +867,7 @@ export class HostService extends ClientListener {
             hosted: Array.from(this.hosted.entries()),
             lastEpoch: Array.from(this.lastEpoch.entries()),
             loaded: Array.from(this.loaded),
+            detached: Array.from(this.detached.entries()),
             hostedActors: Array.from(this.hostedActors),
             attached: Array.from(this.attached.keys()),
         };
@@ -418,7 +878,7 @@ export class HostService extends ClientListener {
         if (!raw || typeof raw !== "object") {
             return;
         }
-        const stored = raw as Partial<Record<"hosted" | "lastEpoch" | "loaded" | "hostedActors" | "attached", unknown>>;
+        const stored = raw as Partial<Record<"hosted" | "lastEpoch" | "loaded" | "detached" | "hostedActors" | "attached", unknown>>;
         const pairs = (v: unknown): Array<[number, number]> => Array.isArray(v)
             ? v.filter((x): x is [number, number] => Array.isArray(x) && x.length === 2 && typeof x[0] === "number" && typeof x[1] === "number")
             : [];
@@ -426,12 +886,16 @@ export class HostService extends ClientListener {
         for (const [cell, epoch] of pairs(stored.hosted)) {
             this.hosted.set(cell, epoch);
             this.tellPlatform(cell, true);
+            this.noteOwnerFlip();
         }
         for (const [cell, epoch] of pairs(stored.lastEpoch)) {
             this.lastEpoch.set(cell, epoch);
         }
         for (const id of ids(stored.loaded)) {
             this.loaded.add(id);
+        }
+        for (const [cell, at] of pairs(stored.detached)) {
+            this.detached.set(cell, at);
         }
         for (const id of ids(stored.hostedActors)) {
             this.hostedActors.add(id);
@@ -445,10 +909,20 @@ export class HostService extends ClientListener {
     }
 
     private static readonly refreshMs = 30_000;
+    // how many detached cells are watched for a silent re-attach: the engine's
+    // exterior cell buffer is count-bound (uExterior Cell Buffer, 36 by
+    // default; the eviction order assumed), so the newest cells are the
+    // ones that can come back without an event; 64 covers an ini above the
+    // default. The time window is a backstop for a cell the buffer must have
+    // dropped long ago
+    private static readonly reattachMaxCells = 64;
+    private static readonly reattachWindowMs = 60 * 60_000;
     private static readonly sightingsMs = 2000;
     private static readonly sightingsMax = 64;
     private readonly enabled: boolean;
     private readonly loaded = new Set<number>();
+    // the cells that left the loaded set, by the poll's time of the detach
+    private readonly detached = new Map<number, number>();
     private readonly hosted = new Map<number, number>();
     // the actors whose actions stream from here (npc-stream), by local id
     private readonly hostedActors = new Set<number>();
@@ -458,4 +932,6 @@ export class HostService extends ClientListener {
     private lastRefresh = 0;
     private lastSightings = 0;
     private readonly attached = new Map<number, true>();
+    // the held entries' count (ownerFlips)
+    private ownerFlipCount = 0;
 }

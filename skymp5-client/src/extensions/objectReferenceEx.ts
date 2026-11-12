@@ -155,9 +155,12 @@ export class ObjectReferenceEx {
       self.lock(false, false);
     }
 
-    if (isItem) {
-      self.setMotionType(MotionType.Keyframed, false);
-    }
+    // ADR-071 rung 3: an
+    // item rests Dynamic as the game files make it (for every item, not
+    // only a tracked one). Its Keyframing on arrival was the remote blast's
+    // shield (a watcher's cabbages beyond
+    // TRACK_RADIUS were spared only by it); another seat's cause is zeroed at
+    // the impulse site instead (the platform's setImpulseCauseRule)
 
     // https://github.com/skyrim-multiplayer/issue-tracker/issues/36
     if (t === FormType.Flora && Flora.from(base)?.getIngredient()) {

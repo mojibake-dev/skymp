@@ -190,6 +190,27 @@ inline REL::Relocation<std::uintptr_t> Reanimate{ REL::ID(38820) };
 // only, as Reanimate.
 inline REL::Relocation<std::uintptr_t> CharProxyContactPointAdded{ REL::ID(
   79131) };
+// ADR-071 decision 4 (an impulse's cause): the engine's gameplay impulse
+// scale,
+// TESHavokUtilities::ScaleGameplayImpulseForce, `float (float a_inputForce,
+// bhkRigidBody* a_body, bool a_factorMass)` (CommonLibSSE-NG
+// include/RE/T/TESHavokUtilities.h:18), the one site every prop push on both
+// seats went through (H2), the cone's and the
+// arrow's included; and
+// the explosion's push of a node tree, AddExplosionImpulse, `void
+// (NiAVObject* a_obj3D, hkVector4& a_pos, float a_force, const HitData*
+// a_hitData)` (TESHavokUtilities.h:14), a ragdoll's one push (34
+// calls in one run, none sized by 26004). The ids are CommonLib's own, copied
+// from its bodies since include/RE/Offsets.h names neither:
+// src/RE/T/TESHavokUtilities.cpp:38, RELOCATION_ID(25467, 26004), and :10,
+// RELOCATION_ID(25468, 26005);
+// addrlib: 26004 at 0x3fd450, 26005 at 0x3fd570 (1.6.1170).
+// Installed on AE alone, since the reads are 1.6.1170's
+inline REL::Relocation<std::uintptr_t> ScaleGameplayImpulseForce{
+  RELOCATION_ID(25467, 26004)
+};
+inline REL::Relocation<std::uintptr_t> AddExplosionImpulse{ RELOCATION_ID(
+  25468, 26005) };
 inline REL::Relocation<std::uintptr_t> ApplyMasksToRenderTargets{
   RELOCATION_ID(26454, 27040)
 };

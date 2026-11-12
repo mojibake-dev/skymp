@@ -284,6 +284,36 @@ constexpr std::pair<const char*, const char*> kLookOnlyRows[] = {
   { "ObjectReference", "CreateDetectionEvent" }
 };
 
+// the Undead FX build (ADR-060's amendment):
+// an actor's look rows, the action rows
+// a script makes on an actor, which its simulator's engine plays and every
+// other seat plays as the call (ADR-068 decision 1's ACTION, "a shader";
+// decision 6, an actor's scripts are its simulator's). Undead FX's decay and
+// eyes: EffectShader.Play and Stop (FunctionsDump.txt `Play(ObjectReference,
+// Float)`, `Stop(ObjectReference)`), VisualEffect.Play and Stop
+// (`Play(ObjectReference, Float, ObjectReference)`, `Stop(ObjectReference)`),
+// each NativeSubject::Arg0Method, its subject the first argument and its
+// call's self the effect form, and Actor.SetEyeTexture (`SetEyeTexture(
+// TextureSet akNewTexture)`); vanilla ReanimateAshPile's TurnToAsh: the
+// shader, Actor.SetAlpha (`SetAlpha(Float afTargetAlpha, Bool abFade)`),
+// SetCriticalStage (`SetCriticalStage(Int aiStage)`) and AttachAshPile
+// (`AttachAshPile(Form akAshPileBase)`); none latent. On a game-file actor
+// this seat simulates, each crosses in the batch as kind "action", its self
+// the effect form for an Arg0Method row (QueueLook), and the server relays
+// it to the actor's listeners. On a world object, on this seat's own player
+// or on an actor at or above 0xff000000 (a figure, what a seat places) it is
+// counted " (local)" and runs here alone, as before the rows: the server's
+// table gives these rows to an actor's simulator alone (wire-rules natives,
+// Owner::Simulator), and skymp5-client reads an Arg0Method row's epoch from
+// its self, which names no cell (scriptCallService's subjectOf names
+// Sound.Play's source alone), so a world object's look would be refused
+constexpr std::pair<const char*, const char*> kActorLookRows[] = {
+  { "EffectShader", "Play" },      { "EffectShader", "Stop" },
+  { "VisualEffect", "Play" },      { "VisualEffect", "Stop" },
+  { "Actor", "SetEyeTexture" },    { "Actor", "SetAlpha" },
+  { "Actor", "SetCriticalStage" }, { "Actor", "AttachAshPile" }
+};
+
 // ADR-068 rung 5 (the acting scope, ActingScope.h):
 // the local row whose result a scoped
 // stack reads as the acting player's figure (Game.GetPlayer, the Local
@@ -369,6 +399,8 @@ struct RowInfo
   // look-only row), and one of kLookOnlyRows
   bool look = false;
   bool lookOnly = false;
+  // the Undead FX build: one of kActorLookRows, an actor's look
+  bool actorLook = false;
   // rung 5: Game.GetPlayer's row (kPlayerRow), and the row's place among
   // kQuestRows, None for every other row
   bool getPlayer = false;
@@ -397,9 +429,10 @@ std::unordered_map<const RE::BSScript::IFunction*, std::size_t> g_rowOf;
 // PlatformCall::Scope or on the platform's borrowed stack, or a latent one
 // whose Stack's callback is a live VmCallback); " (not hosted)" a self this
 // seat does not own; " (local)" a row that never crosses (Game.GetPlayer,
-// an animation row on an actor); " (unrelayable)" an owned action row with
-// an array parameter; " (unresolved)" a subject that names no reference,
-// or an alias row's self that names no alias of a quest (rung 4);
+// an animation row on an actor, an actor's look row on anything but a
+// game-file actor, the Undead FX build's); " (unrelayable)" an owned action
+// row with an array parameter; " (unresolved)" a subject that names no
+// reference, or an alias row's self that names no alias of a quest (rung 4);
 // " (frame mismatch)" a dispatch whose top frame is not the native's own, or
 // whose arguments' page cannot be found, or a followed body's
 // motion call whose frame does not hold the row's declared shape; " (skipped)"
@@ -418,12 +451,14 @@ std::unordered_map<const RE::BSScript::IFunction*, std::size_t> g_rowOf;
 // place of its " (local)", or a player's own global's SetValue skipped in
 // place of its self's count); " (effect)" a PlaceAtMe on a self this
 // seat does not own, run inside this seat's own player's effect, its result
-// this seat's local helper (the effect rule's creation case); " (helper)"
-// a call
-// on such a helper, run here and crossing nowhere (the helper case); no
-// suffix,
-// an owned self's state row, run here and counted, and since rung 3 touched
-// (QueueTouch: the script record's trigger).
+// this seat's local helper (the effect rule's creation case), or an
+// actor's look
+// row on an actor this seat does not simulate, run inside an effect this
+// seat's own player cast and queued as this seat's (the Undead FX build); "
+// (helper)" a call on such a helper, run here and crossing nowhere
+// (the helper case); no suffix, an owned self's state row, run here and
+// counted,
+// and since rung 3 touched (QueueTouch: the script record's trigger).
 // An everyone row's calls are counted by self instead (g_rowSelves, the
 // flip's "Class.Name on <id>"), except an alias row's, batched on every seat
 // since rung 4; a batched call is the batch's, never counted
@@ -2255,6 +2290,22 @@ struct EffectPlacement
   const RE::BSScript::StackFrame* root = nullptr;
 };
 
+// the effect rule's one test, the helper's and the look's: the stack's root
+// frame (RootFrameOf, left in `root`) and its self's role as an active
+// effect this seat runs for its own player (Frida::PlayersEffect), kNone for
+// a root that is no such effect's
+Frida::PlayersEffectRole RootEffectRole(
+  const RE::BSScript::Stack* stack, RE::BSScript::IObjectHandlePolicy* policy,
+  const RE::BSScript::StackFrame*& root)
+{
+  root = RootFrameOf(stack);
+  const RE::BSScript::Object* object = root ? ObjectOf(root->self) : nullptr;
+  if (!object || !policy) {
+    return Frida::PlayersEffectRole::kNone;
+  }
+  return Frida::PlayersEffect(policy, object->GetHandle());
+}
+
 std::optional<EffectPlacement> EffectPlacementOf(
   const RowInfo& info, const RE::BSScript::Stack* stack,
   const RE::BSScript::StackFrame* top, std::uint32_t page,
@@ -2264,17 +2315,38 @@ std::optional<EffectPlacement> EffectPlacementOf(
   if (!base || !policy) {
     return std::nullopt;
   }
-  const RE::BSScript::StackFrame* root = RootFrameOf(stack);
-  const RE::BSScript::Object* object = root ? ObjectOf(root->self) : nullptr;
-  if (!object) {
-    return std::nullopt;
-  }
-  const Frida::PlayersEffectRole role =
-    Frida::PlayersEffect(policy, object->GetHandle());
+  const RE::BSScript::StackFrame* root = nullptr;
+  const Frida::PlayersEffectRole role = RootEffectRole(stack, policy, root);
   if (role == Frida::PlayersEffectRole::kNone) {
     return std::nullopt;
   }
   return EffectPlacement{ *base, role, root };
+}
+
+// the Undead FX build: an actor's look row's call queued as kind "action"
+// (OnCall's owned branch and the effect rule's), its self the subject, or
+// for an Arg0Method row the method's own, the effect form (EveryoneSelfId's
+// read, as a firing's look takes Sound.Play's Sound in OnFamilyCall), which
+// the server relays it on and the receiver runs it on; false, counted, when
+// the row cannot cross (an array parameter) or that self names no form, and
+// when the frame's arguments cannot be read (CallFromFrame's count)
+bool QueueLook(std::size_t row, const RowInfo& info,
+               const RE::BSScript::Stack* stack,
+               const RE::BSScript::StackFrame* top, std::uint32_t page,
+               std::uint32_t subject)
+{
+  if (!info.relayable) {
+    Count(row, kCountUnrelayable);
+    return false;
+  }
+  const std::uint32_t self = kRows[row].subject == NativeSubject::Arg0Method
+    ? EveryoneSelfId(top->self)
+    : subject;
+  if (self == 0) {
+    Count(row, kCountUnresolved);
+    return false;
+  }
+  return QueueFromFrame(row, info, stack, top, page, self);
 }
 
 // the seam's judgment of one dispatch, its tests in order (the cheapest
@@ -2451,8 +2523,17 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   const bool isActor = ref->GetFormType() == RE::FormType::ActorCharacter;
   // an animation row on an actor is the stream's (6.7: the boundary emits
   // nothing for actor animation rows; the table's Debug.SendAnimationEvent
-  // on an actor is local): every rung 2 action row is an animation row
-  if (native.kind == NativeKind::Action && isActor) {
+  // on an actor is local): every rung 2 action row is an animation row. An
+  // actor's look row (kActorLookRows, the Undead FX build) is none: it goes
+  // on to the owner below on a game-file actor other than this seat's own
+  // player, the one subject its channel names, and stays here, counted
+  // local, on anything else
+  if (native.kind == NativeKind::Action && isActor && !info.actorLook) {
+    Count(row, kCountLocal);
+    return marks;
+  }
+  if (info.actorLook &&
+      (!isActor || ref->formID == 0x14 || ref->formID >= 0xff000000)) {
     Count(row, kCountLocal);
     return marks;
   }
@@ -2554,6 +2635,42 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
         return marks;
       }
     }
+    // the Undead FX build ("a call made inside an active effect
+    // whose caster is the seat's own player counts as that seat's"): an
+    // actor's look row on a stack whose root is an active effect this seat
+    // runs with its own player the caster (RootEffectRole, the gate's own
+    // test) is this seat's whoever simulates the actor now, so the look a
+    // player's spell makes on its target crosses from the caster's seat:
+    // vanilla ReanimateAshPile's TurnToAsh on a thrall whose command ADR-060
+    // ends at its death, before the script's first Wait ends. Queued as an
+    // owned look is (QueueLook), under the script action's mark, and counted
+    // " (effect)", the first selves a window logged. An effect on this seat's
+    // own player (kTarget) keeps the owner's judgment. The server judges the
+    // actor by its simulator (wire-rules natives), so a report after the
+    // command's end is refused there (E_SCRIPTCALL_OWNER) until the server
+    // knows an effect's caster: that refusal is the probe's read
+    if (info.actorLook && g_effectHelpers) {
+      const RE::BSScript::StackFrame* root = nullptr;
+      if (RootEffectRole(stack, policy, root) ==
+          Frida::PlayersEffectRole::kCaster) {
+        if (!QueueLook(row, info, stack, top, page, ref->formID)) {
+          return marks;
+        }
+        marks.action = true;
+        Count(row, kCountEffect);
+        if (SelfLineDue(g_effectLines[row], ref->formID)) {
+          std::string script;
+          std::string function;
+          NameCaller(root, script, function);
+          logger::info("[verb:scripts] {}.{} on {:x}: run inside this seat's "
+                       "own player's effect ({}.{}, the player its caster) on "
+                       "an actor this seat does not simulate, queued as this "
+                       "seat's look (ADR-068 decision 6)",
+                       native.cls, native.fn, ref->formID, script, function);
+        }
+        return marks;
+      }
+    }
     if (native.kind == NativeKind::State && SkipsBody(info)) {
       marks.skip = true;
       marks.result = info.result;
@@ -2582,7 +2699,13 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   // an owned action row's extent is the script action's once its call
   // is queued below: a path that drops the call (unrelayable, a frame
   // mismatch) leaves the mark down, so the engine-level hooks still report the
-  // animation and nothing goes silent
+  // animation and nothing goes silent. An
+  // actor's look row, the actor simulated here, is queued with its effect
+  // form for an Arg0Method row's self (QueueLook)
+  if (info.actorLook) {
+    marks.action = QueueLook(row, info, stack, top, page, ref->formID);
+    return marks;
+  }
   if (!info.relayable) {
     Count(row, kCountUnrelayable);
     return marks;
@@ -2660,6 +2783,13 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
       info.lookOnly = true;
     }
   }
+  // the Undead FX build's actor look rows, by name
+  for (const auto& [cls, name] : kActorLookRows) {
+    if (_stricmp(kRows[row].cls, cls) == 0 &&
+        _stricmp(kRows[row].fn, name) == 0) {
+      info.actorLook = true;
+    }
+  }
   // rung 5's acting scope: GetPlayer's row and the Quest rows, by name
   info.getPlayer = _stricmp(kRows[row].cls, kPlayerRow.first) == 0 &&
     _stricmp(kRows[row].fn, kPlayerRow.second) == 0;
@@ -2680,8 +2810,10 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
   info.addItem = _stricmp(kRows[row].cls, kAddItemRow.first) == 0 &&
     _stricmp(kRows[row].fn, kAddItemRow.second) == 0;
   // the look rows: the action rows, the two
-  // motion rows among kTrapRows, and the look-only rows
-  info.look = kRows[row].kind == NativeKind::Action ||
+  // motion rows among kTrapRows, and the look-only rows; an actor's look row
+  // is never a trigger's own call on itself (OnCall keeps it off a world
+  // object before the trap family)
+  info.look = (kRows[row].kind == NativeKind::Action && !info.actorLook) ||
     info.trap == TrapRow::Motion || info.trap == TrapRow::Impulse ||
     info.lookOnly;
 }
@@ -2709,6 +2841,10 @@ const char* CrossingNote(const RowInfo& info)
   if (info.lookOnly) {
     return ", look only (a family trigger's own call from its firing "
            "seat)";
+  }
+  if (info.actorLook) {
+    return ", an actor's look (batched from its simulator, the Undead FX "
+           "build)";
   }
   if (info.alias) {
     return ", batched on every seat (an alias fill)";
@@ -3303,6 +3439,9 @@ void ScriptNatives::InstallHooks()
   for (const auto& [cls, name] : kLookOnlyRows) {
     WarnUnbound("look-only", cls, name);
   }
+  for (const auto& [cls, name] : kActorLookRows) {
+    WarnUnbound("actor look", cls, name);
+  }
   WarnUnbound("acting player", kPlayerRow.first, kPlayerRow.second);
   for (const auto& questRow : kQuestRows) {
     WarnUnbound("acting quest", questRow.cls, questRow.fn);
@@ -3339,17 +3478,20 @@ void ScriptNatives::InstallHooks()
   }
   logger::info("[verb:scripts] scriptNonOwnerSkip {}: {}",
                LeverName(g_nonOwnerSkip), skipping);
-  // the effect rule's switch, read beside the lever
+  // the effect rule's switch, read beside the lever; since
+  // the Undead FX build it carries an actor's look inside an effect this
+  // seat's own player cast as well
   g_effectHelpers = ClientSwitchOn("scriptEffectHelpers");
   if (g_effectHelpers) {
     logger::info("[verb:scripts] scriptEffectHelpers on: a PlaceAtMe of an "
                  "activator, a static or a light inside this seat's own "
                  "player's effect runs whatever its subject's owner, and what "
-                 "it places is this seat's local helper");
+                 "it places is this seat's local helper; an actor's look "
+                 "inside an effect this seat's player cast is this seat's");
   } else {
-    logger::info("[verb:scripts] scriptEffectHelpers off: a PlaceAtMe inside "
-                 "this seat's own player's effect is judged by its subject's "
-                 "owner, as every call is");
+    logger::info("[verb:scripts] scriptEffectHelpers off: a PlaceAtMe or an "
+                 "actor's look inside this seat's own player's effect is "
+                 "judged by its subject's owner, as every call is");
   }
   // the leveled landing's switch, read beside the lever,
   // and the AddItemFunctor hook Hooks::Install wrote at the plugin's load,

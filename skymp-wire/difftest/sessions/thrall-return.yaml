@@ -2,8 +2,9 @@
 # a full thrall's commander leaves and the same character logs in again; what T2 can reach of the return. c1 and c2 are new
 # characters (profiles 9 and 10), at the spawn in Tamriel's exterior cell (32, -15), form 0xbbb1 (cell-host's read); c1 is
 # actor 0xff000002 (see melee-reach); c3 is profile 9 again, c1's character, started at 14 s of c1's clock (difftest's
-# start_ms, after c1 has left; the session assumes the T2 gamemode gives a profile its character again at its next login, as the lab's
-# relaunch does). Each client's times below are its own. c1's steps are thrall-departure's with Dead Thrall (SPEL 0x7e8df,
+# start_ms, after c1 has left; the server's Spawn system gives a profile its character again at its next login,
+# skymp5-server/ts/systems/spawn.ts:20-24, as the lab's relaunch does, and the first T2 drew it). Each client's times below
+# are its own. c1's steps are thrall-departure's with Dead Thrall (SPEL 0x7e8df,
 # its MGEF 0x7e8e0's record 86,313,600 s, a full thrall's) for Reanimate Corpse: at 0.4 s c1 reports the cell
 # loaded and is granted it (HostGrant epoch 1), at 0.7 s it places a copy of Hilde's base (NPC_ 0x35533) before c2 logs in,
 # so the copy is 0xff000003 on both stacks and c2's figure 0xff000004, at 2.5 s kills it ("{{created:218419}}", a console

@@ -199,8 +199,9 @@ pub mod touch {
     /// frame; a grabbed prop let go).
     pub const DROP: u8 = 2;
     /// A shout's or spell's impulse, and a trap's world body its seat's own
-    /// script set moving (the core admits no other touch
-    /// on a world body).
+    /// script set moving. Since physics rung 4 (ADR-071) the core admits every
+    /// touch on a world body,
+    /// as on an item, so this is no longer a world body's only touch.
     pub const IMPULSE: u8 = 3;
 }
 

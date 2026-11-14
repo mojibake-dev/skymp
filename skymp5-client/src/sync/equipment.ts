@@ -152,7 +152,12 @@ export const syncSpellEquipment = (
 // deletes it, SkyrimSE+0x6D88F0 under Actor.UnequipAll reading the
 // process's equipped object, by its minidump). A figure the
 // server holds disabled is dressed once it is enabled again: FormView
-// keeps its apply pending until one lands.
+// keeps its apply pending until one lands. FormView also waits for a
+// copy's 3D (an actor with loaded 3D is in a process list): a copy just
+// enabled at its spawn may not be in one yet, which isDisabled() cannot
+// see (a copy right after a teardown). The
+// player's own paths take this test alone: its process is permanent and
+// its 3D is out during loads.
 export const cannotDress = (ac: Actor): boolean => ac.isDeleted() || ac.isDisabled();
 
 // ADR-050, slice 3: a puppet dressed by its

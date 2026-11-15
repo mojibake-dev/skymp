@@ -2568,7 +2568,8 @@ void InstallApplyMasksToRenderTargetsHook()
 }
 
 /**
- * HasOverlays on a figure's base (the fault
+ * HasOverlays on a figure's base, and on the player's own
+ * (the fault
  * it fixes: after c1's own player
  * turned vampire, NordRace 0x13746 to NordRaceVampire 0x88794, c1 drew c2's
  * figure with no head, a hollow helmet, while c2's view of c1 stayed right).
@@ -2601,7 +2602,30 @@ void InstallApplyMasksToRenderTargetsHook()
  * and is not the player's own (the player character's base object, compared
  * by pointer) gets false where the engine said true, so the engine builds
  * the figure's head from its own parts, as a seat whose player is no vampire
- * does; the player's own base and every other NPC get the engine's answer.
+ * does; every other NPC gets the engine's answer. The player's own base
+ * keeps the engine's true only while its race carries a head part list
+ * flag, kOverlayHeadPartList or kOverrideHeadPartList (TESRace.h:77-78):
+ * the engine's form id 7 branch reads neither (the code assumes it reads,
+ * in 24790, only the chargen race against the base's
+ * race, TESNPC+0x158, and an overlay-map entry), so a race with neither
+ * laid the player's pre-switch parts over its own: a player's own face
+ * kept PresetsEyes over the
+ * PresetsEyesVampire its script set.
+ * Paired with this hook: the plugin layer's row
+ * "race-flags 02019D08 clear 04000000"
+ * clears presetsRaceVampire's kOverlayHeadPartList at build; laid without
+ * that row, the vampire race carries the flag and the player's face keeps the
+ * engine's overlay copy. In the seats' engine order
+ * (101 plugins): every
+ * PlayableVampireList race's winning record carries kOverlayHeadPartList
+ * (0x54A08942, USSEP's or Dawnguard.esm's), so a vanilla vampire's own face
+ * keeps the engine's answer; WerewolfBeastRace 0xCDD84 (0x08288940) and
+ * Dawnguard.esm's DLC1VampireBeastRace 0x283A (0x48688940) carry
+ * kOverrideHeadPartList, so a beast form's own face keeps it too; the ten
+ * playable races (0x50A08943) carry neither, so after a switch away from
+ * the chargen race (alignRace's reconnect SetRace, skymp5-client
+ * raceMenuService.ts) the player's own face takes the base's parts, the
+ * record every other screen shows (probably benign, unmeasured).
  * Filtered in native: the form id compare comes first, so any other
  * NPC costs Gum's replace (its thread-local bookkeeping and a stack push,
  * FridaHookHandler.cpp's gum_interceptor_replace) and one compare beside the
@@ -2621,6 +2645,12 @@ constexpr uint32_t kPlayerBaseFormId = 0x7;
 // counts, the reporter below reads
 std::atomic<uint64_t> g_hasOverlaysOverrides{ 0 };
 std::atomic<uint32_t> g_hasOverlaysBases{ 0 };
+// the player's own base given false since launch: its race carries neither
+// head part list flag; the reporter prints its line before
+// the figures' line
+std::atomic<uint64_t> g_hasOverlaysOwnOverrides{ 0 };
+// the race the own-base line last named, so a new race prints a new line
+std::atomic<uint32_t> g_hasOverlaysOwnLastRace{ 0 };
 
 // the bases given their first line, by pointer. HasOverlays' thread is
 // unread (a 3D load may run on a job thread), so a mutex, taken on the
@@ -2650,12 +2680,37 @@ bool HasOverlaysReplacement(RE::TESNPC* npc)
   if (!engine) {
     return engine;
   }
-  // the player's own base keeps the engine's true (its own overlay parts);
   // with no player or base to compare against, nothing is overridden
   auto* player = RE::PlayerCharacter::GetSingleton();
   const RE::TESNPC* playerBase = player ? player->GetActorBase() : nullptr;
-  if (!playerBase || npc == playerBase) {
+  if (!playerBase) {
     return engine;
+  }
+  if (npc == playerBase) {
+    // the player's own base keeps the engine's true (its own overlay parts)
+    // while its race carries a head part list flag; the engine's form id 7
+    // branch reads neither, so this hook gives a race with neither no
+    // overlay on the player (above)
+    const RE::TESRace* race = npc->GetRace();
+    if (!race ||
+        race->data.flags.any(RE::RACE_DATA::Flag::kOverlayHeadPartList,
+                             RE::RACE_DATA::Flag::kOverrideHeadPartList)) {
+      return engine;
+    }
+    if (g_hasOverlaysOwnLastRace.exchange(
+          race->formID, std::memory_order_relaxed) != race->formID) {
+      // GetRaceData's slot is 1.6.1170's layout; on 1.7.104 it reads wrong,
+      // so the chargen race printed there is no evidence (the log alone)
+      const RE::TESRace* chargenRace = player->GetRaceData().charGenRace;
+      logger::info("[verb:appearance] HasOverlays on the player's own base: "
+                   "its race {:x} carries no Overlay Head Part List flag "
+                   "nor an override list, so the engine's true returned "
+                   "false (its chargen race {:x}; thread {})",
+                   race->formID, chargenRace ? chargenRace->formID : 0u,
+                   GetCurrentThreadId());
+    }
+    g_hasOverlaysOwnOverrides.fetch_add(1, std::memory_order_relaxed);
+    return false;
   }
   // the base first, then the override, so the reporter's read between the
   // two never shows an override from a base it has not counted
@@ -2690,8 +2745,18 @@ void StartHasOverlaysReporter()
 {
   std::thread([] {
     uint64_t reported = 0;
+    uint64_t reportedOwn = 0;
     for (;;) {
       std::this_thread::sleep_for(std::chrono::seconds(10));
+      const uint64_t own =
+        g_hasOverlaysOwnOverrides.load(std::memory_order_relaxed);
+      if (own != reportedOwn) {
+        logger::info("[verb:appearance] HasOverlays on the player's own "
+                     "base: the engine's true returned false {} time(s) so "
+                     "far (its race carries neither head part list flag)",
+                     own);
+        reportedOwn = own;
+      }
       const uint64_t now =
         g_hasOverlaysOverrides.load(std::memory_order_relaxed);
       if (now != reported) {
@@ -2722,7 +2787,8 @@ void InstallHasOverlaysHook()
         address, reinterpret_cast<void*>(&HasOverlaysReplacement),
         reinterpret_cast<void**>(&g_hasOverlaysOriginal))) {
     logger::error("[verb:appearance] Gum refused the HasOverlays "
-                  "replacement: a figure's base keeps the engine's answer");
+                  "replacement: a figure's base and the player's own "
+                  "keep the engine's answer");
     return;
   }
   StartHasOverlaysReporter();
@@ -2731,7 +2797,9 @@ void InstallHasOverlaysHook()
   logger::info("[verb:appearance] HasOverlays hook installed: "
                "TESNPC::HasOverlays (CommonLibSSE-NG Offset::TESNPC::"
                "HasOverlays, Address Library {} at +{:x}); a figure's base "
-               "gets false where the engine says true",
+               "gets false where the engine says true, and so does the "
+               "player's own when its race carries neither head part list "
+               "flag",
                RE::Offset::TESNPC::HasOverlays.id(),
                address - REL::Module::get().base());
 }

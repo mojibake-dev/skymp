@@ -1431,7 +1431,9 @@ mod ffi {
         /// The record the row keeps, so the core gathers a record row's
         /// facts (ADR-068 rung 4): 0 none, 1 the ref state, 2 the
         /// standing, 3 a placement, 4 a player's own (rung 5: its subject
-        /// 0x14, judged by player_own_judge after the owner step).
+        /// 0x14, judged by player_own_judge after the owner step), 5 a
+        /// quest's map marker (ADR-073 step 4's S6: its marker and
+        /// cause facts gathered).
         record: u8,
         /// The row's look channel, so the core gathers the subject's firing
         /// facts (ADR-068, wire-rules natives::Look): 0 never,
@@ -1490,6 +1492,20 @@ mod ffi {
         /// reporter and cell are the call's, so one never gathered (all
         /// zero) reads as a game without the cell loaded.
         firing: TriggerFiringFacts,
+        /// A quest marker's facts (ADR-073 step 4's S6; `record` 5 in
+        /// ScriptCallSubject, wire-rules natives::Facts):
+        /// the subject is a map marker by the master files, a reference
+        /// whose base is the MapMarker STAT 0x00000010; false for every
+        /// other row.
+        marker: bool,
+        /// Whose script made the call, by the game files' attachment of the
+        /// ScriptCall's `caller` class (wire-rules natives::Cause): 0 none,
+        /// 1 a quest's (a QUST's VMAD), 2 a topic info's (an INFO's), 3 a
+        /// scene's (a SCEN's); any other value reads as 0.
+        cause: u8,
+        /// The cause's quest is live for the reporter as the server holds
+        /// it (PartOne::QuestCauseLive); false for every other row.
+        cause_live: bool,
     }
 
     /// The rule's word on a reported script call.
@@ -1565,8 +1581,10 @@ mod ffi {
         /// PlaceActorAtMe), 4 a player's own (ADR-068 rung 5:
         /// Actor.SetRace, AddSpell, RemoveSpell, AddShout, RemoveShout,
         /// EquipItem on the reporter's own player, `subject` 0x14 and `seq`
-        /// 0, which the core hands player_own_judge); 0 for every other
-        /// verdict.
+        /// 0, which the core hands player_own_judge), 5 a quest's map marker
+        /// (ADR-073 step 4's S6, topic info or scene script on a map marker,
+        /// `seq` 0, which the core records for every player the quest is
+        /// shown to and relays live); 0 for every other verdict.
         record: u8,
         /// The argument naming the call's behavior graph event, for the
         /// "animates" line; -1 for none.
@@ -5387,6 +5405,14 @@ impl ScriptCalls {
             loader: gathered && f.firing.loader,
             nearest: if gathered { distance_of(f.firing.nearest) } else { None },
             subject_size: if gathered { f.firing.trigger_size } else { 0.0 },
+            marker: f.marker,
+            cause: match f.cause {
+                1 => natives::Cause::Quest,
+                2 => natives::Cause::TopicInfo,
+                3 => natives::Cause::Scene,
+                _ => natives::Cause::None,
+            },
+            cause_live: f.cause_live,
         };
         let mut out = quiet_script_call();
         match self.0.owner(shaped, &facts) {
@@ -6781,7 +6807,7 @@ mod tests {
         let notification = script_call_subject("Debug", "Notification", 0, &[text]);
         assert!(notification.row >= 52);
         assert_eq!(at.record, 0, "an action row keeps no record");
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, marker: false, cause: 0, cause_live: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[text, text], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.relay_self), (ScriptCallCode::Accepted, 0xaa8cb, 1, 0xaa8cb));
@@ -6818,6 +6844,42 @@ mod tests {
     }
 
     #[test]
+    fn the_bridge_records_a_quest_marker_from_its_live_cause() {
+        // ADR-073 step 4's S6: Riverwood's rumor INFO
+        // 0x24528's fragment TIF__00024528 calls AddToMap(true) on the
+        // Shrine of Azura's marker 0x92496 (a REFR of the MapMarker STAT
+        // 0x10, Skyrim.esm); `record` 5, kind 4 (a
+        // placement the server holds no reference for), cause 2 (a topic
+        // info's) whose quest the server holds live, from a guest at no epoch
+        let flag = ScriptArg { kind: 1, form_id: 0 };
+        let at = script_call_subject("ObjectReference", "AddToMap", 0x92496, &[flag]);
+        assert!(at.row >= 0);
+        assert_eq!((at.subject, at.record, at.look), (0x92496, 5, 0));
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x92496, epoch: 0, subject_kind: 4, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, marker: true, cause: 2, cause_live: true };
+        let mut s = new_script_calls();
+        let v = s.judge(at.row, &[flag], &facts, 0);
+        assert_eq!((v.code, v.subject, v.seq, v.record, v.keep_evidence, v.relay_fn.as_str()), (ScriptCallCode::Accepted, 0x92496, 0, 5, false, ""));
+        // no marker by the master files, no cause, a cause the bridge has no
+        // value for, a dead quest: each refused by its name
+        let not_marker = s.judge(at.row, &[flag], &ScriptCallFacts { marker: false, ..facts }, 0);
+        assert_eq!((not_marker.code, not_marker.name.as_str()), (ScriptCallCode::Row, "E_SCRIPTCALL_ROW"));
+        for cause in [0, 4, 255] {
+            let none = s.judge(at.row, &[flag], &ScriptCallFacts { cause, ..facts }, 0);
+            assert_eq!((none.code, none.name.as_str()), (ScriptCallCode::Owner, "E_SCRIPTCALL_OWNER"), "cause {cause}");
+        }
+        let dead = s.judge(at.row, &[flag], &ScriptCallFacts { cause_live: false, ..facts }, 0);
+        assert_eq!((dead.code, dead.name.as_str()), (ScriptCallCode::Owner, "E_SCRIPTCALL_OWNER"));
+        assert!(dead.why.starts_with("the calling topic info's quest is not live"), "{}", dead.why);
+        // the record rows' budget (the bridge names it, never a literal)
+        let mut b = new_script_calls();
+        for _ in 0..natives::BURST_RECORD {
+            assert_eq!(b.judge(at.row, &[flag], &facts, 0).record, 5);
+        }
+        let spent = b.judge(at.row, &[flag], &facts, 0);
+        assert_eq!((spent.code, spent.name.as_str()), (ScriptCallCode::Rate, "E_SCRIPTCALL_RATE"));
+    }
+
+    #[test]
     fn the_bridge_keeps_a_trap_hit_as_its_actors_evidence() {
         // Bleak Falls Temple's
         // draugr 0x800a6 hit by the middle blade 0x3ac35 on its host
@@ -6829,7 +6891,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "ProcessTrapHit", 0x800a6, &args);
         assert!(at.row >= 0);
         assert_eq!(at.subject, 0x800a6);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x800a6, epoch: 3, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x800a6, epoch: 3, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING, marker: false, cause: 0, cause_live: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &args, &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.keep_evidence, v.keep_last, v.audience), (ScriptCallCode::Accepted, 0x800a6, 0, true, false, 2));
@@ -7043,7 +7105,7 @@ mod tests {
         let at = script_call_subject("Actor", "SetRace", 0x14, &[race]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record), (0x14, 4));
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x14, epoch: 0, subject_kind: 3, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x14, epoch: 0, subject_kind: 3, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, marker: false, cause: 0, cause_live: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[race], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.audience), (ScriptCallCode::Accepted, 0x14, 0, 4, 2));
@@ -7198,7 +7260,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "Disable", 0x1fc43, &[flag]);
         assert!(at.row >= 0);
         assert_eq!(at.subject, 0x1fc43);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x1fc43, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x1fc43, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, marker: false, cause: 0, cause_live: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[flag], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.keep_evidence, v.keep_last, v.audience), (ScriptCallCode::Accepted, 0x1fc43, 1, 1, false, false, 2));
@@ -7341,7 +7403,7 @@ mod tests {
         // of malformed calls is cut off by the rate
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, marker: false, cause: 0, cause_live: false };
         let mut s = new_script_calls();
         // a shape that holds names the subject whose facts the core gathers
         let shaped = s.shape(at.row, &[text], facts.sender, facts.self_id, 0);
@@ -7404,7 +7466,7 @@ mod tests {
         // the next relay runs on from there
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, marker: false, cause: 0, cause_live: false };
         let mut calls = new_script_calls();
         assert_eq!(calls.seq_of(0xaa8cb), 0);
         calls.seed(0xaa8cb, 5);
@@ -7522,7 +7584,7 @@ mod tests {
         let float = ScriptArg { kind: 2, form_id: 0 };
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "SetAnimationVariableFloat", 0x3758c, &[text, float]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x3758c, epoch: 1, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 1, host: 0, host_epoch: 0, firing: NO_FIRING };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x3758c, epoch: 1, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 1, host: 0, host_epoch: 0, firing: NO_FIRING, marker: false, cause: 0, cause_live: false };
         let mut calls = new_script_calls();
         let v = calls.judge(at.row, &[text, float], &facts, 0);
         assert_eq!((v.code, v.seq, v.keep_var, v.keep_last, v.relay_fn.as_str()), (ScriptCallCode::Accepted, 1, 4, false, "SetAnimationVariableFloat"));
@@ -7550,7 +7612,7 @@ mod tests {
         assert_eq!(script_call_subject("ObjectReference", "PlayAnimation", 0xb6d3f, &[text]).look, 1);
         assert_eq!(script_call_subject("ObjectReference", "SetOpen", 0xb6d3f, &[flag]).look, 0);
         let firing = TriggerFiringFacts { reporter: 0xff00_0001, cell: 0x371de, host: 0xff00_0000, loader: true, nearest: 40.0, trigger_size: 64.0 };
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0xb6d3f, epoch: 0, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0xb6d3f, epoch: 0, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing, marker: false, cause: 0, cause_live: false };
         let mut calls = new_script_calls();
         let v = calls.judge(motion.row, &[number, flag], &facts, 0);
         assert_eq!((v.code, v.look, v.seq, v.relay_self, v.relay_fn.as_str(), v.relay_args.as_slice()), (ScriptCallCode::Accepted, true, 1, 0xb6d3f, "SetMotionType", &[0u8, 1][..]));

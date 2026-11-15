@@ -37,6 +37,7 @@ struct TriggerEntries;  // wire-bridge's (ADR-068 triggers), opaque here
 struct QuestRuns;       // wire-bridge's (ADR-068 rung 5), opaque here
 struct ScriptVariables; // wire-bridge's (ADR-068 rung 5), opaque here
 struct PlayerOverlays;  // wire-bridge's (ADR-068 rung 5), opaque here
+struct CreatedRefs;     // wire-bridge's (ADR-073), opaque here
 }
 
 using ProfileId = int32_t;

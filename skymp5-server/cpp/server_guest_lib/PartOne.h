@@ -459,8 +459,29 @@ public:
     // its drop left the stored look as it was, nullptr when it did not
     size_t unanswered = 0;
     const char* presetLeft = nullptr;
+    // RecordOwnHeadParts's: the reported parts the stored
+    // look now names in place of its entry of their HDPT type
+    size_t rewritten = 0;
   };
   HeadPartRecord RecordHeadPart(MpActor& actor, uint32_t part);
+  // (lab notes
+  // stage53-reads.md, train53-greens): a player's own game's report of the
+  // head parts it draws on its own player (OwnHeadParts 82, R2), judged by
+  // the caller (wire-rules player_own::own_head_parts: its race the recorded
+  // one, every part an HDPT that race may wear). `actor`'s
+  // look wears exactly `parts`, in the engine's order, when it does not wear
+  // that set already; and the stored RaceMenu look names each reported part
+  // whose HDPT type the report names once in place of its entry of that type
+  // (WearHeadPartInLook, a recorded ChangeHeadPart's write), since that
+  // look's load on a figure, and on the player after a login, replaces the
+  // base's parts by type and would put the old part back. A type the report
+  // names
+  // more than once (two Misc parts, a mouth and a hairline) is no slot to
+  // rewrite by, so the stored look's entries of it stay; a stored look entry
+  // of a type the report lacks stays too. What each record took; the words
+  // to the other games are the caller's
+  HeadPartRecord RecordOwnHeadParts(MpActor& actor,
+                                    const std::vector<uint32_t>& parts);
   // a recorded SetRace's look for its new
   // race, `actor`'s appearance
   // already wearing `race`. Every head part whose race list

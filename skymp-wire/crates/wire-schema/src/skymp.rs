@@ -3037,8 +3037,11 @@ wire_struct! {
     /// include/RE/T/TESNPC.h:242-255 and :285-286): its overlay list
     /// (GetBaseOverlays, GetNumBaseOverlays) while the engine answers
     /// HasOverlays and the list holds parts, else its base list (headParts,
-    /// numHeadParts), CommonLib's own reading of a type's current part
-    /// (src/RE/T/TESNPC.cpp:94-97). The gap it closes: after a turn to KhajiitRaceVampire a player's
+    /// numHeadParts): CommonLib's reading of a type's current part
+    /// (src/RE/T/TESNPC.cpp:94-97) while the overlay list holds parts, but
+    /// where HasOverlays answers true over an empty overlay list CommonLib's
+    /// reading names no part (:111-123) and this read takes the base list.
+    /// The gap it closes: after a turn to KhajiitRaceVampire a player's
     /// own game draws FemaleEyesKhajiitVampire 0xee87f from
     /// its overlay list while every other game's figure of it keeps its
     /// stored look's eyes 0xee878. Client to server, reliable, R2 (the owner

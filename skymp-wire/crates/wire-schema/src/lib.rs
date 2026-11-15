@@ -166,10 +166,17 @@ use bounded::{String, Vec};
 /// names a talk, a quest's lead (its own package on its alias actor) or a
 /// scene its seat started, and outlives a grant into its cell. Taken as the
 /// number the merge order gives ADR-073's first step after canon's 44,
-/// C4's 45 and the
-/// physics heads' 46 (rung 1's 45 and rung 2's 46 above, merged into
-/// one branch after this step and carried under 47).
-pub const SCHEMA_VERSION: u16 = 47;
+/// ADR-060's return's 45 and the physics heads' 46; it shipped alone in
+/// its own server and client builds.
+/// 48: no shape of its own: the physics heads' 45 and 46 above (PropOwner's
+/// player 0, PropTransform v2 and PropClaim v2; ADR-071 rungs 1 to 5a,
+/// the statics included), merged after 47's
+/// images carried step 5a alone, so a 47 peer would pass the handshake and
+/// drop each v2 sample, claim and player-0 word with no sign (45's
+/// reason, 42's precedent). In the merge order ADR-060's return (written as
+/// 45 on its branch, a number physics rung 1 also shipped) takes the number
+/// its merge comes to.
+pub const SCHEMA_VERSION: u16 = 48;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

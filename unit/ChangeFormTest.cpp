@@ -825,8 +825,8 @@ TEST_CASE("A fated respawn drops the body's held change-form record",
 
 // physics rung 5a (ADR-071 decision 5): a body is a row of the prop table,
 // its death's simulator's, while the change-form rule stays the cell's: the
-// host's record of a body whose live row it holds is still
-// recorded at the cell's epoch, the row's epoch apart from it
+// host's record of a body whose live row it holds is
+// still recorded at the cell's epoch, the row's epoch apart from it
 TEST_CASE("A host's change form for a body whose live row it holds is "
           "recorded at the cell's epoch",
           "[ChangeForm][NpcFate][espm]")

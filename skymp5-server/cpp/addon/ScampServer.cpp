@@ -473,7 +473,8 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
         ? serverSettings.at("sharedQuests").dump()
         : std::string("[]"));
     // ADR-068 rung 5: the quest scope, `questScope` ("off", the default,
-    // measures; "derived" acts) and `playerQuests` (the census's list half);
+    // measures; "derived" acts), `playerQuests` (the census's list half) and
+    // `playerStartedQuests` (its started half);
     // the condition-read script variables, `conditionVariables`;
     // and the census's per-quest companions, `playerQuestGlobals`,
     // `playerQuestVariables` and `playerQuestCallers`, the same way (an
@@ -484,7 +485,8 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
                                           : std::string(fallback);
     };
     partOne->SetQuestScopeSettings(settingOr("questScope", "\"off\""),
-                                   settingOr("playerQuests", "[]"));
+                                   settingOr("playerQuests", "[]"),
+                                   settingOr("playerStartedQuests", "[]"));
     partOne->SetScriptVariablesSettings(settingOr("conditionVariables", "[]"));
     partOne->SetPlayerQuestSettings(settingOr("playerQuestGlobals", "{}"),
                                     settingOr("playerQuestVariables", "{}"),

@@ -646,6 +646,21 @@ void RerollOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
 
 void RerollTask(uint32_t refrId, uint32_t tick);
 
+// the branch of RerollOnGameThread that reaches 37323: a living leveled
+// clone whose pick is not the fate's (its dead and redress-alone branches
+// never re-roll)
+bool ReachesEngineReroll(RE::Actor* actor, const Fates::Fate& fate)
+{
+  if (actor->IsDead() ||
+      !actor->extraList.HasType(RE::ExtraDataType::kLeveledCreature)) {
+    return false;
+  }
+  const auto* leveled = actor->extraList.GetByType<RE::ExtraLeveledCreature>();
+  const uint32_t pickedId =
+    leveled && leveled->templateBase ? leveled->templateBase->formID : 0;
+  return !(pickedId != 0 && pickedId == fate.baseId);
+}
+
 // The re-roll's
 // one entry for both of its callers (rerollActor's task and the stand-up's),
 // never while the engine holds a weapon-animation request for the actor: the
@@ -654,12 +669,23 @@ void RerollTask(uint32_t refrId, uint32_t tick);
 // without cancelling it while the request waits, which the manager's
 // dispatcher (63997) then calls. Deferred to a later tick, bounded
 // (WeaponAnimGuard); the deferred run reads the fate and the actor again.
-// What a request the re-roll's own reload starts meets inside this task is
-// not waited on (a known limit, the trace's to read).
+// Only the branch that reaches 37323 waits (ReachesEngineReroll): the dead
+// reconcile and the two redress-alone branches run at once, as redressActor
+// and dressBody do, so the stand-up's same-task redress of a matching pick
+// stays in its task. What a request the re-roll's own
+// reload starts meets inside this task is not waited on (a known limit, the
+// trace's to read).
 WeaponAnimGuard::Decision RerollWhenIdle(RE::Actor* actor,
                                          const Fates::Fate& fate,
                                          uint32_t refrId, uint32_t tick)
 {
+  if (!ReachesEngineReroll(actor, fate)) {
+    if (tick > 0) {
+      WeaponAnimGuard::Forget(WeaponAnimGuard::Kind::kReroll, refrId);
+    }
+    RerollOnGameThread(actor, fate, refrId);
+    return WeaponAnimGuard::Decision::kRun;
+  }
   const auto decision = WeaponAnimGuard::Check(
     WeaponAnimGuard::Kind::kReroll, actor, refrId, tick,
     [refrId](uint32_t next) {

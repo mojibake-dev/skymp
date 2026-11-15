@@ -1545,6 +1545,12 @@ void ApplyOnMainThread(const ApplyJob& job, std::uint32_t tick)
     // (FateApi's shape: a lookup under the forms map's lock belongs where
     // the engine takes that lock itself)
     auto* again = RE::TESForm::LookupByID<RE::TESObjectREFR>(formId);
+    // a deferred apply whose reference is gone, or no longer an actor,
+    // never reaches the guard again: its waiting mark goes here, so the
+    // form's next apply is not refused as folded
+    if (tick > 0 && !(again && again->As<RE::Actor>())) {
+      WeaponAnimGuard::Forget(WeaponAnimGuard::Kind::kLoadGame, formId);
+    }
     // The Temple crash (two candidate causes, not yet confirmed by a
     // trace): the lay's Actor::LoadGame (slot 0x0F) rebuilds the copy's
     // process while the engine may hold a weapon-animation request for it,

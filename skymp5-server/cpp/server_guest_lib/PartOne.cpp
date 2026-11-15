@@ -1047,6 +1047,10 @@ void PartOne::HandlePacket(void* partOneInstance, Networking::UserId userId,
                          actor->GetFormId(), container->GetFormId());
             container->RemoveContainerOccupant(*actor);
           }
+          // and the world book its game had open (break
+          // 3): the next game holds no Book Menu, so its first activation of
+          // that book is an open, never a take
+          actor->SetOpenBook(0);
           // every cell it hosts starts its grace; the clock passes them on
           this_->pImpl->cells->gone(actor->GetFormId(), SteadyNowMs());
           // and the world streamer hands its stream on (ADR-068 rung

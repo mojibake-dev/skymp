@@ -139,5 +139,8 @@ enum class MsgType : uint8_t
   ScriptVariables = 81, // ADR-068 rung 5: the condition-read script
                         // variables any seat reports, the latest write
                         // recorded per key, a player's own keys its own
+  OwnHeadParts = 82,    // the head parts (HDPT records) the player's own game
+                        // draws on its own player after its race changed,
+                        // recorded as its look (R2)
   Max
 };

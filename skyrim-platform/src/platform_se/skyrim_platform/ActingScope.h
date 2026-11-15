@@ -79,11 +79,12 @@ struct Player
 // (SendTriggerEvent's arm), whose stages this seat's own engine sets, so
 // this seat is their cause seat. A chained request or arm (the seam's
 // propagation inside a scoped stack) inherits its parent scope's root
-// unchanged. A scene start under kRelayed alone is skipped
-// (ADR-073): a trigger's host starts the trigger's scenes
+// unchanged. A scene start under kRelayed alone is counted
+// (ADR-073; the skip waits on step 5a's scene claim):
+// a trigger's host starts the trigger's scenes
 // (defaultStartSceneTrigScript) and its stages' fragments' scenes (MS13's
 // 38386 stage 10, Lucan and Camilla the host's). A default Scope's kTrigger
-// skips nothing
+// counts nothing
 enum class RootKind : uint8_t
 {
   kRelayed,

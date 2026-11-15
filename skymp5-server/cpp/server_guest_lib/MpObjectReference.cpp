@@ -1021,6 +1021,9 @@ bool MpObjectReference::BuildScriptStateApply(
   out.seq = record->seq;
   out.event = record->event;
   out.scripts = record->scripts;
+  // the last graph state an
+  // owner's record gave, as its engine saved it
+  out.graph = record->graph;
   // the reference's graph variables as kept now, at the serve, each with
   // its own sequence, never stamped at the record's take (a stack whose only
   // act sets a variable takes no new record). A name comes from a script

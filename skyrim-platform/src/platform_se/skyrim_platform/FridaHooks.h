@@ -118,6 +118,17 @@ enum class PlayersEffectRole : std::uint8_t
 PlayersEffectRole PlayersEffect(RE::BSScript::IObjectHandlePolicy* policy,
                                 RE::VMHandle handle);
 
+// ADR-068 decision 6, applied to an actor's aliases and effects: the
+// Papyrus event gate's owner
+// rule on or off (OnSendEventEnter). On, the default, one to an active
+// effect on an actor that is not the player on the seat that simulates the
+// effect's target, each tallied; off, the rule asks nothing and the gate is
+// the block's as before.
+// ScriptNatives::InstallHooks sets it once at kDataLoaded from the client
+// setting scriptOwnerEvents. Threadsafe
+void SetScriptOwnerEvents(bool on);
+bool ScriptOwnerEventsOn();
+
 // ADR-068: the presser rule's
 // held entries (an enter to a scripted world trigger it blanked while the
 // presser's owner was undecided here, an NPC standing inside at this seat's

@@ -202,7 +202,13 @@ use bounded::{String, Vec};
 /// positional, so a 50 client's report arrives two presence bytes short and is
 /// refused as Malformed while the handshake passed (45's reason, 42's and
 /// 48's precedent).
-pub const SCHEMA_VERSION: u16 = 51;
+/// 52: MagicEffects' per-effect `caster` (ADR-060's return): the
+/// server's form id of who applied each effect, 0 for none, so a fresh game
+/// that simulates a full thrall knows whether its own player is the
+/// thrall's caster and commands it. Merged after 51's
+/// tree, so it takes the next number (the merge order), one number,
+/// one shape (45's reason).
+pub const SCHEMA_VERSION: u16 = 52;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

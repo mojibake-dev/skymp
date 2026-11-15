@@ -318,34 +318,37 @@ constexpr QuestRowName kQuestRows[] = { { "Quest", "SetCurrentStageID",
 constexpr std::pair<const char*, const char*> kGlobalSetRow{ "GlobalVariable",
                                                              "SetValue" };
 
-// ADR-073 (the stage's cause seat owns a scene a
+// Scene starts, with ADR-073 step 5a's scene claim (ADR-073 decision 6,
+// a scene is owned by the seat that started it, which claims its
+// actors until it ends; the stage's cause seat owns a scene a
 // fragment starts; the ritual scene 5dba7, started and stopped on
 // the guest that applied the relayed stage 185): the
-// two natives that start a scene (FunctionsDump.txt: Scene's `ForceStart()`
-// and `Start()`, not latent, no return), whose call inside an acting scope
-// rooted at a relay (ActingScope::RootKind::kRelayed: a stage, a start or a
-// stop another seat set, applied here, and everything chained inside it) is
-// counted and said here (OnCall's step (0)), and run. The skip ADR-073 asks
-// for (this seat not the stage's cause seat) waits on ADR-073 step 5a's
-// scene claim (the scene's row claims its actors for its starting
-// seat): skipped before it, a
-// scene a guest's own stage starts (its dialogue fragment, in a cell
-// another seat hosts) played on no seat, the host skipping its relayed
-// copy and the guest's puppet rule stopping its own. Until then
-// PuppetService's rule decides: the host plays the scene, and a puppet
-// seat's copy is stopped and its end fragment's stage held. A
-// scope rooted at a trigger entry (kTrigger), its chained stages' included,
-// is not counted: this seat's engine set those stages for the presser
-// (defaultStartSceneTrigScript; MS13's 38386 stage 10). No table row holds
-// them (NativeRows.inc), so InstallHooks binds the game module's IFunction
-// of each by class and name, written before the dispatch hook attaches and
-// never after
+// two natives that start a scene (FunctionsDump.txt: Scene's `Start()` and
+// `ForceStart()`, not latent, no return), in that order (NoteSceneStart
+// reads index 1 as forced). OnCall's step (0) skips a call inside an acting
+// scope rooted at a relay (ActingScope::RootKind::kRelayed: a stage, a start
+// or a stop another seat set, applied here, and everything chained inside
+// it), this seat not the stage's cause seat, counted and said; the cause
+// seat runs the fragment natively, starts the scene there and claims its
+// actors (the client's SceneClaimService), so the scene plays there whoever
+// hosts the cell. Every other call runs and is told to the client as this
+// seat's own start (sceneStart): one outside a scope, or under a trigger
+// entry's root (kTrigger), whose stages this seat's engine set for the
+// presser (defaultStartSceneTrigScript; MS13's 38386 stage 10), so this seat
+// is their cause seat. A stopgap under ADR-073 decision 5 (c): step 4's
+// generated rows, sending a non-owner's call to the scene's owner (decision
+// 11), replace it. No table row holds them (NativeRows.inc,
+// natives_table.rs and its ledger are unchanged by them), so InstallHooks
+// binds the game module's IFunction of each by class and name without case,
+// written before the dispatch hook attaches and never after
 constexpr std::pair<const char*, const char*> kSceneStartNatives[] = {
   { "Scene", "Start" },
   { "Scene", "ForceStart" }
 };
 std::array<const RE::BSScript::IFunction*, std::size(kSceneStartNatives)>
   g_sceneStarts{};
+// the starts told to the client so far (NoteSceneStart's lines)
+std::atomic<uint64_t> g_sceneStartsTold{ 0 };
 
 // the effect rule (ADR-068 decision 6): the row
 // whose call inside this seat's own player's effect may
@@ -497,10 +500,10 @@ std::array<std::array<std::atomic<std::uint32_t>, kCountKinds>, kRowCount>
 // not hold (a PlayerRef property is a 0x14 self on any native),
 // raised at the flush as one row, "untabled native (acting)"
 std::atomic<std::uint32_t> g_actingUntabled{ 0 };
-// the scene starts counted inside a relayed scope (run
-// until ADR-073 step 5a's scene claim), raised at the flush as their own
-// row, so the acting row counts swaps alone
-std::atomic<std::uint32_t> g_sceneCounted{ 0 };
+// the scene starts skipped inside a relayed scope (the
+// cause seat starts the scene and claims its actors, ADR-073 step 5a),
+// raised at the flush as their own row, so the acting row counts swaps alone
+std::atomic<std::uint32_t> g_sceneSkipped{ 0 };
 
 // an everyone row's selves in one window, the flip's bound (kSelvesPerRow)
 // on fixed slots: a slot's key is kSlotUsed | the self's form id, 0 while
@@ -1115,7 +1118,7 @@ std::array<LineSlots, kRowCount> g_skipLines{};
 // case's call on a helper, on the same slots and bound
 std::array<LineSlots, kRowCount> g_effectLines{};
 std::array<LineSlots, kRowCount> g_helperLines{};
-// the counted scene starts' lines, by the scene's form
+// the skipped scene starts' lines, by the scene's form
 // id, on the same slots and bound
 LineSlots g_sceneLines{};
 
@@ -2026,6 +2029,18 @@ std::optional<ActingScope::Scope> ScopeOfCall(
   if (!joined) {
     return std::nullopt;
   }
+  if (joined->capped) {
+    // a stack its arm's cap left out (a trigger entry's
+    // cap too): the first three per
+    // scope, then every hundredth overall
+    if (ActingScope::LineDue(joined->scope.seq, ActingScope::Line::kRefuse)) {
+      logger::info("[verb:quests] stack {} rooted at {:x} left out of {}: "
+                   "its arm joined its {} stack(s)",
+                   stack->stackID, root, ScopeText(joined->scope),
+                   joined->joins);
+    }
+    return std::nullopt;
+  }
   if (ActingScope::LineDue(joined->scope.seq, ActingScope::Line::kJoin)) {
     logger::info("[verb:quests] stack {} rooted at {:x} joined {} ({} "
                  "stack(s) joined by its arm)",
@@ -2102,19 +2117,21 @@ std::uint32_t SwapPlayer(const RE::BSScript::IFunction* fn,
   return swapped;
 }
 
-// whether fn is one of the bound scene starts (kSceneStartNatives), asked
-// only on a stack scoped to a relay's root
+// whether a dispatch is one of kSceneStartNatives' bound natives, two
+// pointer compares (the only cost to every other native; step 5a's
+// sceneStart needs every start, scoped or not)
 bool IsSceneStart(const RE::BSScript::IFunction* fn)
 {
-  return std::find(g_sceneStarts.begin(), g_sceneStarts.end(), fn) !=
+  return fn &&
+    std::find(g_sceneStarts.begin(), g_sceneStarts.end(), fn) !=
     g_sceneStarts.end();
 }
 
 // a skipped scene start's line, the first per scene in each census
 // window (g_sceneLines;
 // the scene by its self's handle, EveryoneSelfId's read, 0 when it names no
-// form): which start, the calling script, the scope's player, and why it
-// runs
+// form): which start, the calling script, the scope's player, and why it is
+// skipped
 void LogRelayedSceneStart(const RE::BSScript::IFunction* fn,
                           const RE::BSScript::Stack* stack,
                           const ActingScope::Scope& scope)
@@ -2127,9 +2144,9 @@ void LogRelayedSceneStart(const RE::BSScript::IFunction* fn,
   std::string caller;
   std::string handler;
   NameCaller(top->previousFrame, caller, handler);
-  logger::info("[verb:quests] {}.{} on {:x} from {}.{}: run inside {}, "
-               "rooted at a relay, stack {}; the skip (ADR-073) waits "
-               "on step 5a's scene claim, the puppet rule decides until then",
+  logger::info("[verb:quests] {}.{} on {:x} from {}.{}: skipped inside {}, "
+               "rooted at a relay, stack {}; the stage's cause seat starts "
+               "the scene and claims its actors (ADR-073 step 5a)",
                fn->GetObjectTypeName().c_str(), fn->GetName().c_str(), scene,
                caller, handler, ScopeText(scope), stack->stackID);
 }
@@ -2447,6 +2464,62 @@ std::optional<EffectPlacement> EffectPlacementOf(
   return EffectPlacement{ *base, role, root };
 }
 
+// a Scene.Start or ForceStart, told to the client on the next tick as
+// sceneStart: the scene's form id by its self's handle (a plain form's, the
+// encoding above), whether it was forced, and an acting player (a server id,
+// 0 for none). With 0 the start is this seat's own, and the client's
+// SceneClaimService marks the scene so and claims its actors; with
+// another player's id it would be a relayed fragment's, the stage's cause
+// seat's, which the client notes as that seat's. OnCall tells every
+// start that runs here as this seat's own and never tells one it skips
+// (a relayed root's), so on this tree the client's other branch is not
+// reached from here. Asked only for those two natives. The code assumes
+// a quest fragment's Scene.Start reaches this dispatch with the native's
+// own frame on top (step (c)'s test) and the scene as its self; the first
+// three told and every hundredth are logged, so one lab run reads it
+void NoteSceneStart(const RE::BSScript::IFunction* fn,
+                    const RE::BSScript::Stack* stack,
+                    std::uint32_t actingPlayer)
+{
+  const RE::BSScript::StackFrame* top = stack ? stack->top : nullptr;
+  if (!top || top->owningFunction.get() != fn) {
+    return;
+  }
+  const RE::BSScript::Object* object = ObjectOf(top->self);
+  if (!object) {
+    return;
+  }
+  const RE::VMHandle handle = object->GetHandle();
+  if (!IsPlainFormHandle(handle)) {
+    return;
+  }
+  const std::uint32_t sceneId = FormIdOfHandle(handle);
+  const bool forced = fn == g_sceneStarts[1];
+  const auto n = g_sceneStartsTold.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (n <= 3 || n % 100 == 0) {
+    if (actingPlayer == 0) {
+      logger::info("[verb:npc-talk] Scene.{} on {:x}, stack {}: this seat's "
+                   "own start, told as sceneStart ({} so far)",
+                   forced ? "ForceStart" : "Start", sceneId, stack->stackID,
+                   n);
+    } else {
+      logger::info("[verb:npc-talk] Scene.{} on {:x}, stack {}: inside "
+                   "acting player {:x}'s scope, that seat's start, told as "
+                   "sceneStart ({} so far)",
+                   forced ? "ForceStart" : "Start", sceneId, stack->stackID,
+                   actingPlayer, n);
+    }
+  }
+  SkyrimPlatform::GetSingleton()->AddTickTask(
+    [sceneId, forced, actingPlayer](Napi::Env env) {
+      auto obj = Napi::Object::New(env);
+      AddObjProperty(&obj, "sceneId", sceneId);
+      AddObjProperty(&obj, "forced", forced);
+      AddObjProperty(&obj, "acting", actingPlayer);
+      EventsApi::SendEvent("sceneStart", { obj });
+    });
+}
+
 // the seam's judgment of one dispatch, its tests in order (the cheapest
 // test first). The body runs unless the lever skips it (marks.skip)
 Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
@@ -2470,29 +2543,41 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     marks.skip = true;
     marks.result = fn->GetReturnType().GetUnmangledRawType();
   }
-  // ADR-073: a Scene.Start or ForceStart inside an acting
-  // scope rooted at a relay (kRelayed: a stage or a word another seat set,
-  // applied here, or a stage chained inside one; never a trigger entry's
-  // root, whose stages this seat's engine set) is the stage's cause seat's.
-  // Until ADR-073 step 5a's scene claim gives the cause seat the
-  // scene's actors, the call runs here and PuppetService's rule decides:
-  // the host plays it, a puppet seat's copy is stopped and its end
-  // fragment's stage held; the would-be skip is counted on its
-  // own census row and said (LogRelayedSceneStart). Scene.Start is untabled,
-  // so returning here equals falling through (the skip ships
-  // with the claim).
+  // with step 5a's scene claim (ADR-073 decision 6): a Scene.Start or
+  // ForceStart is the stage's cause seat's, and a
+  // scene's run and its fragments are the seat's that started it (ADR-073
+  // decision 9). Inside an acting scope rooted at a relay (kRelayed: a stage
+  // or a word another seat set, applied here by setActingPlayer or
+  // setRelayedScope, or a stage chained inside one) this seat is not the
+  // cause seat, whoever the scope's player is: the call is skipped as a call
+  // on an absent figure is (the frame left alone, the native's declared
+  // return's empty result, None), counted on its own census row, said
+  // (LogRelayedSceneStart) and never told, since it never starts here. Any
+  // other call runs and is told as this seat's own start (NoteSceneStart,
+  // acting none), so SceneClaimService claims the scene's actors here: one
+  // outside a scope, or under a trigger entry's root (kTrigger), whose
+  // stages this seat's engine set for the presser (MS13's 38386 stage 10), a
+  // scope whose player is the presser and not the scene's owner. The skip
+  // returns with the claim:
+  // before it, a scene a guest's own stage started in a cell another seat
+  // hosts played on no seat; now the guest's start claims the host's actors
+  // and the puppet rule leaves its copy playing while the claim is pending.
   // The code assumes a relayed fragment's Scene.Start runs on the stack its
   // first native joined (Fragment_7's Game.GetPlayer, before the start), so
-  // the guest logs this line for scene 5dba7
-  if (scope && !marks.skip && scope->root == ActingScope::RootKind::kRelayed &&
-      IsSceneStart(fn)) {
-    g_sceneCounted.fetch_add(1, std::memory_order_relaxed);
-    LogRelayedSceneStart(fn, stack, *scope);
-    return marks;
+  // the guest logs the skip for scene 5dba7 and no PuppetService stop of it
+  if (!marks.skip && IsSceneStart(fn)) {
+    if (scope && scope->root == ActingScope::RootKind::kRelayed) {
+      marks.skip = true;
+      marks.result = fn->GetReturnType().GetUnmangledRawType();
+      g_sceneSkipped.fetch_add(1, std::memory_order_relaxed);
+      LogRelayedSceneStart(fn, stack, *scope);
+      return marks;
+    }
+    NoteSceneStart(fn, stack, 0);
   }
   // (a) not a tabled native: nothing more, the only cost of every other
-  // native in the game (step (0)'s one relaxed load outside a scope, and one
-  // hash lookup)
+  // native in the game (step (0)'s one relaxed load outside a scope, the
+  // scene starts' two pointer compares, and one hash lookup)
   const auto it = g_rowOf.find(fn);
   if (it == g_rowOf.end()) {
     if (swapped != 0) {
@@ -3072,7 +3157,7 @@ void FlushCensus(uint64_t now)
     FreeLineSlots(g_effectLines[row]);
     FreeLineSlots(g_helperLines[row]);
   }
-  // the counted scene starts, logged again in the next window
+  // the skipped scene starts, logged again in the next window
   FreeLineSlots(g_sceneLines);
   // rung 5: the acting scope's swaps on natives no row holds, one row
   const uint32_t untabled = g_actingUntabled.exchange(0);
@@ -3080,11 +3165,9 @@ void FlushCensus(uint64_t now)
     rows.emplace_back("untabled native (acting)", untabled);
     total += untabled;
   }
-  // the scene starts a relayed scope would skip, run until the scene claim
-  if (const uint32_t scenes = g_sceneCounted.exchange(0)) {
-    rows.emplace_back("scene start in a relayed scope (V-scene, run until "
-                      "step 5a)",
-                      scenes);
+  // the skipped scene starts (the cause seat starts each)
+  if (const uint32_t scenes = g_sceneSkipped.exchange(0)) {
+    rows.emplace_back("scene start skipped (relayed scope, V-scene)", scenes);
     total += scenes;
   }
   const uint32_t misses = g_handleMisses.exchange(0);
@@ -3495,8 +3578,9 @@ void ScriptNatives::InstallHooks()
   logger::info("[verb:scripts] {} of {} table rows bound ("
                "NativeRows.inc)",
                boundRows, kRowCount);
-  // the scene starts, the game module's binding of each name, found
-  // as the rows are
+  // sceneStart's natives: the scene starts, the game module's
+  // binding of each name, found by class and name without case as the rows
+  // are; never table rows
   for (std::size_t i = 0; i < std::size(kSceneStartNatives); ++i) {
     const auto& [sceneCls, sceneFn] = kSceneStartNatives[i];
     for (const auto& [cls, name, func, moduleBase, offset, longSig] : bound) {
@@ -3508,14 +3592,15 @@ void ScriptNatives::InstallHooks()
     }
     if (g_sceneStarts[i]) {
       logger::info("[verb:quests] {}.{} bound: inside a scope rooted at a "
-                   "relay its call is counted and run until step 5a's scene "
-                   "claim; a trigger entry's root runs it uncounted "
-                   "(ADR-073)",
+                   "relay its call is skipped, the stage's cause seat "
+                   "starting the scene (ADR-073); any other call runs "
+                   "and raises sceneStart as this seat's own start (step "
+                   "5a)",
                    sceneCls, sceneFn);
     } else {
       logger::warn("[verb:quests] {}.{} is not among the game module's "
-                   "bindings; a scene a relayed fragment starts here goes "
-                   "uncounted",
+                   "bindings; a scene a relayed fragment starts here runs "
+                   "here too, and no sceneStart is raised for it",
                    sceneCls, sceneFn);
     }
   }

@@ -142,5 +142,9 @@ enum class MsgType : uint8_t
   OwnHeadParts = 82,    // the head parts (HDPT records) the player's own game
                         // draws on its own player after its race changed,
                         // recorded as its look (R2)
+  Summon = 83,          // the summon a player's engine
+                        // placed at a summon effect's apply, and its end
+                        // (R2: the caster's row owns
+                        // it)
   Max
 };

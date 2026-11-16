@@ -5903,6 +5903,9 @@ void RecordPlayerOwn(
         if (!look) {
           return said("no recorded look to wear the race, nothing written");
         }
+        // the race the look wore before the change (the drop
+        // reads both lists)
+        const uint32_t fromRace = look->raceId;
         Appearance appearance = *look;
         appearance.raceId = form;
         reporter.SetAppearance(&appearance);
@@ -5924,7 +5927,7 @@ void RecordPlayerOwn(
         // (the dropped parts kept in the stored
         // look's stash, and a stashed part the race may wear given back, the
         // cure's return to the base race)
-        const auto recorded = partOne.RecordRaceLook(reporter, form);
+        const auto recorded = partOne.RecordRaceLook(reporter, form, fromRace);
         if (recorded.preset && recorded.given == 0) {
           what += fmt::format(", its RaceMenu look's head parts the race may "
                               "not wear dropped and sent to {} game(s)",
@@ -5954,6 +5957,11 @@ void RecordPlayerOwn(
           what += fmt::format(", {} of its RaceMenu look's head part(s) "
                               "kept with no race list to read",
                               recorded.unanswered);
+        }
+        if (recorded.keptOffList != 0) {
+          what += fmt::format(", {} head part(s) neither race's list holds "
+                              "kept (the player's own)",
+                              recorded.keptOffList);
         }
         if (const auto now = reporter.GetAppearance()) {
           SendAppearanceToOthers(partOne, reporter, *now);

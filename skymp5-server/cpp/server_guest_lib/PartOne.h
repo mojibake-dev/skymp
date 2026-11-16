@@ -501,6 +501,10 @@ public:
     // its drop left the stored look as it was, nullptr when it did not
     size_t unanswered = 0;
     const char* presetLeft = nullptr;
+    // RecordRaceLook's: the head parts the new race's list bars
+    // that stayed, the old race's list barring them too (the look's and the
+    // stored look's, each counted once by form)
+    size_t keptOffList = 0;
     // RecordOwnHeadParts's: the reported parts the stored
     // look now names in place of its entry of their HDPT type
     size_t rewritten = 0;
@@ -567,8 +571,17 @@ public:
   // stash, without which VampireCure's SetRace back to the base
   // race got nothing back). What each record took; the words to the other
   // games are the caller's. Which parts the engine puts in the dropped
-  // parts' place: the code assumes the race's defaults
-  HeadPartRecord RecordRaceLook(MpActor& actor, uint32_t race);
+  // parts' place: the code assumes the race's defaults.
+  // a part goes only when the
+  // change bars it, its list holding `fromRace` (the race the look wore
+  // before) and not `race`. A part neither list holds is the player's own
+  // choice, which a preset puts on whatever the list says (which no head
+  // part's list names in the
+  // lab), and stays on both records; with `fromRace` 0 the new race's answer
+  // alone decides, as before. The stash gives back by the new race's list
+  // alone, so a part waits there until a race that may wear it
+  HeadPartRecord RecordRaceLook(MpActor& actor, uint32_t race,
+                                uint32_t fromRace);
   // the stored RaceMenu look as a game is sent it: without the stash
   // (racemenu::without_race_stash), which is the server's alone
   static std::string RaceMenuPresetForGames(std::string stored);

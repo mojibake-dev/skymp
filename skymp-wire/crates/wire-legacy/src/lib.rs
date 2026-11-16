@@ -132,6 +132,8 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     // the client's 3D keep)
     ("CreateActorProps", "looks"),
     ("SpSnippet", "keep"),
+    // the summon's bind, its caster alone (SCHEMA_VERSION 57)
+    ("CreateActorProps", "ownLocal"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,

@@ -254,11 +254,24 @@ export class HitService extends ClientListener {
             this.heldUnarmed.push({ frame: this.frame, target: e.target.getFormID(), send });
             return;
         }
-        // a hosted
-        // caster's spell hit goes behind its cast; a cast still held for its
-        // launch goes first (MagicSyncService.flushHeldHostedCastBeforeHit)
+        // a hosted caster's spell hit goes behind its
+        // cast, the player's rule (sendSpellHit's two updates). Its engine
+        // can raise the hit ahead of the cast event in one frame: a
+        // necromancer's Reanimate Corpse hit left before the cast event's handler
+        // held the cast for a launch and sent it, and the server refused the hit.
+        // Two updates on, the cast event has gone out or been held
+        // for its launch, and a held one goes first
+        // (MagicSyncService.flushHeldHostedCastBeforeHit)
         if (isSpell && aggressor !== 0x14) {
-            this.controller.lookupListener(MagicSyncService).flushHeldHostedCastBeforeHit(aggressor, e.source.getFormID());
+            const spellId = e.source.getFormID();
+            this.due.push({
+                frame: this.frame + HitService.spellHitDelayUpdates,
+                send: () => {
+                    this.controller.lookupListener(MagicSyncService).flushHeldHostedCastBeforeHit(aggressor, spellId);
+                    send();
+                }
+            });
+            return;
         }
         send();
     }

@@ -1008,6 +1008,13 @@ public:
   // is at rest where the record has it (MpActor::SettleBodyIfDue); its row
   // stays as it stood (physics rung 5a: no clock returns a row)
   void TickBodies(uint64_t nowMs);
+  // ADR-063: an NPC's thrall is
+  // its caster's host's (ClaimReanimated names the host its commander); one
+  // whose caster another game now runs (its cell passed, or it crossed into
+  // another host's cell) dies by the server's word, as at its commander's
+  // departure (MpActor::KillThrall). A caster in a cell nobody hosts keeps
+  // its thrall. Every second, beside TickCellHosts
+  void EndLostNpcThralls();
   // ADR-052: a player's claim on an NPC for a
   // dialogue, the per-actor row beside the cell's host; the word follows.
   // ADR-073 decision 6 (step 5a): the row holds its actor for a talk,

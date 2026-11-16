@@ -84,5 +84,6 @@ export enum MsgType {
   AliasFill = 79, // ADR-068 rung 4 and amendment B (the state rows): a quest alias's reference as a seat's engine filled or cleared it (ForceRefTo, Clear; everyone rows, which every seat runs), recorded per quest and alias, relayed, and served after a login's quest stages
   WorldGlobal = 80, // the same rung: the world's global variables, the once-a-second diff of the GLOB array from the one seat the server's stream word names, relayed to every other seat and served after a login
   ScriptVariables = 81, // ADR-068 rung 5: the condition-read script variables, every seat's once-a-second read of the watched keys reporting what changed, relayed to every other seat and served after a login with the player's own quests' state
-  OwnHeadParts = 82 // the head parts this game draws on its own player after its race changed (its base's overlay list where the engine answers HasOverlays, else its base list), recorded by the server as the player's look and sent to every other game that sees it (R2)
+  OwnHeadParts = 82, // the head parts this game draws on its own player after its race changed (its base's overlay list where the engine answers HasOverlays, else its base list), recorded by the server as the player's look and sent to every other game that sees it (R2)
+  Summon = 83 // the caster's report of its own summon's start and end (the platform's summonStart and summonEnd events, SummonService), the server placing its actor and row and answering the caster with the create word's ownLocal bind
 }

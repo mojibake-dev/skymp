@@ -288,9 +288,10 @@ declare module "skyrimPlatform" {
     function isPuppet(actorFormId: number): boolean;
     function releasePuppet(actorFormId: number): boolean;
     function setPuppetLocomotion(actorFormId: number, speed: number, directionDeg: number, turnRateDeg: number): boolean;
-    // the other end of those fields, an actor this game
-    // simulates as its engine's movement step left it (null: no sample, or
-    // a platform without the step's detour)
+    // the other end of those fields as the actor's last
+    // movement step left them, the engine's own for an actor this game
+    // simulates, the relay's feed for a puppet (null: no sample, or a
+    // platform without the step's detour)
     function getActorLocomotion(actorFormId: number): { speed: number; directionDeg: number; turnRateDeg: number; ageMs: number } | null;
     function getHighProcessActors(): number[];
     // ADR-050: the hosted set the fork's

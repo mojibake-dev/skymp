@@ -19,6 +19,8 @@ const STATIC_ANIMATION: &str = "ADR-068 rung 2: an action row on a static's firs
 const VARIABLE: &str = "ADR-068 rung 2: an action row, the cell's host's; its variable kept on its subject";
 /// Cited by ObjectReference.AddItem, ObjectReference.RemoveItem, ObjectReference.GetItemCount.
 const OWN_INVENTORY: &str = "ADR-068 rung 5: the player's own inventory, its own seat's, kept as its own record";
+/// Cited by Message.Show.
+const ACTING_UI: &str = "ADR-063: a message a script shows inside another player's acting scope is that player's to see, shown on that player's own game, never the seat that ran the script";
 /// Cited by ObjectReference.Enable, ObjectReference.EnableNoWait, ObjectReference.Disable, ObjectReference.DisableNoWait, ObjectReference.Delete.
 const REF_STATE: &str = "ADR-068 rung 4, amendment B: the ref state's record, the cell's host's, never relayed as an action";
 /// Cited by ObjectReference.PlaceAtMe, ObjectReference.PlaceActorAtMe.
@@ -744,5 +746,23 @@ pub const OVERLAY: &[Entry] = &[
             "local: the seat's own read, answered inside another player's acting scope from that player's record",
         ],
         cells: &[Cell::Hook(Hook::ActingInventory)],
+    },
+    // a message for the acting player: a guest's
+    // press of the Sanctum keyhole runs on the host inside the guest's acting
+    // scope, and its no-claw branch's Message.Show (USSEP
+    // HallofStoriesKeyholeScript) ran on the host's VM, so the message
+    // landed on the host's screen. A message a script shows inside another
+    // player's acting scope is that player's: the host's seam skips it and
+    // reports it with the acting player (ScriptCall's acting, SCHEMA 61), and
+    // the server relays it to that player's game alone, which shows it.
+    // Appended so no earlier row's place moves
+    Entry {
+        native: "Message.Show",
+        class: Class::Decided { cites: ACTING_UI },
+        live: true,
+        note: &[
+            "local: the seat's own message, inside another player's acting scope skipped here and shown on that player's game",
+        ],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Audience(Audience::Acting), Cell::Relay(Relay::Same)],
     },
 ];

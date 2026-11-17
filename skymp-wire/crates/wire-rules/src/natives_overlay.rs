@@ -20,7 +20,7 @@ const VARIABLE: &str = "ADR-068 rung 2: an action row, the cell's host's; its va
 /// Cited by ObjectReference.AddItem, ObjectReference.RemoveItem, ObjectReference.GetItemCount.
 const OWN_INVENTORY: &str = "ADR-068 rung 5: the player's own inventory, its own seat's, kept as its own record";
 /// Cited by Message.Show.
-const ACTING_UI: &str = "ADR-063: a message a script shows inside another player's acting scope is that player's to see, shown on that player's own game, never the seat that ran the script";
+const ACTING_UI: &str = "ADR-063: a notification a script shows inside another player's acting scope is that player's to see, shown on that player's own game; a message box (DNAM's Message Box flag) answers the script that showed it and stays on that seat (Auriel's review)";
 /// Cited by ObjectReference.Enable, ObjectReference.EnableNoWait, ObjectReference.Disable, ObjectReference.DisableNoWait, ObjectReference.Delete.
 const REF_STATE: &str = "ADR-068 rung 4, amendment B: the ref state's record, the cell's host's, never relayed as an action";
 /// Cited by ObjectReference.PlaceAtMe, ObjectReference.PlaceActorAtMe.
@@ -761,7 +761,7 @@ pub const OVERLAY: &[Entry] = &[
         class: Class::Decided { cites: ACTING_UI },
         live: true,
         note: &[
-            "local: the seat's own message, inside another player's acting scope skipped here and shown on that player's game",
+            "local: the seat's own message; a notification inside another player's acting scope is skipped here and shown on that player's game, a message box shown and answered here",
         ],
         cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Audience(Audience::Acting), Cell::Relay(Relay::Same)],
     },

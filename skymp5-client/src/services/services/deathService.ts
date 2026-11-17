@@ -377,6 +377,55 @@ export class DeathService extends ClientListener {
     }
   };
 
+  // a body's
+  // owner raises it through its engine's get-up, the default action
+  // ActionGetUp (Skyrim.esm 1.6.1170: AACT 0xd1fdd, its idle
+  // NPCGetUp 0xfdc61 sending GetUpBegin), and its sampler reads the body dead
+  // until that get-up ends, 6.4 to 8.3 s after the hit (the reanimation
+  // proper runs at the get-up's end,
+  // assumed). A seat that does not
+  // own the body played none of it and stood its copy in one frame at the
+  // live word (resurrectActor above, the engine's Resurrect(true, true)). The
+  // owner's get-up, relayed as its action, is played here on the copy while
+  // it is still dead, as the owner's engine plays it, so the live word finds
+  // it up.
+  //
+  // The rise's kind is iGetUpType, which the owner's engine sets before its
+  // get-up: ReanimateEffect::Start (34750) writes 0 and performs ActionGetUp
+  // (a static read), and the idle that answers, NPCGetUp
+  // 0xfdc61, carries no condition (its ENAM GetUpBegin, ANAM
+  // 0xd1fdd, no CTDA), so the variable alone picks the clip. A 1 here, the
+  // value this client's other get-ups use, plays the wrong standing
+  // animation (someone standing of their own accord, not the floating
+  // chest first into the air). So the copy takes the owner's 0,
+  // and keeps it through the whole rise, as the owner's body does: the
+  // graph reads the variable live, so a 1 set again mid-rise swaps the
+  // float for the plain get-up (assumed).
+  // At the get-up's end the GetUpEnd handler (42880) runs the reanimation
+  // proper (38820) for the 0 on this copy too, as on the owner's body: its
+  // SetLifeState(kReanimate) stands the copy on this engine, where the live
+  // word's Resurrect cannot stand a placed corpse (Actor::Resurrect returns
+  // early on a Starts Dead reference, the copy still dead after 120 retries).
+  // Assumed:
+  // that 38820 guards the commanding actor it
+  // reads (it needs an AIProcess with a commanding actor)
+  // and does nothing worse on a copy with none than leave it standing for the
+  // live word. A raise whose effect ends before its get-up does (no live
+  // word) leaves the copy standing (assumed)
+  public playOwnerRise(actor: Actor): boolean {
+    const id = actor.getFormID();
+    if (this.isPlayer(actor) || !actor.isDead() || this.controller.lookupListener(HostService).isMineLocal(id)) {
+      return false;
+    }
+    actor.setAnimationVariableInt("iGetUpType", DeathService.RISE_KIND_REANIMATE);
+    this.sp.Debug.sendAnimationEvent(actor, AnimationEventName.GetUpBegin);
+    logLab("verb:npc-fate", `rise ${id.toString(16)}: its owner's get-up played on this seat's dead copy (iGetUpType ${DeathService.RISE_KIND_REANIMATE}, kept through the rise); the live word stands it after`);
+    return true;
+  }
+
+  // ReanimateEffect::Start's value (34750 writes 0)
+  private static readonly RISE_KIND_REANIMATE = 0;
+
   // a server-made NPC's copy, as remoteServer.ts's npcCopy reads the world
   // model: a form with an NPC base (never the players' 0x7) that is not this
   // player's own clone; a player's figure is not one

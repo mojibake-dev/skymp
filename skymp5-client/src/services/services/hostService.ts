@@ -159,9 +159,38 @@ export class HostService extends ClientListener {
     // Skyrim Platform mirrors the word per actor (setHosted), so the hook on
     // the engine's action entry reports a hosted actor's actions beside the
     // player's; PuppetService calls this at every flip (live, puppet, lost,
-    // unloaded). Idempotent: a native call on a change alone.
+    // unloaded). Idempotent: a native call on a change alone, and on a split.
+    //
+    // this set and the platform's can part at a hot reload: a reloaded
+    // client resumes with its streamed actors, the platform's set
+    // loses them, and they never come back while this set keeps them
+    // (a host pass at a stand makes no native call after it), so the
+    // actors stream no action and the platform refuses their scripts
+    // as another seat's. What
+    // made the split is assumed to be the reload's two instances (the stored
+    // view's and the new services'); the platform's own answer (isHosted) is
+    // read at most every nativeCheckMs per actor, and a split is set again
+    private nativeChecked = new Map<number, number>();
+    private static readonly nativeCheckMs = 2000;
+
+    private nativeSplit(localId: number, hosted: boolean): boolean {
+        const now = Date.now();
+        if (now - (this.nativeChecked.get(localId) ?? 0) < HostService.nativeCheckMs || typeof this.sp.isHosted !== "function") {
+            return false;
+        }
+        this.nativeChecked.set(localId, now);
+        if (this.sp.isHosted(localId) === hosted) {
+            return false;
+        }
+        logLab("verb:npc-stream", `${localId.toString(16)}: ${hosted ? "streamed" : "not streamed"} here by this client, the platform's set said otherwise; set again`);
+        return true;
+    }
+
     markHosted(localId: number, hosted: boolean): void {
-        if (!this.streamEnabled || localId === 0x14 || hosted === this.hostedActors.has(localId)) {
+        if (!this.streamEnabled || localId === 0x14) {
+            return;
+        }
+        if (hosted === this.hostedActors.has(localId) && !this.nativeSplit(localId, hosted)) {
             return;
         }
         if (hosted) {
@@ -174,6 +203,13 @@ export class HostService extends ClientListener {
         } else if (hosted) {
             this.noteOwnerFlip();
         }
+    }
+
+    // Whether the actor's actions stream from here (markHosted's set): the
+    // native action entry reports its actions. JS state alone, so a hook's
+    // handler may ask (ActionSyncService's get-up hook)
+    isStreamedHere(localId: number): boolean {
+        return this.hostedActors.has(localId);
     }
 
     isStreamEnabled(): boolean {

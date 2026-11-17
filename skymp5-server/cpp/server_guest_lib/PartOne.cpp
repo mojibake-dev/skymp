@@ -2499,11 +2499,24 @@ void PartOne::TickFights(uint64_t nowMs)
     if (pImpl->fights->check(pair.a, pair.b, apart, nowMs)) {
       // a user's game is told the end; a hosted NPC's host engine ends its
       // own combat when it loses its target
+      // a player's game keeps its figure of the other
+      // fighting while a summon or thrall of its own still fights that
+      // player (the players' end at 07:41:20.936, server.log:5575)
+      const auto endOnClient = [&](MpActor& client, uint32_t other) {
+        if (MinionFights(client.GetFormId(), other)) {
+          spdlog::info("PartOne::TickFights - hostility: {:x}'s figure of "
+                       "{:x} stays in the fight: a summon or thrall of {:x}'s "
+                       "still fights it",
+                       client.GetFormId(), other, client.GetFormId());
+          return;
+        }
+        StopCombatOnClient(client, other);
+      };
       if (played(*a)) {
-        StopCombatOnClient(*a, pair.b);
+        endOnClient(*a, pair.b);
       }
       if (played(*b)) {
-        StopCombatOnClient(*b, pair.a);
+        endOnClient(*b, pair.a);
       }
       // a fight between a player and an NPC another
       // game hosts began both ways in that host's game
@@ -2519,7 +2532,7 @@ void PartOne::TickFights(uint64_t nowMs)
         if (!host || host == &player || !played(*host)) {
           return;
         }
-        StopCombatOnClient(*host, player.GetFormId());
+        endOnClient(*host, player.GetFormId());
         const std::vector<std::optional<
           std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
           noArgs;
@@ -2637,6 +2650,25 @@ void PartOne::KeepThrallsInFight(MpActor& a, MpActor& b, uint64_t nowMs)
   }
 }
 
+bool PartOne::MinionFights(uint32_t owner, uint32_t opponent)
+{
+  for (const auto& pair : pImpl->fights->pairs()) {
+    const uint32_t other = pair.a == opponent ? pair.b
+      : pair.b == opponent                    ? pair.a
+                                              : 0;
+    if (other == 0) {
+      continue;
+    }
+    const auto& form = worldState.LookupFormByIdNoLoad(other);
+    MpActor* minion = form ? form->AsActor() : nullptr;
+    if (minion && !minion->IsDead() && SimulatorOf(*minion) == owner &&
+        (minion->IsSummon() || CommanderOf(*minion) == owner)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void PartOne::StandDownThralls(MpActor& commander, uint32_t opponent,
                                bool toldOnly)
 {
@@ -2654,6 +2686,14 @@ void PartOne::StandDownThralls(MpActor& commander, uint32_t opponent,
     const bool told = it != pImpl->thrallsInFights.end() &&
       it->second.commander == commanderId && it->second.opponent == opponent;
     if (!told && (toldOnly || thrall->GetHostedCombatTarget() != opponent)) {
+      continue;
+    }
+    // a thrall in a fight of its own with the opponent
+    // stays in it
+    if (GetFights().between(thrallId, opponent)) {
+      spdlog::info("PartOne::TickFights - hostility: thrall {:x} of {:x} "
+                   "stays in its own fight with {:x}",
+                   thrallId, commanderId, opponent);
       continue;
     }
     const std::vector<std::optional<

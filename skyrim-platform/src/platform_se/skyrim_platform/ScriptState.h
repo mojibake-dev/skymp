@@ -120,6 +120,20 @@ std::string Send(RE::TESObjectREFR* refr, std::string_view name,
 std::string SendTrigger(RE::TESObjectREFR* refr, std::string_view name,
                         RE::TESObjectREFR* actionRef);
 
+// ArmActivation(refr, actionRef) (a Sanctum
+// door): a guest's
+// press of a scripted reference, relayed to the cell's host, runs there for
+// the guest. When the client's activation request (setActingPlayer with stage
+// -4) names this presser as the acting player's figure, the reference's acting
+// scope (ActingScope.h) is armed for its own attached scripts, so the
+// OnActivate the client's activate call raises next reads Game.GetPlayer() as
+// the figure; no other presser arms it, and the activate stays the client's.
+// A JSON object as a string: { formId, armed, scripts, reason }; refused for
+// a None reference or actionRef, an actor and a reference with no attached
+// script
+std::string ArmActivation(RE::TESObjectREFR* refr,
+                          RE::TESObjectREFR* actionRef);
+
 // ADR-068 rung 5 (every seat reports a listed condition-read variable it
 // changes; a marked quest's scalar variables kept per player as
 // ScriptVariables 81's own entries): script variables read and written by

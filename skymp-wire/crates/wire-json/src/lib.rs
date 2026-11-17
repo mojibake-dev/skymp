@@ -1115,7 +1115,7 @@ mod tests {
             ("06-Activate-3.json", Err(Reject::Range), Some(Err(Reject::Range))),
             ("70-RelayedActivation-2.json", Ok(()), None),
             ("70-RelayedActivation-3.json", Err(Reject::Range), None),
-            // SCHEMA_VERSION 59: a guest's press of the
+            // SCHEMA_VERSION 60: a player's press of the
             // Sanctum keyhole 0x4e2b9 relayed to its host with the presser's record
             // (the claw 0x39647, one stack), and the same record on an entry
             ("70-RelayedActivation-4.json", Ok(()), None),

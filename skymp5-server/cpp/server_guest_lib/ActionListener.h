@@ -559,6 +559,10 @@ private:
 
   void NotifyHostility(MpActor& aggressor, MpActor& target,
                        std::chrono::steady_clock::time_point now);
+  // `host`'s game starts the fight both ways, its NPC
+  // `target` aimed at its figure of `aggressor` and that figure aimed at the
+  // NPC (NotifyHostility's first tell and a minion's re-tell)
+  void TellHostOfFight(MpActor& aggressor, MpActor& target, MpActor& host);
   // after a hit's damage, the stagger the
   // engine's rule gives it, played in the victim's game
   void NotifyStagger(MpActor& aggressor, MpActor& target,
@@ -634,6 +638,9 @@ private:
   // when each player last reported on each lock
   // (monotonic ms), for the rule's gap
   std::map<std::pair<uint32_t, uint32_t>, uint64_t> lastLockReportMs;
+  // when each summon or thrall's host was last told its
+  // fight again (monotonic ms), for NotifyHostility's once-a-second re-tell
+  std::unordered_map<uint32_t, uint64_t> minionRetellMs;
   // ADR-073 decision 7: the engine writes' outcomes counted, each
   // said at its 1st, 2nd, 4th, 8th and so on: [0] folded, [1] recorded, [2]
   // refused as a non-owner's, [3] no such reference, [4] no lock fields

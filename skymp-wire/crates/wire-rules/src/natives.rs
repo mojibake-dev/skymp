@@ -484,11 +484,15 @@ pub enum Hook {
     /// Scene.Start, ForceStart: counted and run inside a scope rooted at a
     /// relay (ADR-073).
     SceneStart,
+    /// ObjectReference.GetItemCount: on the acting player's figure inside
+    /// another player's acting scope, its answer the server's record of
+    /// that player's inventory, carried in by the relayed press.
+    ActingInventory,
 }
 
 impl Hook {
     /// Every code, in the order of its number.
-    pub const ALL: [Hook; 15] = [
+    pub const ALL: [Hook; 16] = [
         Hook::None,
         Hook::DeathReport,
         Hook::TrapDestroyed,
@@ -504,6 +508,7 @@ impl Hook {
         Hook::HelperDelete,
         Hook::LeveledLanding,
         Hook::SceneStart,
+        Hook::ActingInventory,
     ];
 
     /// The code's number, skymp_wire.h's `SKYMP_NATIVE_HOOK_*`.
@@ -525,6 +530,7 @@ impl Hook {
             Hook::HelperDelete => 12,
             Hook::LeveledLanding => 13,
             Hook::SceneStart => 14,
+            Hook::ActingInventory => 15,
         }
     }
 
@@ -547,6 +553,7 @@ impl Hook {
             Hook::HelperDelete => "helper-delete",
             Hook::LeveledLanding => "leveled-landing",
             Hook::SceneStart => "scene-start",
+            Hook::ActingInventory => "acting-inventory",
         }
     }
 
@@ -558,7 +565,7 @@ impl Hook {
             Hook::None => "",
             Hook::DeathReport => "npc-fate",
             Hook::TrapDestroyed | Hook::TrapMotion | Hook::TrapImpulse => "traps",
-            Hook::AliasFill | Hook::ActingReturn | Hook::QuestStage | Hook::QuestStart | Hook::QuestStop | Hook::SceneStart => "quest-stage",
+            Hook::AliasFill | Hook::ActingReturn | Hook::QuestStage | Hook::QuestStart | Hook::QuestStop | Hook::SceneStart | Hook::ActingInventory => "quest-stage",
             Hook::PlayerGlobal => "player-globals",
             Hook::EffectHelper | Hook::HelperDelete => "second-hand",
             Hook::LeveledLanding => "papyrus-events",
@@ -586,6 +593,7 @@ impl Hook {
             Hook::HelperDelete => "ObjectReference.Delete on a local helper lets it go: the effect-helper hook's declared R3 set (ADR-073 decision 5 (a)), deleting with it",
             Hook::LeveledLanding => "ObjectReference.AddItem of a leveled list on the seat's own player is parked until its AddItemFunctor lands the roll (the leveled roll's landing): a stopgap (ADR-073 decision 5 (c)), replaced by step 7's observe point (decision 10: the player's inventory change form carries what landed); deletes when the player's inventory travels by its change form",
             Hook::SceneStart => "Scene.Start and ForceStart are counted and run inside a scope rooted at a relay (ADR-073): a stopgap (ADR-073 decision 5 (c)), replaced by step 5a's scene row (decision 6: the starting seat, the stage's cause seat, claims the scene's actors); deletes at 5a's scene row",
+            Hook::ActingInventory => "ObjectReference.GetItemCount on the acting player's figure inside another player's acting scope answers the server's record of that player's inventory, carried in by the relayed press (ADR-063: one owner per inventory, no figure inventory): a stopgap (ADR-073 decision 5 (c)), replaced by step 7's observe point (decision 10: the player's inventory travels by its change form, every seat reading the one record); deletes when a figure's inventory reads take the player's record from that change form",
         }
     }
 }
@@ -2345,11 +2353,12 @@ mod tests {
         // and rung 5's seven player's own rows (ChangeHeadPart the
         // seventh), then the two scene starts (ADR-073 step 4's
         // S4, the V-scene hook), AddToMap's quest marker (S6) and the
-        // Undead FX build's eight look rows of an actor: "61 of 61 table rows
-        // bound". The table keeps the flip's AddItem and
+        // Undead FX build's eight look rows of an actor, and the
+        // GetItemCount (its acting-inventory hook): "62 of
+        // 62 table rows bound". The flip's AddItem and
         // RemoveItem stay in place as the player's own inventory, so nine rows are
         // the player's own, in player_own's order
-        assert_eq!(live().count(), 61);
+        assert_eq!(live().count(), 62);
         let own: Vec<(&str, &str)> = live().filter(|r| r.keep == Keep::Record(RecordKind::PlayerOwn)).map(|r| (r.cls, r.func)).collect();
         assert_eq!(own, crate::player_own::rows().collect::<Vec<_>>());
         assert_eq!(own.len(), 9);
@@ -2477,6 +2486,7 @@ mod tests {
         assert_eq!(hooked(Hook::TrapImpulse), ["ObjectReference.ApplyHavokImpulse"]);
         assert_eq!(hooked(Hook::AliasFill), ["ReferenceAlias.ForceRefTo", "ReferenceAlias.Clear"]);
         assert_eq!(hooked(Hook::ActingReturn), ["Game.GetPlayer"]);
+        assert_eq!(hooked(Hook::ActingInventory), ["ObjectReference.GetItemCount"]);
         assert_eq!(hooked(Hook::QuestStage), ["Quest.SetCurrentStageID"]);
         assert_eq!(hooked(Hook::QuestStart), ["Quest.Start"]);
         assert_eq!(hooked(Hook::QuestStop), ["Quest.Stop"]);
@@ -2561,8 +2571,8 @@ mod tests {
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
         assert_eq!(TABLE.len(), 1410);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1349);
-        assert_eq!(TABLE.iter().position(|r| r.staged), Some(61));
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1348);
+        assert_eq!(TABLE.iter().position(|r| r.staged), Some(62));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());
         let mut longest = 0usize;

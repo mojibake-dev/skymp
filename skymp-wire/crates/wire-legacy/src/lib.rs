@@ -134,6 +134,8 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("SpSnippet", "keep"),
     // the summon's bind, its caster alone (SCHEMA_VERSION 57)
     ("CreateActorProps", "ownLocal"),
+    // the summon's arrival art for its watchers (SCHEMA_VERSION 59)
+    ("CreateActorProps", "summonEffect"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,

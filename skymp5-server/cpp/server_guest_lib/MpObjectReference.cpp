@@ -1499,6 +1499,11 @@ void MpObjectReference::AddItem(uint32_t baseId, uint32_t count)
     changeForm.baseContainerAdded = true;
     changeForm.inv.AddItem(baseId, count);
   });
+  // the record holds it again, so it is no longer the
+  // server's removal (MpActor::RemovedByServer)
+  if (auto actor = AsActor()) {
+    actor->ForgetRemovedByServer({ { baseId, count } });
+  }
   SendInventoryUpdate();
   SendItemAdded(*this, baseId, count);
 }
@@ -1513,6 +1518,9 @@ void MpObjectReference::AddPlainItems(
     changeForm.baseContainerAdded = true;
     changeForm.inv.AddPlainItems(entries);
   });
+  if (auto actor = AsActor()) {
+    actor->ForgetRemovedByServer(entries); // the record holds them again
+  }
   SendInventoryUpdate();
   for (const auto& entry : entries) {
     SendItemAdded(*this, entry.baseId, entry.count);
@@ -1526,6 +1534,9 @@ void MpObjectReference::AddItems(const std::vector<Inventory::Entry>& entries)
       changeForm.baseContainerAdded = true;
       changeForm.inv.AddItems(entries);
     });
+    if (auto actor = AsActor()) {
+      actor->ForgetRemovedByServer(entries); // the record holds them again
+    }
     SendInventoryUpdate();
   }
 

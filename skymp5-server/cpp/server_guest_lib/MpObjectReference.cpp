@@ -755,6 +755,13 @@ void MpObjectReference::SetOpen(bool open)
                                GetInventory().ToJson().dump()),
         true);
     }
+    // a fate the server's removal held while the body
+    // was open goes to every game at its shut, after the record above
+    if (!open) {
+      if (auto actor = AsActor()) {
+        actor->SendFateHeldForShut();
+      }
+    }
     // the lab reads a container's state here,
     // a chest's and a corpse's alike (the body's
     // open never printed, the claim could not hold)
@@ -1464,6 +1471,9 @@ void MpObjectReference::SetInventory(const Inventory& inv)
     changeForm.baseContainerAdded = true;
     changeForm.inv = inv;
   });
+  if (auto actor = AsActor()) {
+    actor->ForgetRemovedByServer(inv.entries); // the record holds them again
+  }
   SendInventoryUpdate();
 }
 

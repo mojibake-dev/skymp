@@ -1114,6 +1114,17 @@ public:
   // the player commanding `actor` (ADR-060), 0 when none: whose report of
   // the thrall's death is its effect's end
   uint32_t CommanderOf(const MpActor& actor) const;
+  // ADR-077: a player, their summons and their thralls
+  // are one side: the player who owns `minion`, 0 when no player does. A
+  // minion is a player's summon (the minions table, written at
+  // OnSummonStart for a player's own report alone and gone at its dispel)
+  // or a player's thrall (CommanderOf, unless its raise's stamp names
+  // another caster: an NPC's raise, its host's command). An NPC's summon or
+  // thrall is no player's: the summon row and HostOf name
+  // its host's player, who simulates it and owns nothing of it. The one
+  // owner every rule asks of a summon or thrall (NotifyHostility first);
+  // the unified summons-and-thralls work builds on it
+  uint32_t OwnerOf(const MpActor& minion) const;
   // ADR-060: a
   // player's load door is the server's teleport (MpObjectReference's
   // ProcessActivateNormal), so the engine's door transit, which keeps a

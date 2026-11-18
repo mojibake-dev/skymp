@@ -267,6 +267,23 @@ inline REL::ID UpdateVoiceTimer(37752);
 // Voice v4 calls it after a start the engine judged
 // inaudible, so the mark never sticks on a puppet a handoff later promotes.
 inline REL::ID ClearGreetTopic(39334);
+// Quest dialogue (the Riverwood intro scene's lines heard on
+// the host's game alone): 25086, assumed name TESQuest::LoadDialogue,
+// `void (TESQuest*)`, one argument and no return (disassembly), the engine's
+// per-quest loader of dialogue INFOs. Not in CommonLibSSE-NG at the pin.
+// 1.6.1170's id (0x3d3310 on addrlib's
+// versionlib-1-6-1170-0.bin, the file REL::ID reads: CommonLibSSE-NG
+// include/REL/ID.h:316); the body by a static read of the 1.6.1170
+// binary: it
+// returns at once for a quest that starts
+// enabled (TESQuest.h:30), collects the quest's topics whose numTopicInfos
+// (TESTopic.h:172) is 0 (25085, 25121), and for each loaded file, the active
+// file last, reads each such topic's INFO records (25519, which sets the
+// engine's "topic being loaded" global 401555 with no lock). The engine's own
+// call ends a quest start's QueuedPromoteQuestTask (25212) on the IO thread;
+// PuppetApi.cpp's SayTopicInfo makes it on the main thread for a stopped
+// quest's line.
+inline REL::ID LoadQuestDialogue(25086);
 }
 
 // Actor::ClearKeepOffsetFromActor, not in

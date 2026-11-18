@@ -253,6 +253,15 @@ export class DeathService extends ClientListener {
       // and the body stayed; the bodies lay 326 units apart)
       this.restPuppetAtHost(actor);
       actor.endDeferredKill();
+      // the reconciler's record of the hold agrees with
+      // the engine's: ended for the server's word, so no pass on a seat that
+      // holds at zero arms it again over the kill queued below
+      // (the copy 0xff000df4 was killed
+      // at its bind, the same pass's reconcile could arm it right after, and
+      // it stood alive; whichever call swallowed the kill,
+      // formView's dead check reads it back). A figure is kept out of the
+      // record (deferredKillEnded)
+      this.controller.lookupListener(PuppetService).deferredKillEnded(actor.getFormID());
       if (silent) {
         actor.killSilent(killer);
         // "essentially t posing half stuck in

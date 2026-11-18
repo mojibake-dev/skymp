@@ -2315,10 +2315,13 @@ void InstallDrawSheatheWeaponActorHook()
  * there: the hook reaches them through Hook.cpp's PushAndWait to the
  * JavaScript pool thread, the very thread that waits on that call
  * (SkyrimPlatform.cpp's PushToWorkerAndWait), so it would never return, the
- * reason the platform's mark returns first. So a furniture holder's event is
- * noted here, filtered in native (a plain reference whose base is a
- * FURN, and no name pattern, the names being the engine's idle data's),
- * never reaches the handlers, and crosses after the call's leave as
+ * reason the platform's mark returns first (until the
+ * hand-off that thread serves while it waits; the mark's return now stands
+ * on the platform pass's rule, OnSendAnimationEventEnter). So a furniture
+ * holder's
+ * event is noted here, filtered in native (a plain reference whose
+ * base is a FURN, and no name pattern, the names being the engine's idle
+ * data's), never reaches the handlers, and crosses after the call's leave as
  * furnitureAnimation on the next tick (a tick task, propContact's shape).
  *
  * The enter and leave contract: every enter pushes one note on its thread
@@ -2455,7 +2458,12 @@ void OnSendAnimationEventEnter(GumInvocationContext* ic)
   // wait on the JavaScript thread that waits on this call (callNative's
   // direct addItem and removeItem run on that
   // thread itself). Another thread's event reaches the handlers as any
-  // engine event does, its leave paired by the same thread's mark
+  // engine event does, its leave paired by the same thread's mark. Since
+  // the hand-off, that wait would end (the JavaScript thread serves a
+  // hook's ask while it waits on the worker and declines one asked on
+  // itself: SkyrimPlatform::HandOffAndWait), so this return stands on
+  // the platform pass's rule alone: the platform's own call's events are
+  // its own
   if (PlatformCall::Active()) {
     return;
   }
@@ -2468,11 +2476,17 @@ void OnSendAnimationEventEnter(GumInvocationContext* ic)
   auto animEventName =
     (char**)gum_invocation_context_get_nth_argument(ic, argIdx);
 
-  if (!refr || !animEventName)
+  // HookPairing.h: the leave below reaches
+  // SendAnimationEventLeave after these two returns, so each leaves its
+  // enter's note, and a nested event's leave never takes an outer enter's
+  if (!refr || !animEventName) {
+    EventsApi::SkipAnimationEventEnter();
     return;
+  }
 
   std::string str = *animEventName;
   if (str == "") {
+    EventsApi::SkipAnimationEventEnter();
     return;
   }
   EventsApi::SendAnimationEventEnter(formId, str);
@@ -2558,6 +2572,13 @@ void InstallSendAnimationEventHook()
  * ObjectAnimationService's patterns and ranges) covers both; the sequence's
  * name is NiControllerSequence::name (include/RE/N/NiControllerSequence.h:87).
  * rcx this, rdx manager, r8 toSeq, r9 fromSeq.
+ * Not only a script's call reaches here: a reference's 3D load sets its
+ * open state and plays the sequence on the loading thread (the background
+ * process thread loading a container's 3D
+ * during a COC plays its "Close" here, Address Library 14287 into 14297),
+ * while the COC's native held
+ * the JavaScript thread. The hand-off is served then (HandOff.h), and a
+ * sequence no handler's filter takes never crosses (Hook.cpp).
  */
 void OnPlayAnimationEnter(GumInvocationContext* ic)
 {
@@ -2573,11 +2594,15 @@ void OnPlayAnimationEnter(GumInvocationContext* ic)
   auto refr = reinterpret_cast<RE::TESObjectREFR*>(ic->cpu_context->rcx);
   auto toSeq = reinterpret_cast<RE::NiControllerSequence*>(
     gum_invocation_context_get_nth_argument(ic, 2));
+  // the graph hook's pairing: the leave below reaches
+  // SendAnimationEventLeave after these returns too
   if (!refr || !toSeq) {
+    EventsApi::SkipAnimationEventEnter();
     return;
   }
   const char* name = toSeq->name.c_str();
   if (!name || !*name) {
+    EventsApi::SkipAnimationEventEnter();
     return;
   }
   std::string str = name;

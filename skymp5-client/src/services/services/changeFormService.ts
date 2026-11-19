@@ -201,6 +201,7 @@ type HeldRecord = {
     lastAttemptAt: number;
     heldLogged: boolean;
     followLogged?: boolean; // physics rung 5: "held until this seat's follow of its stream rests" said
+    menuHeld?: boolean;    // the last attempt waited for this seat's open ContainerMenu (said once; holdMs paused)
     killedHereAt: number;  // deathService's kill of the copy, in flight (the task queue) or landed
     bindKill: boolean;     // that kill was the bind's (applies on the owner's own seat too)
     queuedAt: number;      // the apply queued to the main thread's task (ApplyChangeForm answered {queued}); 0 when none
@@ -521,6 +522,29 @@ export class ChangeFormService extends ClientListener {
             // the poll): its answer decides, no second attempt meanwhile
             return;
         }
+        // a record laid while this seat's ContainerMenu is open
+        // rebuilds the body's inventory under the menu's item list and its 3D
+        // preview: a record laid under an open loot menu, and the
+        // next highlight change read freed memory in Inventory3DManager (frame
+        // 51758, UpdateMagic3D) half a second later.
+        // The assumed cause: the apply frees the entries the open menu points at
+        // (the same Scaleform
+        // chain, a body's row freed by an inventory landing under its open
+        // loot menu). The record waits for the menu's close and the next pass
+        // lays it then; the hold's clock (holdMs) does not run out on a long
+        // loot. Ui.isMenuOpen reads the open loot menu on the seats under
+        // Skyrim Souls RE, as remoteServer's corpse open reads it;
+        // the native's own premise (ChangeForm.cpp,
+        // ItemMenuRefresh::Shows) refuses a lay when the menu opened between
+        // this check and its task
+        if (this.sp.Ui.isMenuOpen("ContainerMenu")) {
+            if (!rec.menuHeld) {
+                rec.menuHeld = true;
+                logLab("verb:npc-fate", `corpse ${hex} record held while this seat's ContainerMenu is open`);
+            }
+            return;
+        }
+        rec.menuHeld = false;
         const refr = this.sp.ObjectReference.from(this.sp.Game.getFormEx(rec.formId));
         const ac = refr ? this.sp.Actor.from(refr) : null;
         if (!refr || !ac) {
@@ -703,7 +727,7 @@ export class ChangeFormService extends ClientListener {
                 if (rec.applied || rec.queuedAt > 0) {
                     return;
                 }
-                if (now - rec.receivedAt >= ChangeFormService.holdMs) {
+                if (now - rec.receivedAt >= ChangeFormService.holdMs && !rec.menuHeld) {
                     this.records.delete(formId);
                     logLab("verb:npc-fate", `corpse ${formId.toString(16)} record dropped: held ${now - rec.receivedAt} ms, the copy never died here`);
                     return;

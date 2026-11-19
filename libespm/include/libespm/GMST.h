@@ -50,6 +50,12 @@ public:
   // plugins carries either, the deaths)
   static constexpr uint32_t kIHoursToRespawnCell = 0x000D3646;
   static constexpr uint32_t kIHoursToRespawnCellCleared = 0x000D3647;
+  // The count of friendly hits the engine tolerates in combat, 4 in
+  // Skyrim.esm (an ESM reader's find GMST Friend, Ally and Hit on the masters
+  // Skyrim.esm, Dawnguard.esm and Dragonborn.esm, the one
+  // friendly-hit setting the three set; Update.esm unread); the executable's
+  // other friendly-hit settings keep its defaults (ADR-077 decision 5)
+  static constexpr uint32_t kIFriendHitCombatAllowed = 0x0001A23D;
 
   struct Data
   {

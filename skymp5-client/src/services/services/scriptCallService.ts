@@ -15,6 +15,7 @@ import { PropService } from "./propService";
 import { holdPcInventoryBase } from "./remoteServer";
 import { ScriptStateService } from "./scriptStateService";
 import { TrapResultService } from "./trapResultService";
+import { noteSpellAddedSinceLogin } from "../../sync/spell";
 
 // ADR-068 (rung 2, the one seam): the platform's one hook on the
 // VM's native dispatch (NativeFunctionBase::Call, a replacement keyed by
@@ -167,6 +168,15 @@ export class ScriptCallService extends ClientListener {
             // native's spelling: a row the overlay gives a hook reaches its
             // reader with no change here
             const hook = ScriptCallService.hookOf(name);
+            // a script's AddSpell on this seat's own
+            // player is noted, so the login's first spell pass never removes
+            // it (sync/spell.ts)
+            if (call.self === 0x14 && name === "Actor.AddSpell") {
+                const spell = call.args[0];
+                if (spell !== null && typeof spell === "object") {
+                    noteSpellAddedSinceLogin(spell.formId);
+                }
+            }
             if (hook === "death-report") {
                 if (this.kills.size >= 64) {
                     this.kills.clear();

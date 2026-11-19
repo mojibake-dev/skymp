@@ -31,7 +31,7 @@ const spellIdsOf = (actor: Actor): number[] => {
 // first AddSpell of b8780 in a vampire turn, removed 0.3 s after it was
 // recorded; the two
 // Apocalypse abilities WB_Manager_Script had just re-added) is not
-// in it, and a remove there takes back what the record holds
+// in it, and a remove there takes back what the record holds.
 export const syncSpells = (
   actor: Actor,
   serverSpellIds: Array<number>,
@@ -64,7 +64,7 @@ export const syncSpells = (
     }
   }
   printConsole(
-    `syncSpells: ${serverSpellIds.length} listed, ${removed} removed, ${added} added, ${missing.length} missing` +
+    `syncSpells${addOnly ? ' (add-only pass)' : ''}: ${serverSpellIds.length} listed, ${removed} removed, ${added} added, ${missing.length} missing` +
       (missing.length
         ? ` (${missing.map((id) => id.toString(16)).join(' ')})`
         : ''),

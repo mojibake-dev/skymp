@@ -65,6 +65,13 @@ inline REL::Relocation<std::uintptr_t> PerformAction{ REL::ID(38949) };
 // CommonLibSSE-NG, the
 // SE id unread: AE only, as PerformAction.
 inline REL::Relocation<std::uintptr_t> DamageActor{ REL::ID(37335) };
+// an actor's get-up from a knock, (Actor*,
+// bool playAction) -> void, called by the knock step (39896) from knock state
+// 1 or 3; it applies the fall damage (37336), probes the ground, fires
+// ActionGetUp when playAction and sets knock state 5. Address Library 40150
+// on 1.6.1170 (0x723110, a static read). Not in CommonLibSSE-NG, the SE id
+// unread: AE only, as DamageActor
+inline REL::Relocation<std::uintptr_t> ActorGetUp{ REL::ID(40150) };
 // the player's UseSkill, PlayerCharacter's
 // vtable slot 0xF7 (CommonLibSSE-NG include/RE/A/Actor.h:445; the same
 // address CommonLibSSE-NG's src/RE/P/PlayerCharacter.cpp:238-243 names

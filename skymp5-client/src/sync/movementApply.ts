@@ -4,7 +4,7 @@ import { RespawnNeededError } from "../lib/errors";
 import { Movement, RunMode, AnimationVariables, Transform, NiPoint3 } from "./movement";
 import { ObjectReferenceEx } from "../extensions/objectReferenceEx";
 import { SpApiInteractor } from "../services/spApiInteractor";
-import { isKnockedDown } from "./knockState";
+import { isFollowedDown, isKnockedDown } from "./knockState";
 import { logLab } from "../logging";
 
 const sqr = (x: number) => x * x;
@@ -16,7 +16,6 @@ export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: bo
   if (teleportIfNeed(refr, m)) {
     return;
   }
-
   // Z axis isn't useful here
   const acX = refr.getPositionX();
   const acY = refr.getPositionY();
@@ -106,7 +105,9 @@ export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: bo
     // record through the engine's own load; nothing here moves a body (the
     // one-shot setPosition to the host's sample that stood here is gone)
     if (!ac.isDead()) {
-      applyPuppetPose(ac, m);
+      if (!isFollowedDown(ac.getFormID())) {
+        applyPuppetPose(ac, m);
+      }
     }
   } else {
     keepOffsetFromActor(ac, m);
@@ -198,7 +199,20 @@ const keepOffsetFromActor = (ac: Actor, m: Movement) => {
   // ones stay the planner's smooth turn. Assumed:
   // that the entrance spin is this turn
   if (Math.abs(offsetAngle) >= 30) {
-    ac.setAngle(m.rot[0], m.rot[1], m.rot[2]);
+    // By a trace and a static read of knockState's writers: a
+    // figure's copy following its player's knocked body takes no absolute
+    // turn. Papyrus SetAngle's body is TESObjectREFR::MoveTo_Impl (Address
+    // Library 56626), which for an actor calls 37313 and through it 39897,
+    // the knock's end: the ragdoll ended and knockState written 0, CONFIRMED
+    // BY STATIC READ. A shouted player's copy can go 1 to 0 thirteen
+    // times in 5 s between knock steps, each knocked in place again by the
+    // follow (the flop), a setAngle answer 23 ms before the
+    // first. Assumed: each was this turn on a
+    // tumbling body's heading. The keep-offset below still runs, with no
+    // angle, so no stale offset outlives the get-up
+    if (!isFollowedDown(ac.getFormID())) {
+      ac.setAngle(m.rot[0], m.rot[1], m.rot[2]);
+    }
     offsetAngle = 0;
   }
 
@@ -495,6 +509,12 @@ const isStaleAfterPop = (refrId: number, real: NiPoint3, target: NiPoint3): bool
 };
 
 const translateTo = (refr: ObjectReference, m: Movement, settle = false) => {
+  // a copy that follows another seat's live body is the stream's until its
+  // own knock ends (sync/knockState.ts): no sample moves
+  // or turns it, while its health and death words still apply
+  if (isFollowedDown(refr.getFormID())) {
+    return;
+  }
   const knobs = movementKnobs();
   const leadId = refr.getFormID();
   const interval = trackArrival(leadId, settle);

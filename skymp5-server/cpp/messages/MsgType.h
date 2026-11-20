@@ -146,5 +146,11 @@ enum class MsgType : uint8_t
                         // placed at a summon effect's apply, and its end
                         // (R2: the caster's row owns
                         // it)
+  Arrest = 84,          // ADR-079: the arrest a
+                        // player's own game started, its jail term the
+                        // server's record
+  CrimeGold = 85,       // one hold's bounty as
+                        // the player's own game holds it, the server's
+                        // record (R0)
   Max
 };

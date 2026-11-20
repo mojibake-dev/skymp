@@ -1221,6 +1221,21 @@ void PartOne::HandlePacket(void* partOneInstance, Networking::UserId userId,
                          "listener(s)",
                          r.refr, actor->GetFormId(), r.epoch, told);
           }
+          // and its own body's row, which another
+          // player's grip may hold (ADR-063 as amended): ended,
+          // so its game's next knock claims it afresh at its return (the
+          // row otherwise stayed the gripper's,
+          // grabbed, and refused the returning player's own knock E_PROP_HELD)
+          if (const uint32_t ownBody = actor->GetFormId();
+              this_->PropLiveOwner(*actor) != 0) {
+            const uint32_t epoch = this_->pImpl->props->prop_ended(ownBody);
+            const auto told =
+              this_->SendPropOwnerWord(ownBody, 0, epoch, ownBody);
+            spdlog::info("[verb:prop-physics] prop {:x}: its own player left "
+                         "while its row was live; ended at epoch {}; the word "
+                         "to {} listener(s)",
+                         ownBody, epoch, told);
+          }
           // and the sightings it held for a grant that never came (finding
           // 66's hold)
           this_->ForgetHeldSightings(actor->GetFormId());

@@ -34,9 +34,8 @@ export interface SpellCastMsgData {
     // (castSpellImmediate's last five arguments). Only with hasLaunch;
     // absent for every other cast
     decal?: SpellCastDecal
-    // SCHEMA_VERSION 63: the server's relay of an enchanted weapon's hit names
-    // a
-    // made enchantment by its definition, with spell 0; a seat's own cast never
+    // the server's relay of an enchanted weapon's hit names a made
+    // enchantment by its definition, with spell 0; a seat's own cast never
     // carries one
     createdSpell?: CreatedForm
 }

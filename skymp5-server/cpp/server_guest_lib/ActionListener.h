@@ -451,11 +451,10 @@ public:
   virtual void OnCraftItem(const RawMessageData& rawMsgData,
                            const CraftItemMessage& msg);
 
-  // crafting: one sitting at a crafting bench as the sender's
-  // engine read it, R2 (CraftService::OnCraftReport): the lost stacks taken
-  // from the record when it holds every one (else nothing changes and the
-  // record goes back), the gained ones added as reported, the learned
-  // enchantments kept
+  // One sitting at a crafting bench as the sender's engine read it
+  // (CraftService::OnCraftReport): the lost stacks taken from the record
+  // when it holds every one (else nothing changes and the record goes back),
+  // the gained ones added as reported, the learned enchantments kept
   virtual void OnCraftReport(const RawMessageData& rawMsgData,
                              const CraftReportMessage& msg);
 
@@ -561,8 +560,8 @@ private:
   // Ingredient.LearnEffect on its client
   // for each effect the player has learned
   void SendIngredientEffects(MpActor& actor);
-  // Form.SetPlayerKnows(true) on its client for each
-  // enchantment the player learned by disenchanting
+  // Form.SetPlayerKnows(true) on its client for each enchantment the player
+  // learned by disenchanting
   void SendKnownEnchantments(MpActor& actor);
   // the player's favorites, for its client's
   // engine to mark
@@ -581,14 +580,14 @@ private:
   // `target` aimed at its figure of `aggressor` and that figure aimed at the
   // NPC (NotifyHostility's first tell and a minion's re-tell)
   void TellHostOfFight(MpActor& aggressor, MpActor& target, MpActor& host);
-  // after a hit's damage, the stagger the
-  // engine's rule gives it, played in the victim's game
-  // Enchanted hits: an
-  // enchanted weapon's hit, its enchantment's effects run on the target by
-  // the effect rule and its cast relayed to the struck actor's own game
+  // An enchanted weapon's hit: its enchantment's effects run on the target
+  // by the effect rule, and its cast relayed to the struck actor's own game
+  // so that game draws the effect
   void RunEnchantedHit(MpActor& aggressor, MpActor& target,
                        const HitData& hitData);
 
+  // after a hit's damage, the stagger the
+  // engine's rule gives it, played in the victim's game
   void NotifyStagger(MpActor& aggressor, MpActor& target,
                      const HitData& hitData, bool dealtDamage);
   // an infection: the victim's own game applies another actor's

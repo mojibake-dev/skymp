@@ -5,8 +5,8 @@
 #include <type_traits>
 
 // SCHEMA_VERSION 63: a drop names its stack with the extras and the created
-// forms a put carries (Inventory::ExtraData; the wire's DropItem has no worn
-// flags, so those read as none)
+// forms a put carries (Inventory::ExtraData), so a brewed or enchanted item
+// can be dropped; the wire's DropItem has no worn flags, so those read as none
 struct DropItemMessage
   : public MessageBase<DropItemMessage>
   , public Inventory::ExtraData

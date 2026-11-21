@@ -137,8 +137,8 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     // the summon's arrival art for its watchers (SCHEMA_VERSION 59)
     ("CreateActorProps", "summonEffect"),
     // a created form by its definition: a stack's brewed potion or poison,
-    // its made enchantment, its brewed poison, and a drink's (SCHEMA_VERSION
-    // 61)
+    // its made enchantment, its brewed poison, and a drink's
+    // (SCHEMA_VERSION 61)
     ("Entry", "createdBase"),
     ("Entry", "createdEnchantment"),
     ("Entry", "createdPoison"),

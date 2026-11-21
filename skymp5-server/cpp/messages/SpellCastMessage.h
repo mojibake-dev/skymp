@@ -95,8 +95,8 @@ struct SpellCastMsgData
   std::optional<SpellCastDecal> decal;
   // SCHEMA_VERSION 63: a made weapon or armor enchantment by its definition,
   // with spell 0, in the server's relay of an enchanted weapon's hit to the
-  // struck actor's own game (ActionListener::RelayEnchantedHit); a seat's
-  // cast never carries one (wire-validate)
+  // struck actor's own game (ActionListener::RunEnchantedHit), so that
+  // game runs the effect; a client's cast never carries one (wire-validate)
   std::optional<CreatedForm> createdSpell;
 };
 

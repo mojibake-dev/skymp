@@ -70,8 +70,8 @@ const UnresolvedForm* FindUnresolved(
 
 constexpr const char* kEntryForms[] = { "baseId", "enchantmentId",
                                         "poisonId" };
-// CreatedForm.h: an entry's created forms, each effect's
-// MGEF a form of the order like the entry's own ids
+// An entry's created forms (CreatedForm.h); each effect's MGEF is a load
+// order form id, described and resolved as the entry's own ids are
 constexpr const char* kEntryCreated[] = { "createdBase", "createdEnchantment",
                                           "createdPoison" };
 
@@ -580,7 +580,7 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
     res["ingredientEffects"] = { { "entries", effectsJson } };
   }
 
-  // enchantments; absent in older records, read as none
+  // absent in older records, read as none
   if (changeForm.knownEnchantments.has_value() &&
       !changeForm.knownEnchantments->empty()) {
     res["knownEnchantments"] = ToStringArray(*changeForm.knownEnchantments);

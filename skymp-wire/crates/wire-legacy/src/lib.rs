@@ -136,6 +136,11 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("CreateActorProps", "ownLocal"),
     // the summon's arrival art for its watchers (SCHEMA_VERSION 59)
     ("CreateActorProps", "summonEffect"),
+    // a stack's owner, the engine's stolen mark (SCHEMA_VERSION 62, Stolen
+    // goods)
+    ("Entry", "ownerId"),
+    ("PutItem", "ownerId"),
+    ("TakeItem", "ownerId"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,

@@ -2469,20 +2469,13 @@ export class PropService extends ClientListener {
         }
     }
 
-    // physics rung 5's live-body kind: a knock's
-    // edge (ActionKnockDown) on a humanoid this seat hosts or its own player
-    // tracks the knocked actor at once, so its owner streams the knock from
-    // its first frames (the host by default; this seat's player its own
-    // body, claimed at its track); a grip's actor is readHolds', a shout's
-    // claimImpulses'. A copy this seat knocked to follow is its follow's
-    // ADR-071 as amended (a pushed NPC's host throws it,
-    // by the PushActor report): a script's PushActorAway in this
-    // game onto an actor another seat simulates was skipped by the platform's
-    // push hook (ScriptNatives.cpp) and is reported here, by server ids
-    // (0x14, this seat's player, as its own), so the server has that actor's
-    // host run the push with this seat's figure as self; this copy follows the
-    // host's stream (the live-body kind) and this seat's own impulse on it is
-    // zeroed in native code (FridaHooks.cpp's impulse rule)
+    // a script's PushActorAway in this game onto an actor another seat
+    // simulates, skipped by the platform's push hook (ScriptNatives.cpp), is
+    // reported here by server ids (0x14, this seat's player, as its own), so
+    // the server has that actor's host run the push with this seat's figure
+    // as self; this copy follows the host's stream (the live-body kind), and
+    // this seat's own impulse on it is zeroed in native code (FridaHooks.cpp's
+    // impulse rule)
     private onPushReported(e: PushReportedEvent) {
         const caster = localIdToRemoteId(e.caster, true);
         const target = localIdToRemoteId(e.target);
@@ -2495,6 +2488,12 @@ export class PropService extends ClientListener {
         logLab(TAG, `push onto ${e.target.toString(16)} (force ${e.force}) by ${e.caster.toString(16)} reported: its host throws it`);
     }
 
+    // physics rung 5's live-body kind: a knock's
+    // edge (ActionKnockDown) on a humanoid this seat hosts or its own player
+    // tracks the knocked actor at once, so its owner streams the knock from
+    // its first frames (the host by default; this seat's player its own
+    // body, claimed at its track); a grip's actor is readHolds', a shout's
+    // claimImpulses'. A copy this seat knocked to follow is its follow's
     private trackKnocks(now: number) {
         const knocks = this.knocks;
         this.knocks = [];

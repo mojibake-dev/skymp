@@ -1,8 +1,7 @@
 import { MsgType } from "../../messages";
 
-// ADR-071, as amended: a script's PushActorAway in
-// this game onto an actor another
-// seat simulates (a puppet here), skipped by the platform's push hook and
+// A script's PushActorAway in this game onto an actor another seat
+// simulates (a puppet here), skipped by the platform's push hook and
 // reported, so the actor's own simulator throws it and every other screen
 // follows its stream. Client to server, reliable. The contract is
 // skymp-wire's (wire-schema skymp.rs, PushActor, MsgType 85, wire id 93).

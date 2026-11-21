@@ -278,16 +278,28 @@ use bounded::{String, Vec};
 /// cell's host with the presser's recorded inventory, which the host's
 /// acting scope answers GetItemCount from. A new trailing field, so the
 /// number moves for 45's reason.
-/// 61: Arrest and CrimeGold (ADR-079): an arrest the arrested player's own
-/// game reports, and
-/// one hold's bounty as that game holds it; the term, its end on the shared
-/// clock and the bounty per hold are the server's record.
-/// 62: Entry's, PutItem's and TakeItem's optional `owner_id` (Stolen goods): a
-/// stack's owner, the engine's stolen mark,
-/// recorded from the player's own game so the engine's confiscation into a
-/// hold's evidence chest moves it on the record too. A new trailing field
-/// in three structs, so the number moves.
-pub const SCHEMA_VERSION: u16 = 62;
+/// 61 to 63: crafting's, on its own branch (CraftReport at
+/// MsgType 84, wire id 92; created forms by their definition; DropItem's and
+/// SpellCast's extras), not on this branch: the id contract below keeps them
+/// apart.
+/// 64: PushActor, on its own branch
+/// (MsgType 85, wire id 93), not on this branch.
+/// 65: Arrest and CrimeGold (MsgType 86 and 87, wire ids 94 and 95, ADR-079):
+/// an arrest the arrested
+/// player's own game reports, and one hold's bounty as that game holds it,
+/// the term, its end on the shared clock and the bounty per hold the
+/// server's record; and Entry's, PutItem's and TakeItem's optional
+/// `owner_id` (Stolen goods), a stack's owner, the engine's stolen mark,
+/// recorded from
+/// the player's own game so the engine's confiscation into a hold's
+/// evidence chest moves it on the record too. MsgTypes 84 and 85 (wire ids
+/// 92 and 93) are reserved here for CraftReport and PushActor
+/// (skymp::ReservedCraftReport and skymp::ReservedPushActor, never sent).
+/// The id contract: crafting's branch owns 84 / 92 and 61 to 63,
+/// PushActor's 85 / 93 and 64, jail's 86 / 94, 87 / 95 and 65;
+/// whichever merges to canon after another replaces that one's placeholder
+/// or renumbers.
+pub const SCHEMA_VERSION: u16 = 65;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -853,10 +865,17 @@ pub enum Message {
     /// 91, MsgType 83. See
     /// [`skymp::Summon`].
     Summon(skymp::Summon),
-    /// 92, MsgType 84. See
+    /// 92, MsgType 84, reserved for CraftReport and never
+    /// sent. See [`skymp::ReservedCraftReport`].
+    ReservedCraftReport(skymp::ReservedCraftReport),
+    /// 93, MsgType 85, reserved for PushActor and never
+    /// sent. See
+    /// [`skymp::ReservedPushActor`].
+    ReservedPushActor(skymp::ReservedPushActor),
+    /// 94, MsgType 86. See
     /// [`skymp::Arrest`].
     Arrest(skymp::Arrest),
-    /// 93, MsgType 85. See
+    /// 95, MsgType 87. See
     /// [`skymp::CrimeGold`].
     CrimeGold(skymp::CrimeGold),
 }
@@ -887,7 +906,7 @@ use Direction::{Both, ClientToServer as C2S, ServerToClient as S2C};
 /// The table, indexed by wire id. Byte caps are the largest legal encoding
 /// with room to spare, from the capacities above; the transport's own
 /// per-direction cap (smaller from clients) applies on top.
-const TABLE: [Row; 94] = [
+const TABLE: [Row; 96] = [
     row("Hello", 0, 4 * KIB, C2S),
     row("Welcome", 0, 32, S2C),
     row("Refuse", 0, 8, S2C),
@@ -1025,18 +1044,24 @@ const TABLE: [Row; 94] = [
     // the two triple floats, the cell, the time and the flag (55 bytes at the
     // longest, pinned by the size test)
     row("Summon", 83, 64, C2S),
+    // reserved for CraftReport (the id contract at
+    // SCHEMA_VERSION's note); never sent, the validator refuses it
+    row("ReservedCraftReport", 84, 16, C2S),
+    // reserved for PushActor (the id contract at
+    // SCHEMA_VERSION's note); never sent, the validator refuses it
+    row("ReservedPushActor", 85, 16, C2S),
     // a faction and a sentence at five-byte varints
-    row("Arrest", 84, 16, C2S),
+    row("Arrest", 86, 16, C2S),
     // a faction and two sums at five-byte varints
-    row("CrimeGold", 85, 32, C2S),
+    row("CrimeGold", 87, 32, C2S),
 ];
 
 /// Wire ids in use: one past the last variant.
 /// Wire ids in use: one past the last variant, the table's length (the
 /// assertion below
 /// pins the two together).
-pub const WIRE_IDS: u32 = 94;
-const _: () = assert!(TABLE.len() == 94, "WIRE_IDS is the table's length");
+pub const WIRE_IDS: u32 = 96;
+const _: () = assert!(TABLE.len() == 96, "WIRE_IDS is the table's length");
 
 /// The wire id of the first SkyMP variant; `wire id = MsgType + SKYMP_OFFSET`.
 pub const SKYMP_OFFSET: u32 = 8;
@@ -1153,8 +1178,10 @@ impl Message {
             Message::ScriptVariables(_) => 89,
             Message::OwnHeadParts(_) => 90,
             Message::Summon(_) => 91,
-            Message::Arrest(_) => 92,
-            Message::CrimeGold(_) => 93,
+            Message::ReservedCraftReport(_) => 92,
+            Message::ReservedPushActor(_) => 93,
+            Message::Arrest(_) => 94,
+            Message::CrimeGold(_) => 95,
         }
     }
 
@@ -1206,6 +1233,8 @@ mod tests {
         assert_eq!(Message::ScriptVariables(skymp::ScriptVariables::default()).name(), "ScriptVariables");
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).name(), "OwnHeadParts");
         assert_eq!(Message::Summon(skymp::Summon::default()).name(), "Summon");
+        assert_eq!(Message::ReservedCraftReport(skymp::ReservedCraftReport::default()).name(), "ReservedCraftReport");
+        assert_eq!(Message::ReservedPushActor(skymp::ReservedPushActor::default()).name(), "ReservedPushActor");
         assert_eq!(Message::Arrest(skymp::Arrest::default()).name(), "Arrest");
         assert_eq!(Message::CrimeGold(skymp::CrimeGold::default()).name(), "CrimeGold");
         assert_eq!(
@@ -1284,20 +1313,27 @@ mod tests {
         assert_eq!(name_of_msg_type(82), Some("OwnHeadParts"));
         // Summon, after 82: wire id 91
         assert_eq!(name_of_msg_type(83), Some("Summon"));
-        assert_eq!(name_of_msg_type(84), Some("Arrest"));
-        assert_eq!(name_of_msg_type(85), Some("CrimeGold"));
-        assert_eq!(name_of_msg_type(86), None);
+        // the id contract: 84 and 85 reserved for CraftReport
+        // and PushActor, then jail's two: wire ids 94
+        // and 95
+        assert_eq!(name_of_msg_type(84), Some("ReservedCraftReport"));
+        assert_eq!(name_of_msg_type(85), Some("ReservedPushActor"));
+        assert_eq!(name_of_msg_type(86), Some("Arrest"));
+        assert_eq!(name_of_msg_type(87), Some("CrimeGold"));
+        assert_eq!(name_of_msg_type(88), None);
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).wire_id(), 90);
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).msg_type(), Some(82));
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).direction(), Direction::ClientToServer);
         assert_eq!(Message::Summon(skymp::Summon::default()).wire_id(), 91);
         assert_eq!(Message::Summon(skymp::Summon::default()).msg_type(), Some(83));
         assert_eq!(Message::Summon(skymp::Summon::default()).direction(), Direction::ClientToServer);
-        assert_eq!(Message::Arrest(skymp::Arrest::default()).wire_id(), 92);
-        assert_eq!(Message::Arrest(skymp::Arrest::default()).msg_type(), Some(84));
+        assert_eq!(Message::ReservedCraftReport(skymp::ReservedCraftReport::default()).wire_id(), 92);
+        assert_eq!(Message::ReservedPushActor(skymp::ReservedPushActor::default()).wire_id(), 93);
+        assert_eq!(Message::Arrest(skymp::Arrest::default()).wire_id(), 94);
+        assert_eq!(Message::Arrest(skymp::Arrest::default()).msg_type(), Some(86));
         assert_eq!(Message::Arrest(skymp::Arrest::default()).direction(), Direction::ClientToServer);
-        assert_eq!(Message::CrimeGold(skymp::CrimeGold::default()).wire_id(), 93);
-        assert_eq!(Message::CrimeGold(skymp::CrimeGold::default()).msg_type(), Some(85));
+        assert_eq!(Message::CrimeGold(skymp::CrimeGold::default()).wire_id(), 95);
+        assert_eq!(Message::CrimeGold(skymp::CrimeGold::default()).msg_type(), Some(87));
         assert_eq!(Message::CrimeGold(skymp::CrimeGold::default()).direction(), Direction::ClientToServer);
         assert_eq!(Message::ScriptVariables(skymp::ScriptVariables::default()).wire_id(), 89);
         assert_eq!(Message::ScriptVariables(skymp::ScriptVariables::default()).msg_type(), Some(81));

@@ -86,6 +86,8 @@ export enum MsgType {
   ScriptVariables = 81, // ADR-068 rung 5: the condition-read script variables, every seat's once-a-second read of the watched keys reporting what changed, relayed to every other seat and served after a login with the player's own quests' state
   OwnHeadParts = 82, // the head parts this game draws on its own player after its race changed (its base's overlay list where the engine answers HasOverlays, else its base list), recorded by the server as the player's look and sent to every other game that sees it (R2)
   Summon = 83, // the caster's report of its own summon's start and end (the platform's summonStart and summonEnd events, SummonService), the server placing its actor and row and answering the caster with the create word's ownLocal bind
-  Arrest = 84, // ADR-079: the arrest this game's own engine started (GoToPrison), the faction and the sentence, before the strip's moves; the server records the jail term on the shared clock, permits the one jump to the faction's jail and takes the strip and the outfit as this game's
-  CrimeGold = 85 // one hold's bounty as this game holds it, when it changes; the server's record (R0), given back at a login
+  ReservedCraftReport = 84, // the wire's id contract: reserved for CraftReport; never sent here
+  ReservedPushActor = 85, // the wire's id contract: reserved for PushActor; never sent here
+  Arrest = 86, // ADR-079: the arrest this game's own engine started (GoToPrison), the faction and the sentence, before the strip's moves; the server records the jail term on the shared clock, permits the one jump to the faction's jail and takes the strip and the outfit as this game's
+  CrimeGold = 87 // one hold's bounty as this game holds it, when it changes; the server's record (R0), given back at a login
 }

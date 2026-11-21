@@ -303,6 +303,14 @@ use bounded::{String, Vec};
 /// server's relay of an enchanted weapon's hit names to the struck actor's
 /// own game. A 62 peer
 /// would misread every DropItem and SpellCast.
+/// 64: PushActor, on its own branch
+/// (MsgType 85, wire id 93), not on this branch.
+/// 65: Arrest and CrimeGold, on their own branch
+/// (MsgType 86 and 87, wire ids 94 and 95), not on this branch.
+/// The id contract: crafting's branch owns 84 / 92 and 61 to 63,
+/// PushActor's 85 / 93 and 64, jail's 86 / 94, 87 / 95 and 65;
+/// whichever merges to canon after another replaces that one's placeholder
+/// or renumbers.
 pub const SCHEMA_VERSION: u16 = 63;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so

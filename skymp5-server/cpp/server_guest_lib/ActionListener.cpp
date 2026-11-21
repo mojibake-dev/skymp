@@ -590,9 +590,8 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
     // (PartOne::SetUserActor): the client
     // holds them until its first in-game update, ahead of the scripts
     // that read them at their first check.
-    // the login's jail pass
-    // runs after this report's own write below, so the release's teleport is
-    // the record's last word
+    // the login's jail pass runs after this report's own write below, so the
+    // release's teleport is the record's last word
     bool loginPass = false;
     if (actor == partOne.serverState.ActorByUser(rawMsgData.userId) &&
         actor->TakeMapMarkersPending()) {
@@ -636,11 +635,9 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
     // writer (OnPropTransform) until the gripper's rest returns it; the
     // player's own reports lag them by the follow's delay, so they move no
     // record meanwhile, its cell no more than its position (a cell change
-    // alone left the record in one cell with another's coordinates since
-    // ADR-079 decision 7 lets the report through;
-    // a throw's sample measured from a lagging record could pass
-    // the step allowance and be refused);
-    // its rotation and its relay stand
+    // alone would leave the record in one cell with another's coordinates,
+    // and a throw's sample measured from a lagging record could pass the
+    // step allowance and be refused); its rotation and its relay stand
     const uint32_t bodyHeldBy =
       isPlayersOwn ? partOne.PropLiveOwner(*actor) : 0;
     const bool ownWriter = bodyHeldBy == 0 || bodyHeldBy == actor->GetFormId();
@@ -652,12 +649,11 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
         NiPoint3{ msg.data.pos[0], msg.data.pos[1], msg.data.pos[2] },
         SetPosMode::CalledByUpdateMovement);
     }
-    // ADR-079: at the first movement after a login, a
-    // sentence the shared clock ended while the player was away ends now
-    // (its belongings back, the marker), and its bounty per hold goes back
-    // to its game. After the report's own write above: run before it, the
-    // release's teleport was overwritten by this very report's cell and
-    // place (c1 01:38:33 to 01:38:39 UTC)
+    // at the first movement after a login, a sentence the shared clock ended
+    // while the player was away ends now (its belongings back, the release's
+    // spot), and its bounty per hold goes back to its game. After the
+    // report's own write above: the report comes from the jail's cell, and
+    // its write would otherwise overwrite the release's teleport
     if (loginPass) {
       partOne.ReleaseIfServed(*actor);
       partOne.TellCrimeRecord(*actor);
@@ -3064,20 +3060,20 @@ void ActionListener::OnPutItem(const RawMessageData& rawMsgData,
     static_cast<const Inventory::ExtraData&>(msg);
   entry.SetWorn(Inventory::Worn::None);
 
-  // ADR-079: an arrest's strip, the prisoner's own
-  // game's (ADR-063), reported as its moves into the faction's chests. The
-  // engine strips in GoToPrison's own frame from wherever the player stood,
-  // and the client's inventory diff names one chest for all of them, so the
-  // reach is not asked and the chest named does not matter; the move is
-  // PartOne's, and never refused back into the prisoner's game
+  // an arrest's strip, the prisoner's own game's, reported as its moves into
+  // the faction's chests. The engine strips in GoToPrison's own frame from
+  // wherever the player stood, and the client's inventory diff names one
+  // chest for all of them, so the reach is not asked and the chest named does
+  // not matter; the move is PartOne's, and never refused back into the
+  // prisoner's game
   if (actor->ArrestStripTakes(ref.GetFormId())) {
     partOne.OnArrestStripPut(*actor, entry);
     return;
   }
-  // Stolen goods: an owned stack's put into a
-  // crime faction's evidence chest is the engine's confiscation, made from
-  // wherever the player stood (a fine paid with removeStolen): PartOne's,
-  // no reach asked and never refused back into the player's game
+  // an owned stack's put into a crime faction's evidence chest is the
+  // engine's confiscation, made from wherever the player stood (a fine paid
+  // with removeStolen): PartOne's, no reach asked and never refused back
+  // into the player's game
   if (entry.ownerId &&
       partOne.CrimeFactionOfEvidenceChest(ref.GetFormId()) != 0) {
     partOne.OnConfiscation(*actor, ref, entry);
@@ -3119,9 +3115,9 @@ void ActionListener::OnTakeItem(const RawMessageData& rawMsgData,
   // its own engine's, never the container's
   entry.SetWorn(Inventory::Worn::None);
 
-  // the arrest seen as a take (the jail outfit the
-  // engine made shows in the client's inventory diff as a take from the
-  // chest the diff names): PartOne's, as the put above is
+  // the arrest seen as a take (the jail outfit the engine made shows in the
+  // client's inventory diff as a take from the chest the diff names):
+  // PartOne's, as the put above is
   if (actor->ArrestStripTakes(ref.GetFormId())) {
     if (!partOne.OnArrestStripTake(*actor, entry)) {
       ref.ResyncAfterRefusedMove(*actor);
@@ -13278,10 +13274,9 @@ void ActionListener::SendPapyrusOnHitEvent(MpActor* aggressor,
   target->SendPapyrusEvent("OnHit", args.data(), args.size());
 }
 
-// ADR-079: the arrested player's own
-// game reports its arrest; the server records the term and takes the jump,
-// the strip and the outfit as that game's (ADR-063). Every refusal is logged
-// by name in PartOne::OnArrest and nothing of a refused report lands.
+// The arrested player's own game reports its arrest; the server records the
+// term and takes the strip and the outfit as that game's. Every refusal is
+// logged by name in PartOne::OnArrest and nothing of a refused report lands.
 void ActionListener::OnArrest(const RawMessageData& rawMsgData,
                               const ArrestMessage& msg)
 {
@@ -13292,8 +13287,8 @@ void ActionListener::OnArrest(const RawMessageData& rawMsgData,
   partOne.OnArrest(*actor, msg.faction, msg.days);
 }
 
-// one hold's bounty as the player's own game
-// holds it, the server's record (R0)
+// One hold's bounty as the player's own game holds it, the server's record
+// (R0)
 void ActionListener::OnCrimeGold(const RawMessageData& rawMsgData,
                                  const CrimeGoldMessage& msg)
 {

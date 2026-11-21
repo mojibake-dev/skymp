@@ -264,14 +264,14 @@ export interface SummonEndEvent {
   summonId: number
 }
 
-// ADR-079: this game's player arrested, raised on an update task from PlayerCharacter::GoToPrison's entry (a real jail only), before the engine strips and moves the player, so it reaches scripts ahead of the strip's containerChanged events; days is the sentence by the engine's own rule (the faction's crime gold over the GMST iCrimeDaysInPrisonMod, at least 1, at most iCrimeMaxNumberofDaysinJail)
+// this game's player arrested, raised on an update task from PlayerCharacter::GoToPrison's entry (a real jail only), before the engine strips and moves the player, so it reaches scripts ahead of the strip's containerChanged events; days is the sentence by the engine's own rule (the faction's crime gold over the GMST iCrimeDaysInPrisonMod, at least 1, at most iCrimeMaxNumberofDaysinJail)
 export interface ArrestEvent {
   faction: Faction
   factionId: number
   days: number
 }
 
-// ADR-079.2: the player asked the jail's bed to serve the sentence; the engine's ServePrisonTime does not run (its time skip is one player's, which the shared clock never takes), so the sentence is waited out
+// the player asked the jail's bed to serve the sentence; the engine's ServePrisonTime does not run (its time skip is one player's, which the shared clock never takes), so the sentence is waited out
 export interface ServePrisonTimeEvent {
   factionId: number
   days: number

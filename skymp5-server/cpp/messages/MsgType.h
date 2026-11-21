@@ -146,16 +146,11 @@ enum class MsgType : uint8_t
                         // placed at a summon effect's apply, and its end
                         // (R2: the caster's row owns
                         // it)
-  ReservedCraftReport = 84, // the id contract (wire-schema SCHEMA_VERSION's
-                            // note): CraftReport on fork
-                            // branch; never sent here
-  ReservedPushActor = 85,   // the id contract: PushActor on
-                            // fork branch; never sent here
-  Arrest = 86,              // ADR-079: the arrest a
-                            // player's own game started, its jail term the
-                            // server's record
-  CrimeGold = 87,           // one hold's bounty as
-                            // the player's own game holds it, the server's
-                            // record (R0)
+  ReservedCraftReport = 84, // reserved for CraftReport; never sent
+  ReservedPushActor = 85,   // reserved for PushActor; never sent
+  Arrest = 86,              // the arrest a player's own game started, its
+                            // jail term the server's record
+  CrimeGold = 87,           // one hold's bounty as the player's own game
+                            // holds it, the server's record (R0)
   Max
 };

@@ -278,7 +278,18 @@ use bounded::{String, Vec};
 /// cell's host with the presser's recorded inventory, which the host's
 /// acting scope answers GetItemCount from. A new trailing field, so the
 /// number moves for 45's reason.
-pub const SCHEMA_VERSION: u16 = 60;
+/// 61 to 63: crafting's, on its own branch (CraftReport at
+/// MsgType 84, wire id 92; created forms by their definition; DropItem's and
+/// SpellCast's extras), not on this branch: the id contract below keeps them
+/// apart.
+/// 64: PushActor (MsgType 85, wire id 93, ADR-071
+/// as amended): a script's push onto an actor another seat
+/// simulates, reported for its simulator to throw. MsgType 84 (wire id 92)
+/// is reserved for CraftReport (skymp::ReservedCraftReport, never
+/// sent). The id contract: crafting's branch owns 84 / 92 and 61 to 63, this
+/// branch 85 / 93 and 64; whichever merges to canon second replaces the
+/// placeholder or renumbers.
+pub const SCHEMA_VERSION: u16 = 64;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -844,6 +855,12 @@ pub enum Message {
     /// 91, MsgType 83. See
     /// [`skymp::Summon`].
     Summon(skymp::Summon),
+    /// 92, MsgType 84, reserved for CraftReport and never
+    /// sent. See [`skymp::ReservedCraftReport`].
+    ReservedCraftReport(skymp::ReservedCraftReport),
+    /// 93, MsgType 85 (the NPC's host throws it). See
+    /// [`skymp::PushActor`].
+    PushActor(skymp::PushActor),
 }
 
 /// One row per wire id: name, SkyMP MsgType (0 for the M0 family), the byte
@@ -872,7 +889,7 @@ use Direction::{Both, ClientToServer as C2S, ServerToClient as S2C};
 /// The table, indexed by wire id. Byte caps are the largest legal encoding
 /// with room to spare, from the capacities above; the transport's own
 /// per-direction cap (smaller from clients) applies on top.
-const TABLE: [Row; 92] = [
+const TABLE: [Row; 94] = [
     row("Hello", 0, 4 * KIB, C2S),
     row("Welcome", 0, 32, S2C),
     row("Refuse", 0, 8, S2C),
@@ -1010,14 +1027,20 @@ const TABLE: [Row; 92] = [
     // the two triple floats, the cell, the time and the flag (55 bytes at the
     // longest, pinned by the size test)
     row("Summon", 83, 64, C2S),
+    // reserved for CraftReport (the id contract at
+    // SCHEMA_VERSION's note); never sent, the validator refuses it
+    row("ReservedCraftReport", 84, 16, C2S),
+    // two ids at five-byte varints and the force (16
+    // bytes at the longest)
+    row("PushActor", 85, 32, C2S),
 ];
 
 /// Wire ids in use: one past the last variant.
 /// Wire ids in use: one past the last variant, the table's length (the
 /// assertion below
 /// pins the two together).
-pub const WIRE_IDS: u32 = 92;
-const _: () = assert!(TABLE.len() == 92, "WIRE_IDS is the table's length");
+pub const WIRE_IDS: u32 = 94;
+const _: () = assert!(TABLE.len() == 94, "WIRE_IDS is the table's length");
 
 /// The wire id of the first SkyMP variant; `wire id = MsgType + SKYMP_OFFSET`.
 pub const SKYMP_OFFSET: u32 = 8;
@@ -1134,6 +1157,8 @@ impl Message {
             Message::ScriptVariables(_) => 89,
             Message::OwnHeadParts(_) => 90,
             Message::Summon(_) => 91,
+            Message::ReservedCraftReport(_) => 92,
+            Message::PushActor(_) => 93,
         }
     }
 
@@ -1261,7 +1286,14 @@ mod tests {
         assert_eq!(name_of_msg_type(82), Some("OwnHeadParts"));
         // Summon, after 82: wire id 91
         assert_eq!(name_of_msg_type(83), Some("Summon"));
-        assert_eq!(name_of_msg_type(84), None);
+        // the id contract: 84 reserved for CraftReport, then
+        // PushActor: wire ids 92 and 93
+        assert_eq!(name_of_msg_type(84), Some("ReservedCraftReport"));
+        assert_eq!(name_of_msg_type(85), Some("PushActor"));
+        assert_eq!(name_of_msg_type(86), None);
+        assert_eq!(Message::PushActor(skymp::PushActor::default()).wire_id(), 93);
+        assert_eq!(Message::PushActor(skymp::PushActor::default()).name(), "PushActor");
+        assert_eq!(Message::PushActor(skymp::PushActor::default()).direction(), Direction::ClientToServer);
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).wire_id(), 90);
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).msg_type(), Some(82));
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).direction(), Direction::ClientToServer);

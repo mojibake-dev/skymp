@@ -286,9 +286,13 @@ use bounded::{String, Vec};
 /// as amended): a script's push onto an actor another seat
 /// simulates, reported for its simulator to throw. MsgType 84 (wire id 92)
 /// is reserved for CraftReport (skymp::ReservedCraftReport, never
-/// sent). The id contract: crafting's branch owns 84 / 92 and 61 to 63, this
-/// branch 85 / 93 and 64; whichever merges to canon second replaces the
-/// placeholder or renumbers.
+/// sent).
+/// 65: Arrest and CrimeGold, on their own branch
+/// (MsgType 86 and 87, wire ids 94 and 95), not on this branch.
+/// The id contract: crafting's branch owns 84 / 92 and 61 to 63,
+/// PushActor's 85 / 93 and 64, jail's 86 / 94, 87 / 95 and 65;
+/// whichever merges to canon after another replaces that one's placeholder
+/// or renumbers.
 pub const SCHEMA_VERSION: u16 = 64;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so

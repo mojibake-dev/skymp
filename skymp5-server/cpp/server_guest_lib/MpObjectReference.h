@@ -119,6 +119,10 @@ public:
   // a dropped stack (MpActor::DropItem): public as a container's record is,
   // so every game whose grid loads the reference shows the stack as it was
   bool CarriesItemRows() const;
+  // a dropped stack's rows given to its world copy, told to every game that
+  // already holds the copy (a later one hears them at its subscribe,
+  // CarriesItemRows)
+  void SetCarriedRows(const Inventory& rows);
   // whether the record's pose holds play (a
   // seat's streamed move, a script's, one persisted across a restart): a
   // game-file reference whose position or angle stands off its REFR's DATA,

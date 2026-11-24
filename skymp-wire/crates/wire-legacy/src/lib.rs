@@ -132,6 +132,11 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     // the client's 3D keep)
     ("CreateActorProps", "looks"),
     ("SpSnippet", "keep"),
+    // the one script channel's acting player, question and answer
+    // (SCHEMA_VERSION 68)
+    ("SpSnippet", "acting"),
+    ("SpSnippet", "question"),
+    ("SpSnippet", "answer"),
     // the summon's bind, its caster alone (SCHEMA_VERSION 57)
     ("CreateActorProps", "ownLocal"),
     // the summon's arrival art for its watchers (SCHEMA_VERSION 59)

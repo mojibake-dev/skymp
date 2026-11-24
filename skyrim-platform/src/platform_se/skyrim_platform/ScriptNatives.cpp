@@ -4749,10 +4749,9 @@ RE::BSScript::IFunction::CallResult NativeCallReplacement(
 // form handles, becomes equal. The ordering compares never reach here with
 // objects, and an array's Find inside the scope finds the figure where the
 // player is asked for, as the swap reads it elsewhere.
-using ObjectCompareFn =
-  std::int32_t (*)(RE::BSScript::Internal::CodeTasklet* tasklet,
-                   const RE::BSScript::Variable* lhs,
-                   const RE::BSScript::Variable* rhs);
+using ObjectCompareFn = std::int32_t (*)(
+  RE::BSScript::Internal::CodeTasklet* tasklet,
+  const RE::BSScript::Variable* lhs, const RE::BSScript::Variable* rhs);
 ObjectCompareFn g_objectCompareOriginal = nullptr;
 std::atomic<std::uint64_t> g_actingCompares{ 0 };
 

@@ -5332,8 +5332,9 @@ void ActionListener::OnWordWall(const RawMessageData& rawMsgData,
   // (CheckWordWallArm). One from a player who knows the word goes on to say
   // so. Declared narrowing: the script's line of sight to the mark
   // (isLooking) and its bound of 200 in combat are not read here
-  // ADR-088: a player who lacks the word, inside the wall's reach, at a
-  // wall that has fired for someone, gets the wall played again for itself
+  // a word wall teaches each player once: a player who lacks the word, inside
+  // the wall's reach, at a wall that has fired for someone, gets the wall
+  // played again for itself
   if (!actor->HasShoutEntry(MpActor::ShoutEntry::WordKnown, word)) {
     OverrideFiredWall(*actor, *wall);
   }
@@ -5531,7 +5532,7 @@ void ActionListener::OverrideFiredWall(MpActor& player,
   wallOverridesSent.insert(key);
   spdlog::info("[verb:word-wall] {:x} lacks wall {:x}'s word, which the wall "
                "taught already: its {} script(s) put back on its owner {:x}'s "
-               "copy and its walk-up raised there (ADR-088)",
+               "copy and its walk-up raised there",
                player.GetFormId(), trigger.GetFormId(),
                override.scripts.size(), owner->GetFormId());
 }

@@ -496,6 +496,9 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
     // default) or "world", a one-line flip of this file
     partOne->SetQuestStoryInstancesSettings(
       settingOr("questStoryInstances", "\"seat\""));
+    // the kit a profile's new character starts in, `startingKit` (a list of
+    // {form, count, worn}; none when absent)
+    partOne->SetStartingKitSettings(settingOr("startingKit", "[]"));
     // whether a player alias's
     // OnLocationChange roots its seat's own cause, `questPlayerAliasCause`
     // "seat" (the default) or "world", the same way

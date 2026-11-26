@@ -142,7 +142,7 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     // the summon's arrival art for its watchers (SCHEMA_VERSION 59)
     ("CreateActorProps", "summonEffect"),
     // the server's difficulty on the player's own create word
-    // (SCHEMA_VERSION 74)
+    // (SCHEMA_VERSION 75)
     ("CreateActorProps", "difficulty"),
     // a created form by its definition: a stack's brewed potion or poison,
     // its made enchantment, its brewed poison, and a drink's

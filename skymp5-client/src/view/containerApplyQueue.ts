@@ -6,7 +6,6 @@ import { ModelApplyUtils } from "./modelApplyUtils";
 
 interface PendingApply {
   inventory: Inventory;
-  resetBaseFirst: boolean;
 }
 
 // the server sends a container's recorded inventory
@@ -21,8 +20,8 @@ interface PendingApply {
 // opener's and the occupants' sends) stays immediate in its
 // callers.
 export class ContainerApplyQueue {
-  static enqueue(refrId: number, inventory: Inventory, resetBaseFirst = true): void {
-    ContainerApplyQueue.pending.set(refrId, { inventory, resetBaseFirst });
+  static enqueue(refrId: number, inventory: Inventory): void {
+    ContainerApplyQueue.pending.set(refrId, { inventory });
     if (!ContainerApplyQueue.armed) {
       ContainerApplyQueue.armed = true;
       once("update", () => ContainerApplyQueue.drain());
@@ -43,7 +42,7 @@ export class ContainerApplyQueue {
     ContainerApplyQueue.pending.delete(refrId);
     const refr = ObjectReference.from(Game.getFormEx(refrId));
     if (refr) {
-      ModelApplyUtils.applyModelInventory(refr, apply.inventory, apply.resetBaseFirst);
+      ModelApplyUtils.applyModelInventory(refr, apply.inventory);
       logLab("verb:containers", `container ${refrId.toString(16)}: the server's inventory applied at its load (${apply.inventory.entries.length} entries, ${ContainerApplyQueue.pending.size} queued)`);
     }
     if (ContainerApplyQueue.pending.size > 0) {

@@ -14,7 +14,8 @@
 // resolves a condition's subject and its two parameters, then makes one call
 // through the condition function table with them; the hook stands at that
 // call. As the engine has it, "the player" in every evaluation is the
-// engine's own player.
+// engine's own player; on a game with other players' figures, an evaluation
+// about one of them names that player instead (Choose).
 namespace PlayerContext {
 
 // one evaluation's actors, as addresses: the engine's own player, the
@@ -32,9 +33,26 @@ struct Evaluation
   bool targetIsFigure = false;
 };
 
-// the player the evaluation is about: the engine's own
+// the player the evaluation is about: the acting scope's figure, inside one
+// (a native the scope's stack runs: a relayed press, a quest stage another
+// player's game set); else its subject, when that is the engine's own player
+// (content about this game's own player, its perk while it attacks a figure)
+// or a figure (a spell's effect on a figure); else a figure as its target (a
+// guard's line spoken to a guest); else the engine's own player
 inline std::uintptr_t Choose(const Evaluation& e)
 {
+  if (e.scopeFigure != 0) {
+    return e.scopeFigure;
+  }
+  if (e.action != 0 && e.action == e.enginePlayer) {
+    return e.enginePlayer;
+  }
+  if (e.action != 0 && e.actionIsFigure) {
+    return e.action;
+  }
+  if (e.target != 0 && e.targetIsFigure) {
+    return e.target;
+  }
   return e.enginePlayer;
 }
 
@@ -56,12 +74,41 @@ struct Answer
   std::uint16_t twin = 0;
 };
 
-// the function's answer, by its id (CommonLibSSE-NG include/RE/T/
-// TESCondition.h, FUNCTION_DATA::FunctionID): every function is called as
-// the engine calls it
-inline Answer AnswerFor(std::uint16_t /*functionId*/)
+// the function's answer for a player other than the engine's own, by its id
+// (CommonLibSSE-NG include/RE/T/TESCondition.h, FUNCTION_DATA::FunctionID):
+// - the three that ask the player's own race, sex or faction ask them of the
+//   player, through the function that asks them of its subject
+// - the three about the subject's dialogue with the player are false: a
+//   player's dialogue with an NPC runs on that player's own game, so on this
+//   game the NPC is in none with the figure
+// - the relations the engine keeps for its own player alone (its teammates,
+//   friends, bribes and last mount) are false for a figure
+// - the player's own movement, action and camera are its own game's
+// - every other function is called with the player wherever the engine's
+//   player stands
+inline Answer AnswerFor(std::uint16_t functionId)
 {
-  return Answer{};
+  switch (functionId) {
+    case 130:                            // GetPCIsRace
+      return Answer{ Kind::kAskOf, 69 }; // GetIsRace
+    case 131:                            // GetPCIsSex
+      return Answer{ Kind::kAskOf, 70 }; // GetIsSex
+    case 132:                            // GetPCInFaction
+      return Answer{ Kind::kAskOf, 71 }; // GetInFaction
+    case 249:                            // IsInDialogueWithPlayer
+    case 50:                             // GetTalkedToPC
+    case 123:                            // IsGreetingPlayer
+    case 453:                            // GetPlayerTeammate
+    case 638:                            // IsInFriendStateWithPlayer
+    case 402:                            // IsBribedbyPlayer
+    case 339:                            // IsPlayersLastRiddenMount
+    case 358:                            // IsPlayerMovingIntoNewSpace
+    case 305:                            // GetPlayerAction
+    case 391:                            // IsPC1stPerson
+      return Answer{ Kind::kFalse, 0 };
+    default:
+      return Answer{};
+  }
 }
 
 struct Call

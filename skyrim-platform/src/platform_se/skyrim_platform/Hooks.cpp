@@ -8,6 +8,7 @@
 #include "JsUtils.h"
 #include "MpClientPluginApi.h"
 #include "PapyrusTESModPlatform.h"
+#include "PlayerContext.h"
 #include "Puppets.h"
 #include "ScriptNatives.h"
 #include "SkyrimPlatform.h"
@@ -1182,6 +1183,132 @@ void InstallDetectionReachHook()
 }
 
 /**
+ * The conditions hook (PlayerContext.h; ADR-094). TESConditionItem::IsTrue's
+ * one call through the condition function table (+0x6ad) is rewritten to
+ * call a stub that hands ConditionCall the call's own subject, parameters
+ * and result, the row's function, the condition's function data and the
+ * ConditionCheckParams IsTrue was given. ConditionCall makes the engine's
+ * own call when the evaluation is about the engine's player
+ * (PlayerContext::Choose), and otherwise answers it about the player it is
+ * about: the row's function with that player where the engine's player
+ * stands, the function that asks the same of its subject (GetPCIsRace's
+ * GetIsRace) with that player as the subject, or false. AE only, 1.6.1170's
+ * code: a window whose bytes differ leaves IsTrue unwritten. Written at
+ * plugin load, before any condition is evaluated. It runs on every thread
+ * that evaluates conditions, the AI jobs' included: it reads the params, two
+ * fields of each actor (IsPlayerFigure) and this thread's scope figure
+ * (PlayerContext::t_scopeFigure, set only inside a scoped native's call), and
+ * takes no lock
+ */
+namespace {
+using ConditionFunction = bool (*)(RE::TESObjectREFR*, void*, void*, double&);
+std::uintptr_t g_conditionFunctions = 0;
+std::atomic<std::uint64_t> g_conditionAnswers{ 0 };
+
+const char* ConditionAnswerText(PlayerContext::Kind kind)
+{
+  switch (kind) {
+    case PlayerContext::Kind::kAskOf:
+      return "asked of it";
+    case PlayerContext::Kind::kFalse:
+      return "false for it";
+    default:
+      return "with it in the player's place";
+  }
+}
+
+bool ConditionCall(RE::TESObjectREFR* a_subject, void* a_param1,
+                   void* a_param2, double* a_result,
+                   ConditionFunction a_function,
+                   const std::uint16_t* a_functionData,
+                   const RE::ConditionCheckParams* a_params)
+{
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  PlayerContext::Evaluation e;
+  e.enginePlayer = reinterpret_cast<std::uintptr_t>(player);
+  e.scopeFigure = PlayerContext::t_scopeFigure;
+  if (a_params) {
+    RE::TESObjectREFR* action = a_params->actionRef;
+    RE::TESObjectREFR* target = a_params->targetRef;
+    e.action = reinterpret_cast<std::uintptr_t>(action);
+    e.actionIsFigure = action && action != player && IsPlayerFigure(*action);
+    e.target = reinterpret_cast<std::uintptr_t>(target);
+    e.targetIsFigure = target && target != player && IsPlayerFigure(*target);
+  }
+  const std::uintptr_t chosen = PlayerContext::Choose(e);
+  if (!player || chosen == e.enginePlayer) {
+    return a_function(a_subject, a_param1, a_param2, *a_result);
+  }
+  auto* figure = reinterpret_cast<RE::TESObjectREFR*>(chosen);
+  const std::uint16_t id = a_functionData ? *a_functionData : 0;
+  const PlayerContext::Answer answer = PlayerContext::AnswerFor(id);
+  const std::uint64_t n = ++g_conditionAnswers;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] condition function {} on {:x} is about "
+                 "figure {:x}, answered {} (answer {})",
+                 id, a_subject ? a_subject->formID : 0, figure->formID,
+                 ConditionAnswerText(answer.kind), n);
+  }
+  switch (answer.kind) {
+    case PlayerContext::Kind::kFalse:
+      *a_result = 0.0;
+      return true;
+    case PlayerContext::Kind::kAskOf: {
+      const auto twin = *reinterpret_cast<const ConditionFunction*>(
+        g_conditionFunctions + answer.twin * PlayerContext::kRowSize);
+      if (!twin) {
+        *a_result = 0.0;
+        return true;
+      }
+      return twin(figure, a_param1, a_param2, *a_result);
+    }
+    default: {
+      const PlayerContext::Call c = PlayerContext::Substitute(
+        PlayerContext::Call{ reinterpret_cast<std::uintptr_t>(a_subject),
+                             reinterpret_cast<std::uintptr_t>(a_param1),
+                             reinterpret_cast<std::uintptr_t>(a_param2) },
+        e.enginePlayer, chosen);
+      return a_function(reinterpret_cast<RE::TESObjectREFR*>(c.subject),
+                        reinterpret_cast<void*>(c.param1),
+                        reinterpret_cast<void*>(c.param2), *a_result);
+    }
+  }
+}
+}
+
+void InstallConditionPlayerHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the conditions hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t entry = Offsets::Hooks::ConditionItemIsTrue.address();
+  const auto found =
+    PlayerContext::Find(reinterpret_cast<const std::uint8_t*>(entry), entry);
+  if (!found) {
+    logger::warn("[verb:the-player] IsTrue's code is not 1.6.1170's: the "
+                 "conditions hook is not written, and every condition on "
+                 "the player stays about this game's own player");
+    return;
+  }
+  g_conditionFunctions = found->functions;
+
+  auto& trampoline = SKSE::GetTrampoline();
+  const auto stubBytes =
+    PlayerContext::Stub(reinterpret_cast<std::uint64_t>(&ConditionCall));
+  void* stub = trampoline.allocate(stubBytes.size());
+  std::memcpy(stub, stubBytes.data(), stubBytes.size());
+  REL::safe_fill(entry + PlayerContext::kCall + 5, 0x90,
+                 PlayerContext::kCallSize - 5);
+  trampoline.write_call<5>(entry + PlayerContext::kCall,
+                           reinterpret_cast<std::uintptr_t>(stub));
+  logger::info("[verb:the-player] conditions hook installed: IsTrue's call "
+               "through the condition function table (+{:x}) answers an "
+               "evaluation about another player's figure about that figure",
+               PlayerContext::kCall);
+}
+
+/**
  * The graph's answers to a cast request.
  * The engine's caster sets the hand's want variable and performs the Attack
  * action only when the graph answers with the BeginCastRight (BeginCastLeft,
@@ -1376,6 +1503,7 @@ void Hooks::Install()
   InstallAddItemFunctorHook();
   InstallFigureNoiseHooks();
   InstallDetectionReachHook();
+  InstallConditionPlayerHook();
 
   logger::info("CommonLib hooks installed.");
 }

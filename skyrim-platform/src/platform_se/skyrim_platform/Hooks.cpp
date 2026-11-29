@@ -1,8 +1,10 @@
 #include "Hooks.h"
+#include "BarkTarget.h"
 #include "DetectionReach.h"
 #include "EventHandler.h"
 #include "EventsApi.h"
 #include "FigureNoise.h"
+#include "FridaHookHandler.h"
 #include "FridaHooks.h"
 #include "Hosted.h"
 #include "JsUtils.h"
@@ -1309,6 +1311,116 @@ void InstallConditionPlayerHook()
 }
 
 /**
+ * The bark hook (BarkTarget.h; ADR-094). A flee or trespass bark tests its
+ * game's player and speaks toward it through the say call (Address Library
+ * 39333), the target its fifth argument, set from the player's pointer right
+ * before the call. At the say call's entry, for a call returning into one of
+ * the six barks (each call site checked at install to be a call to 39333)
+ * whose target is this game's own player, the target becomes the player
+ * nearest the speaker: another player's figure when one stands nearer
+ * (Puppets::GetFigures, the figures by handle and position as of the last
+ * "Actor animation" stage). The bark's own tests of its player stay this
+ * game's (its menus and its spoken-to flag are its own); only whom the line
+ * is aimed at changes, and the line's conditions then see that player as
+ * their target (the conditions hook). Attached through Gum (HookHandler), on
+ * whatever thread speaks the bark: it reads the figures' snapshot under its
+ * mutex, the speaker's and the player's positions, and resolves the chosen
+ * figure's handle, and takes no other lock
+ */
+namespace {
+std::array<std::uintptr_t, BarkTarget::kBarks.size()> g_barkReturns{};
+std::atomic<std::uint64_t> g_barkAims{ 0 };
+
+void OnBarkSayEnter(GumInvocationContext* ic)
+{
+  const auto ret = reinterpret_cast<std::uintptr_t>(
+    gum_invocation_context_get_return_address(ic));
+  if (std::find(g_barkReturns.begin(), g_barkReturns.end(), ret) ==
+      g_barkReturns.end()) {
+    return;
+  }
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  auto* slot = reinterpret_cast<RE::TESObjectREFR**>(
+    static_cast<std::uintptr_t>(ic->cpu_context->rsp) + 0x28);
+  if (!player || *slot != player) {
+    return;
+  }
+  auto* speaker = static_cast<RE::TESObjectREFR*>(
+    gum_invocation_context_get_nth_argument(ic, 1));
+  if (!speaker) {
+    return;
+  }
+  const std::vector<Puppets::FigureAt> figures = Puppets::GetFigures();
+  if (figures.empty()) {
+    return;
+  }
+  std::vector<BarkTarget::Candidate> candidates;
+  candidates.reserve(figures.size());
+  for (const Puppets::FigureAt& f : figures) {
+    candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
+  }
+  const RE::NiPoint3 s = speaker->GetPosition();
+  const RE::NiPoint3 p = player->GetPosition();
+  const std::uintptr_t enginePlayer = reinterpret_cast<std::uintptr_t>(player);
+  const std::uintptr_t aim = BarkTarget::Aim(
+    BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+    BarkTarget::Candidate{ enginePlayer, p.x, p.y, p.z }, candidates);
+  if (aim == enginePlayer) {
+    return;
+  }
+  const RE::NiPointer<RE::TESObjectREFR> figure =
+    RE::TESObjectREFR::LookupByHandle(static_cast<RE::RefHandle>(aim));
+  if (!figure) {
+    return;
+  }
+  *slot = figure.get();
+  const std::uint64_t n = ++g_barkAims;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] a bark by {:x} is aimed at figure {:x}, "
+                 "nearer to it than this game's player (aim {})",
+                 speaker->formID, figure->formID, n);
+  }
+}
+}
+
+void InstallBarkHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the bark hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t say = REL::ID(39333).address();
+  std::size_t checked = 0;
+  for (std::size_t i = 0; i < BarkTarget::kBarks.size(); ++i) {
+    const BarkTarget::Bark& bark = BarkTarget::kBarks[i];
+    const std::uintptr_t ret =
+      REL::ID(bark.function).address() + bark.returnOffset;
+    if (BarkTarget::CallsTarget(reinterpret_cast<const std::uint8_t*>(ret - 5),
+                                ret, say)) {
+      g_barkReturns[i] = ret;
+      ++checked;
+    } else {
+      logger::warn("[verb:the-player] bark {} +{:x} is not a call to the say "
+                   "call on this game's code: its bark stays aimed at this "
+                   "game's player",
+                   bark.function, bark.returnOffset);
+    }
+  }
+  if (checked == 0) {
+    return;
+  }
+  auto* handler = Frida::HookHandler::GetSingleton();
+  handler->Register(Frida::HookID::HOOK_BARK_SAY,
+                    std::make_shared<Frida::Hook>(
+                      OnBarkSayEnter, [](GumInvocationContext*) {}));
+  const bool attached = handler->Attach(Frida::HookID::HOOK_BARK_SAY, say);
+  logger::info("[verb:the-player] bark hook on the say call (39333): {}, {} "
+               "of {} barks' call sites checked",
+               attached ? "attached" : "NOT attached", checked,
+               BarkTarget::kBarks.size());
+}
+
+/**
  * The graph's answers to a cast request.
  * The engine's caster sets the hand's want variable and performs the Attack
  * action only when the graph answers with the BeginCastRight (BeginCastLeft,
@@ -1504,6 +1616,7 @@ void Hooks::Install()
   InstallFigureNoiseHooks();
   InstallDetectionReachHook();
   InstallConditionPlayerHook();
+  InstallBarkHook();
 
   logger::info("CommonLib hooks installed.");
 }

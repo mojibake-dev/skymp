@@ -61,7 +61,11 @@ enum HookID
   // ConeProjectile::HandleHits
   HOOK_IMPULSE_EXPLOSION,
   HOOK_IMPULSE_IMPACTS,
-  HOOK_IMPULSE_CONE
+  HOOK_IMPULSE_CONE,
+  // ADR-094: the say call (Address Library 39333) a flee or trespass bark
+  // aims at its game's player, aimed at the player nearest the speaker
+  // (BarkTarget.h, Hooks.cpp)
+  HOOK_BARK_SAY
 };
 
 struct Hook

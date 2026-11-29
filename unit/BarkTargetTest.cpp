@@ -25,3 +25,31 @@ TEST_CASE("A guard's flee bark, which the host's engine aims at its own "
                                                       1000.0f, 0.0f } };
   REQUIRE(BarkTarget::Aim(guard, host, figures) == kGuestFigure);
 }
+
+TEST_CASE("A bark stays aimed at the host's player when no figure stands "
+          "nearer to the speaker, and with no figure at all",
+          "[BarkTarget]")
+{
+  const BarkTarget::Candidate guard{ kGuard, 1000.0f, 1000.0f, 0.0f };
+  const BarkTarget::Candidate host{ kHostPlayer, 1100.0f, 1000.0f, 0.0f };
+  const std::vector<BarkTarget::Candidate> farFigure{ { kGuestFigure, 9000.0f,
+                                                        1000.0f, 0.0f } };
+  REQUIRE(BarkTarget::Aim(guard, host, farFigure) == kHostPlayer);
+  REQUIRE(BarkTarget::Aim(guard, host, {}) == kHostPlayer);
+}
+
+TEST_CASE("A bark's call site is a call to the say call as 1.6.1170's code "
+          "has it, and other bytes are not",
+          "[BarkTarget]")
+{
+  // the say call at 0x1406e1a10; 28555's call at 0x1404650fa and 39641's at
+  // 0x1406f6bdf, their bytes as the listings read them
+  constexpr std::uintptr_t kSay = 0x1406e1a10;
+  const std::uint8_t flee28555[] = { 0xe8, 0x11, 0xc9, 0x27, 0x00 };
+  const std::uint8_t flee39641[] = { 0xe8, 0x2c, 0xae, 0xfe, 0xff };
+  REQUIRE(BarkTarget::CallsTarget(flee28555, 0x1404650ff, kSay));
+  REQUIRE(BarkTarget::CallsTarget(flee39641, 0x1406f6be4, kSay));
+  REQUIRE_FALSE(BarkTarget::CallsTarget(flee28555, 0x1406f6be4, kSay));
+  const std::uint8_t notACall[] = { 0x90, 0x11, 0xc9, 0x27, 0x00 };
+  REQUIRE_FALSE(BarkTarget::CallsTarget(notACall, 0x1404650ff, kSay));
+}

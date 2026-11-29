@@ -12,7 +12,8 @@
 // argument), whose target each bark sets right before the call from the
 // player's own pointer. The hook stands at the say call's entry, for a call
 // that returns into one of the barks. As the engine has it, a bark is
-// aimed at the engine's own player.
+// aimed at the engine's own player; on a game with other players' figures, at
+// the player nearest the speaker (Aim).
 namespace BarkTarget {
 
 // a bark's say call, by the function that makes it (its Address Library id)
@@ -58,11 +59,31 @@ struct Candidate
   float z = 0.0f;
 };
 
-// the actor the bark is aimed at: the engine's own player
-inline std::uintptr_t Aim(const Candidate& /*speaker*/,
-                          const Candidate& enginePlayer,
-                          const std::vector<Candidate>& /*figures*/)
+inline float SquaredDistance(const Candidate& a, const Candidate& b)
 {
-  return enginePlayer.ref;
+  const float dx = b.x - a.x;
+  const float dy = b.y - a.y;
+  const float dz = b.z - a.z;
+  return dx * dx + dy * dy + dz * dz;
+}
+
+// the actor the bark is aimed at: the player nearest the speaker, the
+// engine's own or another player's figure, the engine's own on a tie (a
+// bark's lines then see that player as their target, and the conditions
+// hook answers "the player" in them with it)
+inline std::uintptr_t Aim(const Candidate& speaker,
+                          const Candidate& enginePlayer,
+                          const std::vector<Candidate>& figures)
+{
+  std::uintptr_t aim = enginePlayer.ref;
+  float best = SquaredDistance(speaker, enginePlayer);
+  for (const Candidate& figure : figures) {
+    const float d = SquaredDistance(speaker, figure);
+    if (figure.ref != 0 && d < best) {
+      best = d;
+      aim = figure.ref;
+    }
+  }
+  return aim;
 }
 }

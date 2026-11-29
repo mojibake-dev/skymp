@@ -78,6 +78,21 @@ bool MovementSampled();
 void SetHighActors(std::vector<uint32_t> ids);
 std::vector<uint32_t> GetHighActors();
 
+// Other players' figures among the high-process actors (IsPlayerFigure),
+// each by its reference handle and where it stood, snapshotted beside the
+// high-process list on the game thread and read by the bark hook
+// (BarkTarget.h) on whatever thread speaks the bark: a handle, never a
+// pointer, so a reader resolves it and finds nothing for a figure gone
+struct FigureAt
+{
+  uint32_t handle = 0;
+  float x = 0.0f;
+  float y = 0.0f;
+  float z = 0.0f;
+};
+void SetFigures(std::vector<FigureAt> figures);
+std::vector<FigureAt> GetFigures();
+
 // ADR-035 point 8 as amended:
 // the cells
 // each high-process actor's running package names as its location, by

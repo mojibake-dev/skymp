@@ -67,6 +67,7 @@ struct
   std::unordered_map<uint32_t, Puppets::Locomotion> stepped;
   bool movementSampled = false;
   std::vector<uint32_t> highActors;
+  std::vector<Puppets::FigureAt> figures;
   // the package destination cells by actor (Puppets.h)
   std::unordered_map<uint32_t, std::vector<uint32_t>> packageCells;
   std::recursive_mutex m;
@@ -304,6 +305,18 @@ std::vector<uint32_t> Puppets::GetHighActors()
 {
   std::lock_guard l(g_puppets.m);
   return g_puppets.highActors;
+}
+
+void Puppets::SetFigures(std::vector<FigureAt> figures)
+{
+  std::lock_guard l(g_puppets.m);
+  g_puppets.figures = std::move(figures);
+}
+
+std::vector<Puppets::FigureAt> Puppets::GetFigures()
+{
+  std::lock_guard l(g_puppets.m);
+  return g_puppets.figures;
 }
 
 void Puppets::SetPackageCells(

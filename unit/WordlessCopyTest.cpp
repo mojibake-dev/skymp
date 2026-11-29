@@ -3,6 +3,7 @@
 #include "TestUtils.hpp"
 #include "wire_bridge_cxx/rules.h"
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <cmath>
 #include <nlohmann/json.hpp>
 
@@ -85,6 +86,121 @@ TEST_CASE("A game that hosts nothing sights its wordless copy of a resident "
   }
   REQUIRE(moved);
   REQUIRE(p.worldState.CellOf(*resident) != gate);
+
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kWordlessHost);
+  p.DestroyActor(kWordlessGuest);
+  p.DestroyActor(kResident);
+  p.worldState.npcEnabled = false;
+}
+
+namespace {
+// the resident's record where the host's engine runs him in the city, and
+// the guest's own copy of him far out in Tamriel, where that game's schedule
+// put him, in a cell its grid loads and nobody hosts
+const NiPoint3 kInTheCity{ 24545.f, -7000.f, -3405.f };
+const NiPoint3 kHostInTheCity{ 24400.f, -6900.f, -3405.f };
+const NiPoint3 kOutInTamriel{ 28320.f, -10664.f, -4101.f };
+}
+
+TEST_CASE("A game sights its wordless copy of a resident in a cell nobody "
+          "hosts: held while no engine runs the record, and told to move to "
+          "the record, its hold dropped, once another game runs it in "
+          "another worldspace",
+          "[CellHost][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  // an earlier case's held sightings expire first
+  const auto nowMs = static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count());
+  p.SweepHeldSightings(nowMs + PartOne::kHeldSightingMs + 1);
+  REQUIRE(p.HeldSightingsCount() == 0);
+
+  DoConnect(p, 0);
+  p.CreateActor(kWordlessHost, kHostInTheCity, 0, kWhiterunWorld);
+  p.SetUserActor(0, kWordlessHost);
+  DoConnect(p, 1);
+  p.CreateActor(kWordlessGuest, kOutsideTheGate, 0, kTamrielWorld);
+  p.SetUserActor(1, kWordlessGuest);
+
+  const auto city = p.worldState.CellOf(kWhiterunWorld, kInTheCity);
+  REQUIRE(city.has_value());
+  REQUIRE_FALSE(p.GetCellHost(*city).hosted);
+  const auto& form = p.worldState.LookupFormById(kResident);
+  REQUIRE(form != nullptr);
+  MpActor* resident = form->AsActor();
+  REQUIRE(resident != nullptr);
+  resident->SetCellOrWorld(
+    FormDesc::FromFormId(kWhiterunWorld, p.worldState.espmFiles));
+  resident->SetPos(kInTheCity);
+  REQUIRE(p.worldState.CellOf(*resident) == city);
+  REQUIRE(p.worldState.HostOf(*resident) == nullptr);
+
+  const auto out = p.worldState.CellOf(kTamrielWorld, kOutInTamriel);
+  REQUIRE(out.has_value());
+  REQUIRE_FALSE(p.GetCellHost(*out).hosted);
+
+  const auto sightOutInTamriel = [&] {
+    p.Messages().clear();
+    DoMessage(
+      p, 1,
+      nlohmann::json{
+        { "t", MsgType::ActorSightings },
+        { "sightings",
+          nlohmann::json::array({ nlohmann::json{
+            { "refrId", kResident },
+            { "worldOrCell", kTamrielWorld },
+            { "pos", { kOutInTamriel.x, kOutInTamriel.y, kOutInTamriel.z } },
+            { "rot", { 0.f, 0.f, 90.f } } } }) } });
+    p.Tick(); // snippets are deferred (SpSnippet.cpp)
+  };
+  const auto movesTo = [&](Networking::UserId user) {
+    size_t n = 0;
+    for (auto& m : p.Messages()) {
+      if (!(m.j.is_object() && m.j.contains("t") &&
+            m.j["t"] == static_cast<int>(MsgType::SpSnippet) &&
+            m.j.contains("class") && m.j["class"] == "TESModPlatform" &&
+            m.j["function"] == "moveRefrToPosition")) {
+        continue;
+      }
+      REQUIRE(m.userId == user);
+      const auto& args = m.j["arguments"];
+      REQUIRE(args.size() == 9);
+      REQUIRE(args[0]["formId"] == kResident);
+      REQUIRE(args[2]["type"] == "WorldSpace");
+      REQUIRE(args[2]["formId"] == kWhiterunWorld);
+      REQUIRE(std::abs(args[3].get<double>() - kInTheCity.x) < 1.0);
+      REQUIRE(std::abs(args[4].get<double>() - kInTheCity.y) < 1.0);
+      ++n;
+    }
+    return n;
+  };
+
+  // no engine runs the record: the copy's place is held for a grant of its
+  // cell, and the copy is not moved
+  sightOutInTamriel();
+  REQUIRE(movesTo(1) == 0);
+  REQUIRE(p.HeldSightingsCount(*out) == 1);
+
+  // the host's engine takes the city: the copy goes to the record, a
+  // worldspace away, and its earlier hold goes too, so a grant of its cell
+  // has nothing of it to replay over the record
+  DoMessage(p, 0,
+            nlohmann::json{ { "t", MsgType::CellLoaded },
+                            { "cell", *city },
+                            { "loaded", true } });
+  REQUIRE(p.GetCellHost(*city).player == kWordlessHost);
+  REQUIRE(p.worldState.HostOf(*resident) ==
+          &p.worldState.GetFormAt<MpActor>(kWordlessHost));
+  sightOutInTamriel();
+  REQUIRE(movesTo(1) == 1);
+  REQUIRE(p.HeldSightingsCount(*out) == 0);
+  REQUIRE(p.worldState.CellOf(*resident) == city);
+  REQUIRE(resident->GetPos().x == Catch::Approx(kInTheCity.x));
 
   DoDisconnect(p, 0);
   DoDisconnect(p, 1);

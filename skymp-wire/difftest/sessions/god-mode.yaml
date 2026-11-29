@@ -5,7 +5,8 @@
 # at 1 s, and at 2 s types tgm: the legacy server does not know it; the fixed
 # server sets c1's god mode, tells c1's game (Debug.SetGodMode) and answers
 # with the state. c2 hits c1 bare-handed from the spawn at 2 s of its own
-# (3.5 s of c1's), hostility's layout mirrored (the spawn faces the 50 units
+# (3.5 s of c1's), carrying the damage its game computed, 3.712 (ADR-093),
+# hostility's layout mirrored (the spawn faces the 50 units
 # east, so the hit cone takes the hit; the first draw of this session had c2
 # step east and swing at c1 behind it, which the cone refused before god
 # mode was reached): the legacy server takes the hit's damage from c1; the
@@ -23,7 +24,7 @@ clients:
 steps:
   - {client: c1, at_ms: 1000, move: {dx: 50}}
   - {client: c1, at_ms: 2000, send: {t: 12, data: {t: 12, commandName: tgm, args: []}}}
-  - {client: c2, at_ms: 2000, send: {t: 17, data: {aggressor: 20, target: 4278190082, source: 500, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0}}}
+  - {client: c2, at_ms: 2000, send: {t: 17, data: {aggressor: 20, target: 4278190082, source: 500, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0, damage: 3.712}}}
   - {client: c2, at_ms: 4000, move: {dx: -60}}
 divergences:
   - client: c2

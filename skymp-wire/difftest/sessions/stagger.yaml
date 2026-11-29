@@ -7,9 +7,12 @@
 # equip; the server takes a weapon hit only from a weapon it holds worn).
 # c2 steps 50 units east of the spawn, inside c1's cone and reach. At 3 s
 # c1's game starts a forward power attack (attackPowerStartForward, NordRace
-# ATKD stagger offset 1.0) and at 3.5 s hits c2 with the power flag. Both
-# servers take the hit as a power attack (the fixed one backs the flag by
-# the start). The fixed server staggers c2: 0.75 x 1.0 / (1 x 1.0 x 2.5),
+# ATKD stagger offset 1.0) and at 3.5 s hits c2 with the power flag and the
+# damage its game computed (ADR-093), 12.992, the legacy server's own for
+# the power attack, so the health c2 is told agrees. Both servers take the
+# hit as a power attack (the fixed one backs the flag by the start). A hit
+# that dealt damage staggers, as the engine's (ID 38586), so the fixed
+# server staggers c2: 0.75 x 1.0 / (1 x 1.0 x 2.5),
 # less (2.5 - 2.1) x 0.15, is 0.24 (fStaggerPlayerMassMult 2.5,
 # fStaggerMassOffsetBase 2.1, the offset's multiplier the executable's
 # 0.15), told to c2's game as TESModPlatform.Stagger(the player, 0.24,
@@ -29,7 +32,7 @@ steps:
   - {client: c1, at_ms: 1500, send: {t: 12, data: {t: 12, commandName: additem, args: [20, 77495, 1]}}}
   - {client: c1, at_ms: 2000, send: {t: 5, idx: "{{idx}}", data: {inv: {entries: [{baseId: 77495, count: 1, worn: true}]}, numChanges: 1}}}
   - {client: c1, at_ms: 3000, send: {t: 3, idx: "{{idx}}", data: {animEventName: attackPowerStartForward, numChanges: 1}}}
-  - {client: c1, at_ms: 3500, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 77495, isBashAttack: false, isHitBlocked: false, isPowerAttack: true, isSneakAttack: false, projectile: 0}}}
+  - {client: c1, at_ms: 3500, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 77495, isBashAttack: false, isHitBlocked: false, isPowerAttack: true, isSneakAttack: false, projectile: 0, damage: 12.992}}}
   - {client: c2, at_ms: 0, move: {dx: 50}}
   - {client: c2, at_ms: 3500, move: {dx: 60}}
 divergences:

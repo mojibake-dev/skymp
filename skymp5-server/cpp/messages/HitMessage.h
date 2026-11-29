@@ -1,6 +1,7 @@
 #pragma once
 #include "MessageBase.h"
 #include "MsgType.h"
+#include <optional>
 #include <type_traits>
 
 struct HitMessage : public MessageBase<HitMessage>
@@ -26,7 +27,8 @@ struct HitMessage : public MessageBase<HitMessage>
         .Serialize("isSneakAttack", isSneakAttack)
         .Serialize("projectile", projectile)
         .Serialize("source", source)
-        .Serialize("target", target);
+        .Serialize("target", target)
+        .Serialize("damage", damage);
     }
 
     uint32_t aggressor = 0;
@@ -37,6 +39,10 @@ struct HitMessage : public MessageBase<HitMessage>
     uint32_t projectile = 0;
     uint32_t source = 0;
     uint32_t target = 0;
+    // the damage the engine that registered the hit computed, before
+    // difficulty (skymp-wire HitData::damage; ADR-093); absent for a
+    // spell's hit
+    std::optional<float> damage = std::nullopt;
   };
 
   Data data;

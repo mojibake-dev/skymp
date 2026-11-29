@@ -330,8 +330,11 @@ use bounded::{String, Vec};
 /// engine stepped the actor at, so another seat's copy of it turns at that
 /// rate and its graph plays the turn. A 69 peer would misread every
 /// UpdateMovement.
+/// 71: OnHit's optional `damage`, the number the engine that registered the
+/// hit computed (ADR-093), which the server records in place of its
+/// own formula. A 70 peer would misread every OnHit.
 /// MsgTypes 84 to 87 (wire ids 92 to 95) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 70;
+pub const SCHEMA_VERSION: u16 = 71;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

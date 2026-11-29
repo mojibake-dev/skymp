@@ -181,6 +181,8 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("CrimeGold", "paidGold"),
     // a movement sample's turn rate (SCHEMA_VERSION 70)
     ("MovementData", "turnRate"),
+    // a hit's engine damage (SCHEMA_VERSION 71)
+    ("HitData", "damage"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,

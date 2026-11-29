@@ -13,7 +13,10 @@
 // of the reference its player load names and the target within 8192 units
 // of the detector; any other pair is stored undetected (-1000). The engine
 // names its own player there, so an actor more than 8192 units from this
-// game's player detects no one, however near the target stands.
+// game's player detects no one, however near the target stands. Another
+// player's figure is that player on this game, so the hook measures a
+// detector's reach to a figure from the figure, as the engine measures its
+// reach to its own player from the player.
 namespace DetectionReach {
 
 struct Point
@@ -49,15 +52,15 @@ inline bool WithinReach(const Point& detector, const Point& measuredFrom,
 }
 
 // the reference whose position the player load hands the position getter
-// for a pair, in place of the player its own instruction loaded: as the
-// engine has it, its own player for every target
+// for a pair, in place of the player its own instruction loaded: the target
+// itself when it counts as the player (FigureNoise::CountsAsPlayer: the
+// engine's own player, and another player's figure, which is that player on
+// this game), else the engine's player
 inline std::uintptr_t MeasuredFrom(const FigureNoise::Target& t,
                                    std::uintptr_t target,
                                    std::uintptr_t player)
 {
-  (void)t;
-  (void)target;
-  return player;
+  return FigureNoise::ComparedWith(t, target, player);
 }
 
 // the processor's code from +0x4a7, read from Ghidra's listing of 1.6.1170:

@@ -96,6 +96,11 @@ TEST_CASE("A game that hosts nothing sights its wordless copy of a resident "
 }
 
 namespace {
+// its own two players: the server tells a sighter's copy to move once a
+// minute per sighter and actor (PartOne::OnActorSighting), so this case and
+// the one above share no sighter
+constexpr uint32_t kCityHost = 0xff000c33;
+constexpr uint32_t kFarGuest = 0xff000c34;
 // the resident's record where the host's engine runs him in the city, and
 // the guest's own copy of him far out in Tamriel, where that game's schedule
 // put him, in a cell its grid loads and nobody hosts
@@ -121,11 +126,11 @@ TEST_CASE("A game sights its wordless copy of a resident in a cell nobody "
   REQUIRE(p.HeldSightingsCount() == 0);
 
   DoConnect(p, 0);
-  p.CreateActor(kWordlessHost, kHostInTheCity, 0, kWhiterunWorld);
-  p.SetUserActor(0, kWordlessHost);
+  p.CreateActor(kCityHost, kHostInTheCity, 0, kWhiterunWorld);
+  p.SetUserActor(0, kCityHost);
   DoConnect(p, 1);
-  p.CreateActor(kWordlessGuest, kOutsideTheGate, 0, kTamrielWorld);
-  p.SetUserActor(1, kWordlessGuest);
+  p.CreateActor(kFarGuest, kOutsideTheGate, 0, kTamrielWorld);
+  p.SetUserActor(1, kFarGuest);
 
   const auto city = p.worldState.CellOf(kWhiterunWorld, kInTheCity);
   REQUIRE(city.has_value());
@@ -193,9 +198,9 @@ TEST_CASE("A game sights its wordless copy of a resident in a cell nobody "
             nlohmann::json{ { "t", MsgType::CellLoaded },
                             { "cell", *city },
                             { "loaded", true } });
-  REQUIRE(p.GetCellHost(*city).player == kWordlessHost);
+  REQUIRE(p.GetCellHost(*city).player == kCityHost);
   REQUIRE(p.worldState.HostOf(*resident) ==
-          &p.worldState.GetFormAt<MpActor>(kWordlessHost));
+          &p.worldState.GetFormAt<MpActor>(kCityHost));
   sightOutInTamriel();
   REQUIRE(movesTo(1) == 1);
   REQUIRE(p.HeldSightingsCount(*out) == 0);
@@ -204,8 +209,8 @@ TEST_CASE("A game sights its wordless copy of a resident in a cell nobody "
 
   DoDisconnect(p, 0);
   DoDisconnect(p, 1);
-  p.DestroyActor(kWordlessHost);
-  p.DestroyActor(kWordlessGuest);
+  p.DestroyActor(kCityHost);
+  p.DestroyActor(kFarGuest);
   p.DestroyActor(kResident);
   p.worldState.npcEnabled = false;
 }

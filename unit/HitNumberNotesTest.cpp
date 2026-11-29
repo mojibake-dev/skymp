@@ -16,6 +16,29 @@ constexpr std::uint32_t kOther = 0x39fe2;
 constexpr std::uint64_t kAge = 2000;
 }
 
+TEST_CASE("A weapon hit's number is taken by the report of its attacker and "
+          "victim, once",
+          "[HitNumber]")
+{
+  HitNumber::Notes notes;
+  notes.Put(kPlayer, kBandit, 23.5f, 1000);
+  const auto taken = notes.Take(kPlayer, kBandit, 1010, kAge);
+  REQUIRE(taken.has_value());
+  REQUIRE(*taken == 23.5f);
+  REQUIRE_FALSE(notes.Take(kPlayer, kBandit, 1020, kAge).has_value());
+}
+
+TEST_CASE("Of two hits on one victim, the report takes the newest number",
+          "[HitNumber]")
+{
+  HitNumber::Notes notes;
+  notes.Put(kPlayer, kBandit, 10.f, 1000);
+  notes.Put(kPlayer, kBandit, 30.f, 1005);
+  const auto taken = notes.Take(kPlayer, kBandit, 1010, kAge);
+  REQUIRE(taken.has_value());
+  REQUIRE(*taken == 30.f);
+}
+
 TEST_CASE("Another pair's hit, and a hit older than the report's age, give "
           "no number",
           "[HitNumber]")

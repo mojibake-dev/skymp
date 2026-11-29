@@ -63,6 +63,13 @@ const reports = (noted: number | null) => {
   return sent;
 };
 
+test("a player's sword hit on another game's actor reports the damage its engine handed the writer", () => {
+  const sent = reports(23.5);
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(sent[0].data.source, IRON_SWORD);
+  assert.strictEqual(sent[0].data.damage, 23.5);
+});
+
 test("a weapon hit the engine wrote nothing for reports no number", () => {
   const sent = reports(null);
   assert.strictEqual(sent.length, 1);

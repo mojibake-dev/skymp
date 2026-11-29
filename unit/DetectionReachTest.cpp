@@ -10,14 +10,23 @@
 // std only, so the server's T0 build reaches it by path, as
 // FigureNoiseTest.cpp reaches FigureNoise.h
 namespace {
-// two actors' addresses on a game: its own player and an NPC
+// three actors' addresses on a game: its own player, another player's
+// figure, an NPC
 constexpr std::uintptr_t kPlayer = 0x1000;
+constexpr std::uintptr_t kFigure = 0x2000;
 constexpr std::uintptr_t kNpc = 0x3000;
 
 FigureNoise::Target Player()
 {
   FigureNoise::Target t;
   t.isEnginePlayer = true;
+  return t;
+}
+
+FigureNoise::Target Figure()
+{
+  FigureNoise::Target t;
+  t.isPlayerFigure = true;
   return t;
 }
 
@@ -52,6 +61,19 @@ TEST_CASE("An NPC more than 8192 units from this game's player detects no "
     DetectionReach::MeasuredFrom(Npc(), kNpc, kPlayer);
   REQUIRE(from == kPlayer);
   REQUIRE_FALSE(DetectionReach::WithinReach(kBoss, kFarInCell, kAtTrigger));
+}
+
+TEST_CASE("The boss draugr a game runs, risen while that game's own player "
+          "is more than 8192 units off in the same cell, detects another "
+          "player's figure standing at its trigger: its reach is measured "
+          "from the figure, as from the player",
+          "[DetectionReach]")
+{
+  const std::uintptr_t from =
+    DetectionReach::MeasuredFrom(Figure(), kFigure, kPlayer);
+  REQUIRE(from == kFigure);
+  const DetectionReach::Point at = from == kFigure ? kAtTrigger : kFarInCell;
+  REQUIRE(DetectionReach::WithinReach(kBoss, at, kAtTrigger));
 }
 
 namespace {

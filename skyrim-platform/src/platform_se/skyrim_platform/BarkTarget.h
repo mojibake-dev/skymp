@@ -1,0 +1,68 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+// Whom an NPC's bark is aimed at (the bark hook, Hooks.cpp; ADR-094). The
+// engine's barks (an NPC's flee and trespass lines) each test their game's
+// player and then speak toward it through one say call (Address Library
+// 39333: process, actor, dialogue type, subtype, target as the fifth
+// argument), whose target each bark sets right before the call from the
+// player's own pointer. The hook stands at the say call's entry, for a call
+// that returns into one of the barks. As the engine has it, a bark is
+// aimed at the engine's own player.
+namespace BarkTarget {
+
+// a bark's say call, by the function that makes it (its Address Library id)
+// and the offset of the instruction after the call from that function's
+// entry, read from Ghidra's listings of 1.6.1170
+struct Bark
+{
+  std::uint32_t function = 0;
+  std::uint32_t returnOffset = 0;
+};
+
+// the flee barks (Subtype kFlee, 30: 28555, 28556, 39641) and the trespass
+// barks (kTrespass, 49: 39442, 39667, 39674), each setting the target from
+// the player's pointer right before its say call
+inline constexpr std::array<Bark, 6> kBarks = { {
+  { 28555, 0xaf },
+  { 28556, 0x1a0 },
+  { 39641, 0x4a4 },
+  { 39442, 0xbd },
+  { 39667, 0x4d4 },
+  { 39674, 0x160 },
+} };
+
+// whether the call ending before `returnAddress` is the 5-byte `call rel32`
+// to `target` (code points at the call's first byte)
+inline bool CallsTarget(const std::uint8_t* code, std::uintptr_t returnAddress,
+                        std::uintptr_t target)
+{
+  if (code[0] != 0xe8) {
+    return false;
+  }
+  std::int32_t rel;
+  std::memcpy(&rel, code + 1, sizeof(rel));
+  return returnAddress + static_cast<std::intptr_t>(rel) == target;
+}
+
+// an actor a bark may be aimed at, with its position
+struct Candidate
+{
+  std::uintptr_t ref = 0;
+  float x = 0.0f;
+  float y = 0.0f;
+  float z = 0.0f;
+};
+
+// the actor the bark is aimed at: the engine's own player
+inline std::uintptr_t Aim(const Candidate& /*speaker*/,
+                          const Candidate& enginePlayer,
+                          const std::vector<Candidate>& /*figures*/)
+{
+  return enginePlayer.ref;
+}
+}

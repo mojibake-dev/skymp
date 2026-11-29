@@ -347,6 +347,10 @@ Napi::Value DamageActor(const Napi::CallbackInfo& info);
 // setEngineDamageCut(on): the replacement's cut (FridaHooks.cpp), the client
 // setting npcEngineDamage's mirror
 Napi::Value SetEngineDamageCut(const Napi::CallbackInfo& info);
+// takeHitDamage(aggressorFormId, targetFormId): the damage the engine handed
+// its writer for that pair's newest weapon hit in the last two seconds, taken
+// once (Hooks::TakeHitNumber; ADR-093), or null
+Napi::Value TakeHitDamage(const Napi::CallbackInfo& info);
 // isDamageActorReplaced(): whether DamageActor's replacement went in, the
 // player's cut of another actor's damage with it; the client
 // keeps its world multiplier at 0 without it
@@ -529,6 +533,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("setEngineDamageCut",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetEngineDamageCut)));
+  exports.Set(
+    "takeHitDamage",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(TakeHitDamage)));
   exports.Set("isDamageActorReplaced",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(IsDamageActorReplaced)));

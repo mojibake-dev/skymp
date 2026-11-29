@@ -9,6 +9,7 @@ import { MsgType } from "../../messages";
 import { Hit } from "../messages/hitMessage";
 import { shoutGate } from "./shoutService";
 import { hitSourceKind } from "../../sync/hitSource";
+import { withEngineDamage } from "../../sync/hitNumber";
 import { logLab } from "../../logging";
 
 export class HitService extends ClientListener {
@@ -245,7 +246,11 @@ export class HitService extends ClientListener {
             }
         }
 
-        const data = this.getHitData(e);
+        // ADR-093: a weapon's hit carries the damage this engine handed its
+        // writer for it (the platform's note at ProcessHitVictim's call), the
+        // server's record of the hit; a spell's carries none
+        const noted = kind === "weapon" ? this.sp.takeHitDamage(e.aggressor.getFormID(), e.target.getFormID()) : null;
+        const data = withEngineDamage(this.getHitData(e), kind, noted);
         const send = () => this.controller.emitter.emit("sendMessage", {
             message: { t: MsgType.OnHit, data },
             reliability: "reliable"

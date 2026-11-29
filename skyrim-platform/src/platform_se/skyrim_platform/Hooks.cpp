@@ -4,6 +4,7 @@
 #include "EventsApi.h"
 #include "FigureNoise.h"
 #include "FridaHooks.h"
+#include "HitNumber.h"
 #include "Hosted.h"
 #include "JsUtils.h"
 #include "MpClientPluginApi.h"
@@ -881,9 +882,9 @@ void InstallAddItemFunctorHook()
  * actor its health damage, Actor::HandleHealthDamage (CommonLibSSE-NG
  * include/RE/A/Actor.h:458, vfunc 0x104: the attacker and the damage),
  * damage from a figure (a dynamic form, the other players' actors in this
- * game) is dropped. Melee and arrows from figures already deal zero
- * (attackDamageMult 0, skymp5-client formView.ts), so this changes nothing
- * for them. The code assumes this virtual applies the
+ * game) is dropped. Melee and arrows from figures are already dropped by the
+ * DamageActor replacement (FridaHooks.cpp), so this changes nothing for
+ * them. Until a lab run reads it, this virtual is taken to apply the
  * number rather than reporting it after (Skyrim Together gates 37335, one
  * call earlier; the fallback). The player's own and an
  * NPC's damage pass as before.
@@ -1182,6 +1183,82 @@ void InstallDetectionReachHook()
 }
 
 /**
+ * A weapon hit's number (ADR-093; HitNumber.h): the
+ * damage the engine hands its writer, which the client's hit report carries.
+ * ProcessHitVictim (38586) calls DamageActor with the victim, its HitData's
+ * totalDamage and the attacker, for melee and every projectile alike; that
+ * call (+0x4a7) becomes a call to HitNumberWrite, which notes the number for
+ * the pair and calls the writer it replaced (the DamageActor replacement's
+ * cut runs after it as before). The call's arguments are the writer's own
+ * (Windows x64: the damage in XMM1). AE only, 1.6.1170's code: a site whose
+ * bytes differ, or a call that reaches another function than DamageActor,
+ * leaves the function unwritten. The notes are written on the game's hit path
+ * and taken on the JavaScript side, so they sit behind a lock
+ */
+namespace {
+std::mutex g_hitNumberLock;
+HitNumber::Notes g_hitNumbers;
+std::atomic<bool> g_hitNumberIn{ false };
+constexpr std::uint64_t kHitNumberAgeMs = 2000;
+
+std::uint64_t HitNumberNowMs()
+{
+  return static_cast<std::uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count());
+}
+
+struct HitNumberWrite
+{
+  static bool thunk(RE::Actor* a_victim, float a_damage, RE::Actor* a_attacker,
+                    bool a_killMove)
+  {
+    if (a_victim && a_attacker && a_attacker != a_victim) {
+      std::lock_guard lock(g_hitNumberLock);
+      g_hitNumbers.Put(a_attacker->formID, a_victim->formID, a_damage,
+                       HitNumberNowMs());
+    }
+    return func(a_victim, a_damage, a_attacker, a_killMove);
+  }
+  static inline REL::Relocation<decltype(thunk)> func;
+};
+}
+
+std::optional<float> Hooks::TakeHitNumber(std::uint32_t attacker,
+                                          std::uint32_t victim)
+{
+  if (!g_hitNumberIn.load(std::memory_order_relaxed)) {
+    return std::nullopt;
+  }
+  std::lock_guard lock(g_hitNumberLock);
+  return g_hitNumbers.Take(attacker, victim, HitNumberNowMs(),
+                           kHitNumberAgeMs);
+}
+
+void InstallHitNumberHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:hit-number] the hit number hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t entry = Offsets::Hooks::ProcessHitVictim.address();
+  const auto found =
+    HitNumber::Find(reinterpret_cast<const std::uint8_t*>(entry), entry);
+  if (!found || found->writer != Offsets::Hooks::DamageActor.address()) {
+    logger::warn("[verb:hit-number] ProcessHitVictim's code is not "
+                 "1.6.1170's: the hit number hook is not written, and a "
+                 "weapon hit's report carries no number");
+    return;
+  }
+  Hooks::write_thunk_call<HitNumberWrite>(entry + HitNumber::kWriterCall);
+  g_hitNumberIn.store(true, std::memory_order_relaxed);
+  logger::info("[verb:hit-number] hit number hook installed at "
+               "ProcessHitVictim's call of DamageActor (+{:x})",
+               HitNumber::kWriterCall);
+}
+
+/**
  * The graph's answers to a cast request.
  * The engine's caster sets the hand's want variable and performs the Attack
  * action only when the graph answers with the BeginCastRight (BeginCastLeft,
@@ -1376,6 +1453,7 @@ void Hooks::Install()
   InstallAddItemFunctorHook();
   InstallFigureNoiseHooks();
   InstallDetectionReachHook();
+  InstallHitNumberHook();
 
   logger::info("CommonLib hooks installed.");
 }

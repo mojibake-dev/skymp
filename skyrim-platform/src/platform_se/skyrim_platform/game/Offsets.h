@@ -88,6 +88,11 @@ inline REL::Relocation<std::uintptr_t> PerformAction{ REL::ID(38949) };
 // CommonLibSSE-NG, the
 // SE id unread: AE only, as PerformAction.
 inline REL::Relocation<std::uintptr_t> DamageActor{ REL::ID(37335) };
+// ADR-093: Actor ProcessHitVictim (Address Library
+// 38586, 0x6b7bc0 on 1.6.1170, by `just addr`), whose call of DamageActor
+// carries a weapon hit's HitData.totalDamage; the hit number hook's sites in
+// it are HitNumber.h's, read from Ghidra's listing. AE only, as DamageActor.
+inline REL::Relocation<std::uintptr_t> ProcessHitVictim{ REL::ID(38586) };
 // an actor's get-up from a knock, (Actor*,
 // bool playAction) -> void, called by the knock step (39896) from knock state
 // 1 or 3; it applies the fall damage (37336), probes the ground, fires

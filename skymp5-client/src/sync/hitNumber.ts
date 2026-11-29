@@ -7,8 +7,10 @@ import type { HitSourceKind } from "./hitSource";
 // the report with the engine's number for a weapon's hit, as the hook noted it
 // (null: no note, the engine wrote nothing for the hit)
 export const withEngineDamage = <T extends { damage?: number }>(report: T, kind: HitSourceKind, noted: number | null): T => {
-    void kind;
-    void noted;
-    return report;
+    const { damage: _drop, ...rest } = report;
+    void _drop;
+    if (kind !== "weapon" || noted === null || !Number.isFinite(noted) || noted < 0) {
+        return rest as T;
+    }
+    return { ...rest, damage: noted } as T;
 };
-

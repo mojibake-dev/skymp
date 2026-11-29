@@ -321,11 +321,13 @@ export class FormView {
           const base = refr.getBaseObject();
           if (base && base.getType() === FormType.NPC) {
             // an actor from the game files
-            // binds as itself (no copy, no cleaner protection); its damage
-            // is the server's number (attackDamageMult 0, as every copy's);
-            // dealWithRef's blockActivation is the puppet apply's, so the
-            // host's own actor keeps its engine behavior (Rule A)
-            Actor.from(refr)?.setActorValue("attackDamageMult", 0);
+            // binds as itself (no copy, no cleaner protection) and keeps its
+            // own attack damage multiplier: where this game simulates it, its
+            // hits are this game's to register at its engine's number
+            // (ADR-093), and where it is a puppet the damage cut drops its
+            // engine's damage (FridaHooks.cpp); dealWithRef's blockActivation
+            // is the puppet apply's, so the host's own actor keeps its engine
+            // behavior (Rule A)
           } else if (base) {
             // ADR-073 step 3 (read 2's F1): the record's lock stands on
             // the engine's reference, a load door's included; without it
@@ -341,8 +343,8 @@ export class FormView {
       // game its owner, so the word carries isHostedByOther false). The bind
       // is the game-file id bind's shape (the refId branch above,
       // formView.ts:272-297): the view takes that reference and places no
-      // copy, ready at once, its damage the server's number as every bound
-      // actor's (attackDamageMult 0, the game-file bind's own row). From
+      // copy, ready at once; its hits are this game's to register at its
+      // engine's number (ADR-093), so it keeps its own multiplier. From
       // here the view maps the engine's runtime id to the server's id, so
       // the owner's reports of the summon's movement, actions and hits flow
       // as any hosted actor's (hostService.hostedActorRemoteIds through
@@ -356,7 +358,6 @@ export class FormView {
         this.refrId = ownLocal;
         this.ready = true;
         this.ownLocalBound = true;
-        Actor.from(Game.getFormEx(ownLocal))?.setActorValue("attackDamageMult", 0);
         SpApiInteractor.getControllerInstance().lookupListener(WorldCleanerService).modWcProtection(ownLocal, 1);
         SpApiInteractor.getControllerInstance().lookupListener(SummonService).noteBound(ownLocal);
         logLab("verb:summon", `the server's summon ${this.remoteRefrId?.toString(16)} bound to this engine's ${ownLocal.toString(16)} (its create word's ownLocal): no copy placed`);
@@ -567,7 +568,6 @@ export class FormView {
         if (model.appearance && model.appearance.name) {
           refr?.setDisplayName("" + model.appearance.name, true);
         }
-        Actor.from(refr)?.setActorValue("attackDamageMult", 0);
       }
       this.refrId = (refr as ObjectReference).getFormID();
       if (model.summonEffect && !this.arrivalArmed) {

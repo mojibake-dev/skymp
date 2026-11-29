@@ -2,6 +2,7 @@
 #include "ActingScope.h"
 #include "CallNativeApi.h"
 #include "FridaHooks.h"
+#include "Hooks.h"
 #include "Hosted.h"
 #include "ItemMenuRefresh.h"
 #include "PropBodies.h"
@@ -3992,6 +3993,18 @@ Napi::Value PuppetApi::SetEngineDamageCut(const Napi::CallbackInfo& info)
   logger::info("[verb:npc-fate] the engine damage cut is {}",
                on ? "on" : "off");
   return info.Env().Undefined();
+}
+
+Napi::Value PuppetApi::TakeHitDamage(const Napi::CallbackInfo& info)
+{
+  const uint32_t aggressor =
+    NapiHelper::ExtractUInt32(info[0], "aggressorFormId");
+  const uint32_t target = NapiHelper::ExtractUInt32(info[1], "targetFormId");
+  const auto damage = Hooks::TakeHitNumber(aggressor, target);
+  if (!damage) {
+    return info.Env().Null();
+  }
+  return Napi::Number::New(info.Env(), *damage);
 }
 
 Napi::Value PuppetApi::IsDamageActorReplaced(const Napi::CallbackInfo& info)

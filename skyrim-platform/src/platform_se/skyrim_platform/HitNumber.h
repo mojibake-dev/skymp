@@ -20,6 +20,8 @@ struct Note
   std::uint32_t victim = 0;
   float damage = 0.f;
   std::uint64_t atMs = 0;
+  // the order the notes were written in
+  std::uint64_t seq = 0;
   bool taken = true;
 };
 
@@ -34,28 +36,35 @@ public:
   void Put(std::uint32_t attacker, std::uint32_t victim, float damage,
            std::uint64_t nowMs)
   {
-    (void)attacker;
-    (void)victim;
-    (void)damage;
-    (void)nowMs;
-    (void)notes;
-    (void)next;
+    notes[next] = Note{ attacker, victim, damage, nowMs, ++written, false };
+    next = (next + 1) % kSize;
   }
 
   // the newest untaken note of the pair no older than maxAgeMs, taken once
   std::optional<float> Take(std::uint32_t attacker, std::uint32_t victim,
                             std::uint64_t nowMs, std::uint64_t maxAgeMs)
   {
-    (void)attacker;
-    (void)victim;
-    (void)nowMs;
-    (void)maxAgeMs;
-    return std::nullopt;
+    Note* newest = nullptr;
+    for (auto& note : notes) {
+      if (note.taken || note.attacker != attacker || note.victim != victim ||
+          note.atMs > nowMs || nowMs - note.atMs > maxAgeMs) {
+        continue;
+      }
+      if (!newest || note.seq > newest->seq) {
+        newest = &note;
+      }
+    }
+    if (!newest) {
+      return std::nullopt;
+    }
+    newest->taken = true;
+    return newest->damage;
   }
 
 private:
   std::array<Note, kSize> notes{};
   std::size_t next = 0;
+  std::uint64_t written = 0;
 };
 
 // ProcessHitVictim's code, read from Ghidra's listing of 1.6.1170: the

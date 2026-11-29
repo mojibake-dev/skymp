@@ -1,5 +1,10 @@
 #include "TestUtils.hpp"
 #include <catch2/catch_all.hpp>
+#include <memory>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
+#include <string>
 
 #include "ActionListener.h"
 #include "ActorValueRecord.h"
@@ -78,6 +83,7 @@ void Hit(PartOne& p, bool claimsBlocked)
   hit.data.aggressor = 0x14;
   hit.data.target = kTarget;
   hit.data.source = kIronSword;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   hit.data.isHitBlocked = claimsBlocked;
   p.GetActionListener().OnHit(raw, hit);
 }
@@ -89,57 +95,94 @@ void Leave(PartOne& p)
   DoDisconnect(p, 1);
   DoDisconnect(p, 0);
 }
+
+// the server's verdict, as it logs one that differs from the attacker's
+// game's
+struct LogCapture
+{
+  std::shared_ptr<spdlog::logger> old = spdlog::default_logger();
+  std::ostringstream oss;
+  LogCapture()
+  {
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(oss);
+    auto logger = std::make_shared<spdlog::logger>("blocking-test", sink);
+    logger->set_pattern("%v");
+    logger->set_level(spdlog::level::info);
+    spdlog::set_default_logger(logger);
+  }
+  ~LogCapture() { spdlog::set_default_logger(old); }
+  bool Has(const std::string& text) const
+  {
+    return oss.str().find(text) != std::string::npos;
+  }
+};
+
+constexpr const char* kServerBlocks =
+  "blocked false in the attacker's game, true by the server's records";
+constexpr const char* kServerDoesNot =
+  "blocked true in the attacker's game, false by the server's records";
 }
 
-TEST_CASE("A blocker facing its attacker takes the game's blocked share",
+// ADR-093: the damage is the hitter's engine's
+// number, which holds that engine's block; whether the hit was blocked is
+// still the server's, from its own records (what scripts hear, OnHit's
+// abHitBlocked), and logged where the attacker's game saw otherwise
+
+TEST_CASE("A blocker facing its attacker is blocked by the server's records, "
+          "and takes its hitter's engine's number",
           "[Blocking][espm]")
 {
   PartOne& p = GetPartOne();
   auto& target = Pair(p, true);
   target.SetIsBlockActive(true);
+  LogCapture log;
 
-  // the attacker's game saw no block: the server's records decide
   Hit(p, false);
-  // 25 x (1 - (0.45 + 0.2 / 100 x 20 x (1 + 15 x 1.5 / 100))) = 12.525
-  REQUIRE(Health(target) == Catch::Approx(1.f - 12.525f / 250.f));
+  REQUIRE(log.Has(kServerBlocks));
+  REQUIRE(Health(target) == Catch::Approx(1.f - 25.f / 250.f));
   Leave(p);
 }
 
-TEST_CASE("A blocker hit from behind takes the whole hit, whatever the "
-          "attacker's game says",
+TEST_CASE("A blocker hit from behind is not blocked by the server's records, "
+          "whatever the attacker's game says",
           "[Blocking][espm]")
 {
   PartOne& p = GetPartOne();
   auto& target = Pair(p, true);
   target.SetIsBlockActive(true);
   target.SetAngle({ 0.f, 0.f, 0.f });
+  LogCapture log;
 
   Hit(p, true);
+  REQUIRE(log.Has(kServerDoesNot));
   REQUIRE(Health(target) == Catch::Approx(1.f - 25.f / 250.f));
   Leave(p);
 }
 
-TEST_CASE("A target not blocking takes the whole hit, whatever the "
-          "attacker's game says",
+TEST_CASE("A target not blocking is not blocked, whatever the attacker's "
+          "game says",
           "[Blocking][espm]")
 {
   PartOne& p = GetPartOne();
   auto& target = Pair(p, true);
+  LogCapture log;
 
   Hit(p, true);
+  REQUIRE(log.Has(kServerDoesNot));
   REQUIRE(Health(target) == Catch::Approx(1.f - 25.f / 250.f));
   Leave(p);
 }
 
-TEST_CASE("A block with a weapon stops the weapon formula's share",
+TEST_CASE("A block with a weapon is blocked by the server's records too",
           "[Blocking][espm]")
 {
   PartOne& p = GetPartOne();
   auto& target = Pair(p, false);
   target.SetIsBlockActive(true);
+  LogCapture log;
 
   Hit(p, false);
-  // the Iron Sword's 7: 25 x (1 - (0.3 + 0.2 / 100 x 7 x 1.225)) = 17.07125
-  REQUIRE(Health(target) == Catch::Approx(1.f - 17.07125f / 250.f));
+  REQUIRE(log.Has(kServerBlocks));
+  REQUIRE(Health(target) == Catch::Approx(1.f - 25.f / 250.f));
   Leave(p);
 }

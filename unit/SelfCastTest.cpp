@@ -8,7 +8,6 @@
 #include "MsgType.h"
 #include "PlayerBowShotMessage.h"
 #include "RestIntentMessage.h"
-#include "formulas/TES5DamageFormula.h"
 
 PartOne& GetPartOne();
 using namespace std::chrono_literals;
@@ -120,6 +119,7 @@ void ArrowHitsCaster(PartOne& p)
   hit.data.aggressor = 0x14;
   hit.data.target = kCaster;
   hit.data.source = kLongBow;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
 }
 
@@ -157,32 +157,19 @@ void Leave(PartOne& p)
 }
 }
 
-TEST_CASE("A Self spell's cast runs its effects on its caster on the server, "
-          "and its armor counts in the damage it takes",
+TEST_CASE("A Self spell's cast runs its effects on its caster on the server",
           "[SelfCast][espm]")
 {
+  // the armor it gives counts in a hit's damage on the hitter's engine,
+  // whose number the server records (ADR-093)
   PartOne& p = GetPartOne();
-  // the engine's formula, which counts the target's armor
-  p.SetDamageFormula(std::make_unique<TES5DamageFormula>());
   auto& caster = Pair(p, kOakflesh);
-
-  // an arrow without Oakflesh
-  ArrowHitsCaster(p);
-  const float bare = 1.f - Health(caster);
-  REQUIRE(bare > 0.f);
-  caster.SetPercentages({ 1.f, 1.f, 1.f });
 
   p.Messages().clear();
   Cast(p, kOakflesh);
   REQUIRE(caster.GetEffectModifier(espm::ActorValue::DamageResist) > 0.f);
   // the neighbour's game hears the caster's effects
   REQUIRE(ToldMagicEffects(p, 1));
-
-  // the same arrow takes less
-  ArrowHitsCaster(p);
-  const float armored = 1.f - Health(caster);
-  REQUIRE(armored > 0.f);
-  REQUIRE(armored < bare);
 
   // an aimed spell runs nothing on its caster
   const auto before = caster.GetRunningEffects().size();

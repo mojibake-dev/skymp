@@ -542,12 +542,13 @@ TEST_CASE("A hosted archer's shot is reported by its host under the actor's "
   REQUIRE(relays[0]["weaponId"].get<uint32_t>() == kLongBow);
   REQUIRE(SentTo(p, 0, MsgType::ArrowShot).empty());
 
-  // the hit at the shot's power: the fixture's formula gives 25, halved,
-  // against the other player's recorded 250
+  // the hit at half draw: its engine's 12.5 (the draw in it), against the
+  // other player's recorded 250
   HitMessage hit;
   hit.data.aggressor = kPredator;
   hit.data.target = kOther;
   hit.data.source = kLongBow;
+  hit.data.damage = 12.5f; // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
   REQUIRE(Health(p) == Catch::Approx(0.95f));
   // the same shot again: no shot behind it
@@ -652,6 +653,7 @@ TEST_CASE("A player's hit on an NPC another game hosts tells the host's game "
     hit.data.aggressor = 0x14;
     hit.data.target = kPredator;
     hit.data.source = kIronSword;
+    hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
     p.GetActionListener().OnHit(raw, hit);
     p.Tick(); // snippets are deferred
   };
@@ -902,6 +904,7 @@ TEST_CASE("A hit on a thrall another game simulates, whose host's state "
     hit.data.aggressor = 0x14;
     hit.data.target = kPredator;
     hit.data.source = kIronSword;
+    hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
     p.GetActionListener().OnHit(raw, hit);
     p.Tick(); // snippets are deferred
   };
@@ -1040,6 +1043,7 @@ void Swings(PartOne& p, Networking::UserId user, uint32_t target)
   hit.data.aggressor = 0x14;
   hit.data.target = target;
   hit.data.source = kIronSword;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
   p.Tick(); // snippets are deferred
 }
@@ -1062,6 +1066,7 @@ void Strikes(PartOne& p, Networking::UserId user, uint32_t aggressor,
   hit.data.aggressor = aggressor;
   hit.data.target = target;
   hit.data.source = 0x1f4;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
   p.Tick(); // snippets are deferred
 }

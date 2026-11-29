@@ -2,6 +2,11 @@
 #include "wire_bridge_cxx/rules.h"
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <memory>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
+#include <string>
 
 #include "GetBaseActorValues.h"
 #include "HitMessage.h"
@@ -20,7 +25,9 @@ const auto kExtraWornTrue = [] {
 }();
 }
 
-TEST_CASE("OnHit damages target actor based on damage formula", "[Hit]")
+TEST_CASE("OnHit damages its target by the number its hitter's engine "
+          "computed",
+          "[Hit]")
 {
   PartOne& p = GetPartOne();
   DoConnect(p, 0);
@@ -34,6 +41,7 @@ TEST_CASE("OnHit damages target actor based on damage formula", "[Hit]")
   hitMsg.data.target = 0x14;
   hitMsg.data.aggressor = 0x14;
   hitMsg.data.source = 0x0001397E; // iron dagger 4 damage, id = 80254
+  hitMsg.data.damage = 25.f;       // the hitter's engine's number (ADR-093)
   ac.AddItem(hitMsg.data.source, 1);
 
   Equipment eq;
@@ -56,7 +64,7 @@ TEST_CASE("OnHit damages target actor based on damage formula", "[Hit]")
 }
 
 TEST_CASE("OnHit function sends ChangeValues message with coorect percentages",
-          "[TES5DamageFormula]")
+          "[Hit]")
 {
   PartOne& p = GetPartOne();
   DoConnect(p, 0);
@@ -71,6 +79,7 @@ TEST_CASE("OnHit function sends ChangeValues message with coorect percentages",
   hitMsg.data.target = 0x14;
   hitMsg.data.aggressor = 0x14;
   hitMsg.data.source = 0x0001397E; // iron dagger 4 damage
+  hitMsg.data.damage = 25.f;       // the hitter's engine's number (ADR-093)
   ac.AddItem(hitMsg.data.source, 1);
 
   Equipment eq;
@@ -114,6 +123,7 @@ TEST_CASE("OnHit doesn't damage character if it is out of range", "[Hit]")
   hitMsg.data.target = target;
   hitMsg.data.aggressor = 0x14;
   hitMsg.data.source = 0x0001397E;
+  hitMsg.data.damage = 25.f; // the hitter's engine's number (ADR-093)
 
   int16_t face =
     espm::GetData<espm::NPC_>(acAggressor.GetBaseId(), &p.worldState)
@@ -164,6 +174,7 @@ TEST_CASE("Dead actors can't attack", "[Hit]")
   hitMsg.data.target = target;
   hitMsg.data.aggressor = 0x14;
   hitMsg.data.source = 0x0001397E;
+  hitMsg.data.damage = 25.f; // the hitter's engine's number (ADR-093)
 
   auto& acTarget = p.worldState.GetFormAt<MpActor>(target);
   ActorValues actorValues;
@@ -206,6 +217,7 @@ TEST_CASE("checking weapon cooldown", "[Hit]")
   hitMsg.data.target = 0x14;
   hitMsg.data.aggressor = 0x14;
   hitMsg.data.source = 0x0001397E;
+  hitMsg.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   ac.AddItem(hitMsg.data.source, 1);
 
   Equipment eq;
@@ -295,6 +307,7 @@ TEST_CASE("A melee hit on a player from beyond reach does nothing", "[Hit]")
     hitMsg.data.aggressor = 0x14;
     hitMsg.data.target = victimId;
     hitMsg.data.source = ironSword;
+    hitMsg.data.damage = 25.f; // the hitter's engine's number (ADR-093)
     p.GetActionListener().OnHit(rawMsgData, hitMsg);
     return victim.GetChangeForm().actorValues.healthPercentage < 1.f;
   };
@@ -373,6 +386,7 @@ TEST_CASE("A fight between players: its first hit tells the victim's game, "
     hitMsg.data.aggressor = 0x14;
     hitMsg.data.target = victimId;
     hitMsg.data.source = ironSword;
+    hitMsg.data.damage = 25.f; // the hitter's engine's number (ADR-093)
     p.GetActionListener().OnHit(rawMsgData, hitMsg);
     return snippets("StartCombat");
   };
@@ -426,31 +440,46 @@ TEST_CASE("A fight between players: its first hit tells the victim's game, "
 }
 
 namespace {
-// Damage stays fixed; what the formula was told is what the test reads.
-class FlagRecordingFormula : public IDamageFormula
+// what the server logged while a hit was handled
+struct LogCapture
 {
-public:
-  explicit FlagRecordingFormula(std::shared_ptr<HitData> seen_)
-    : seen(std::move(seen_))
+  std::shared_ptr<spdlog::logger> old = spdlog::default_logger();
+  std::ostringstream oss;
+  LogCapture()
   {
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(oss);
+    auto logger = std::make_shared<spdlog::logger>("hit-test", sink);
+    logger->set_pattern("%v");
+    logger->set_level(spdlog::level::info);
+    spdlog::set_default_logger(logger);
   }
-
-  [[nodiscard]] float CalculateDamage(const MpActor&, const MpActor&,
-                                      const HitData& hitData) const override
+  ~LogCapture() { spdlog::set_default_logger(old); }
+  bool Has(const std::string& text) const
   {
-    *seen = hitData;
-    return 1.f;
+    return oss.str().find(text) != std::string::npos;
   }
-
-  [[nodiscard]] float CalculateDamage(const MpActor&, const MpActor&,
-                                      const SpellCastData&) const override
-  {
-    return 1.f;
-  }
-
-private:
-  std::shared_ptr<HitData> seen;
 };
+
+// a player's bare-handed hit on itself carrying the claimed flags and its
+// engine's number; whether the server logged `code`, a claim it did not see
+bool Unseen(PartOne& p, MpActor& ac, bool power, bool sneak, bool bash,
+            const char* code)
+{
+  LogCapture log;
+  ac.SetLastHitTime(0xff000000, std::chrono::steady_clock::now() - 10s);
+  RawMessageData rawMsgData;
+  rawMsgData.userId = 0;
+  HitMessage hitMsg;
+  hitMsg.data.aggressor = 0x14;
+  hitMsg.data.target = 0x14;
+  hitMsg.data.source = 0x1f4; // bare hands
+  hitMsg.data.damage = 1.f;
+  hitMsg.data.isPowerAttack = power;
+  hitMsg.data.isSneakAttack = sneak;
+  hitMsg.data.isBashAttack = bash;
+  p.GetActionListener().OnHit(rawMsgData, hitMsg);
+  return log.Has(code);
+}
 }
 
 TEST_CASE("A player's power and sneak flags count only when the server saw "
@@ -459,41 +488,25 @@ TEST_CASE("A player's power and sneak flags count only when the server saw "
 {
   // a power attack needs a power attack's
   // start among the attacker's animation events within three seconds, a
-  // sneak attack the attacker's own sneaking state; otherwise the flag is
-  // dropped and the hit lands as a plain one
+  // sneak attack the attacker's own sneaking state; a claim the server did
+  // not see is logged and dropped, and the hitter's engine's number stands
+  // (ADR-093)
   PartOne& p = GetPartOne();
-  auto seen = std::make_shared<HitData>();
-  p.SetDamageFormula(std::make_unique<FlagRecordingFormula>(seen));
   DoConnect(p, 0);
   p.CreateActor(0xff000000, { 0, 0, 0 }, 0, 0x3c);
   p.SetUserActor(0, 0xff000000);
   auto& ac = p.worldState.GetFormAt<MpActor>(0xff000000);
 
-  RawMessageData rawMsgData;
-  rawMsgData.userId = 0;
-  const auto hit = [&](bool power, bool sneak) {
-    ac.SetLastHitTime(0xff000000, std::chrono::steady_clock::now() - 10s);
-    HitMessage hitMsg;
-    hitMsg.data.aggressor = 0x14;
-    hitMsg.data.target = 0x14;
-    hitMsg.data.source = 0x1f4; // bare hands
-    hitMsg.data.isPowerAttack = power;
-    hitMsg.data.isSneakAttack = sneak;
-    *seen = HitData();
-    p.GetActionListener().OnHit(rawMsgData, hitMsg);
-    return *seen;
-  };
-
-  REQUIRE(!hit(true, false).isPowerAttack);
+  REQUIRE(Unseen(p, ac, true, false, false, "E_HIT_POWER"));
   AnimationData powerAttack;
   powerAttack.animEventName = "attackPowerStartForward";
   p.animationSystem.Process(&ac, powerAttack);
-  REQUIRE(hit(true, false).isPowerAttack);
+  REQUIRE(!Unseen(p, ac, true, false, false, "E_HIT_POWER"));
 
-  REQUIRE(!hit(false, true).isSneakAttack);
+  REQUIRE(Unseen(p, ac, false, true, false, "E_HIT_SNEAK"));
   ac.SetAnimationVariableBool(AnimationVariableBool::kVariable_IsSneaking,
                               true);
-  REQUIRE(hit(false, true).isSneakAttack);
+  REQUIRE(!Unseen(p, ac, false, true, false, "E_HIT_SNEAK"));
 
   p.DestroyActor(0xff000000);
   DoDisconnect(p, 0);
@@ -502,35 +515,18 @@ TEST_CASE("A player's power and sneak flags count only when the server saw "
 TEST_CASE("A player's bash flag counts only after its bashStart", "[Hit]")
 {
   // a bash is kept as a power attack is, by
-  // its start among the attacker's animation events (bashStart; its hit 951
-  // ms later)
+  // its start among the attacker's animation events (bashStart)
   PartOne& p = GetPartOne();
-  auto seen = std::make_shared<HitData>();
-  p.SetDamageFormula(std::make_unique<FlagRecordingFormula>(seen));
   DoConnect(p, 0);
   p.CreateActor(0xff000000, { 0, 0, 0 }, 0, 0x3c);
   p.SetUserActor(0, 0xff000000);
   auto& ac = p.worldState.GetFormAt<MpActor>(0xff000000);
 
-  RawMessageData rawMsgData;
-  rawMsgData.userId = 0;
-  const auto bash = [&] {
-    ac.SetLastHitTime(0xff000000, std::chrono::steady_clock::now() - 10s);
-    HitMessage hitMsg;
-    hitMsg.data.aggressor = 0x14;
-    hitMsg.data.target = 0x14;
-    hitMsg.data.source = 0x1f4; // bare hands
-    hitMsg.data.isBashAttack = true;
-    *seen = HitData();
-    p.GetActionListener().OnHit(rawMsgData, hitMsg);
-    return *seen;
-  };
-
-  REQUIRE(!bash().isBashAttack);
+  REQUIRE(Unseen(p, ac, false, false, true, "E_HIT_BASH"));
   AnimationData bashStart;
   bashStart.animEventName = "bashStart";
   p.animationSystem.Process(&ac, bashStart);
-  REQUIRE(bash().isBashAttack);
+  REQUIRE(!Unseen(p, ac, false, false, true, "E_HIT_BASH"));
 
   p.DestroyActor(0xff000000);
   DoDisconnect(p, 0);

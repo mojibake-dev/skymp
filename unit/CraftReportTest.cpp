@@ -877,6 +877,7 @@ TEST_CASE("An enchanted weapon's hit runs its made enchantment on the target "
   hit.data.aggressor = 0x14;
   hit.data.target = kTarget;
   hit.data.source = kDagger;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
 
   // the blade's own 25 on a base of 100 leaves 0.75; the enchantment's fire,
@@ -946,6 +947,7 @@ TEST_CASE("A game-file enchanted weapon's hit relays its record's own "
   hit.data.aggressor = 0x14;
   hit.data.target = kTarget;
   hit.data.source = kBurningSword;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
 
   int toTarget = 0;

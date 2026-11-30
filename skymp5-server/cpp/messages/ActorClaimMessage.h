@@ -19,7 +19,10 @@
 // set, so a talk reads and writes as before. A lead's release may say `why`: 1
 // the sender's game started a package that is not one of
 // the quest's own, 2 the actor is no longer loaded in the sender's game; its
-// own report (R2). The contract is skymp-wire's (wire-schema skymp.rs,
+// own report (R2). Since SCHEMA_VERSION 76 a purpose 3 is a force-greet
+// (`package`: the actor's ForceGreet package as its host reports it
+// running), run on the claimant's game for its own player; a talk's gates
+// but the reach. The contract is skymp-wire's (wire-schema skymp.rs,
 // ActorClaim, MsgType 56, wire id 64).
 struct ActorClaimMessage : public MessageBase<ActorClaimMessage>
 {

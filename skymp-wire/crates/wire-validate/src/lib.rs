@@ -1360,6 +1360,7 @@ fn check_actor_claim(m: &skymp::ActorClaim) -> Result<(), Reject> {
         skymp::CLAIM_TALK => m.quest.is_none() && m.package.is_none() && m.scene.is_none(),
         skymp::CLAIM_LEAD => form(m.quest) && form(m.package) && m.scene.is_none(),
         skymp::CLAIM_SCENE => form(m.quest) && form(m.scene) && m.package.is_none(),
+        skymp::CLAIM_FORCE_GREET => form(m.package) && m.quest.is_none() && m.scene.is_none(),
         _ => false,
     };
     let why = m.why.is_none_or(|why| !m.claim && purpose == skymp::CLAIM_LEAD && why <= skymp::CLAIM_WHY_UNLOADED);
@@ -4037,7 +4038,7 @@ mod tests {
         assert_eq!(validate_server(&claimed), Err(Reject::Range));
         assert_eq!(validate_server(&purposed(Some(CLAIM_SCENE), argument_quest, None, argument)), Ok(()));
         let refused = [
-            // a purpose above 2
+            // a force-greet with a quest; a purpose above 3
             purposed(Some(3), ms13, travel, None),
             purposed(Some(u8::MAX), None, None, None),
             // a talk with any form
@@ -4109,6 +4110,7 @@ mod tests {
                 0 => quest.is_none() && package.is_none() && scene.is_none(),
                 1 => form(quest) && form(package) && scene.is_none(),
                 2 => form(quest) && form(scene) && package.is_none(),
+                3 => form(package) && quest.is_none() && scene.is_none(),
                 _ => false,
             };
             let said = why.is_none_or(|why| !claim && purpose == Some(1) && why <= 2);

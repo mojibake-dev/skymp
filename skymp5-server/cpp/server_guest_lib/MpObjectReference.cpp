@@ -788,10 +788,11 @@ void MpObjectReference::SetOpen(bool open)
       [&](MpChangeFormREFR& changeForm) { changeForm.isOpen = open; });
     SendMessageToActorListeners(
       CreatePropertyMessage_(this, "isOpen", open ? "true" : "false"), true);
-    // a door's owner out of its listeners opens or shuts its own copy by the
-    // call (a container's open is its menu, the opener's alone)
+    // a door's owner, or a game with its cell loaded, out of its listeners
+    // opens or shuts its own copy by the call (a container's open is its
+    // menu, the opener's alone)
     if (baseType == "DOOR") {
-      CallOwnerOutOfRange("SetOpen", { open });
+      CallOutOfRange("SetOpen", { open });
     }
     const bool container = baseType == "CONT" || IsCorpse();
     // ADR-067 decision 1: a container's contents sync at
@@ -957,9 +958,10 @@ void MpObjectReference::SetLock(const MpChangeFormREFR::Lock& lock)
       pairRef->SendMessageToActorListeners(
         pairRef->CreatePropertyMessage_(pairRef, "lock", dump), true);
     }
-    // the owner out of the listeners locks or unlocks its own copy by the
-    // call (Lock(abLock, abAsOwner false), the pair following on its engine)
-    CallOwnerOutOfRange("Lock", { lock.locked, false });
+    // the owner, or a game with its cell loaded, out of the listeners locks
+    // or unlocks its own copy by the call (Lock(abLock, abAsOwner false), the
+    // pair following on its engine)
+    CallOutOfRange("Lock", { lock.locked, false });
     spdlog::info(
       "[verb:locks] {:x} {} (level {}, key {:x}, {} broken){}", GetFormId(),
       lock.locked ? "locked" : "unlocked", lock.level, lock.key, lock.broken,
@@ -3986,7 +3988,7 @@ MpObjectReference::OwnerSend MpObjectReference::SendToOwnerAndActorListeners(
   return out;
 }
 
-void MpObjectReference::CallOwnerOutOfRange(
+void MpObjectReference::CallOutOfRange(
   const char* function,
   const std::vector<std::optional<
     std::variant<bool, double, std::string, SpSnippetObjectArgument>>>& args)
@@ -3996,20 +3998,35 @@ void MpObjectReference::CallOwnerOutOfRange(
   if (!world || GetFormId() >= 0xff000000) {
     return;
   }
-  MpActor* owner = world->HostOf(*this);
-  if (!owner || owner->GetUserId() == Networking::InvalidUserId) {
-    return;
-  }
   const auto& listeners = GetActorListeners();
-  if (std::find(listeners.begin(), listeners.end(), owner) !=
-      listeners.end()) {
-    return;
+  std::vector<MpActor*> to;
+  const auto add = [&](MpActor* actor) {
+    if (!actor || actor->GetUserId() == Networking::InvalidUserId ||
+        std::find(listeners.begin(), listeners.end(), actor) !=
+          listeners.end() ||
+        std::find(to.begin(), to.end(), actor) != to.end()) {
+      return;
+    }
+    to.push_back(actor);
+  };
+  MpActor* owner = world->HostOf(*this);
+  add(owner);
+  if (world->cellLoadersOf) {
+    if (const auto cell = world->CellOf(*this)) {
+      for (const uint32_t loader : world->cellLoadersOf(*cell)) {
+        const auto& form = world->LookupFormByIdNoLoad(loader);
+        add(form ? form->AsActor() : nullptr);
+      }
+    }
   }
-  SpSnippet("ObjectReference", function, args, GetFormId())
-    .Execute(owner, SpSnippetMode::kNoReturnResult);
-  spdlog::info("[verb:owner] {:x}'s owner {:x} stands out of its listeners: "
-               "ObjectReference.{} sent to its game",
-               GetFormId(), owner->GetFormId(), function);
+  for (MpActor* actor : to) {
+    SpSnippet("ObjectReference", function, args, GetFormId())
+      .Execute(actor, SpSnippetMode::kNoReturnResult);
+    spdlog::info("[verb:owner] {:x}'s {} {:x} stands out of its listeners: "
+                 "ObjectReference.{} sent to its game",
+                 GetFormId(), actor == owner ? "owner" : "cell's loader",
+                 actor->GetFormId(), function);
+  }
 }
 
 void MpObjectReference::BeforeDestroy()

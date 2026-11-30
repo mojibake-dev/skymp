@@ -673,6 +673,11 @@ pub enum Scoped {
     /// It runs on the acting player's seat alone, skipped on the others, keyed on the
     /// row's subject instead of a name.
     ActingSeatAlone,
+    /// Called on the acting player (the figure the scope swapped in, as the
+    /// call's self or its first argument), it runs on the acting player's
+    /// seat alone, on that seat's own player; on any other subject it runs
+    /// as the scope has it (ADR-063: a player's own game owns that player).
+    OnActingPlayer,
 }
 
 /// One native's row of the table.

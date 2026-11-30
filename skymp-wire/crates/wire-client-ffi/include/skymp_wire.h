@@ -192,6 +192,13 @@
 #define SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE 1
 
 /**
+ * Scoped: inside another player's acting scope a call whose subject is the
+ * acting player's figure runs on the acting player's seat alone, on that
+ * seat's own player; on any other subject it runs as the scope has it.
+ */
+#define SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER 2
+
+/**
  * Parameter: Bool.
  */
 #define SKYMP_NATIVE_PARAM_BOOL 0

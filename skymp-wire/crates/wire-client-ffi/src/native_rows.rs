@@ -114,6 +114,10 @@ pub const SKYMP_NATIVE_SCOPED_RUNS: u8 = 0;
 /// Scoped: inside another player's acting scope the call runs on the acting
 /// player's seat alone, skipped on the others by the row's cell.
 pub const SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE: u8 = 1;
+/// Scoped: inside another player's acting scope a call whose subject is the
+/// acting player's figure runs on the acting player's seat alone, on that
+/// seat's own player; on any other subject it runs as the scope has it.
+pub const SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER: u8 = 2;
 
 /// Parameter: Bool.
 pub const SKYMP_NATIVE_PARAM_BOOL: u8 = 0;
@@ -293,6 +297,7 @@ fn scoped_code(scoped: Scoped) -> u8 {
     match scoped {
         Scoped::Runs => SKYMP_NATIVE_SCOPED_RUNS,
         Scoped::ActingSeatAlone => SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE,
+        Scoped::OnActingPlayer => SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER,
     }
 }
 

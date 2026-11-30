@@ -383,10 +383,46 @@ void ReconcileInventoryOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
   // then the adds, from the counts as they stand: each row's missing count by
   // the engine's adder, TESObjectREFR::AddObjectToContainer
   // (include/RE/T/TESObjectREFR.h:286)
-  const auto counts = actor->GetInventoryCounts(items);
+  auto counts = actor->GetInventoryCounts(items);
   for (const auto& [object, have] : counts) {
     if (object && have > 0) {
       kept += static_cast<size_t>(std::min(have, targetOf(object->formID)));
+    }
+  }
+  // a corpse's missing worn pieces carry its default outfit's tag, as the
+  // outfit detour adds a living copy's (Fates::AddWornTagged: the engine's
+  // tag 11647, then its adder 16053). The engine's dresser re-dresses a body
+  // placed dead at every 3D load of its cell (Address Library 418622 from
+  // Actor::Load3D 37177, its gate 24384 answering dress while the change
+  // flags lack kLifeState, include/RE/A/Actor.h:234): it strips every worn
+  // list and equips again only the entries carrying the outfit's tag
+  // (AddWornOutfit 19692), so a piece added untagged is unworn after a
+  // reload
+  std::size_t taggedAdds = 0;
+  if (actor->IsDead()) {
+    auto* npc = actor->GetActorBase();
+    auto* outfit = npc ? npc->defaultOutfit : nullptr;
+    auto* changes = outfit ? actor->GetInventoryChanges() : nullptr;
+    // the worn pieces the body is short of alone: one it holds already, its
+    // own roll's tagged entry or not, is not added again
+    Fates::Fate missing;
+    missing.baseId = fate.baseId;
+    std::unordered_map<uint32_t, int32_t> short_;
+    for (const auto wornId : fate.worn) {
+      auto* bound = RE::TESForm::LookupByID<RE::TESBoundObject>(wornId);
+      const auto it = bound ? counts.find(bound) : counts.end();
+      const int32_t have = it == counts.end() ? 0 : it->second;
+      if (have + short_[wornId] < targetOf(wornId)) {
+        missing.worn.push_back(wornId);
+        ++short_[wornId];
+      }
+    }
+    if (changes && !missing.worn.empty()) {
+      taggedAdds =
+        Fates::AddWornTagged(changes, outfit, missing, refrId).added;
+      if (taggedAdds > 0) {
+        counts = actor->GetInventoryCounts(items);
+      }
     }
   }
   for (const auto& [baseId, target] : want) {
@@ -408,6 +444,7 @@ void ReconcileInventoryOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
     actor->AddObjectToContainer(bound, nullptr, missing, nullptr);
     added += static_cast<size_t>(missing);
   }
+  added += taggedAdds;
   // a corpse's worn armor is the record's (the loot strip, above); a living
   // copy's is its outfit's, which the redress dresses after this reconcile
   // (Actor::IsDead, include/RE/A/Actor.h)
@@ -418,10 +455,11 @@ void ReconcileInventoryOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
   // reading the same actors)
   logger::info("[verb:npc-fate] inventory of {:x} reconciled to the record: "
                "{} row(s) and {} worn, {} removed ({} worn stack(s) among "
-               "them, by their own lists, {} pass(es)), {} added, {} kept, {} "
-               "worn piece(s) dressed again, on {}",
+               "them, by their own lists, {} pass(es)), {} added ({} worn "
+               "piece(s) tagged for the outfit), {} kept, {} worn piece(s) "
+               "dressed again, on {}",
                refrId, fate.inv.size(), fate.worn.size(), removed, wornRemoved,
-               passes, added, kept, dressed, FateThreadNote());
+               passes, added, taggedAdds, kept, dressed, FateThreadNote());
 }
 
 // The copy's worn OUTFIT set against the fate's, as sets of base ids: the

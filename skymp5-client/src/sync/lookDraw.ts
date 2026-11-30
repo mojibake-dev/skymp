@@ -26,12 +26,20 @@ export class LookDraws {
   }
 
   // what the drawn state's apply does for the actor now, the wanted state
-  // being `wanted`
+  // being `wanted`: nothing while the last look's rebuild settles, then once
+  // the graph event for drawn (the route a puppet's re-ask takes, which the
+  // engine plays whatever it reports) or the usual apply for sheathed; the
+  // usual apply after that
   after(id: number, wanted: boolean, now: number): AfterLook {
-    void id;
-    void wanted;
-    void now;
-    return "none";
+    const at = this.looks.get(id);
+    if (at === undefined) {
+      return "none";
+    }
+    if (now - at < LOOK_SETTLE_MS) {
+      return "wait";
+    }
+    this.looks.delete(id);
+    return wanted ? "event" : "apply";
   }
 }
 

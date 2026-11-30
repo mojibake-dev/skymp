@@ -6245,13 +6245,18 @@ struct StoryIndex
 
 constexpr uint32_t kStoryNodeSkipped = (1u << 5) | (1u << 12);
 
-bool AliasPicked(const espm::QUST::Alias& alias)
+// a fill is read by its field's presence: ALFA and ALEA name an alias by its
+// id, which may be 0
+bool IsAliasFill(const char* type)
 {
-  const bool fixed = alias.aliasForcedReference != 0 ||
-    alias.aliasForcedLocation != 0 || alias.aliasUniqueActor != 0 ||
-    alias.fromEvent != nullptr || alias.referenceAliasLocation != 0 ||
-    alias.aliasCreatedObject != 0 || alias.externalAliasReference != 0;
-  return !fixed && (alias.flags & espm::QUST::Alias::NoFillType) == 0;
+  static constexpr const char* kFills[] = { "ALFR", "ALFL", "ALUA", "ALFE",
+                                            "ALFA", "ALCO", "ALEQ" };
+  for (const char* fill : kFills) {
+    if (!std::memcmp(type, fill, 4)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const StoryIndex& StoryIndexOf(WorldState& worldState)
@@ -6270,12 +6275,34 @@ const StoryIndex& StoryIndexOf(WorldState& worldState)
     if (!quest || (lookup.rec->GetFlags() & kStoryNodeSkipped) != 0) {
       continue;
     }
+    // the event, and each alias (ALST or ALLS to ALED) with its name, its
+    // flags and whether a fill fixes it
+    struct AliasRead
+    {
+      std::string name;
+      uint32_t flags = 0;
+      bool fixed = false;
+    };
     std::string event;
+    std::vector<AliasRead> aliases;
+    bool inAlias = false;
     espm::RecordHeaderAccess::IterateFields(
       lookup.rec,
       [&](const char* type, uint32_t size, const char* data) {
         if (!std::memcmp(type, "ENAM", 4) && size >= 4 && event.empty()) {
           event.assign(data, 4);
+        } else if (!std::memcmp(type, "ALST", 4) ||
+                   !std::memcmp(type, "ALLS", 4)) {
+          aliases.emplace_back();
+          inAlias = true;
+        } else if (!std::memcmp(type, "ALED", 4)) {
+          inAlias = false;
+        } else if (inAlias && !std::memcmp(type, "ALID", 4)) {
+          aliases.back().name.assign(data, strnlen(data, size));
+        } else if (inAlias && !std::memcmp(type, "FNAM", 4) && size >= 4) {
+          std::memcpy(&aliases.back().flags, data, 4);
+        } else if (inAlias && IsAliasFill(type)) {
+          aliases.back().fixed = true;
         }
       },
       cache);
@@ -6290,9 +6317,9 @@ const StoryIndex& StoryIndexOf(WorldState& worldState)
       continue;
     }
     entry.event = event;
-    for (const auto& alias : quest->GetQuestAliases(cache)) {
-      if (AliasPicked(alias)) {
-        entry.picked.push_back(alias.aliasName ? alias.aliasName : "");
+    for (const auto& alias : aliases) {
+      if (!alias.fixed && (alias.flags & espm::QUST::Alias::NoFillType) == 0) {
+        entry.picked.push_back(alias.name);
       }
     }
     index.quests.push_back(std::move(entry));

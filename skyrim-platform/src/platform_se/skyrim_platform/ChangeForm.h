@@ -35,6 +35,16 @@ namespace ChangeForm {
 // the world's first, and its scripts must run.
 bool CompletingRecordDeath();
 
+// Completes the death of a copy the server's word killed, on the main thread
+// (ADR-050 decision 2): the engine completes a dying actor's death inside its
+// AI update (fDyingTimer), which a puppet with its AI off never enters, so a
+// killed copy stays kDying; this is the engine's own completion
+// (Actor::KillImmediate, include/RE/A/Actor.h:610) under the same no-world-
+// event scope as the apply's, the actor having died once on the seat that
+// simulated it. 0: no such actor; 1: not dying (alive yet, the kill still
+// queued); 2: completed; 3: dead already
+int CompleteDying(std::uint32_t formId);
+
 // The two seat-side hooks of this slice, installed once from
 // Frida::InstallHooks (AE only, 1.6.1170's ids): the id census, a Gum
 // replacement of BGSNumericIDIndex::SetNumericID (35928) that records every

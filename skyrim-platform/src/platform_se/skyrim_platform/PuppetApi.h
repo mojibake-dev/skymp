@@ -351,6 +351,10 @@ Napi::Value SetEngineDamageCut(const Napi::CallbackInfo& info);
 // player's cut of another actor's damage with it; the client
 // keeps its world multiplier at 0 without it
 Napi::Value IsDamageActorReplaced(const Napi::CallbackInfo& info);
+// completeDying(formId): posts the completion of a copy's dying death to the
+// game thread (ChangeForm::CompleteDying), once; a copy not yet dying or dead
+// already is left as it is
+Napi::Value CompleteDying(const Napi::CallbackInfo& info);
 // pollLinkedDoors(refrIds) reads, on the game thread (one task per
 // call; a lookup on the JS thread can wait on a cell load's form map lock,
 // SetPuppet's note), each named reference's load door link (CommonLibSSE-NG
@@ -532,6 +536,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("isDamageActorReplaced",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(IsDamageActorReplaced)));
+  exports.Set(
+    "completeDying",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(CompleteDying)));
   exports.Set(
     "pollLinkedDoors",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(PollLinkedDoors)));

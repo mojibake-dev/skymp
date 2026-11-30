@@ -1,0 +1,107 @@
+#include "../skyrim-platform/src/platform_se/skyrim_platform/BarkTarget.h"
+#include <catch2/catch_all.hpp>
+#include <cstdint>
+#include <vector>
+
+// Whom an NPC's bark is aimed at (BarkTarget.h, the bark hook at the say
+// call's entry). The header is std only, so the server's T0 build reaches
+// it by path, as DetectionReachTest.cpp reaches DetectionReach.h
+namespace {
+// on the host's game: a guard the host runs, its own player far off, and a
+// guest's figure beside the guard
+constexpr std::uintptr_t kGuard = 0x3000;
+constexpr std::uintptr_t kHostPlayer = 0x1000;
+constexpr std::uintptr_t kGuestFigure = 0x2000;
+}
+
+TEST_CASE("A guard's flee bark, which the host's engine aims at its own "
+          "player, is aimed at a guest's figure standing nearer to the "
+          "guard",
+          "[BarkTarget]")
+{
+  const BarkTarget::Candidate guard{ kGuard, 1000.0f, 1000.0f, 0.0f };
+  const BarkTarget::Candidate host{ kHostPlayer, 9000.0f, 1000.0f, 0.0f };
+  const std::vector<BarkTarget::Candidate> figures{ { kGuestFigure, 1200.0f,
+                                                      1000.0f, 0.0f } };
+  REQUIRE(BarkTarget::Aim(guard, host, figures) == kGuestFigure);
+}
+
+TEST_CASE("A bark stays aimed at the host's player when no figure stands "
+          "nearer to the speaker, and with no figure at all",
+          "[BarkTarget]")
+{
+  const BarkTarget::Candidate guard{ kGuard, 1000.0f, 1000.0f, 0.0f };
+  const BarkTarget::Candidate host{ kHostPlayer, 1100.0f, 1000.0f, 0.0f };
+  const std::vector<BarkTarget::Candidate> farFigure{ { kGuestFigure, 9000.0f,
+                                                        1000.0f, 0.0f } };
+  REQUIRE(BarkTarget::Aim(guard, host, farFigure) == kHostPlayer);
+  REQUIRE(BarkTarget::Aim(guard, host, {}) == kHostPlayer);
+}
+
+TEST_CASE("A guard's greeting, which the host's engine speaks to its own "
+          "player, is spoken to a guest's figure standing nearer to the "
+          "guard",
+          "[BarkTarget]")
+{
+  // handles as the handle table numbers them: the host's player, the guest's
+  // figure (its candidate carries its handle, as the figures' snapshot does)
+  constexpr std::uint32_t kHostHandle = 0x100014;
+  constexpr std::uint32_t kFigureHandle = 0x200e1a;
+  const BarkTarget::Candidate guard{ kGuard, 1000.0f, 1000.0f, 0.0f };
+  const BarkTarget::Candidate host{ kHostPlayer, 1400.0f, 1000.0f, 0.0f };
+  const std::vector<BarkTarget::Candidate> figures{ { kFigureHandle, 1100.0f,
+                                                      1000.0f, 0.0f } };
+  REQUIRE(BarkTarget::GreetingTarget(kHostHandle, kHostHandle, guard, host,
+                                     figures) == kFigureHandle);
+}
+
+TEST_CASE("A greeting stays the host's when its player stands nearest, and a "
+          "greeting spoken to someone else is left alone",
+          "[BarkTarget]")
+{
+  constexpr std::uint32_t kHostHandle = 0x100014;
+  constexpr std::uint32_t kFigureHandle = 0x200e1a;
+  constexpr std::uint32_t kOtherHandle = 0x300abc;
+  const BarkTarget::Candidate guard{ kGuard, 1000.0f, 1000.0f, 0.0f };
+  const BarkTarget::Candidate host{ kHostPlayer, 1100.0f, 1000.0f, 0.0f };
+  const std::vector<BarkTarget::Candidate> figures{ { kFigureHandle, 1400.0f,
+                                                      1000.0f, 0.0f } };
+  REQUIRE(BarkTarget::GreetingTarget(kHostHandle, kHostHandle, guard, host,
+                                     figures) == kHostHandle);
+  const std::vector<BarkTarget::Candidate> nearFigure{
+    { kFigureHandle, 1050.0f, 1000.0f, 0.0f }
+  };
+  REQUIRE(BarkTarget::GreetingTarget(kOtherHandle, kHostHandle, guard, host,
+                                     nearFigure) == kOtherHandle);
+}
+
+TEST_CASE("The greeting's call site is a call to the second say wrapper as "
+          "1.6.1170's code has it",
+          "[BarkTarget]")
+{
+  // the second say wrapper at 0x1406d71e0; 37367's call at 0x14066b51a, its
+  // bytes as the listing reads them, ending kHello's offset past 37367's
+  // entry 0x14066b410
+  constexpr std::uintptr_t kSayTopic = 0x1406d71e0;
+  constexpr std::uintptr_t kGreet = 0x14066b410;
+  const std::uint8_t greet[] = { 0xe8, 0xc1, 0xbc, 0x06, 0x00 };
+  REQUIRE(BarkTarget::kHello.function == 37367);
+  REQUIRE(BarkTarget::CallsTarget(
+    greet, kGreet + BarkTarget::kHello.returnOffset, kSayTopic));
+}
+
+TEST_CASE("A bark's call site is a call to the say call as 1.6.1170's code "
+          "has it, and other bytes are not",
+          "[BarkTarget]")
+{
+  // the say call at 0x1406e1a10; 28555's call at 0x1404650fa and 39641's at
+  // 0x1406f6bdf, their bytes as the listings read them
+  constexpr std::uintptr_t kSay = 0x1406e1a10;
+  const std::uint8_t flee28555[] = { 0xe8, 0x11, 0xc9, 0x27, 0x00 };
+  const std::uint8_t flee39641[] = { 0xe8, 0x2c, 0xae, 0xfe, 0xff };
+  REQUIRE(BarkTarget::CallsTarget(flee28555, 0x1404650ff, kSay));
+  REQUIRE(BarkTarget::CallsTarget(flee39641, 0x1406f6be4, kSay));
+  REQUIRE_FALSE(BarkTarget::CallsTarget(flee28555, 0x1406f6be4, kSay));
+  const std::uint8_t notACall[] = { 0x90, 0x11, 0xc9, 0x27, 0x00 };
+  REQUIRE_FALSE(BarkTarget::CallsTarget(notACall, 0x1404650ff, kSay));
+}

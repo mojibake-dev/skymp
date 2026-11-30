@@ -1,14 +1,17 @@
 #include "Hooks.h"
+#include "BarkTarget.h"
 #include "DetectionReach.h"
 #include "EventHandler.h"
 #include "EventsApi.h"
 #include "FigureNoise.h"
+#include "FridaHookHandler.h"
 #include "FridaHooks.h"
 #include "HitNumber.h"
 #include "Hosted.h"
 #include "JsUtils.h"
 #include "MpClientPluginApi.h"
 #include "PapyrusTESModPlatform.h"
+#include "PlayerContext.h"
 #include "Puppets.h"
 #include "ScriptNatives.h"
 #include "SkyrimPlatform.h"
@@ -1312,6 +1315,342 @@ void InstallHitNumberHook()
 }
 
 /**
+ * The conditions hook (PlayerContext.h; ADR-094). TESConditionItem::IsTrue's
+ * one call through the condition function table (+0x6ad) is rewritten to
+ * call a stub that hands ConditionCall the call's own subject, parameters
+ * and result, the row's function, the condition's function data and the
+ * ConditionCheckParams IsTrue was given. ConditionCall makes the engine's
+ * own call when the evaluation is about the engine's player
+ * (PlayerContext::Choose), and otherwise answers it about the player it is
+ * about: the row's function with that player where the engine's player
+ * stands, the function that asks the same of its subject (GetPCIsRace's
+ * GetIsRace) with that player as the subject, or false. AE only, 1.6.1170's
+ * code: a window whose bytes differ leaves IsTrue unwritten. Written at
+ * plugin load, before any condition is evaluated. It runs on every thread
+ * that evaluates conditions, the AI jobs' included: it reads the params, two
+ * fields of each actor (IsPlayerFigure) and this thread's scope figure
+ * (PlayerContext::t_scopeFigure, set only inside a scoped native's call), and
+ * takes no lock
+ */
+namespace {
+using ConditionFunction = bool (*)(RE::TESObjectREFR*, void*, void*, double&);
+std::uintptr_t g_conditionFunctions = 0;
+std::atomic<std::uint64_t> g_conditionAnswers{ 0 };
+
+const char* ConditionAnswerText(PlayerContext::Kind kind)
+{
+  switch (kind) {
+    case PlayerContext::Kind::kAskOf:
+      return "asked of it";
+    case PlayerContext::Kind::kFalse:
+      return "false for it";
+    default:
+      return "with it in the player's place";
+  }
+}
+
+bool ConditionCall(RE::TESObjectREFR* a_subject, void* a_param1,
+                   void* a_param2, double* a_result,
+                   ConditionFunction a_function,
+                   const std::uint16_t* a_functionData,
+                   const RE::ConditionCheckParams* a_params)
+{
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  PlayerContext::Evaluation e;
+  e.enginePlayer = reinterpret_cast<std::uintptr_t>(player);
+  e.scopeFigure = PlayerContext::t_scopeFigure;
+  if (a_params) {
+    RE::TESObjectREFR* action = a_params->actionRef;
+    RE::TESObjectREFR* target = a_params->targetRef;
+    e.action = reinterpret_cast<std::uintptr_t>(action);
+    e.actionIsFigure = action && action != player && IsPlayerFigure(*action);
+    e.target = reinterpret_cast<std::uintptr_t>(target);
+    e.targetIsFigure = target && target != player && IsPlayerFigure(*target);
+  }
+  const std::uintptr_t chosen = PlayerContext::Choose(e);
+  if (!player || chosen == e.enginePlayer) {
+    return a_function(a_subject, a_param1, a_param2, *a_result);
+  }
+  auto* figure = reinterpret_cast<RE::TESObjectREFR*>(chosen);
+  const std::uint16_t id = a_functionData ? *a_functionData : 0;
+  const PlayerContext::Answer answer = PlayerContext::AnswerFor(id);
+  const std::uint64_t n = ++g_conditionAnswers;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] condition function {} on {:x} is about "
+                 "figure {:x}, answered {} (answer {})",
+                 id, a_subject ? a_subject->formID : 0, figure->formID,
+                 ConditionAnswerText(answer.kind), n);
+  }
+  switch (answer.kind) {
+    case PlayerContext::Kind::kFalse:
+      *a_result = 0.0;
+      return true;
+    case PlayerContext::Kind::kAskOf: {
+      const auto twin = *reinterpret_cast<const ConditionFunction*>(
+        g_conditionFunctions + answer.twin * PlayerContext::kRowSize);
+      if (!twin) {
+        *a_result = 0.0;
+        return true;
+      }
+      return twin(figure, a_param1, a_param2, *a_result);
+    }
+    default: {
+      const PlayerContext::Call c = PlayerContext::Substitute(
+        PlayerContext::Call{ reinterpret_cast<std::uintptr_t>(a_subject),
+                             reinterpret_cast<std::uintptr_t>(a_param1),
+                             reinterpret_cast<std::uintptr_t>(a_param2) },
+        e.enginePlayer, chosen);
+      return a_function(reinterpret_cast<RE::TESObjectREFR*>(c.subject),
+                        reinterpret_cast<void*>(c.param1),
+                        reinterpret_cast<void*>(c.param2), *a_result);
+    }
+  }
+}
+}
+
+void InstallConditionPlayerHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the conditions hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t entry = Offsets::Hooks::ConditionItemIsTrue.address();
+  const auto found =
+    PlayerContext::Find(reinterpret_cast<const std::uint8_t*>(entry), entry);
+  if (!found) {
+    logger::warn("[verb:the-player] IsTrue's code is not 1.6.1170's: the "
+                 "conditions hook is not written, and every condition on "
+                 "the player stays about this game's own player");
+    return;
+  }
+  g_conditionFunctions = found->functions;
+
+  auto& trampoline = SKSE::GetTrampoline();
+  const auto stubBytes =
+    PlayerContext::Stub(reinterpret_cast<std::uint64_t>(&ConditionCall));
+  void* stub = trampoline.allocate(stubBytes.size());
+  std::memcpy(stub, stubBytes.data(), stubBytes.size());
+  REL::safe_fill(entry + PlayerContext::kCall + 5, 0x90,
+                 PlayerContext::kCallSize - 5);
+  trampoline.write_call<5>(entry + PlayerContext::kCall,
+                           reinterpret_cast<std::uintptr_t>(stub));
+  logger::info("[verb:the-player] conditions hook installed: IsTrue's call "
+               "through the condition function table (+{:x}) answers an "
+               "evaluation about another player's figure about that figure",
+               PlayerContext::kCall);
+}
+
+/**
+ * The bark hook (BarkTarget.h; ADR-094). A flee or trespass bark tests its
+ * game's player and speaks toward it through the say call (Address Library
+ * 39333), the target its fifth argument, set from the player's pointer right
+ * before the call. At the say call's entry, for a call returning into one of
+ * the six barks (each call site checked at install to be a call to 39333)
+ * whose target is this game's own player, the target becomes the player
+ * nearest the speaker: another player's figure when one stands nearer
+ * (Puppets::GetFigures, the figures by handle and position as of the last
+ * "Actor animation" stage). The bark's own tests of its player stay this
+ * game's (its menus and its spoken-to flag are its own); only whom the line
+ * is aimed at changes, and the line's conditions then see that player as
+ * their target (the conditions hook). Attached through Gum (HookHandler), on
+ * whatever thread speaks the bark: it reads the figures' snapshot under its
+ * mutex, the speaker's and the player's positions, and resolves the chosen
+ * figure's handle, and takes no other lock
+ */
+namespace {
+std::array<std::uintptr_t, BarkTarget::kBarks.size()> g_barkReturns{};
+std::atomic<std::uint64_t> g_barkAims{ 0 };
+
+void OnBarkSayEnter(GumInvocationContext* ic)
+{
+  const auto ret = reinterpret_cast<std::uintptr_t>(
+    gum_invocation_context_get_return_address(ic));
+  if (std::find(g_barkReturns.begin(), g_barkReturns.end(), ret) ==
+      g_barkReturns.end()) {
+    return;
+  }
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  auto* slot = reinterpret_cast<RE::TESObjectREFR**>(
+    static_cast<std::uintptr_t>(ic->cpu_context->rsp) + 0x28);
+  if (!player || *slot != player) {
+    return;
+  }
+  auto* speaker = static_cast<RE::TESObjectREFR*>(
+    gum_invocation_context_get_nth_argument(ic, 1));
+  if (!speaker) {
+    return;
+  }
+  const std::vector<Puppets::FigureAt> figures = Puppets::GetFigures();
+  if (figures.empty()) {
+    return;
+  }
+  std::vector<BarkTarget::Candidate> candidates;
+  candidates.reserve(figures.size());
+  for (const Puppets::FigureAt& f : figures) {
+    candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
+  }
+  const RE::NiPoint3 s = speaker->GetPosition();
+  const RE::NiPoint3 p = player->GetPosition();
+  const std::uintptr_t enginePlayer = reinterpret_cast<std::uintptr_t>(player);
+  const std::uintptr_t aim = BarkTarget::Aim(
+    BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+    BarkTarget::Candidate{ enginePlayer, p.x, p.y, p.z }, candidates);
+  if (aim == enginePlayer) {
+    return;
+  }
+  const RE::NiPointer<RE::TESObjectREFR> figure =
+    RE::TESObjectREFR::LookupByHandle(static_cast<RE::RefHandle>(aim));
+  if (!figure) {
+    return;
+  }
+  *slot = figure.get();
+  const std::uint64_t n = ++g_barkAims;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] a bark by {:x} is aimed at figure {:x}, "
+                 "nearer to it than this game's player (aim {})",
+                 speaker->formID, figure->formID, n);
+  }
+}
+}
+
+void InstallBarkHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the bark hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t say = REL::ID(39333).address();
+  std::size_t checked = 0;
+  for (std::size_t i = 0; i < BarkTarget::kBarks.size(); ++i) {
+    const BarkTarget::Bark& bark = BarkTarget::kBarks[i];
+    const std::uintptr_t ret =
+      REL::ID(bark.function).address() + bark.returnOffset;
+    if (BarkTarget::CallsTarget(reinterpret_cast<const std::uint8_t*>(ret - 5),
+                                ret, say)) {
+      g_barkReturns[i] = ret;
+      ++checked;
+    } else {
+      logger::warn("[verb:the-player] bark {} +{:x} is not a call to the say "
+                   "call on this game's code: its bark stays aimed at this "
+                   "game's player",
+                   bark.function, bark.returnOffset);
+    }
+  }
+  if (checked == 0) {
+    return;
+  }
+  auto* handler = Frida::HookHandler::GetSingleton();
+  handler->Register(Frida::HookID::HOOK_BARK_SAY,
+                    std::make_shared<Frida::Hook>(
+                      OnBarkSayEnter, [](GumInvocationContext*) {}));
+  const bool attached = handler->Attach(Frida::HookID::HOOK_BARK_SAY, say);
+  logger::info("[verb:the-player] bark hook on the say call (39333): {}, {} "
+               "of {} barks' call sites checked",
+               attached ? "attached" : "NOT attached", checked,
+               BarkTarget::kBarks.size());
+}
+
+/**
+ * The greeting hook (BarkTarget.h; ADR-094). The greeting function (37367)
+ * greets its game's player once that player is detected and within greeting
+ * distance: it writes the player's handle to the speaker's dialogueItemTarget
+ * and calls the second say wrapper (39162), which speaks to that handle on
+ * either process path. At the wrapper's entry, for the call returning into
+ * the greeting function (its call site checked at install), a target that is
+ * this game's own player becomes the player nearest the speaker
+ * (BarkTarget::GreetingTarget). The wrapper runs many times a second on the
+ * AI threads, so the return address is compared before anything else is
+ * read. The greeting's decision and the greet target 37367 sets stay this
+ * game's
+ */
+namespace {
+std::uintptr_t g_greetingReturn = 0;
+std::atomic<std::uint64_t> g_greetingAims{ 0 };
+
+void OnGreetingSayEnter(GumInvocationContext* ic)
+{
+  const auto ret = reinterpret_cast<std::uintptr_t>(
+    gum_invocation_context_get_return_address(ic));
+  if (ret != g_greetingReturn) {
+    return;
+  }
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  auto* speaker =
+    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 1));
+  if (!player || !speaker) {
+    return;
+  }
+  RE::ObjectRefHandle& target =
+    speaker->GetActorRuntimeData().dialogueItemTarget;
+  const std::uint32_t current = target.native_handle();
+  const std::uint32_t playerHandle = player->GetHandle().native_handle();
+  if (current != playerHandle) {
+    return;
+  }
+  const std::vector<Puppets::FigureAt> figures = Puppets::GetFigures();
+  if (figures.empty()) {
+    return;
+  }
+  std::vector<BarkTarget::Candidate> candidates;
+  candidates.reserve(figures.size());
+  for (const Puppets::FigureAt& f : figures) {
+    candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
+  }
+  const RE::NiPoint3 s = speaker->GetPosition();
+  const RE::NiPoint3 p = player->GetPosition();
+  const std::uint32_t aim = BarkTarget::GreetingTarget(
+    current, playerHandle, BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+    BarkTarget::Candidate{ reinterpret_cast<std::uintptr_t>(player), p.x, p.y,
+                           p.z },
+    candidates);
+  if (aim == current) {
+    return;
+  }
+  const RE::NiPointer<RE::TESObjectREFR> figure =
+    RE::TESObjectREFR::LookupByHandle(static_cast<RE::RefHandle>(aim));
+  if (!figure) {
+    return;
+  }
+  target = figure->CreateRefHandle();
+  const std::uint64_t n = ++g_greetingAims;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] a greeting by {:x} is spoken to figure "
+                 "{:x}, nearer to it than this game's player (greeting {})",
+                 speaker->formID, figure->formID, n);
+  }
+}
+}
+
+void InstallGreetingHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the greeting hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t sayTopic = REL::ID(39162).address();
+  const std::uintptr_t ret = REL::ID(BarkTarget::kHello.function).address() +
+    BarkTarget::kHello.returnOffset;
+  if (!BarkTarget::CallsTarget(reinterpret_cast<const std::uint8_t*>(ret - 5),
+                               ret, sayTopic)) {
+    logger::warn("[verb:the-player] greeting {} +{:x} is not a call to the "
+                 "second say wrapper on this game's code: greetings stay "
+                 "spoken to this game's player",
+                 BarkTarget::kHello.function, BarkTarget::kHello.returnOffset);
+    return;
+  }
+  g_greetingReturn = ret;
+  auto* handler = Frida::HookHandler::GetSingleton();
+  handler->Register(Frida::HookID::HOOK_GREETING_SAY,
+                    std::make_shared<Frida::Hook>(
+                      OnGreetingSayEnter, [](GumInvocationContext*) {}));
+  const bool attached =
+    handler->Attach(Frida::HookID::HOOK_GREETING_SAY, sayTopic);
+  logger::info("[verb:the-player] greeting hook on the second say wrapper "
+               "(39162): {}",
+               attached ? "attached" : "NOT attached");
+}
+
+/**
  * The graph's answers to a cast request.
  * The engine's caster sets the hand's want variable and performs the Attack
  * action only when the graph answers with the BeginCastRight (BeginCastLeft,
@@ -1507,6 +1846,9 @@ void Hooks::Install()
   InstallFigureNoiseHooks();
   InstallDetectionReachHook();
   InstallHitNumberHook();
+  InstallConditionPlayerHook();
+  InstallBarkHook();
+  InstallGreetingHook();
 
   logger::info("CommonLib hooks installed.");
 }

@@ -37,6 +37,10 @@ inline REL::Relocation<std::uintptr_t> GetHostileToActor{ REL::ID(37537) };
 // DetectionReach.h's, read from Ghidra's listing. AE only: the SE id is
 // unread, and the hook installs on AE runtimes only.
 inline REL::Relocation<std::uintptr_t> DetectionQueueProcess{ REL::ID(42742) };
+// TESConditionItem::IsTrue (CommonLibSSE-NG src/RE/T/TESCondition.cpp:49):
+// the conditions hook's function (PlayerContext.h)
+inline REL::Relocation<std::uintptr_t> ConditionItemIsTrue{ RELOCATION_ID(
+  29090, 29924) };
 inline REL::Relocation<std::uintptr_t> SendEvent{ RELOCATION_ID(98077,
                                                                 104800) };
 // ADR-062 decision 2 (the latent path):

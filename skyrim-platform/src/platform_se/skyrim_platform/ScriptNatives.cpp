@@ -12,6 +12,7 @@
 #include "MpClientPluginApi.h"
 #include "OwnedObject.h"
 #include "PlatformCall.h"
+#include "PlayerContext.h"
 #include "Puppets.h"
 #include "PushRoute.h"
 #include "QuestCause.h"
@@ -1622,6 +1623,10 @@ struct Marks
   bool resultTrue = false;
   RE::BSScript::TypeInfo::RawType result =
     RE::BSScript::TypeInfo::RawType::kNone;
+  // the acting scope's figure for the conditions the native's body
+  // evaluates (PlayerContext.h's t_scopeFigure, set for the original's
+  // call), null outside a scope that swaps
+  RE::Actor* conditionFigure = nullptr;
   // rung 5's acting scope (ActingScope.h): Game.GetPlayer's result written
   // over with the scope's figure once the original answers kCompleted
   // (SwapReturn), the scope beside it, and, when its line is due, the
@@ -3652,6 +3657,11 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   const std::uint32_t swapped = scope && ActingScope::Swaps(*scope)
     ? SwapPlayer(fn, stack, *scope, absentSelf)
     : 0;
+  // a condition the native's body evaluates on the player is about the
+  // acting player too (the conditions hook, PlayerContext.h)
+  if (scope && ActingScope::Swaps(*scope)) {
+    marks.conditionFigure = FigureOf(scope->player);
+  }
   // a self naming the player with the figure absent here: the frame left
   // alone, the body skipped, the native's declared return's empty result
   // left in its place (the lever's path, SetEmptyResult; FIX FIRST 2)
@@ -5151,6 +5161,8 @@ RE::BSScript::IFunction::CallResult NativeCallReplacement(
   // through this frame; an unwind that skips it (SEH, longjmp) is the
   // stranded-level guard's
   const PlatformCall::CallLevel level(marks.platform, marks.action, sp);
+  const PlayerContext::ScopedFigure figure(
+    reinterpret_cast<std::uintptr_t>(marks.conditionFigure));
   const RE::BSScript::IFunction::CallResult result =
     g_nativeCallOriginal(self, stack, logger, vm, arg4);
   // rung 5's return swap: GetPlayer's own result is in returnValue by now

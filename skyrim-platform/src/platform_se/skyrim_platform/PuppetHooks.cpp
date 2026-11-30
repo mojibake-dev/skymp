@@ -1,6 +1,7 @@
 #include "FridaHookHandler.h"
 #include "Hosted.h"
 #include "Puppets.h"
+#include "ScriptNatives.h"
 #include "game/Offsets.h"
 #include <algorithm>
 #include <cmath>
@@ -227,10 +228,16 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
     std::vector<uint32_t> ids;
     ids.reserve(lists->highActorHandles.size());
     std::unordered_map<uint32_t, std::vector<uint32_t>> packageCells;
+    std::vector<Puppets::FigureAt> figures;
     for (const auto& handle : lists->highActorHandles) {
       auto actor = handle.get();
       if (actor) {
         ids.push_back(actor->formID);
+        if (IsPlayerFigure(*actor)) {
+          const RE::NiPoint3 at = actor->GetPosition();
+          figures.push_back(
+            Puppets::FigureAt{ handle.native_handle(), at.x, at.y, at.z });
+        }
         auto cells = PackageCellsOf(*actor);
         if (!cells.empty()) {
           packageCells.emplace(actor->formID, std::move(cells));
@@ -239,6 +246,7 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
     }
     Puppets::SetHighActors(std::move(ids));
     Puppets::SetPackageCells(std::move(packageCells));
+    Puppets::SetFigures(std::move(figures));
   }
   if (!jobs || Puppets::Count() == 0) {
     return;

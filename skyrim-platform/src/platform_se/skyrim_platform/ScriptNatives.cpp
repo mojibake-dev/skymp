@@ -2259,6 +2259,9 @@ void OnAliasCall(std::size_t row, const RowInfo& info,
 // on the figure, cosmetic, or on None when it is absent here, never on this
 // seat's own player; the acting player's own seat runs that fragment
 // natively, and its own channels carry the effects
+// A state or an action row the scoped column puts on the acting player is
+// the exception: called on the figure it never runs here, and OnAct forwards
+// it to the acting player's own game or skips it (ActRoute.h)
 
 // the player's own actor in a value: a script object whose handle is the
 // plain form 0x14's (the handle encoding above)
@@ -3234,6 +3237,62 @@ bool OnActingLook(std::size_t row, const RowInfo& info,
   return true;
 }
 
+// an act on the acting player (ActRoute.h), never run here: the body is
+// skipped, the declared return's empty result left in its place (a latent
+// one completes at once). From a press or an entry this game runs for its
+// presser (kForward) the call is forwarded with its acting player and cause,
+// its self `self`, for the server to run on that player's own game
+// (wire-rules natives' Audience::Acting); from a relayed stage or word
+// (kSkip) it is that game's own already and goes nowhere, as does a call
+// whose frame cannot be read. Counted on its row's census, a staged row's or
+// a live one's, and a forward says a line for its row's first subjects
+Marks OnAct(std::size_t row, const RowInfo& info,
+            const RE::BSScript::Stack* stack,
+            const RE::BSScript::StackFrame* top,
+            const std::optional<ActingScope::Scope>& scope,
+            ActRoute::Route route, std::uint32_t self, std::uint32_t subject,
+            Marks marks)
+{
+  const NativeRow& native = g_natives[row];
+  marks.skip = true;
+  marks.result = info.result;
+  const auto countSkipped = [&] {
+    if (info.staged) {
+      CountStagedPlain(row, kStagedActSkipped);
+    } else {
+      Count(row, kCountSkipped);
+    }
+  };
+  if (route != ActRoute::Route::kForward) {
+    countSkipped();
+    return marks;
+  }
+  std::optional<QueuedCall> call =
+    CallFromFrame(row, info, stack, top, kNoPage, self);
+  if (!call) {
+    countSkipped();
+    return marks;
+  }
+  auto* vm = VM::GetSingleton();
+  call->forward = true;
+  call->cause =
+    CauseOf(stack, scope, vm ? vm->GetObjectHandlePolicy() : nullptr);
+  call->acting = scope->player.serverId;
+  QueueCall(std::move(*call));
+  if (info.staged) {
+    CountStagedPlain(row, kStagedActForwarded);
+  } else {
+    Count(row, kCountForwarded);
+  }
+  if (SelfLineDue(g_skipLines[row], subject)) {
+    logger::info("[verb:scripts] {}.{} on {:x}: an act on acting player "
+                 "{:x}, skipped here and forwarded to that player's own "
+                 "game",
+                 native.cls, native.fn, subject, scope->player.serverId);
+  }
+  return marks;
+}
+
 Marks OnStaged(std::size_t row, const RowInfo& info,
                const RE::BSScript::IFunction* fn,
                const RE::BSScript::Stack* stack,
@@ -3381,34 +3440,10 @@ Marks OnStaged(std::size_t row, const RowInfo& info,
   // already and goes nowhere
   if (actingSeatAlone) {
     const std::uint32_t frameSelf = SubjectOfFrame(top);
-    marks.skip = true;
-    marks.result = info.result;
-    if (actRoute != ActRoute::Route::kForward) {
-      CountStagedPlain(row, kStagedActSkipped);
-      return marks;
-    }
-    const std::uint32_t self = ActRoute::SelfOf(
-      native.subject == NativeSubject::None, frameSelf, scope->player.figure);
-    std::optional<QueuedCall> call =
-      CallFromFrame(row, info, stack, top, kNoPage, self);
-    if (!call) {
-      CountStagedPlain(row, kStagedActSkipped);
-      return marks;
-    }
-    auto* vm = VM::GetSingleton();
-    call->forward = true;
-    call->cause =
-      CauseOf(stack, scope, vm ? vm->GetObjectHandlePolicy() : nullptr);
-    call->acting = scope->player.serverId;
-    QueueCall(std::move(*call));
-    CountStagedPlain(row, kStagedActForwarded);
-    if (SelfLineDue(g_skipLines[row], frameSelf)) {
-      logger::info("[verb:scripts] {}.{} on {:x}: an act on acting player "
-                   "{:x}, skipped here and forwarded to that player's own "
-                   "game",
-                   native.cls, native.fn, frameSelf, scope->player.serverId);
-    }
-    return marks;
+    return OnAct(row, info, stack, top, scope, actRoute,
+                 ActRoute::SelfOf(native.subject == NativeSubject::None,
+                                  frameSelf, scope->player.figure),
+                 frameSelf, marks);
   }
   // nobody's: every seat runs it, its self named as above
   if (native.kind == NativeKind::Everyone) {
@@ -3444,6 +3479,17 @@ Marks OnStaged(std::size_t row, const RowInfo& info,
   if (!ref) {
     CountStagedPlain(row, kStagedUnresolved);
     return marks;
+  }
+  // a row the scoped column puts on the acting player, called on that
+  // player's figure (ActRoute.h): an act on the acting player, its self the
+  // player, whose own game alone runs it
+  actFacts.onActingPlayer =
+    native.columns.scoped == SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER && scope &&
+    scope->player.figure != 0 && ref->formID == scope->player.figure;
+  if (const ActRoute::Route onPlayer = ActRoute::Of(actFacts);
+      onPlayer != ActRoute::Route::kRun) {
+    return OnAct(row, info, stack, top, scope, onPlayer, 0x14, ref->formID,
+                 marks);
   }
   const bool isActor = ref->GetFormType() == RE::FormType::ActorCharacter;
   // ADR-073 decision 13: a
@@ -3672,6 +3718,26 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   const std::size_t row = it->second;
   const NativeRow& native = g_natives[row];
   const RowInfo& info = g_rows[row];
+  // a self that named the player with the figure absent here (step (0)
+  // left the frame alone, its self still the player): an act on the acting
+  // player is that player's own game's whether or not this game holds a
+  // figure, so ActRoute's rule judges it ahead of the absent self's skip
+  if (absentSelf && stack && stack->top &&
+      stack->top->owningFunction.get() == fn) {
+    ActRoute::Facts absent;
+    absent.actingSeatAlone =
+      native.columns.scoped == SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE;
+    absent.onActingPlayer =
+      native.columns.scoped == SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER &&
+      native.subject == NativeSubject::Self;
+    absent.otherPlayerActs = true;
+    absent.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+    if (const ActRoute::Route route = ActRoute::Of(absent);
+        route != ActRoute::Route::kRun) {
+      return OnAct(row, info, stack, stack->top, scope, route, 0x14, 0x14,
+                   marks);
+    }
+  }
   // ADR-073 step 4's S5: a staged row is counted and runs as it did
   // untabled (a self naming the player with the figure absent here skipped
   // as before, step (0)'s)
@@ -3871,6 +3937,23 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   if (!ref) {
     Count(row, kCountUnresolved);
     return marks;
+  }
+  // a row the scoped column puts on the acting player, called on that
+  // player's figure (ActRoute.h; ADR-063: a player's own game owns that
+  // player): an act on the acting player, its self the player, never run on
+  // the figure, before any owner's rule reads the figure as a reference no
+  // game hosts
+  if (native.columns.scoped == SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER && scope &&
+      scope->player.figure != 0 && ref->formID == scope->player.figure) {
+    ActRoute::Facts onPlayer;
+    onPlayer.onActingPlayer = true;
+    onPlayer.otherPlayerActs = ActingScope::Swaps(*scope);
+    onPlayer.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+    if (const ActRoute::Route route = ActRoute::Of(onPlayer);
+        route != ActRoute::Route::kRun) {
+      return OnAct(row, info, stack, top, scope, route, 0x14, ref->formID,
+                   marks);
+    }
   }
   const bool isActor = ref->GetFormType() == RE::FormType::ActorCharacter;
   // ADR-073 decision 13, the spell channel (OnCreatedCall): a call on

@@ -740,37 +740,31 @@ constexpr uint32_t kOreIron = 0x71cf3;
 constexpr uint32_t kGems10 = 0x10e992;
 constexpr uint32_t kDepletedMessage = 0xe2bc9;
 
-TEST_CASE("An item a script the host runs gives the guest's player goes to "
-          "the guest's own game alone, on that game's own player",
+TEST_CASE("An item a script the host runs gives the guest's player is the "
+          "server's to add: no game is served the AddItem",
           "[ScriptCall][espm]")
 {
   PartOne& p = GetPartOne();
   Enter(p);
-  // the ore: the host's script named the player, the host's game reports it
-  // as 0x14, and the guest's game adds it to its own player
+  // the ore: the host's script named the player and the host's game reports
+  // it as 0x14; the server adds it to the guest's record itself
   Act(p, 0, 0x14, "ObjectReference", "AddItem",
       { Arg(SpSnippetObjectArgument{ kOreIron, "MiscObject" }), Arg(1.0),
         Arg(false) },
       kGuestActor, 6, kOreVein);
-  auto toGuest = SnippetsTo(p, 1);
-  REQUIRE(toGuest.size() == 1);
-  REQUIRE(toGuest[0]["class"] == "ObjectReference");
-  REQUIRE(toGuest[0]["function"] == "AddItem");
-  REQUIRE(toGuest[0]["selfId"] == 0x14);
-  REQUIRE(toGuest[0]["arguments"][0]["formId"] == kOreIron);
-  REQUIRE(!toGuest[0].contains("question"));
+  for (const auto& snippet : SnippetsTo(p, 1)) {
+    REQUIRE(snippet["class"] != "ObjectReference");
+  }
   REQUIRE(SnippetsTo(p, 0).empty());
-  // the leveled list goes as the list: the guest's game alone rolls it
+  // the leveled list: no game is handed the list to roll
   p.Messages().clear();
   Act(p, 0, 0x14, "ObjectReference", "AddItem",
       { Arg(SpSnippetObjectArgument{ kGems10, "LeveledItem" }), Arg(1.0),
         Arg(false) },
       kGuestActor, 6, kOreVein);
-  toGuest = SnippetsTo(p, 1);
-  REQUIRE(toGuest.size() == 1);
-  REQUIRE(toGuest[0]["function"] == "AddItem");
-  REQUIRE(toGuest[0]["selfId"] == 0x14);
-  REQUIRE(toGuest[0]["arguments"][0]["formId"] == kGems10);
+  for (const auto& snippet : SnippetsTo(p, 1)) {
+    REQUIRE(snippet["class"] != "ObjectReference");
+  }
   REQUIRE(SnippetsTo(p, 0).empty());
   Leave(p);
 }

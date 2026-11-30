@@ -5451,6 +5451,11 @@ namespace {
 // player-decided state.
 constexpr const char* kWordWallScript = "WordWallTriggerScript";
 constexpr const char* kWordLearnedVar = "::wordLearned_var";
+// StartWordWall adds one to iInTrigger and only StopWordWall takes one away;
+// a learner leaves through the listener's "done" state, which calls neither,
+// so a fired wall's count is one too many. Its update loop runs while the
+// count is above none
+constexpr const char* kWordWallInsideVar = "iInTrigger";
 constexpr const char* kWordWallListeningState = "Listening";
 constexpr const char* kWordWallDoneState = "done";
 
@@ -5521,6 +5526,12 @@ void ActionListener::OverrideFiredWall(MpActor& player,
       learned.k = 5;
       learned.b = false;
       put.vars.push_back(learned);
+      // the walk-up raised next is the one the wall's loop counts
+      ScriptStateOverrideVar inside;
+      inside.name = kWordWallInsideVar;
+      inside.k = 3;
+      inside.i = 0;
+      put.vars.push_back(inside);
     }
     override.scripts.push_back(put);
   }

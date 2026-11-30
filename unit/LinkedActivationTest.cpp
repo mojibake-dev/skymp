@@ -582,37 +582,38 @@ TEST_CASE("The host's report of its engine's activation of a parent-only "
   REQUIRE(RelayedTo(p, 1).size() == 1);
   REQUIRE(RelayedTo(p, 1)[0].target == kPortcullis);
   REQUIRE(RelayedTo(p, 1)[0].caster == kPuzzleLever);
+  Leave(p);
+}
 
-  // a script's own Activate of a reference its game owns is no linked pair of
-  // the game files: an iron vein (the ACTI reference 0x10d4c0, MineOreScript)
-  // activates the mining furniture its linked reference names (the FURN
-  // reference 0x10d4bf) when it is spent, and the furniture's activation
-  // parents name nothing. The furniture's script ran on the reporting host,
-  // its owner, so the server records and relays nothing of it
-  TEST_CASE("A host's report of its script's Activate of a linked furniture "
-            "relays nothing: the furniture's activation parents do not name "
-            "the vein",
-            "[Traps][espm]")
-  {
-    constexpr uint32_t kVein = 0x10d4c0;
-    constexpr uint32_t kMiningFurniture = 0x10d4bf;
-    PartOne& p = GetPartOne();
-    Enter(p);
-    Loaded(p, 1, kTemple);
-    for (uint32_t id : { kVein, kMiningFurniture }) {
-      p.worldState.GetFormAt<MpObjectReference>(id);
-    }
-    p.Messages().clear();
-    {
-      LogCapture log;
-      Activation(p, 0, kVein, kMiningFurniture);
-      REQUIRE(
-        log.Count("[verb:traps] E_TRAP_UNLINKED: ff000ff1 reports 10d4c0 "
-                  "activating 10d4bf, whose activation parents do not "
-                  "name it") == 1);
-      REQUIRE(log.Count("activates 10d4bf") == 0);
-    }
-    REQUIRE(RelayedTo(p, 1).empty());
-    REQUIRE(RelayedTo(p, 0).empty());
-    Leave(p);
+// a script's own Activate of a reference its game owns is no linked pair of
+// the game files: an iron vein (the ACTI reference 0x10d4c0, MineOreScript)
+// activates the mining furniture its linked reference names (the FURN
+// reference 0x10d4bf) when it is spent, and the furniture's activation
+// parents name nothing. The furniture's script ran on the reporting host,
+// its owner, so the server records and relays nothing of it
+TEST_CASE("A host's report of its script's Activate of a linked furniture "
+          "relays nothing: the furniture's activation parents do not name "
+          "the vein",
+          "[Traps][espm]")
+{
+  constexpr uint32_t kVein = 0x10d4c0;
+  constexpr uint32_t kMiningFurniture = 0x10d4bf;
+  PartOne& p = GetPartOne();
+  Enter(p);
+  Loaded(p, 1, kTemple);
+  for (uint32_t id : { kVein, kMiningFurniture }) {
+    p.worldState.GetFormAt<MpObjectReference>(id);
   }
+  p.Messages().clear();
+  {
+    LogCapture log;
+    Activation(p, 0, kVein, kMiningFurniture);
+    REQUIRE(log.Count("[verb:traps] E_TRAP_UNLINKED: ff000ff1 reports 10d4c0 "
+                      "activating 10d4bf, whose activation parents do not "
+                      "name it") == 1);
+    REQUIRE(log.Count("activates 10d4bf") == 0);
+  }
+  REQUIRE(RelayedTo(p, 1).empty());
+  REQUIRE(RelayedTo(p, 0).empty());
+  Leave(p);
+}

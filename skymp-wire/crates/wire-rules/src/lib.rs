@@ -5,6 +5,7 @@
 //! need no server.
 
 pub mod activation;
+pub mod ai_variables;
 pub mod actor_looks;
 pub mod alias_fills;
 pub mod ash;

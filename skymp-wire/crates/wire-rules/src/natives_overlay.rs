@@ -37,6 +37,8 @@ const TRAP_HIT: &str = "ADR-068: a trap's hit, the hit actor's simulator's, kept
 const TRAP_MOTION: &str = "ADR-068: a trap body's motion, its toucher's, a firing's look alone";
 /// Cited by Actor.SetFactionRank, Actor.ModFactionRank, Actor.RemoveFromFaction, Actor.RemoveFromAllFactions, Actor.SetCrimeFaction, Actor.SetRelationshipRank.
 const STANDING: &str = "ADR-068 rung 4, amendment B: an NPC's standing, its simulator's, kept as its record";
+/// Cited by Actor.SetActorValue.
+const AI_VARIABLES: &str = "ADR-062's SetAV row as amended: an NPC's AI variables, its simulator's, kept as its record so they follow the actor to the next game that simulates it (ADR-068 rung 4's state rows)";
 /// Cited by ReferenceAlias.Clear.
 const ALIAS_CLEAR: &str =
     "ADR-068 rung 4: nobody's, beside ForceRefTo, every seat runs it";
@@ -817,5 +819,25 @@ pub const OVERLAY: &[Entry] = &[
         live: false,
         note: &[],
         cells: &[Cell::Scoped(Scoped::Runs)],
+    },
+    // ADR-062's SetAV row ("hosted state (NPCs, R2): covered for NPCs") holds
+    // while one game simulates the NPC; its AI variables, which its packages'
+    // and idles' conditions read, stay on that game's engine alone when
+    // another game comes to simulate it. Kept as the NPC's record, a state
+    // row like the standing's: its simulator reports it, the server records
+    // Variable01 to Variable10 (wire-rules ai_variables) and carries them to
+    // every copy. Appended so no earlier row's place moves
+    Entry {
+        native: "Actor.SetActorValue",
+        class: Class::Decided { cites: AI_VARIABLES },
+        live: true,
+        note: &[
+            "ADR-062's SetAV row as amended: an NPC's AI variables (Variable01 to",
+            "Variable10), its simulator's, kept as its record and carried to every",
+            "copy, so the next game that simulates the NPC reads the values its",
+            "packages' and idles' conditions test; any other actor value runs on",
+            "the simulator alone, as before. Appended so no earlier row's place moves",
+        ],
+        cells: &[Cell::Relay(Relay::Never), Cell::Keep(Keep::Record(RecordKind::AiVariables))],
     },
 ];

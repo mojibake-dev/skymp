@@ -237,7 +237,8 @@ enum class RecordRow : std::uint8_t
   RefState,
   Standing,
   PlayerOwn,
-  Marker
+  Marker,
+  AiVariables
 };
 
 // ADR-068 (traps follow the interaction;
@@ -4468,6 +4469,11 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
       case 5:
         info.record = RecordRow::Marker;
         break;
+      // ADR-062's SetAV row as amended: an NPC's AI variables, batched from
+      // its simulator as the standing's are
+      case 6:
+        info.record = RecordRow::AiVariables;
+        break;
       default:
         break;
     }
@@ -4557,9 +4563,10 @@ bool LoadRows()
     // every code ReadRow switches on is held to this build's range, so a
     // plugin from another sha never falls into a silent default there
     // (ADR-073 decision 7). The `record` field
-    // carries a code for two keeps: a record row's RecordKind (1 to 5) and,
-    // since the look keep, an actor's look row's LookKeep (1 to 5,
-    // skymp_wire.h's SKYMP_NATIVE_KEEP_LOOK). Before that branch the bound
+    // carries a code for two keeps: a record row's RecordKind (1 to 6, the
+    // AI variables' 6 the highest) and an actor's look row's LookKeep (1 to 5,
+    // skymp_wire.h's SKYMP_NATIVE_KEEP_LOOK), both held to the record kinds'
+    // highest code. Before that branch the bound
     // stopped at KEEP_VARIABLE, so the merge that added the look rows
     // made every seat refuse the whole table and bind no row
     // (every run from
@@ -4570,7 +4577,7 @@ bool LoadRows()
         wire.kind > SKYMP_NATIVE_KIND_CREATE ||
         wire.subject > SKYMP_NATIVE_SUBJECT_ARG0_METHOD ||
         wire.keep > SKYMP_NATIVE_KEEP_LOOK ||
-        (coded ? wire.record < 1 || wire.record > 5 : wire.record != 0) ||
+        (coded ? wire.record < 1 || wire.record > 6 : wire.record != 0) ||
         wire.look > SKYMP_NATIVE_LOOK_ONLY ||
         wire.hook > SKYMP_NATIVE_HOOK_LAST ||
         wire.scoped > SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER) {
@@ -4621,6 +4628,8 @@ const char* CrossingNote(const RowInfo& info)
       return ", batched on the seat's own player alone (a player's own row)";
     case RecordRow::Marker:
       return ", batched on every seat (a quest's map marker record)";
+    case RecordRow::AiVariables:
+      return ", batched (an NPC's AI variables record row)";
     case RecordRow::None:
       break;
   }

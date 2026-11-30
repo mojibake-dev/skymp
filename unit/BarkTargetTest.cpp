@@ -68,9 +68,9 @@ TEST_CASE("A greeting stays the host's when its player stands nearest, and a "
                                                       1000.0f, 0.0f } };
   REQUIRE(BarkTarget::GreetingTarget(kHostHandle, kHostHandle, guard, host,
                                      figures) == kHostHandle);
-  const std::vector<BarkTarget::Candidate> nearFigure{ { kFigureHandle,
-                                                         1050.0f, 1000.0f,
-                                                         0.0f } };
+  const std::vector<BarkTarget::Candidate> nearFigure{
+    { kFigureHandle, 1050.0f, 1000.0f, 0.0f }
+  };
   REQUIRE(BarkTarget::GreetingTarget(kOtherHandle, kHostHandle, guard, host,
                                      nearFigure) == kOtherHandle);
 }

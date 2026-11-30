@@ -183,6 +183,8 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("MovementData", "turnRate"),
     // a hit's engine damage (SCHEMA_VERSION 71)
     ("HitData", "damage"),
+    // the share of a hit its engine saw blocked (SCHEMA_VERSION 72)
+    ("HitData", "blockedShare"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,

@@ -28,7 +28,8 @@ struct HitMessage : public MessageBase<HitMessage>
         .Serialize("projectile", projectile)
         .Serialize("source", source)
         .Serialize("target", target)
-        .Serialize("damage", damage);
+        .Serialize("damage", damage)
+        .Serialize("blockedShare", blockedShare);
     }
 
     uint32_t aggressor = 0;
@@ -43,6 +44,10 @@ struct HitMessage : public MessageBase<HitMessage>
     // difficulty (skymp-wire HitData::damage; ADR-093); absent for a
     // spell's hit
     std::optional<float> damage = std::nullopt;
+    // the share of the hit that engine saw blocked, 0 to 1, already taken
+    // out of damage (skymp-wire HitData::blocked_share; ADR-093); absent
+    // as 0
+    std::optional<float> blockedShare = std::nullopt;
   };
 
   Data data;

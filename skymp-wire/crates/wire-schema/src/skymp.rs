@@ -913,6 +913,11 @@ wire_struct! {
         /// difficulty (its HitData.totalDamage as ProcessHitVictim hands it to
         /// the damage writer; ADR-093); absent for a spell's hit.
         pub damage: Option<f32>,
+        /// The share of the hit that engine saw blocked, 0 to 1 (its
+        /// HitData.percentBlocked, CommonLibSSE-NG include/RE/H/HitData.h:66),
+        /// already taken out of `damage`; the server takes it back out and
+        /// applies the victim's own block (ADR-093). Absent as 0.
+        pub blocked_share: Option<f32>,
     }
 }
 

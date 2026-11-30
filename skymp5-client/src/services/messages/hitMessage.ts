@@ -13,6 +13,10 @@ export interface Hit {
     // difficulty (skymp-wire HitData::damage; ADR-093); absent for a
     // spell's hit
     damage?: number;
+    // the share of the hit that engine saw blocked, 0 to 1, already taken
+    // out of damage (skymp-wire HitData::blocked_share; ADR-093); absent
+    // as 0
+    blockedShare?: number;
 }
 
 export interface HitMessage {

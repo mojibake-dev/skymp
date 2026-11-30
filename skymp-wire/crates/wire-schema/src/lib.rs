@@ -333,8 +333,12 @@ use bounded::{String, Vec};
 /// 71: OnHit's optional `damage`, the number the engine that registered the
 /// hit computed (ADR-093), which the server records in place of its
 /// own formula. A 70 peer would misread every OnHit.
+/// 72: OnHit's optional `blocked_share`, the share of the hit the
+/// registering engine saw blocked, which the server takes back out of the
+/// number to apply the victim's own block (ADR-093). A 71 peer would misread
+/// every OnHit.
 /// MsgTypes 84 to 87 (wire ids 92 to 95) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 71;
+pub const SCHEMA_VERSION: u16 = 72;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

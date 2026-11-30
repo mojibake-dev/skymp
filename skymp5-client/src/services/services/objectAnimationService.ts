@@ -945,6 +945,23 @@ export class ObjectAnimationService extends ClientListener {
     this.dropOwed(localId, "its script's own act ran on this game's graph");
   }
 
+  // ScriptStateService's, at every script record applied to the reference on
+  // this game (ApplyScriptState's success, a guest's or a grant's), with the
+  // record's view: the script stands where the record's owner's did, so a
+  // pillar's script side is the side the view names (an applied record is no
+  // animation act, and noteScriptSide never sees it), and a grant feeds that
+  // pillar no turn (turnsToFeed). JS state alone
+  noteRecordApplied(localId: number, view: string): void {
+    this.notePillar(localId, view);
+    if (this.pillars.has(localId)) {
+      this.recordApplied.add(localId);
+    }
+    const side = sideOfRecord(view);
+    if (side !== undefined) {
+      this.scriptSide.set(localId, side);
+    }
+  }
+
   private notePillar(localId: number, event: string) {
     if (/^(Trigger|StartState)0[1-3]$/i.test(event)) {
       this.pillars.add(localId);
@@ -1003,7 +1020,7 @@ export class ObjectAnimationService extends ClientListener {
         logLab('verb:traps', `pillar ${id.toString(16)} at the grant of ${cell.toString(16)}: the record's event ${record} names no side, the script's side ${initial} stands`);
       }
       const target = recordSide ?? initial;
-      const turns = turnsToFeed({ scriptSide: initial, recordSide, recordApplied: false });
+      const turns = turnsToFeed({ scriptSide: initial, recordSide, recordApplied: this.recordApplied.has(id) });
       void this.resync(refr, id, cell, initial, turns, record ?? 'none', target);
     });
   }
@@ -1970,6 +1987,8 @@ export class ObjectAnimationService extends ClientListener {
   private flights = 0;
   private recordEvent = new Map<number, string>();
   private pillars = new Set<number>();
+  // the pillars a script record was applied to on this game (noteRecordApplied)
+  private recordApplied = new Set<number>();
   // R-C4: the relays each pillar took here, the queued turn's supersede test
   private pillarRelays = new Map<number, number>();
   // relayed plays the copy's graph refused, tried again until taken

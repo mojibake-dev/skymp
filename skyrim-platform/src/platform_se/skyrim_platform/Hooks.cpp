@@ -1,4 +1,5 @@
 #include "Hooks.h"
+#include "DetectionReach.h"
 #include "EventHandler.h"
 #include "EventsApi.h"
 #include "FigureNoise.h"
@@ -1140,6 +1141,83 @@ void InstallFigureNoiseHooks()
 }
 
 /**
+ * The detection queue's reach (DetectionReach.h). The queue's processor
+ * (42742) runs CalculateDetection for a pair only when the detector is within
+ * 8192 units of the reference its player load names, the engine's player;
+ * its position call for that player (+0x4f0) becomes a call to a stub that
+ * passes the pair's target (rbx) to DetectionReachPosition, which reads the
+ * position of the reference DetectionReach::MeasuredFrom names: a figure for
+ * a figure, as the engine's player for the engine's player. rcx and rdx stay
+ * as the site set them, r8 is free there (the getter takes two arguments),
+ * and xmm7, the reach the compare after it reads, is callee-saved. AE only,
+ * 1.6.1170's code: a window whose bytes differ leaves the processor
+ * unwritten. Written at plugin load, before any detection runs; the function
+ * runs on the detection job's threads, so it reads the target and the player
+ * and takes no lock
+ */
+namespace {
+using DetectionReachGetter = void* (*)(RE::TESObjectREFR*, void*);
+DetectionReachGetter g_detectionReachGetter = nullptr;
+std::atomic<std::uint64_t> g_detectionReachFigureReads{ 0 };
+
+void* DetectionReachPosition(RE::TESObjectREFR* a_player, void* a_out,
+                             RE::TESObjectREFR* a_target)
+{
+  FigureNoise::Target t;
+  t.isEnginePlayer = a_target == a_player;
+  t.isPlayerFigure =
+    !t.isEnginePlayer && a_target && IsPlayerFigure(*a_target);
+  auto* from = reinterpret_cast<RE::TESObjectREFR*>(
+    DetectionReach::MeasuredFrom(t, reinterpret_cast<std::uintptr_t>(a_target),
+                                 reinterpret_cast<std::uintptr_t>(a_player)));
+  if (t.isPlayerFigure) {
+    const std::uint64_t n = ++g_detectionReachFigureReads;
+    if (n <= 5 || n % 1000 == 0) {
+      logger::info("[verb:figure-noise] detection of figure {:x} is within "
+                   "reach as measured from it, not from this game's player "
+                   "(read {})",
+                   a_target->formID, n);
+    }
+  }
+  return g_detectionReachGetter(from, a_out);
+}
+}
+
+void InstallDetectionReachHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:figure-noise] the reach hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t entry = Offsets::Hooks::DetectionQueueProcess.address();
+  const auto found =
+    DetectionReach::Find(reinterpret_cast<const std::uint8_t*>(entry), entry);
+  const REL::Relocation<std::uintptr_t> playerSlot{
+    RE::Offset::PlayerCharacter::Singleton
+  };
+  if (!found || found->playerSlot != playerSlot.address()) {
+    logger::warn("[verb:figure-noise] the detection queue's code is not "
+                 "1.6.1170's: the reach hook is not written, and an actor "
+                 "beyond 8192 units of this game's player detects no figure");
+    return;
+  }
+  g_detectionReachGetter =
+    reinterpret_cast<DetectionReachGetter>(found->position);
+
+  auto& trampoline = SKSE::GetTrampoline();
+  const auto stubBytes = DetectionReach::Stub(
+    reinterpret_cast<std::uint64_t>(&DetectionReachPosition));
+  void* stub = trampoline.allocate(stubBytes.size());
+  std::memcpy(stub, stubBytes.data(), stubBytes.size());
+  trampoline.write_call<5>(entry + DetectionReach::kPositionCall,
+                           reinterpret_cast<std::uintptr_t>(stub));
+  logger::info("[verb:figure-noise] reach hook installed: a detector's reach "
+               "to a figure is measured from the figure at the detection "
+               "queue's player position call (+{:x})",
+               DetectionReach::kPositionCall);
+}
+
+/**
  * The graph's answers to a cast request.
  * The engine's caster sets the hand's want variable and performs the Attack
  * action only when the graph answers with the BeginCastRight (BeginCastLeft,
@@ -1333,6 +1411,7 @@ void Hooks::Install()
   InstallHostedResurrectHook();
   InstallAddItemFunctorHook();
   InstallFigureNoiseHooks();
+  InstallDetectionReachHook();
 
   logger::info("CommonLib hooks installed.");
 }

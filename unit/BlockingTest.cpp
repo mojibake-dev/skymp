@@ -18,9 +18,9 @@ using namespace std::chrono_literals;
 // target's recorded block and its facing, a shield for an arrow, the game's
 // formula; the attacker's own verdict
 // is not read. Skyrim.esm: ArmorIronShield 0x12EB6 (BOD2 0x200, the shield's
-// slot; rating 20), IronSword 0x12EB7, LongBow 0x3B562. The test's damage
-// formula deals 25 for any hit (PartOne_ActivateTest.cpp), against the
-// target's recorded 250.
+// slot; rating 20), IronSword 0x12EB7, LongBow 0x3B562. Each hit carries its
+// hitter's engine's number for it, 25, no share of it blocked there
+// (ADR-093), against the target's recorded 250.
 namespace {
 constexpr uint32_t kAggressor = 0xff000000;
 constexpr uint32_t kTarget = 0xff000001;
@@ -124,12 +124,12 @@ constexpr const char* kServerDoesNot =
 }
 
 // ADR-093: the damage is the hitter's engine's
-// number, which holds that engine's block; whether the hit was blocked is
-// still the server's, from its own records (what scripts hear, OnHit's
-// abHitBlocked), and logged where the attacker's game saw otherwise
+// number; the block is the victim's own, from the server's records of the
+// victim's game (what scripts hear, OnHit's abHitBlocked, and the share its
+// block stops), logged where the attacker's game saw otherwise
 
 TEST_CASE("A blocker facing its attacker is blocked by the server's records, "
-          "and takes its hitter's engine's number",
+          "and its own shield stops the game's share of the hit",
           "[Blocking][espm]")
 {
   PartOne& p = GetPartOne();
@@ -139,7 +139,7 @@ TEST_CASE("A blocker facing its attacker is blocked by the server's records, "
 
   Hit(p, false);
   REQUIRE(log.Has(kServerBlocks));
-  REQUIRE(Health(target) == Catch::Approx(1.f - 25.f / 250.f));
+  REQUIRE(Health(target) == Catch::Approx(1.f - 12.525f / 250.f));
   Leave(p);
 }
 
@@ -173,7 +173,8 @@ TEST_CASE("A target not blocking is not blocked, whatever the attacker's "
   Leave(p);
 }
 
-TEST_CASE("A block with a weapon is blocked by the server's records too",
+TEST_CASE("A block with a weapon is blocked by the server's records too, "
+          "and stops the weapon formula's share",
           "[Blocking][espm]")
 {
   PartOne& p = GetPartOne();
@@ -183,6 +184,6 @@ TEST_CASE("A block with a weapon is blocked by the server's records too",
 
   Hit(p, false);
   REQUIRE(log.Has(kServerBlocks));
-  REQUIRE(Health(target) == Catch::Approx(1.f - 25.f / 250.f));
+  REQUIRE(Health(target) == Catch::Approx(1.f - 17.07125f / 250.f));
   Leave(p);
 }

@@ -75,3 +75,10 @@ test("a weapon hit the engine wrote nothing for reports no number", () => {
   assert.strictEqual(sent.length, 1);
   assert.strictEqual(sent[0].data.damage, undefined);
 });
+
+test("a player's sword hit reports the share of it its engine saw blocked beside the number", () => {
+  const sent = reports({ damage: 18.75, blockedShare: 0.25 });
+  assert.strictEqual(sent.length, 1);
+  assert.strictEqual(sent[0].data.damage, 18.75);
+  assert.strictEqual(sent[0].data.blockedShare, 0.25);
+});

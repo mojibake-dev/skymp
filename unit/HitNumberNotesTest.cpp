@@ -1,8 +1,10 @@
 #include "../skyrim-platform/src/platform_se/skyrim_platform/HitNumber.h"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <vector>
 
 // The damage the engine hands its damage writer for a weapon hit, noted for
@@ -51,15 +53,57 @@ TEST_CASE("Another pair's hit, and a hit older than the report's age, give "
     notes.Take(kPlayer, kBandit, 1000 + kAge + 1, kAge).has_value());
 }
 
+TEST_CASE("A note carries the share of the hit its engine saw blocked",
+          "[HitNumber]")
+{
+  HitNumber::Notes notes;
+  notes.Put(kPlayer, kBandit, { 18.75f, 0.25f }, 1000);
+  const auto taken = notes.Take(kPlayer, kBandit, 1010, kAge);
+  REQUIRE(taken.has_value());
+  REQUIRE(taken->damage == 18.75f);
+  REQUIRE(taken->blockedShare == 0.25f);
+}
+
+TEST_CASE("The share is read from a hit its engine flagged blocked, held to "
+          "0 to 1, and none from a hit it did not flag",
+          "[HitNumber]")
+{
+  constexpr std::uint32_t kPowerAttack = 1u << 16;
+  REQUIRE(HitNumber::SeenBlocked(HitNumber::kBlockedFlag, 0.3f) == 0.3f);
+  REQUIRE(HitNumber::SeenBlocked(HitNumber::kBlockedFlag | kPowerAttack,
+                                 0.3f) == 0.3f);
+  REQUIRE(HitNumber::SeenBlocked(kPowerAttack, 0.3f) == 0.f);
+  REQUIRE(HitNumber::SeenBlocked(HitNumber::kBlockedFlag, 1.5f) == 1.f);
+  REQUIRE(HitNumber::SeenBlocked(HitNumber::kBlockedFlag, -0.2f) == 0.f);
+  REQUIRE(HitNumber::SeenBlocked(HitNumber::kBlockedFlag,
+                                 std::numeric_limits<float>::quiet_NaN()) ==
+          0.f);
+}
+
+TEST_CASE("The writer's call reaches the hook through a stub that hands it "
+          "the HitData in r9",
+          "[HitNumber]")
+{
+  // mov r9, r13; jmp [rip]; the hook's address
+  const std::array<std::uint8_t, 17> expected = { 0x4d, 0x8b, 0xcd, 0xff, 0x25,
+                                                  0x00, 0x00, 0x00, 0x00, 0x88,
+                                                  0x77, 0x66, 0x55, 0x44, 0x33,
+                                                  0x22, 0x11 };
+  REQUIRE(HitNumber::Stub(0x1122334455667788) == expected);
+}
+
 namespace {
-// ProcessHitVictim's code as the hook reads it: both sites' bytes at their
-// offsets, every other byte zero
+// ProcessHitVictim's code as the hook reads it: each site's bytes at its
+// offset, every other byte zero
 std::vector<std::uint8_t> Code()
 {
   std::vector<std::uint8_t> code(HitNumber::kCodeSize, 0);
   std::copy(HitNumber::kDamageLoadBytes.begin(),
             HitNumber::kDamageLoadBytes.end(),
             code.begin() + HitNumber::kDamageLoad);
+  std::copy(HitNumber::kBlockLoadBytes.begin(),
+            HitNumber::kBlockLoadBytes.end(),
+            code.begin() + HitNumber::kBlockLoad);
   std::copy(HitNumber::kWindowBytes.begin(), HitNumber::kWindowBytes.end(),
             code.begin() + HitNumber::kWindow);
   return code;
@@ -89,6 +133,18 @@ TEST_CASE("ProcessHitVictim is left unwritten when either site holds other "
        { HitNumber::kDamageLoad + 5, HitNumber::kWindow + 7,
          HitNumber::kWriterCall + 2,
          HitNumber::kWindow + HitNumber::kWindowBytes.size() - 1 }) {
+    auto code = Code();
+    code[at] ^= 0xff;
+    REQUIRE_FALSE(HitNumber::Find(code.data(), 0x1406b7bc0).has_value());
+  }
+}
+
+TEST_CASE("ProcessHitVictim is left unwritten when its load of percentBlocked "
+          "from the HitData holds other bytes",
+          "[HitNumber]")
+{
+  for (const std::size_t at :
+       { HitNumber::kBlockLoad + 4, HitNumber::kBlockLoad + 5 }) {
     auto code = Code();
     code[at] ^= 0xff;
     REQUIRE_FALSE(HitNumber::Find(code.data(), 0x1406b7bc0).has_value());

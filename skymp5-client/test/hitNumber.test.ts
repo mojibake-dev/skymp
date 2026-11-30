@@ -18,3 +18,17 @@ test("a weapon hit the engine wrote nothing for, or a number that is not one, ca
   assert.strictEqual(withEngineDamage(report, "weapon", { damage: Number.NaN, blockedShare: 0 }).damage, undefined);
   assert.strictEqual(withEngineDamage(report, "weapon", { damage: -1, blockedShare: 0 }).damage, undefined);
 });
+
+test("a weapon's hit report carries the share of it its engine saw blocked", () => {
+  const sent = withEngineDamage(report, "weapon", { damage: 18.75, blockedShare: 0.25 });
+  assert.strictEqual(sent.damage, 18.75);
+  assert.strictEqual(sent.blockedShare, 0.25);
+  assert.strictEqual(withEngineDamage(report, "weapon", { damage: 25, blockedShare: 0 }).blockedShare, 0);
+  assert.strictEqual(withEngineDamage(report, "spell", { damage: 25, blockedShare: 0.25 }).blockedShare, undefined);
+});
+
+test("a share outside 0 to 1 is held to it, and one that is not a number is carried as none", () => {
+  assert.strictEqual(withEngineDamage(report, "weapon", { damage: 10, blockedShare: 1.5 }).blockedShare, 1);
+  assert.strictEqual(withEngineDamage(report, "weapon", { damage: 10, blockedShare: -0.5 }).blockedShare, 0);
+  assert.strictEqual(withEngineDamage(report, "weapon", { damage: 10, blockedShare: Number.NaN }).blockedShare, 0);
+});

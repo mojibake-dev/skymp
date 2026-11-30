@@ -18,9 +18,12 @@ using namespace std::chrono_literals;
 
 // ADR-093: a weapon hit's damage is the number the
 // engine that registered the hit computed (its HitData.totalDamage, with the
-// block, the draw, the power and sneak multipliers and the perks already in
-// it), carried on OnHit and recorded by the server, which checks that the
-// hit happened and never computes a number of its own
+// draw, the power and sneak multipliers and the perks already in it), carried
+// on OnHit and recorded by the server, which checks that the hit happened and
+// never computes a number of its own. The block is the victim's own: the
+// share of the hit the hitter's engine saw blocked, carried beside the
+// number, is taken back out and the share the victim's own block stops (the
+// server's records of the victim's game) applied
 namespace {
 constexpr uint32_t kAggressor = 0xff000000;
 constexpr uint32_t kTarget = 0xff000001;
@@ -84,7 +87,7 @@ struct Claims
 };
 
 void Hit(PartOne& p, uint32_t weapon, std::optional<float> damage,
-         Claims claims = {})
+         Claims claims = {}, std::optional<float> blockedShare = std::nullopt)
 {
   auto& aggressor = p.worldState.GetFormAt<MpActor>(kAggressor);
   aggressor.SetLastHitTime(kTarget, std::chrono::steady_clock::now() - 10s);
@@ -98,6 +101,7 @@ void Hit(PartOne& p, uint32_t weapon, std::optional<float> damage,
   hit.data.isSneakAttack = claims.sneak;
   hit.data.isHitBlocked = claims.blocked;
   hit.data.damage = damage;
+  hit.data.blockedShare = blockedShare;
   p.GetActionListener().OnHit(raw, hit);
 }
 
@@ -191,7 +195,43 @@ TEST_CASE("An arrow takes the engine's number, which holds the shot's draw",
   Leave(p);
 }
 
-TEST_CASE("A blocked hit takes the engine's number, which holds the block",
+// the share of a hit the target's Iron Shield lets through at its recorded
+// Block 15, by the server's block rule (BlockingTest's shield case: 12.525
+// of 25)
+constexpr float kShieldLets = 12.525f / 25.f;
+
+TEST_CASE("A hit its hitter's engine saw blocked, on a victim the server's "
+          "records show not blocking, takes the whole hit",
+          "[HitNumber][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& target = Pair(p, kIronSword, true);
+
+  Claims claims;
+  claims.blocked = true;
+  // a hit of 40, a quarter of it blocked in the hitter's engine
+  Hit(p, kIronSword, 30.f, claims, 0.25f);
+  REQUIRE(Health(target) == Catch::Approx(1.f - 40.f / kTargetHealth));
+  Leave(p);
+}
+
+TEST_CASE("A hit its hitter's engine saw unblocked, on a victim blocking by "
+          "the server's records, takes the share the victim's own block lets "
+          "through",
+          "[HitNumber][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& target = Pair(p, kIronSword, true);
+  target.SetIsBlockActive(true);
+
+  Hit(p, kIronSword, 40.f);
+  REQUIRE(Health(target) ==
+          Catch::Approx(1.f - 40.f * kShieldLets / kTargetHealth));
+  Leave(p);
+}
+
+TEST_CASE("A hit both games saw blocked takes the victim's own block in place "
+          "of its hitter's engine's",
           "[HitNumber][espm]")
 {
   PartOne& p = GetPartOne();
@@ -200,8 +240,25 @@ TEST_CASE("A blocked hit takes the engine's number, which holds the block",
 
   Claims claims;
   claims.blocked = true;
-  Hit(p, kIronSword, 40.f, claims);
-  REQUIRE(Health(target) == Catch::Approx(1.f - 40.f / kTargetHealth));
+  Hit(p, kIronSword, 30.f, claims, 0.25f);
+  REQUIRE(Health(target) ==
+          Catch::Approx(1.f - 40.f * kShieldLets / kTargetHealth));
+  Leave(p);
+}
+
+TEST_CASE("A hit its hitter's engine saw wholly blocked keeps its number, "
+          "which holds nothing to take the block back out of, and is logged",
+          "[HitNumber][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& target = Pair(p, kIronSword, true);
+  LogCapture log;
+
+  Claims claims;
+  claims.blocked = true;
+  Hit(p, kIronSword, 0.f, claims, 1.f);
+  REQUIRE(Health(target) == 1.f);
+  REQUIRE(log.Has("E_HIT_WHOLE_BLOCK"));
   Leave(p);
 }
 

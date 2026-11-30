@@ -942,17 +942,34 @@ TEST_CASE("A run word or a start-up stage's report with the seat's own cause "
   Leave(p);
 }
 
-TEST_CASE("Under questStoryInstances seat a quest a Story Manager quest node "
-          "names keeps its runs per seat (the designed path: a plain line "
-          "naming the node, no E_QUEST_ code), its stages cross and the login "
-          "serves none of its runs; under world it is judged by its cause",
+// thuum D-G5 A (D-Q5 B for Story Manager instances, by cast, keyed on ENAM):
+// a quest with a Story Manager event (its QUST ENAM) and an alias its
+// conditions pick is each seat's own instance under questStoryInstances
+// "seat", its runs and its stages kept to the seat that reports them; one
+// whose aliases are all fixed (a forced reference or location, a unique
+// actor, a created object, the event's own data, a reference in another
+// alias's location, another quest's alias) is judged by its cause like any
+// other quest. JailQuest 0x10d9f4 (JAIL: its EscapeHold picked by conditions)
+// and BQ01 0x95125 (CLOC: its Jarl, Steward, Innkeeper, BountyLocation and
+// MapMarker), against A Lovely Letter 0x74a83 (CLOC: its Location from the
+// event, three unique actors, a forced chest, two created letters)
+namespace {
+constexpr uint32_t kJailQuest = 0x10d9f4;
+constexpr uint32_t kBq01 = 0x95125;
+}
+
+TEST_CASE("Under questStoryInstances seat a Story Manager instance with an "
+          "alias its conditions pick keeps its runs and its stages per seat, "
+          "one whose aliases are all fixed is judged by its cause, and the "
+          "login serves none of a kept instance's runs; under world every "
+          "instance is judged by its cause",
           "[QuestStage][espm]")
 {
   PartOne& p = GetPartOne();
-  // the server's own read of the game files' SMQN nodes (as in
-  // Skyrim.esm's own records:
-  // FreeformRiverwoodNode 0xb555d's one NNAM 0x74a83, CompanionsAelaNode
-  // 0xbfc77's three, CR02 0x25185 among them); dunEmbershardQST no node names
+  // the server's own read of the game files: the nodes that name a quest
+  // (FreeformRiverwoodNode 0xb555d's one NNAM 0x74a83, CompanionsAelaNode
+  // 0xbfc77's three, CR02 0x25185 among them, the unnamed node 0x10dcd7's
+  // JailQuest), and the aliases of an instance's cast its conditions pick
   REQUIRE(p.StoryNodesOf(FormDesc::FromString("74a83:Skyrim.esm")) ==
           "FreeformRiverwoodNode b555d");
   REQUIRE(p.StoryNodesOf(FormDesc::FromString("25185:Skyrim.esm")) ==
@@ -962,77 +979,91 @@ TEST_CASE("Under questStoryInstances seat a quest a Story Manager quest node "
 
   Enter(p, kDeniedQuests);
   QuestLog log;
-  // A Lovely Letter's start and stop with a world cause, and CR02's start
-  // from an older client (no cause): each seat's own instance
-  ReportCaused(p, 0, kLovelyLetter, 0, 1, 1,
-               "QF_FreeformRiverwood01_00074A83.Fragment_22");
-  ReportCaused(p, 0, kLovelyLetter, 0, 2, 1,
-               "QF_FreeformRiverwood01_00074A83.Fragment_22");
-  ReportWord(p, 1, kCr02, 1);
+  // the jail's instance on one seat: its start, its escape's stage 20 and its
+  // evidence chest's stage 100, each with a world cause; BQ01's stage 10 on
+  // the other: each seat's own, nothing recorded or relayed
+  ReportCaused(p, 0, kJailQuest, 0, 1, 1,
+               "QF_EscapeJailQuest_0010D9F4.Fragment_0");
+  ReportCaused(p, 0, kJailQuest, 20, 0, 1,
+               "QF_EscapeJailQuest2_0010DCD8.Fragment_0");
+  ReportCaused(p, 0, kJailQuest, 100, 0, 1,
+               "defaultsetStageAliasScript.OnActivate");
+  ReportCaused(p, 1, kBq01, 10, 0, 1, "QF_BQ01_00095125.Fragment_1");
   REQUIRE(p.GetQuestRuns().empty());
+  REQUIRE(p.GetQuestStages().empty());
   REQUIRE(WordsTo(p, 0).empty());
   REQUIRE(WordsTo(p, 1).empty());
-  // the designed path (a world-caused completion's Stop comes here too):
-  // one plain line a minute per seat and quest with every fact the refusal
-  // had, and no E_QUEST_ code
-  REQUIRE(log.Count("[verb:quest-stage] the start of 74a83:Skyrim.esm by "
+  // the designed path: one plain line a minute per seat and quest with every
+  // fact, the rest counted into it, and no E_QUEST_ code
+  REQUIRE(log.Count("[verb:quest-stage] the start of 10d9f4:Skyrim.esm by "
                     "ff000bd0 kept to its seat: a Story Manager instance "
+                    "whose alias EscapeHold its conditions pick "
                     "(questStoryInstances seat; cause world, root "
-                    "QF_FreeformRiverwood01_00074A83.Fragment_22, R2), named "
-                    "by FreeformRiverwoodNode b555d, its stages still "
-                    "crossing; user 0's report not recorded, nothing "
-                    "relayed; 1 such report(s) of the quest since the last "
-                    "line") == 1);
-  REQUIRE(log.Count("the stop of 74a83:Skyrim.esm by ff000bd0 kept to its "
-                    "seat") == 0); // counted, its line due a minute on
-  REQUIRE(log.Count("[verb:quest-stage] the start of 25185:Skyrim.esm by "
+                    "QF_EscapeJailQuest_0010D9F4.Fragment_0, R2), named by "
+                    "10dcd7; user 0's report not recorded, nothing relayed; "
+                    "1 such report(s) of the quest since the last line") == 1);
+  REQUIRE(log.Count("the stage 20 of 10d9f4:Skyrim.esm") == 0); // counted
+  REQUIRE(log.Count("[verb:quest-stage] the stage 10 of 95125:Skyrim.esm by "
                     "ff000bd1 kept to its seat: a Story Manager instance "
-                    "(questStoryInstances seat), named by CompanionsAelaNode "
-                    "bfc77, its stages still crossing; user 1's report not "
-                    "recorded") == 1);
+                    "whose aliases Jarl, Steward, Innkeeper, BountyLocation, "
+                    "MapMarker its conditions pick (questStoryInstances "
+                    "seat; cause world, root QF_BQ01_00095125.Fragment_1, "
+                    "R2)") == 1);
   REQUIRE(log.Count("E_QUEST_") == 0);
-  // its stage crosses: A Lovely Letter's stage 10, recorded and relayed
-  ReportCaused(p, 0, kLovelyLetter, 10, 0, 1,
-               "QF_FreeformRiverwood01_00074A83.Fragment_3");
-  REQUIRE(WordsTo(p, 1) ==
-          std::vector<Word>{ W(kLovelyLetter, 10, 0, kReporter) });
 
-  // a run recorded before (a world restarted from an older build): the login
-  // serves none of an instance's runs under "seat"
-  REQUIRE(
-    p.SetQuestRuns({ { FormDesc::FromString("74a83:Skyrim.esm"), true, 1 },
-                     { FormDesc::FromString("b6fef:Skyrim.esm"), true, 1 } }));
-  p.Messages().clear();
-  p.SetUserActor(1, kWatcher);
-  size_t embershardStarts = 0;
-  for (const auto& w : WordsTo(p, 1)) {
-    // a word (its third member), never the instance's; its stage 10 is
-    // served as any recorded stage is
-    if (std::get<2>(w) != 0) {
-      REQUIRE(std::get<0>(w) != kLovelyLetter);
-      embershardStarts += std::get<0>(w) == kEmbershard ? 1 : 0;
-    }
-  }
-  REQUIRE(embershardStarts == 1);
-  REQUIRE(log.Count("QuestStage: actor ff000bd1 sent 1 running and 0 stopped "
-                    "quest(s) around the stages after a login") == 1);
-
-  // "world": the instance is judged by its cause like any other quest
-  p.SetQuestStoryInstancesSettings("\"world\"");
-  REQUIRE(p.SetQuestRuns({}));
-  p.Messages().clear();
+  // A Lovely Letter, all fixed: its world-caused start is recorded and
+  // relayed, its stage 10 crosses, and its completion's stop closes it on
+  // the other seat too; a seat-caused stop is refused by its cause
   ReportCaused(p, 0, kLovelyLetter, 0, 1, 1,
                "QF_FreeformRiverwood01_00074A83.Fragment_22");
   REQUIRE(p.GetQuestRuns() == Runs({ { "74a83:Skyrim.esm", true, 1 } }));
   REQUIRE(WordsTo(p, 1) ==
           std::vector<Word>{ W(kLovelyLetter, 0, 1, kReporter) });
+  p.Messages().clear();
+  ReportCaused(p, 0, kLovelyLetter, 10, 0, 1,
+               "QF_FreeformRiverwood01_00074A83.Fragment_3");
+  REQUIRE(WordsTo(p, 1) ==
+          std::vector<Word>{ W(kLovelyLetter, 10, 0, kReporter) });
+  p.Messages().clear();
   ReportCaused(p, 0, kLovelyLetter, 0, 2, 2,
                "FreeformRiverwood01Script.OnInit");
-  REQUIRE(p.GetQuestRuns() == Runs({ { "74a83:Skyrim.esm", true, 1 } }));
+  REQUIRE(WordsTo(p, 1).empty());
+  ReportCaused(p, 0, kLovelyLetter, 0, 2, 1,
+               "QF_FreeformRiverwood01_00074A83.Fragment_22");
+  REQUIRE(p.GetQuestRuns() == Runs({ { "74a83:Skyrim.esm", false, 2 } }));
+  REQUIRE(WordsTo(p, 1) ==
+          std::vector<Word>{ W(kLovelyLetter, 0, 2, kReporter) });
   REQUIRE(log.Count("E_QUEST_CAUSE: user 0 actor ff000bd0 reported the stop "
                     "of 74a83:Skyrim.esm") == 1);
-  // the run's one E_QUEST_ line is that genuine refusal
   REQUIRE(log.Count("E_QUEST_") == 1);
+
+  // a kept instance's run recorded before (a world restarted from an older
+  // build): the login serves none of it, and serves the fixed one's
+  REQUIRE(
+    p.SetQuestRuns({ { FormDesc::FromString("10d9f4:Skyrim.esm"), true, 1 },
+                     { FormDesc::FromString("b6fef:Skyrim.esm"), true, 1 } }));
+  p.Messages().clear();
+  p.SetUserActor(1, kWatcher);
+  size_t embershardStarts = 0;
+  for (const auto& w : WordsTo(p, 1)) {
+    if (std::get<2>(w) != 0) {
+      REQUIRE(std::get<0>(w) != kJailQuest);
+      embershardStarts += std::get<0>(w) == kEmbershard ? 1 : 0;
+    }
+  }
+  REQUIRE(embershardStarts == 1);
+
+  // "world": the kept instance is judged by its cause like any other quest
+  p.SetQuestStoryInstancesSettings("\"world\"");
+  REQUIRE(p.SetQuestRuns({}));
+  p.Messages().clear();
+  ReportCaused(p, 0, kJailQuest, 20, 0, 1,
+               "QF_EscapeJailQuest2_0010DCD8.Fragment_0");
+  REQUIRE(p.GetQuestStages() ==
+          std::vector<QuestStageDone>{
+            { FormDesc::FromString("10d9f4:Skyrim.esm"), 20 } });
+  REQUIRE(WordsTo(p, 1) ==
+          std::vector<Word>{ W(kJailQuest, 20, 0, kReporter) });
   Leave(p);
 }
 
@@ -1121,7 +1152,8 @@ TEST_CASE("Under questPlayerAliasCause seat a world-caused run word rooted at "
 TEST_CASE("The login starts a quest recorded stopped ahead of the stages it "
           "replays, served with its start-up stages, and stops it behind "
           "them; a stopped quest with no stage and a Story Manager instance "
-          "get no start, and a running quest's replay is as before",
+          "kept to its seat get no start, and a running quest's replay is as "
+          "before",
           "[QuestStage][QuestRun][espm]")
 {
   PartOne& p = GetPartOne();
@@ -1140,16 +1172,18 @@ TEST_CASE("The login starts a quest recorded stopped ahead of the stages it "
   ReportWord(p, 0, kMs13, 2);
   ReportWord(p, 0, kLetterQuest, 1);
   ReportWord(p, 0, kLetterQuest, 2);
-  // A Lovely Letter, a Story Manager instance under "seat": its stage 10
-  // crosses, and a stopped run recorded before (an older build's) stays in
-  // the record, unsent
+  // A Lovely Letter, all fixed: its stage 10 and a stopped run
+  // recorded before (an older build's) are served as any quest's; JailQuest,
+  // an instance kept to its seat: a run recorded before stays in the record,
+  // unsent
   Report(p, 0, kLovelyLetter, 10);
   auto runs = p.GetQuestRuns();
   runs.push_back({ FormDesc::FromString("74a83:Skyrim.esm"), false, 2 });
+  runs.push_back({ FormDesc::FromString("10d9f4:Skyrim.esm"), false, 2 });
   REQUIRE(p.SetQuestRuns(runs));
   // each word the login serves, as the watcher heard it relayed with its
-  // engine stages: the running quest's start, the two stopped quests' starts
-  // ahead of their stages, the three stops
+  // engine stages: the running quest's start, the three stopped quests'
+  // starts ahead of their stages, the four stops
   const auto relayed = WordStagesTo(p, 1);
   const std::vector<std::pair<uint32_t, uint32_t>> words{
     { kEmbershard, 1 },    { kHeartwoodMill, 1 }, { kMs13, 1 },
@@ -1171,19 +1205,48 @@ TEST_CASE("The login starts a quest recorded stopped ahead of the stages it "
   QuestLog log;
   p.Messages().clear();
   p.SetUserActor(1, kWatcher);
-  REQUIRE(WordsTo(p, 1) ==
+  const auto words2 = WordsTo(p, 1);
+  // the eleven words every other quest's replay was, in their order
+  std::vector<Word> others;
+  for (const auto& w : words2) {
+    REQUIRE(std::get<0>(w) != kJailQuest);
+    if (std::get<0>(w) != kLovelyLetter) {
+      others.push_back(w);
+    }
+  }
+  REQUIRE(others ==
           std::vector<Word>{
             W(kEmbershard, 0, 1, 0, true), W(kHeartwoodMill, 0, 1, 0, true),
             W(kMs13, 0, 1, 0, true), W(kEmbershard, 40, 0, 0, true),
             W(kHeartwoodMill, 20, 0, 0, true), W(kMs13, 10, 0, 0, true),
-            W(kMs13, 20, 0, 0, true), W(kLovelyLetter, 10, 0, 0, true),
-            W(kHeartwoodMill, 0, 2, 0, true), W(kMs13, 0, 2, 0, true),
-            W(kLetterQuest, 0, 2, 0, true) });
-  REQUIRE(WordStagesTo(p, 1) == served);
+            W(kMs13, 20, 0, 0, true), W(kHeartwoodMill, 0, 2, 0, true),
+            W(kMs13, 0, 2, 0, true), W(kLetterQuest, 0, 2, 0, true) });
+  REQUIRE(std::count(words2.begin(), words2.end(),
+                     W(kLovelyLetter, 0, 1, 0, true)) == 1);
+  REQUIRE(std::count(words2.begin(), words2.end(),
+                     W(kLovelyLetter, 10, 0, 0, true)) == 1);
+  REQUIRE(std::count(words2.begin(), words2.end(),
+                     W(kLovelyLetter, 0, 2, 0, true)) == 1);
+  // the letter's start ahead of its stage, its stop behind it
+  const auto at = [&](const Word& w) {
+    return std::find(words2.begin(), words2.end(), w) - words2.begin();
+  };
+  REQUIRE(at(W(kLovelyLetter, 0, 1, 0, true)) <
+          at(W(kLovelyLetter, 10, 0, 0, true)));
+  REQUIRE(at(W(kLovelyLetter, 10, 0, 0, true)) <
+          at(W(kLovelyLetter, 0, 2, 0, true)));
+  REQUIRE(words2.size() == 13);
+  // the six words' engine stages as relayed when each was reported, and the
+  // letter's start and stop besides
+  const auto loginStages = WordStagesTo(p, 1);
+  for (const auto& one : served) {
+    REQUIRE(std::count(loginStages.begin(), loginStages.end(), one) == 1);
+  }
+  REQUIRE(loginStages.size() == served.size() + 2);
   REQUIRE(log.Count("QuestStage: actor ff000bd1 sent mode 1 with 1 denied "
                     "quests, 5 stages after a login") == 1);
-  REQUIRE(log.Count("QuestStage: actor ff000bd1 sent 1 running and 3 stopped "
-                    "quest(s) around the stages after a login, 2 of the "
+  REQUIRE(log.Count("QuestStage: actor ff000bd1 sent 1 running and 4 stopped "
+                    "quest(s) around the stages after a login, 3 of the "
                     "stopped started ahead of their stages") == 1);
   Leave(p);
 }

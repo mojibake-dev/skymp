@@ -328,6 +328,9 @@ public:
   // actor's follower (ADR-047), else 0; installed by PartOne; HostOf
   // reads this when installed and cellHostOf otherwise
   std::function<uint32_t(uint32_t actor, uint32_t cell)> simulatorOf;
+  // and the player actors whose games report a cell loaded (wire-rules cells
+  // loaders_of), installed by PartOne
+  std::function<std::vector<uint32_t>(uint32_t cell)> cellLoadersOf;
   // physics rung 3: the player actor whose
   // game streams a prop's live row (awake or held), else 0, from the prop
   // table (wire-rules props); installed by PartOne. ForceSubscriptionsUpdate

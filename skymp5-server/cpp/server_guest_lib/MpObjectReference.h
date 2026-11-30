@@ -511,12 +511,13 @@ public:
     const MpActor* except, bool listeners,
     const std::function<void(MpActor& to, bool owner)>& send) const;
 
-  // A change to this game-file reference's record to its owner when the
-  // owner is none of its listeners: such a game holds no form of it to apply
-  // a property to, so its engine takes the change as the call that makes it
-  // (`function` with `args`, run on the game-file reference). The record is
-  // written before; a listener owner had the property already
-  void CallOwnerOutOfRange(
+  // A change to this game-file reference's record to each game that holds no
+  // form of it to apply a property to, its owner and every game that has its
+  // cell loaded, when that game's player is none of its listeners: its engine
+  // takes the change as the call that makes it (`function` with `args`, run
+  // on the game-file reference). The record is written before; a listener
+  // had the property already
+  void CallOutOfRange(
     const char* function,
     const std::vector<std::optional<
       std::variant<bool, double, std::string, SpSnippetObjectArgument>>>& args)

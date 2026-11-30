@@ -14,3 +14,8 @@ test("a script that stands on the record's side is fed no turn, as at a second g
   assert.equal(turnsToFeed({ scriptSide: 2, recordSide: 2, recordApplied: false }), 0);
   assert.equal(turnsToFeed({ scriptSide: 2, recordSide: undefined, recordApplied: false }), 0);
 });
+
+test("a pillar whose script record was applied on this game is fed no turn at a grant: the record already put its script where the owner's stood", () => {
+  assert.equal(turnsToFeed({ scriptSide: 1, recordSide: 2, recordApplied: true }), 0);
+  assert.equal(turnsToFeed({ scriptSide: 3, recordSide: 2, recordApplied: true }), 0);
+});

@@ -127,7 +127,7 @@ const seat = () => {
       await new Promise<void>((done) => setImmediate(done));
     }
   };
-  return { relay, record, grant };
+  return { relay, record, grant, animation };
 };
 
 test("a grant feeds a pillar's script the turn to the record's side when no script record of it was applied here", async () => {
@@ -135,4 +135,21 @@ test("a grant feeds a pillar's script the turn to the record's side when no scri
   relay("Trigger01", 5);
   await grant();
   assert.equal(fed, 1);
+});
+
+test("a script record applied to a pillar puts its script on the side the record's view names", () => {
+  const { relay, record, animation } = seat();
+  relay("Trigger01", 5);
+  record("Trigger01", 5);
+  assert.equal(animation.scriptSide.get(PILLAR), 2);
+});
+
+test("a grant feeds a pillar's script no turn once a script record of it was applied on this game", async () => {
+  const { relay, record, grant } = seat();
+  relay("Trigger01", 5);
+  record("Trigger01", 5);
+  await grant();
+  assert.equal(fed, 0);
+  // the graph is put on the script's side, the record's, with its jump
+  assert.deepEqual(sentToGraph, ["Trigger01", "StartState02"]);
 });

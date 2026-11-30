@@ -3,6 +3,7 @@
 #include "GetNativeFunctionAddr.h"
 #include "NullPointerException.h"
 #include "Overloaded.h"
+#include "ScriptNatives.h"
 #include "SendAnimationEvent.h"
 #include "SkyrimPlatform.h"
 #include "StringHolder.h"
@@ -585,8 +586,18 @@ CallNative::AnySafe CallNative::CallNativeSafe(Arguments& args_)
     // function, the first three of each and then every 1000th with its count
     const std::string latentName =
       std::string(className) + "." + std::string(classFunc);
-    auto onResult = [cb, funcReturnType, jsThrQPtr,
-                     latentName](const Variable& result) {
+    // the call's own names and its self's form id, for the seam: a latent
+    // call on a reference that ends true may be a turn it owed that
+    // reference's graph, played to its end (ScriptNatives.h)
+    const std::string latentClass(className);
+    const std::string latentFunc(classFunc);
+    const std::uint32_t latentSelf =
+      rawSelf && IsActorOrObjectRefr(className) ? rawSelf->formID : 0;
+    auto onResult = [cb, funcReturnType, jsThrQPtr, latentName, latentClass,
+                     latentFunc, latentSelf](const Variable& result) {
+      ScriptNatives::NotePlatformLatentEnd(
+        latentClass.c_str(), latentFunc.c_str(), latentSelf,
+        result.IsBool() && result.GetBool());
       static std::mutex countsMutex;
       static std::unordered_map<std::string, uint64_t> counts;
       uint64_t n = 0;

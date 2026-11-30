@@ -13,14 +13,17 @@ namespace OwnedObject {
 // the presser's game renders the object while this game's player may be
 // away, and this game's engine accepts the graph event but does not advance
 // the graph until its own player comes near (the wait would hold the script
-// past every later press). `owedTurns` is the plays answered at once on the
-// object that this game's graph has not shown yet; the rule does not read
-// it.
+// past every later press); and while this game's graph is owed plays
+// answered at once on the object (`owedTurns`: ScriptNatives.cpp counts
+// them, and the client plays each on this game's graph in the script's
+// order), since the graph stands behind the script until they have played:
+// the script's next event, run on it for this game's own player's press,
+// would find no transition and its wait would never end.
 inline bool AnswersAtOnce(bool latentAction, bool actor, bool loaded3D,
                           bool otherPlayersPress, std::uint32_t owedTurns)
 {
-  (void)owedTurns;
-  return latentAction && !actor && (!loaded3D || otherPlayersPress);
+  return latentAction && !actor &&
+    (!loaded3D || otherPlayersPress || owedTurns > 0);
 }
 
 // Whether a look-only row's call (a sound, a noise) on a world object this

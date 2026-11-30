@@ -148,23 +148,27 @@ const REAPPLY_RETRY_MS = 1000;
 const REAPPLY_LINE_MS = 10_000;
 // The turns owed to this game's own graph. A latent animation this game's
 // script ran on a world object it owns, which the seam answered at once (the
-// platform's `answered`: the object's 3D not loaded here, or another player's
-// press started the script), moved the script on while this game's graph
-// never played it. The graph is owed every such turn, in the script's order
-// (answeredAtOnce): each is played here through the engine's own
-// PlayAnimationAndWait with the call's own event and end event and no jump
-// before it (the graph stands where the turn before left it), one in flight
-// for an object, the next only once the one before has ended (playOwed). A
-// graph far from this game's player takes the event and ends its wait once
-// that player comes near, so the arrival needs no test of its own
-// (unmeasured: the engine's own wait on such a graph ended at the arrival).
-// A turn whose wait ends false, or whose play throws, is played again
-// OWED_RETRY_MS on and then every OWED_AGAIN_MS for as long as this game
-// hosts the object's cell and holds the reference: a turn given up would
-// leave the graph behind its script for good. Lines: "[verb:scripts] object
-// animation <refr> <event>: this game's graph played the turn ..." at each
-// end; "... not ended ..." and "... still in flight ..." at most once in
-// REAPPLY_LINE_MS per reference.
+// platform's `answered`: the object's 3D not loaded here, another player's
+// press started the script, or earlier turns still owed here), moved the
+// script on while this game's graph never played it. The graph is owed every
+// such turn, in the script's order (answeredAtOnce): each is played here
+// through the engine's own PlayAnimationAndWait with the call's own event and
+// end event and no jump before it (the graph stands where the turn before
+// left it), one in flight for an object, the next only once the one before
+// has ended (playOwed). A graph far from this game's player takes the event
+// and ends its wait once that player comes near, so the arrival needs no test
+// of its own (unmeasured: the engine's own wait on such a graph ended at the
+// arrival). A turn whose wait ends false, or whose play throws, is played
+// again OWED_RETRY_MS on and then every OWED_AGAIN_MS for as long as this
+// game hosts the object's cell and holds the reference: a turn given up would
+// leave the graph behind its script for good. The platform counts the same
+// turns, one up at each answer and one down when a PlayAnimationAndWait it
+// called on the object ends true, and answers the object's later waits at
+// once while any is owed (OwnedObject.h), so a press of this game's own
+// player never runs the script's event on a graph that stands behind it.
+// Lines: "[verb:scripts] object animation <refr> <event>: this game's graph
+// played the turn ..." at each end; "... not ended ..." and "... still in
+// flight ..." at most once in REAPPLY_LINE_MS per reference.
 const OWED_RETRY_MS = 1000;
 const OWED_AGAIN_MS = 2000;
 // the turns owed over every object, at most: past it a turn is said and not
@@ -934,7 +938,9 @@ export class ObjectAnimationService extends ClientListener {
 
   // an owned script call's animation the engine ran on this game's graph (the
   // seam did not answer it): the graph stands where the script does, and the
-  // turns owed to it from before give way to that act. JS state alone
+  // turns owed to it from before give way to that act (the platform's count
+  // of them stays up, which only answers more of the object's waits at once).
+  // JS state alone
   ranOnGraph(localId: number): void {
     this.dropOwed(localId, "its script's own act ran on this game's graph");
   }

@@ -1209,6 +1209,11 @@ void TESModPlatform::SetCellHosted(IVM* vm, StackID stackId,
                                    bool hosted)
 {
   Frida::SetCellHosted(static_cast<uint32_t>(cellFormId), hosted);
+  if (!hosted) {
+    // the released cell's objects are another game's to drive: what this
+    // game's graph was owed on them goes with the hosting
+    ScriptNatives::ForgetOwedTurns(static_cast<uint32_t>(cellFormId));
+  }
 }
 
 // The engine's clock step rebuilds GameDaysPassed every frame as GameHour /

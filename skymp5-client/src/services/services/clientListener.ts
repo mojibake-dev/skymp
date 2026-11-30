@@ -273,8 +273,9 @@ declare module "skyrimPlatform" {
         cause?: { kind: number; form: number; n: number };
         acting?: number;
         // an owned latent action's call the seam answered at once (the
-        // reference's 3D not loaded on this seat, or another player's press
-        // started its script); absent from every other call and from an
+        // reference's 3D not loaded on this seat, another player's press
+        // started its script, or this seat's graph is still owed plays
+        // answered before it); absent from every other call and from an
         // older platform
         answered?: boolean;
     }

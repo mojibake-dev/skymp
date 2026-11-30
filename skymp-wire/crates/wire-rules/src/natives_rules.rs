@@ -1937,6 +1937,82 @@ mod tests {
         );
     }
 
+    // the scope's rule for a call on the acting player: a state or an action
+    // row whose owner is asked, on its self or its first argument; a read, a
+    // form's method with the player its source, and a static on no object
+    // keep their cells
+    #[test]
+    fn a_call_on_the_acting_player_is_scoped_to_that_players_seat() {
+        let d = dump();
+        for (cls, name) in [
+            ("ObjectReference", "AddItem"),
+            ("ObjectReference", "RemoveItem"),
+            ("ObjectReference", "MoveTo"),
+            ("Actor", "PlayIdle"),
+            ("Actor", "EquipItem"),
+            ("Debug", "SendAnimationEvent"),
+        ] {
+            assert_eq!(derived(&d, cls, name).cells.scoped, Scoped::OnActingPlayer, "{cls}.{name}");
+        }
+        for (cls, name) in [("ObjectReference", "GetItemCount"), ("Sound", "Play"), ("Form", "RegisterForAnimationEvent"), ("Quest", "SetCurrentStageID")] {
+            assert_eq!(derived(&d, cls, name).cells.scoped, Scoped::Runs, "{cls}.{name}");
+        }
+        assert_eq!(derived(&d, "Game", "TeachWord").cells.scoped, Scoped::ActingSeatAlone);
+    }
+
+    // the table's rows scoped on the acting player, pinned: every one a state
+    // or an action row whose owner is asked, on its self or its first
+    // argument, the live rows among them
+    #[test]
+    fn the_table_scopes_its_rows_on_the_acting_player() {
+        let on_player: Vec<&natives::Row> = natives::TABLE.iter().filter(|r| r.scoped == Scoped::OnActingPlayer).collect();
+        assert_eq!(on_player.len(), 216);
+        assert_eq!(on_player.iter().filter(|r| !r.staged).count(), 44);
+        assert_eq!(on_player.iter().filter(|r| r.kind == Kind::Action).count(), 21);
+        assert_eq!(on_player.iter().filter(|r| r.subject == Subject::Arg0).count(), 26);
+        for r in &on_player {
+            assert!(matches!(r.kind, Kind::State | Kind::Action), "{}.{}", r.cls, r.func);
+            assert_eq!(r.owner, natives::Owner::Asked, "{}.{}", r.cls, r.func);
+            assert!(matches!(r.subject, Subject::SelfRef | Subject::Arg0), "{}.{}", r.cls, r.func);
+        }
+        let first: Vec<String> = on_player.iter().take(3).map(|r| format!("{}.{}", r.cls, r.func)).collect();
+        assert_eq!(first, ["ObjectReference.PlayAnimation", "ObjectReference.PlayAnimationAndWait", "Debug.SendAnimationEvent"]);
+    }
+
+    // a message is drawn on the screen of the game that runs the call, so
+    // the overlay scopes its two shows to the acting player's seat over the
+    // rule's cell
+    #[test]
+    fn a_message_shown_inside_an_acting_scope_is_the_acting_seats() {
+        let g = generated();
+        for native in ["Message.Show", "Message.ShowAsHelpMessage"] {
+            let row = g
+                .rows
+                .iter()
+                .find(|r| format!("{}.{}", r.native.cls, r.native.name).eq_ignore_ascii_case(native))
+                .unwrap_or_else(|| panic!("{native}"));
+            assert_eq!(row.cells.scoped, Scoped::ActingSeatAlone, "{native}");
+            assert_eq!(row.derived.cells.scoped, Scoped::Runs, "{native}");
+        }
+    }
+
+    // the overlay keeps three rows the rule would scope on the acting player
+    // running as the scope has them: a push, whose own route judges it, and
+    // the two rows the overlay decides are nobody's and the seat's own
+    #[test]
+    fn the_overlay_keeps_a_push_and_two_decided_rows_running_in_a_scope() {
+        let g = generated();
+        for native in ["ObjectReference.PushActorAway", "ObjectReference.AddToMap", "ObjectReference.BlockActivation"] {
+            let row = g
+                .rows
+                .iter()
+                .find(|r| format!("{}.{}", r.native.cls, r.native.name).eq_ignore_ascii_case(native))
+                .unwrap_or_else(|| panic!("{native}"));
+            assert_eq!(row.derived.cells.scoped, Scoped::OnActingPlayer, "{native}");
+            assert_eq!(row.cells.scoped, Scoped::Runs, "{native}");
+        }
+    }
+
     #[test]
     fn two_natives_one_name_without_case_are_refused() {
         // the index cannot tell them apart (Papyrus names compare without

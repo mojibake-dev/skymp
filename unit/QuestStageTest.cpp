@@ -942,7 +942,7 @@ TEST_CASE("A run word or a start-up stage's report with the seat's own cause "
   Leave(p);
 }
 
-// thuum D-G5 A (D-Q5 B for Story Manager instances, by cast, keyed on ENAM):
+// ADR-073 decision 14, a Story Manager instance judged by its cast:
 // a quest with a Story Manager event (its QUST ENAM) and an alias its
 // conditions pick is each seat's own instance under questStoryInstances
 // "seat", its runs and its stages kept to the seat that reports them; one
@@ -1065,6 +1065,23 @@ TEST_CASE("Under questStoryInstances seat a Story Manager instance with an "
   REQUIRE(WordsTo(p, 1) ==
           std::vector<Word>{ W(kJailQuest, 20, 0, kReporter) });
   Leave(p);
+}
+
+TEST_CASE("The server reads which aliases of a Story Manager instance's cast "
+          "its conditions pick, and names a quest node with no editor id by "
+          "its id",
+          "[QuestStage][espm]")
+{
+  PartOne& p = GetPartOne();
+  REQUIRE(p.StoryPickedOf(FormDesc::FromString("10d9f4:Skyrim.esm")) ==
+          "EscapeHold");
+  REQUIRE(p.StoryPickedOf(FormDesc::FromString("95125:Skyrim.esm")) ==
+          "Jarl, Steward, Innkeeper, BountyLocation, MapMarker");
+  // every alias fixed, and a quest the Story Manager starts on no event
+  REQUIRE(p.StoryPickedOf(FormDesc::FromString("74a83:Skyrim.esm")).empty());
+  REQUIRE(p.StoryPickedOf(FormDesc::FromString("b6fef:Skyrim.esm")).empty());
+  REQUIRE(p.StoryNodesOf(FormDesc::FromString("10d9f4:Skyrim.esm")) ==
+          "10dcd7");
 }
 
 // A player alias's

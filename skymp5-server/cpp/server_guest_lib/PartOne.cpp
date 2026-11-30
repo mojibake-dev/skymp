@@ -70,6 +70,7 @@
 #include "libespm/PROJ.h"
 #include "libespm/QUST.h"
 #include "libespm/REFR.h"
+#include "libespm/RecordHeaderAccess.h"
 #include "libespm/SCEN.h"
 #include "libespm/SHOU.h"
 #include "libespm/SMQN.h"
@@ -6207,16 +6208,28 @@ std::vector<skymp::rules::QuestStageEntry> QuestEntries(
   return entries;
 }
 
-// ADR-068 rung 5: every quest a Story Manager quest node of
-// the game files names (libespm SMQN.h, its NNAMs: CommonLibSSE-NG
-// include/RE/B/BGSStoryManagerQuestNode.h:48), each with the first node that
-// names it ("<editor id> <hex id>") and how many do, and the nodes read,
-// once per set of game files (QuestScopeFactsOf's shape: built whole before
-// it is kept). A node is read in the last file's version
-// (GetDistinctRecordsByType), and one that file deletes or marks ignored
-// names nothing (the node's RecordFlags, kDeleted 1 << 5 and kIgnored
-// 1 << 12, BGSStoryManagerQuestNode.h:29-30)
+// ADR-073 decision 14: a Story Manager instance is a quest the Story Manager
+// starts on an event, its QUST ENAM (CommonLibSSE-NG
+// include/RE/T/TESQuest.h:264, TESQuest::eventID), read in the last file's
+// version (GetDistinctRecordsByType); one that file deletes or marks ignored
+// is none (RecordFlags kDeleted 1 << 5 and kIgnored 1 << 12). Its cast is
+// condition-picked when an alias holds none of the fills that fix it (a
+// forced reference ALFR or location ALFL, a unique actor ALUA, the event's
+// data ALFE, a reference in another alias's location ALFA, a created object
+// ALCO, another quest's alias ALEQ) and is no "fill type none" alias (FNAM
+// 0x800): the engine picks such an alias by its conditions, on each game. The
+// nodes that name a quest (libespm SMQN.h, its NNAMs: CommonLibSSE-NG
+// include/RE/B/BGSStoryManagerQuestNode.h:48), each named "<editor id> <hex
+// id>" or "<hex id>", are read for the lines. Built once per set of game
+// files (QuestScopeFactsOf's shape: built whole before it is kept)
 struct StoryQuest
+{
+  FormDesc quest;
+  std::string event;
+  std::vector<std::string> picked;
+};
+
+struct StoryNamed
 {
   FormDesc quest;
   std::string firstNode;
@@ -6226,10 +6239,20 @@ struct StoryQuest
 struct StoryIndex
 {
   std::vector<StoryQuest> quests;
+  std::vector<StoryNamed> named;
   size_t nodes = 0;
 };
 
 constexpr uint32_t kStoryNodeSkipped = (1u << 5) | (1u << 12);
+
+bool AliasPicked(const espm::QUST::Alias& alias)
+{
+  const bool fixed = alias.aliasForcedReference != 0 ||
+    alias.aliasForcedLocation != 0 || alias.aliasUniqueActor != 0 ||
+    alias.fromEvent != nullptr || alias.referenceAliasLocation != 0 ||
+    alias.aliasCreatedObject != 0 || alias.externalAliasReference != 0;
+  return !fixed && (alias.flags & espm::QUST::Alias::NoFillType) == 0;
+}
 
 const StoryIndex& StoryIndexOf(WorldState& worldState)
 {
@@ -6242,6 +6265,39 @@ const StoryIndex& StoryIndexOf(WorldState& worldState)
   auto& browser = worldState.GetEspm().GetBrowser();
   auto& cache = worldState.GetEspmCache();
   for (const auto& lookup :
+       browser.GetDistinctRecordsByType(espm::QUST::kType)) {
+    const auto* quest = espm::Convert<espm::QUST>(lookup.rec);
+    if (!quest || (lookup.rec->GetFlags() & kStoryNodeSkipped) != 0) {
+      continue;
+    }
+    std::string event;
+    espm::RecordHeaderAccess::IterateFields(
+      lookup.rec,
+      [&](const char* type, uint32_t size, const char* data) {
+        if (!std::memcmp(type, "ENAM", 4) && size >= 4 && event.empty()) {
+          event.assign(data, 4);
+        }
+      },
+      cache);
+    if (event.empty() || event == std::string(4, '\0')) {
+      continue;
+    }
+    StoryQuest entry;
+    try {
+      entry.quest = FormDesc::FromFormId(
+        lookup.ToGlobalId(lookup.rec->GetId()), worldState.espmFiles);
+    } catch (const std::exception&) {
+      continue;
+    }
+    entry.event = event;
+    for (const auto& alias : quest->GetQuestAliases(cache)) {
+      if (AliasPicked(alias)) {
+        entry.picked.push_back(alias.aliasName ? alias.aliasName : "");
+      }
+    }
+    index.quests.push_back(std::move(entry));
+  }
+  for (const auto& lookup :
        browser.GetDistinctRecordsByType(espm::SMQN::kType)) {
     const auto* node = espm::Convert<espm::SMQN>(lookup.rec);
     if (!node || (lookup.rec->GetFlags() & kStoryNodeSkipped) != 0) {
@@ -6249,9 +6305,10 @@ const StoryIndex& StoryIndexOf(WorldState& worldState)
     }
     ++index.nodes;
     const char* editorId = lookup.rec->GetEditorId(cache);
-    const std::string name =
-      fmt::format("{} {:x}", editorId ? editorId : "",
-                  lookup.ToGlobalId(lookup.rec->GetId()));
+    const uint32_t nodeId = lookup.ToGlobalId(lookup.rec->GetId());
+    const std::string name = editorId && *editorId
+      ? fmt::format("{} {:x}", editorId, nodeId)
+      : fmt::format("{:x}", nodeId);
     for (const uint32_t raw : node->GetData(cache).quests) {
       if (raw == 0) {
         continue;
@@ -6264,10 +6321,10 @@ const StoryIndex& StoryIndexOf(WorldState& worldState)
         continue;
       }
       const auto at = std::find_if(
-        index.quests.begin(), index.quests.end(),
-        [&](const StoryQuest& q) { return SameForm(q.quest, quest); });
-      if (at == index.quests.end()) {
-        index.quests.push_back({ quest, name, 1 });
+        index.named.begin(), index.named.end(),
+        [&](const StoryNamed& q) { return SameForm(q.quest, quest); });
+      if (at == index.named.end()) {
+        index.named.push_back({ quest, name, 1 });
       } else {
         ++at->nodes;
       }
@@ -6381,23 +6438,25 @@ void PartOne::ComposeStoryQuests()
     return; // AttachEspm composes once the game files are here
   }
   const auto& index = StoryIndexOf(worldState);
-  std::vector<FormDesc> quests;
-  quests.reserve(index.quests.size());
+  std::vector<FormDesc> kept;
   for (const auto& q : index.quests) {
-    quests.push_back(q.quest);
+    if (!q.picked.empty()) {
+      kept.push_back(q.quest);
+    }
   }
-  const auto entries = QuestEntries(quests);
+  const auto entries = QuestEntries(kept);
   pImpl->questRuns->quest_runs_set_story(
     rust::Slice<const skymp::rules::QuestStageEntry>(entries.data(),
                                                      entries.size()),
     pImpl->questStoryWorld);
-  spdlog::info("[verb:quest-stage] the Story Manager's {} quest node(s) "
-               "name {} quest(s) (SMQN NNAM): {} (questStoryInstances "
-               "{})",
-               index.nodes, quests.size(),
-               pImpl->questStoryWorld
-                 ? "judged by their cause like any other quest"
-                 : "their runs are each seat's own, their stages cross",
+  spdlog::info("[verb:quest-stage] {} quest(s) the Story Manager starts on an "
+               "event (QUST ENAM; {} quest node(s) read): {} with an alias "
+               "their conditions pick, {}; {} with every alias fixed, judged "
+               "by their cause (questStoryInstances {}, ADR-073 decision 14)",
+               index.quests.size(), index.nodes, kept.size(),
+               pImpl->questStoryWorld ? "judged by their cause too"
+                                      : "each seat's own in runs and stages",
+               index.quests.size() - kept.size(),
                pImpl->questStoryWorld ? "world" : "seat");
 }
 
@@ -6406,11 +6465,24 @@ std::string PartOne::StoryNodesOf(const FormDesc& quest)
   if (!HasEspm()) {
     return std::string();
   }
-  for (const auto& q : StoryIndexOf(worldState).quests) {
+  for (const auto& q : StoryIndexOf(worldState).named) {
     if (SameForm(q.quest, quest)) {
       return q.nodes > 1
         ? fmt::format("{} and {} more", q.firstNode, q.nodes - 1)
         : q.firstNode;
+    }
+  }
+  return std::string();
+}
+
+std::string PartOne::StoryPickedOf(const FormDesc& quest)
+{
+  if (!HasEspm()) {
+    return std::string();
+  }
+  for (const auto& q : StoryIndexOf(worldState).quests) {
+    if (SameForm(q.quest, quest)) {
+      return fmt::format("{}", fmt::join(q.picked, ", "));
     }
   }
   return std::string();

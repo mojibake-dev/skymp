@@ -4583,6 +4583,32 @@ void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
   const std::string causeText =
     causeWords.empty() ? std::string() : " (" + causeWords + ")";
 
+  // ADR-073 decision 14: a Story Manager instance with an alias its
+  // conditions pick is each seat's own under questStoryInstances "seat", its
+  // runs and its stages alike (wire-rules quest_runs' Code::Instance), since
+  // each game's engine picks that alias for its own instance: the designed
+  // path, so no E_QUEST_ code. Nothing written, relayed or counted; one line
+  // a minute per seat and quest, the rest counted into it, naming the picked
+  // aliases and the nodes
+  const auto keptToSeat = [&](const std::string& act) {
+    uint32_t since = 0;
+    if (QuestLineDue(questLines, actor->GetFormId(),
+                     "story instance " + quest.ToString(), since)) {
+      const std::string nodes = partOne.StoryNodesOf(quest);
+      const std::string picked = partOne.StoryPickedOf(quest);
+      spdlog::info(
+        "[verb:quest-stage] the {} of {} by {:x} kept to its seat: a Story "
+        "Manager instance whose alias{} {} its conditions pick "
+        "(questStoryInstances seat{}){}; user {}'s report not recorded, "
+        "nothing relayed; {} such report(s) of the quest since the last line",
+        act, quest.ToString(), actor->GetFormId(),
+        picked.find(", ") == std::string::npos ? "" : "es", picked,
+        causeWords.empty() ? std::string() : "; " + causeWords,
+        nodes.empty() ? std::string() : fmt::format(", named by {}", nodes),
+        rawMsgData.userId, since);
+    }
+  };
+
   if (what != 0) {
     // a run word (wire-rules quest_runs): its cause, a Story
     // Manager instance, the churn, the fold, the cap
@@ -4612,30 +4638,7 @@ void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
       return;
     }
     if (verdict.code == 5) {
-      // a Story Manager instance's word or start under
-      // questStoryInstances "seat", whatever its cause (wire-rules
-      // quest_runs' Code::Instance): the designed path, since each seat's
-      // engine runs its own instance and its fragments' Start and Stop come
-      // here with a world cause (A Lovely Letter's Fragment_22 after a typed
-      // setstage), so no E_QUEST_ code (81527867's shape for a start-up
-      // stage). Nothing written, relayed or counted; one line a minute per
-      // seat and quest, the rest counted into it, every fact the refusal's
-      // line had
-      uint32_t since = 0;
-      if (QuestLineDue(questLines, actor->GetFormId(),
-                       "story instance " + quest.ToString(), since)) {
-        const std::string nodes = partOne.StoryNodesOf(quest);
-        spdlog::info("[verb:quest-stage] the {} of {} by {:x} kept to its "
-                     "seat: a Story Manager instance (questStoryInstances "
-                     "seat{}){}, its stages still crossing; user {}'s report "
-                     "not recorded, nothing relayed; {} such report(s) of "
-                     "the quest since the last line",
-                     verb, quest.ToString(), actor->GetFormId(),
-                     causeWords.empty() ? std::string() : "; " + causeWords,
-                     nodes.empty() ? std::string()
-                                   : fmt::format(", named by {}", nodes),
-                     rawMsgData.userId, since);
-      }
+      keptToSeat(verb);
       return;
     }
     if (verdict.code == 4) {
@@ -4721,6 +4724,12 @@ void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
     if (what == 2) {
       partOne.QuestStopped(msg.quest);
     }
+    return;
+  }
+
+  if (partOne.GetQuestRunRules().quest_runs_story_instance(quest.shortFormId,
+                                                           quest.file)) {
+    keptToSeat(fmt::format("stage {}", msg.stage));
     return;
   }
 

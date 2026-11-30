@@ -4070,14 +4070,18 @@ mod ffi {
         /// the game files attach to player aliases alone
         /// (`script_on_player_aliases_only`, the core's index).
         fn quest_root_is_seat_own(function: &str, script_on_player_aliases_only: bool) -> bool;
-        /// The Story Manager's quests (every quest an SMQN node of the game
-        /// files names, the core's read; stage 0 in each entry) and the
-        /// setting (`world`, quest_story_instances_world's answer), both
-        /// replaced whole.
+        /// The Story Manager's instances with an alias their conditions pick
+        /// (the core's read of each quest with a QUST ENAM; stage 0 in each
+        /// entry) and the setting (`world`, quest_story_instances_world's
+        /// answer), both replaced whole.
         fn quest_runs_set_story(self: &mut QuestRuns, quests: &[QuestStageEntry], world: bool);
-        /// Whether a Story Manager quest node names the quest, whatever the
-        /// setting says.
+        /// Whether the quest is a Story Manager instance with an alias its
+        /// conditions pick, whatever the setting says.
         fn quest_runs_story_named(self: &QuestRuns, short_id: u32, file: &str) -> bool;
+        /// Whether the quest's runs and stages are kept to each seat: a Story
+        /// Manager instance with an alias its conditions pick, under
+        /// questStoryInstances "seat" (ADR-073 decision 14).
+        fn quest_runs_story_instance(self: &QuestRuns, short_id: u32, file: &str) -> bool;
         /// How many quests the Story Manager's nodes name.
         fn quest_runs_story_count(self: &QuestRuns) -> usize;
         /// Whether the quest is held (a seat's churn) for the run.
@@ -7209,6 +7213,10 @@ impl QuestRuns {
         self.0.story_named(&forms::FormDesc { short_id, file: file.to_owned() })
     }
 
+    fn quest_runs_story_instance(&self, short_id: u32, file: &str) -> bool {
+        self.0.story_instance(&forms::FormDesc { short_id, file: file.to_owned() })
+    }
+
     fn quest_runs_story_count(&self) -> usize {
         self.0.story_count()
     }
@@ -8735,25 +8743,28 @@ mod tests {
         assert_eq!(runs.quest_runs_judge(&[], 0xb6fef, "Skyrim.esm", 1, 0, 0xff00_0000, 0).code, 0);
         // a Story Manager instance under "seat": refused whatever its cause
         // says, and the login serves none of its runs
-        runs.quest_runs_set_story(&[e(0x74a83)], false);
+        runs.quest_runs_set_story(&[e(0x10d9f4)], false);
         assert_eq!(runs.quest_runs_story_count(), 1);
-        assert!(runs.quest_runs_story_named(0x74a83, "skyrim.esm") && !runs.quest_runs_story_named(0xb6fef, "Skyrim.esm"));
-        let v = runs.quest_runs_judge(&[], 0x74a83, "Skyrim.esm", 1, 1, 0xff00_0000, 0);
+        assert!(runs.quest_runs_story_named(0x10d9f4, "skyrim.esm") && !runs.quest_runs_story_named(0xb6fef, "Skyrim.esm"));
+        // its stages kept to the seat too (JailQuest, its EscapeHold picked by
+        // its conditions), and a quest the core passed none of judged as any
+        assert!(runs.quest_runs_story_instance(0x10d9f4, "Skyrim.esm") && !runs.quest_runs_story_instance(0x74a83, "Skyrim.esm"));
+        let v = runs.quest_runs_judge(&[], 0x10d9f4, "Skyrim.esm", 1, 1, 0xff00_0000, 0);
         assert_eq!((v.code, v.name.as_str()), (5, "E_QUEST_INSTANCE"));
-        assert_eq!(runs.quest_runs_judge(&[], 0x74a83, "Skyrim.esm", 1, 2, 0xff00_0000, 0).code, 4, "the cause first");
+        assert_eq!(runs.quest_runs_judge(&[], 0x10d9f4, "Skyrim.esm", 1, 2, 0xff00_0000, 0).code, 4, "the cause first");
         let all = new_shared_quests(r#"{"mode": "all"}"#).unwrap_or_else(|_| Box::new(SharedQuests(quest_stages::SharedQuests::default())));
-        let record = vec![row(0x74a83, true, 1), row(0xb6fef, true, 1)];
+        let record = vec![row(0x10d9f4, true, 1), row(0xb6fef, true, 1)];
         let login = runs.quest_runs_at_login(&record, &all, &[]);
         assert_eq!((login.starts, login.stops), (vec![e(0xb6fef)], vec![]));
-        // a stopped instance with its stage 10 (which crosses): no start
-        // either
-        let stopped = vec![row(0x74a83, false, 2)];
-        let login = runs.quest_runs_at_login(&stopped, &all, &[QuestStageEntry { stage: 10, ..e(0x74a83) }]);
+        // a stopped instance with a stage recorded before: no start either
+        let stopped = vec![row(0x10d9f4, false, 2)];
+        let login = runs.quest_runs_at_login(&stopped, &all, &[QuestStageEntry { stage: 10, ..e(0x10d9f4) }]);
         assert_eq!((login.starts, login.stops), (vec![], vec![]));
         // "world": judged like any other quest, served at the login
-        runs.quest_runs_set_story(&[e(0x74a83)], true);
-        assert_eq!(runs.quest_runs_judge(&[], 0x74a83, "Skyrim.esm", 1, 1, 0xff00_0000, 0).code, 0);
-        assert_eq!(runs.quest_runs_at_login(&record, &all, &[]).starts, vec![e(0x74a83), e(0xb6fef)]);
+        runs.quest_runs_set_story(&[e(0x10d9f4)], true);
+        assert!(!runs.quest_runs_story_instance(0x10d9f4, "Skyrim.esm"));
+        assert_eq!(runs.quest_runs_judge(&[], 0x10d9f4, "Skyrim.esm", 1, 1, 0xff00_0000, 0).code, 0);
+        assert_eq!(runs.quest_runs_at_login(&record, &all, &[]).starts, vec![e(0x10d9f4), e(0xb6fef)]);
     }
 
     #[test]

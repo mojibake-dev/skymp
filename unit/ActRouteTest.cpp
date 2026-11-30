@@ -19,6 +19,18 @@ ActRoute::Route Route(bool actingSeatAlone, bool otherPlayerActs,
   return ActRoute::Of(f);
 }
 
+// a call of a row scoped on the acting player, its subject that player's
+// figure or another reference
+ActRoute::Route RouteOnPlayer(bool onActingPlayer, bool otherPlayerActs,
+                              bool pressRoot)
+{
+  ActRoute::Facts f;
+  f.onActingPlayer = onActingPlayer;
+  f.otherPlayerActs = otherPlayerActs;
+  f.pressRoot = pressRoot;
+  return ActRoute::Of(f);
+}
+
 constexpr uint32_t kFigure = 0xff000d2f;
 constexpr uint32_t kLearnWordFade = 0x4e77b;
 }
@@ -59,4 +71,29 @@ TEST_CASE("A forwarded act names the player for a static or the acting "
   REQUIRE(ActRoute::SelfOf(false, kLearnWordFade, kFigure) == kLearnWordFade);
   // a scope with no figure here names nothing as the figure
   REQUIRE(ActRoute::SelfOf(false, 0, 0) == 0);
+}
+
+TEST_CASE("The host's run of a vein the guest struck forwards the ore's "
+          "AddItem on the guest's figure to the guest's own game, and runs "
+          "the same row here on a chest or outside a scope",
+          "[ActRoute]")
+{
+  // ObjectReference.AddItem on the figure, from the guest's hit this game
+  // runs for it
+  REQUIRE(RouteOnPlayer(true, true, true) == ActRoute::Route::kForward);
+  // the same row on another reference, in the scope or out of it
+  REQUIRE(RouteOnPlayer(false, true, true) == ActRoute::Route::kRun);
+  REQUIRE(RouteOnPlayer(false, false, false) == ActRoute::Route::kRun);
+  // a figure named outside any scope: no player acts, the call runs here
+  REQUIRE(RouteOnPlayer(true, false, true) == ActRoute::Route::kRun);
+  REQUIRE(RouteOnPlayer(true, false, false) == ActRoute::Route::kRun);
+  // the forward names the player, the figure the script's call was made on
+  REQUIRE(ActRoute::SelfOf(false, kFigure, kFigure) == 0x14);
+}
+
+TEST_CASE("A call on the acting player's figure from a stage that player's "
+          "own game set is skipped here: that game made it already",
+          "[ActRoute]")
+{
+  REQUIRE(RouteOnPlayer(true, true, false) == ActRoute::Route::kSkip);
 }

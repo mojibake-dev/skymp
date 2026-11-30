@@ -6482,7 +6482,11 @@ std::string PartOne::StoryPickedOf(const FormDesc& quest)
   }
   for (const auto& q : StoryIndexOf(worldState).quests) {
     if (SameForm(q.quest, quest)) {
-      return fmt::format("{}", fmt::join(q.picked, ", "));
+      std::string out;
+      for (const auto& name : q.picked) {
+        out += (out.empty() ? "" : ", ") + name;
+      }
+      return out;
     }
   }
   return std::string();

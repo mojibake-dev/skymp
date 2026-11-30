@@ -11,6 +11,7 @@ import { logLab } from "../logging";
 import { puppetTurn } from "./puppetTurn";
 import { puppetStaleMs } from "./puppetFresh";
 import { farMovementMs } from "./movementSettings";
+import { lookDraws } from "./lookDraw";
 
 const sqr = (x: number) => x * x;
 
@@ -350,6 +351,20 @@ const sayWeapDrawn = (ac: Actor, id: number, wanted: boolean, before: boolean, h
 export const applyWeapDrawn = (ac: Actor, isWeapDrawn: boolean): void => {
   const before = ac.isWeaponDrawn();
   const id = ac.getFormID();
+  // a look loaded onto the actor rebuilt its 3D after its draw was asked
+  // (sync/lookDraw.ts): nothing while the rebuild settles, then drawn is
+  // asked once more through the graph event, whatever the engine reports
+  const afterLook = lookDraws.after(id, isWeapDrawn, Date.now());
+  if (afterLook === "wait") {
+    return;
+  }
+  if (afterLook === "event") {
+    weapDrawnAsked.set(id, { drawn: true, at: Date.now() });
+    weapDrawnSaid.delete(id);
+    sayWeapDrawn(ac, id, true, before, "event");
+    Debug.sendAnimationEvent(ac, "WeapEquip");
+    return;
+  }
   if (before === isWeapDrawn) {
     sayWeapDrawn(ac, id, isWeapDrawn, before, "skipped");
     return;

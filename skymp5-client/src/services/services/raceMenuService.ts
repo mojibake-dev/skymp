@@ -7,6 +7,7 @@ import { RaceMenuPresetMessage } from "../messages/raceMenuPresetMessage";
 import { CreateActorMessage } from "../messages/createActorMessage";
 import { remoteIdToLocalId } from "../../view/worldViewMisc";
 import { parseRaceOverlay } from "../../sync/raceOverlay";
+import { lookDraws } from "../../sync/lookDraw";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { RemoteServer } from "./remoteServer";
 
@@ -363,6 +364,10 @@ export class RaceMenuService extends ClientListener {
             }
             if (this.load(target, actor, preset)) {
                 this.applied.set(actor, where);
+                if (actor !== me) {
+                    // the load rebuilt the figure's 3D (sync/lookDraw.ts)
+                    lookDraws.looked(target.getFormID(), Date.now());
+                }
                 if (actor === me) {
                     this.ownLook = { refrId: me, preset };
                 }

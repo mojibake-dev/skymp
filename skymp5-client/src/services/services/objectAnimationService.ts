@@ -15,6 +15,7 @@ import { localIdToRemoteId, remoteIdToLocalId, snippetIdToLocalId } from '../../
 import { logError, logLab, logTrace } from '../../logging';
 import { HELD_PLAY_MS, HeldPlays } from '../../sync/heldPlays';
 import { reapplyNow } from '../../sync/reapplyGate';
+import { PILLAR_CYCLE, turnsToFeed } from '../../sync/pillarFeed';
 
 // ADR-059 decision 3: the cell's host runs the
 // world scripts, so guests see what the host's engine SHOWS. On every seat
@@ -82,7 +83,6 @@ const PLAYER_ID = 0x14;
 // the graph's own start; a reference is known as one by the base
 // NorDefaultPuzzlePillar01 or by a Trigger0N or StartState0N it played
 const PILLAR_BASES = new Set<number>([0xaa8ce]);
-const PILLAR_CYCLE = 3;
 // one turn's animation, the script's busy window (UNMEASURED: a server
 // log puts a report 66 ms after the press
 // and the next accepted press about two seconds on)
@@ -1003,7 +1003,7 @@ export class ObjectAnimationService extends ClientListener {
         logLab('verb:traps', `pillar ${id.toString(16)} at the grant of ${cell.toString(16)}: the record's event ${record} names no side, the script's side ${initial} stands`);
       }
       const target = recordSide ?? initial;
-      const turns = (((target - initial) % PILLAR_CYCLE) + PILLAR_CYCLE) % PILLAR_CYCLE;
+      const turns = turnsToFeed({ scriptSide: initial, recordSide, recordApplied: false });
       void this.resync(refr, id, cell, initial, turns, record ?? 'none', target);
     });
   }

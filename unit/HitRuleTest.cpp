@@ -35,6 +35,11 @@ constexpr uint32_t kFrostSword = 0x0005bf0c;
 // Bleak Falls' boss, a leveled draugr (LvlDraugrAmbushBossMale)
 constexpr uint32_t kBoss = 0x0009bcd6;
 constexpr uint32_t kDraugrRace = 0x00000d53;
+// Whiterun's cow (unit/NpcExists.cpp), a creature: its race is not playable
+constexpr uint32_t kCow = 0x0010ebaf;
+const uint32_t kWhiterun = ToUnderlying(Constants::kWhiterunCell);
+// the unarmed source (WEAP 0x1F4), a creature's attack
+constexpr uint32_t kUnarmed = 0x000001f4;
 
 const auto kWorn = [] {
   Inventory::ExtraData extra;
@@ -181,4 +186,64 @@ TEST_CASE("Bleak Falls' boss, a leveled draugr, is judged by its template's "
   REQUIRE(form->AsActor());
   REQUIRE(form->AsActor()->GetRaceId() == kDraugrRace);
   p.DestroyActor(kBoss);
+}
+
+TEST_CASE("A creature's hit its host reports, on a player whose own reports "
+          "all stand beyond its reach, is refused",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  auto& cow = p.worldState.GetFormAt<MpActor>(kCow);
+  const NiPoint3 cowPos = cow.GetPos();
+  const auto cell = p.worldState.CellOf(cow);
+  REQUIRE(cell.has_value());
+  DoConnect(p, 0);
+  p.CreateActor(kC1, cowPos + NiPoint3{ 100.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, cowPos + NiPoint3{ 0.f, 2000.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  DoMessage(p, 0,
+            nlohmann::json{ { "t", MsgType::CellLoaded },
+                            { "cell", *cell },
+                            { "loaded", true } });
+  REQUIRE(p.GetCellHost(*cell).player == kC1);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+
+  REQUIRE_FALSE(Hit(p, 0, kCow, victim, kUnarmed));
+  Leave(p);
+  p.DestroyActor(kCow);
+}
+
+TEST_CASE("A resident's hit on a player who stood within her reach within "
+          "the tolerance counts, though its latest report is out of it",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& sigrid = HostedSigrid(p);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+  Arm(sigrid, kIronSword);
+
+  // its own reports: in her reach, then far north a moment later
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 60.f, 0.f });
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
+  REQUIRE(Hit(p, 0, kSigrid, victim, kIronSword));
+  Leave(p);
+}
+
+TEST_CASE("A player's hit on a player who stood within its reach within the "
+          "tolerance counts, though its latest report is out of it",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  // c1 at the origin facing north with an iron sword, c2 north of it
+  auto& attacker = Player(p, 0, kC1, { 0.f, 0.f, 0.f });
+  auto& victim = Player(p, 1, kC2, { 0.f, 3000.f, 0.f });
+  Arm(attacker, kIronSword);
+
+  victim.SetPos({ 0.f, 100.f, 0.f });
+  victim.SetPos({ 0.f, 3000.f, 0.f });
+  REQUIRE(Hit(p, 0, kC1, victim, kIronSword, 0x14));
+  Leave(p);
 }

@@ -7394,7 +7394,7 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
       const auto& form = partOne.worldState.LookupFormByIdNoLoad(facts.acting);
       MpActor* player = form ? form->AsActor() : nullptr;
       if (player) {
-        ask.Serve(player);
+        ask.Serve(player, facts.acting);
       }
       spdlog::info("[verb:scripts] {:x} acts {}.{} for {:x} (from {}.{}): {}",
                    reporter->GetFormId(), msg.cls, msg.fn, facts.acting,

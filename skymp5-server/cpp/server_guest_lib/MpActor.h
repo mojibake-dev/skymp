@@ -543,6 +543,16 @@ public:
   std::optional<uint32_t> LastHitBy(std::chrono::steady_clock::time_point now,
                                     std::chrono::milliseconds window) const;
   void RecordHeight(float z, std::chrono::steady_clock::time_point now);
+  // ADR-093 item 6: the positions the server recorded for this actor (its
+  // own game's reports for a player, its host's for an NPC), the last
+  // kPositionsKept with when each came, for the melee hit rule
+  static constexpr size_t kPositionsKept = 16;
+  void NotePosition(const NiPoint3& pos,
+                    std::chrono::steady_clock::time_point now);
+  // of the positions recorded at or after `since` and the current one, the
+  // nearest to `point`
+  NiPoint3 NearestPositionSince(
+    const NiPoint3& point, std::chrono::steady_clock::time_point since) const;
   // the highest sample within the window minus `z`; nothing without samples
   std::optional<float> DropTo(float z,
                               std::chrono::steady_clock::time_point now) const;

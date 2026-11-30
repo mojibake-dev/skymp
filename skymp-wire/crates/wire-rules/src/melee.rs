@@ -86,10 +86,12 @@ pub fn within_cone(f: ConeFacts) -> Verdict {
     Verdict { allowed: angle <= bound, bound }
 }
 
-/// What the server knows about a player's melee hit on another player.
+/// What the server knows about a melee hit, by any actor on any actor
+/// (ADR-093 item 6).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeleeFacts {
-    /// Center to center, units.
+    /// Center to center, units: from the attacker to the nearest of the
+    /// defender's own reported positions within the tolerance.
     pub distance: f32,
     /// fCombatDistance (Skyrim.esm: 141).
     pub combat_distance: f32,
@@ -105,6 +107,11 @@ pub struct MeleeFacts {
     pub aggressor_scale: f32,
     /// The target's scale, likewise.
     pub target_scale: f32,
+    /// Half the attacker's bound's length before scale (its base record's
+    /// OBND); 0 or less for a player, whose extent is FORWARD_EXTENT.
+    pub aggressor_extent: f32,
+    /// Half the target's, likewise.
+    pub target_extent: f32,
 }
 
 fn finite_or_zero(v: f32) -> f32 {
@@ -112,7 +119,8 @@ fn finite_or_zero(v: f32) -> f32 {
 }
 
 /// The largest center distance the game lets the attacker hit from, plus
-/// the room for stale positions.
+/// the room for stale positions. Each actor's forward extent is half its
+/// bound's length, never less than a humanoid's.
 pub fn bound(f: MeleeFacts) -> f32 {
     let scale_a = finite_or_zero(f.aggressor_scale);
     let scale_t = finite_or_zero(f.target_scale);
@@ -120,7 +128,9 @@ pub fn bound(f: MeleeFacts) -> f32 {
         .max(finite_or_zero(f.combat_distance) * finite_or_zero(f.weapon_reach))
         .max(finite_or_zero(f.unarmed_reach));
     let reach = (scale_a * base).max(EYE_CAST_REACH);
-    reach + FORWARD_EXTENT * (scale_a + scale_t) + STALE_SLACK
+    let extent_a = finite_or_zero(f.aggressor_extent).max(FORWARD_EXTENT);
+    let extent_t = finite_or_zero(f.target_extent).max(FORWARD_EXTENT);
+    reach + extent_a * scale_a + extent_t * scale_t + STALE_SLACK
 }
 
 /// Whether the hit is within reach.
@@ -143,7 +153,33 @@ mod tests {
             unarmed_reach: 96.0,
             aggressor_scale: 1.03,
             target_scale: 1.03,
+            aggressor_extent: 0.0,
+            target_extent: 0.0,
         }
+    }
+
+    #[test]
+    fn a_creature_reaches_by_its_own_bound() {
+        // a body 120 units long (half 60) at scale 1, unarmed reach 150
+        // (under the eye cast's 162), on a Nord: 162 + 60 + 14 x 1.03 + the
+        // slack
+        let cow = MeleeFacts {
+            distance: 0.0,
+            combat_distance: 141.0,
+            bash_reach: 141.0,
+            weapon_reach: 0.0,
+            unarmed_reach: 150.0,
+            aggressor_scale: 1.0,
+            target_scale: 1.03,
+            aggressor_extent: 60.0,
+            target_extent: 0.0,
+        };
+        let b = bound(cow);
+        assert!((b - (162.0 + 60.0 + FORWARD_EXTENT * 1.03 + STALE_SLACK)).abs() < 0.01, "{b}");
+        // a bound smaller than a humanoid's counts as a humanoid's
+        let small = MeleeFacts { aggressor_extent: 5.0, ..cow };
+        assert!((bound(small) - (162.0 + FORWARD_EXTENT + FORWARD_EXTENT * 1.03 + STALE_SLACK)).abs() < 0.01);
+        assert!(!within_reach(MeleeFacts { distance: 2000.0, ..cow }).allowed);
     }
 
     #[test]

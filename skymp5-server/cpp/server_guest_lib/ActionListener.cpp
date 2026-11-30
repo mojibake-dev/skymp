@@ -12107,14 +12107,10 @@ float PlayerScale(const MpActor& actor, WorldState& worldState)
     .height[isFemale ? 1 : 0];
 }
 
-// NPC melee reach and hit cone: the reach and cone rules were
-// players' alone because the bounds' body extents are a humanoid's and the
-// facts' scale is a race's height. A humanoid NPC (its race playable, RACE
-// DATA flag 0x1) has the same extents and the same height table, so it is
-// gated as a player is, as a target and, when its host reports its hit, as
-// an aggressor (R1: the host computes, the server validates). Creatures and
-// the non-playable humanoid races (Elder, Dremora, the vampire races) keep
-// the old bound: a named limit until their extents are read.
+// A humanoid (a player, or an NPC of a playable race, RACE DATA flag 0x1)
+// swings in the cone the rule holds; a creature's attack cones (a sweep, a
+// tail) are not read, so the cone judges a humanoid's hit on a humanoid
+// alone. Reach judges every hit (ADR-093 item 6, ForwardExtent).
 bool HumanoidNpc(const MpActor& actor, WorldState& worldState)
 {
   if (actor.IsCreatedAsPlayer() || actor.GetRaceId() == 0) {
@@ -12128,8 +12124,23 @@ bool HumanoidNpc(const MpActor& actor, WorldState& worldState)
   }
 }
 
+// ADR-093 item 6: half an NPC's bound's length (its base's OBND, before
+// scale), 0 for a player or a base with no bounds, whose extent is the rule's
+// humanoid one
+float ForwardExtent(const MpActor& actor)
+{
+  if (actor.IsCreatedAsPlayer()) {
+    return 0.f;
+  }
+  const auto bounds = actor.GetBounds();
+  return (static_cast<float>(bounds.pos2[1]) - bounds.pos1[1]) / 2.f;
+}
+
+// `targetPos`: the target's position the hit is judged at, the nearest of its
+// recorded positions within the tolerance (ADR-093 item 6)
 std::optional<skymp::rules::MeleeFacts> MeleeFacts(const MpActor& aggressor,
                                                    const MpActor& target,
+                                                   const NiPoint3& targetPos,
                                                    WorldState& worldState)
 {
   try {
@@ -12147,7 +12158,7 @@ std::optional<skymp::rules::MeleeFacts> MeleeFacts(const MpActor& aggressor,
         facts.weapon_reach = std::max(facts.weapon_reach, dnam->reach);
       }
     }
-    facts.distance = (aggressor.GetPos() - target.GetPos()).Length();
+    facts.distance = (aggressor.GetPos() - targetPos).Length();
     facts.combat_distance =
       espm::GetData<espm::GMST>(espm::GMST::kFCombatDistance, &worldState)
         .value;
@@ -12159,6 +12170,8 @@ std::optional<skymp::rules::MeleeFacts> MeleeFacts(const MpActor& aggressor,
         .unarmedReach;
     facts.aggressor_scale = PlayerScale(aggressor, worldState);
     facts.target_scale = PlayerScale(target, worldState);
+    facts.aggressor_extent = ForwardExtent(aggressor);
+    facts.target_extent = ForwardExtent(target);
     return facts;
   } catch (std::exception& e) {
     spdlog::warn("MeleeFacts - {:x} on {:x}: {}; reach not checked",
@@ -12171,12 +12184,13 @@ std::optional<skymp::rules::MeleeFacts> MeleeFacts(const MpActor& aggressor,
 // is Rust's (skymp-wire wire-rules melee, ADR-020). Headings are degrees, as
 // the core records them.
 skymp::rules::ConeFacts ConeFacts(const MpActor& aggressor,
-                                  const MpActor& target, bool power,
+                                  const MpActor& target,
+                                  const NiPoint3& targetPos, bool power,
                                   WorldState& worldState)
 {
   skymp::rules::ConeFacts facts{};
   facts.heading = aggressor.GetAngle().z;
-  const NiPoint3 offset = target.GetPos() - aggressor.GetPos();
+  const NiPoint3 offset = targetPos - aggressor.GetPos();
   facts.dx = offset.x;
   facts.dy = offset.y;
   facts.power = power;
@@ -12544,23 +12558,24 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
       hitData.isBashAttack = kept.bash;
     }
 
-    // The reach and cone rules: a player's hit on a player or a humanoid
-    // NPC, and a humanoid NPC's hit its host reports (the bound's body
-    // extents are a humanoid's; creatures keep the old bound, HumanoidNpc
-    // above)
+    // ADR-093 item 6, one rule for every melee hit: a player's own and an
+    // NPC's its host reports, on any actor, count when the defender's own
+    // recorded positions within the tolerance (hitReachToleranceMs) put it
+    // within the attacker's reach, each actor's body extent its bound's
+    // (ForwardExtent); a humanoid's hit on a humanoid also within its cone
+    // (HumanoidNpc)
     MpActor* targetActor = targetRef->AsActor();
     const bool playerSwing = aggressor == myActor;
-    const bool hostedSwing = !playerSwing &&
-      partOne.worldState.HostOf(*aggressor) == myActor &&
-      HumanoidNpc(*aggressor, partOne.worldState);
-    const bool gatedTarget = targetActor &&
-      (partOne.serverState.UserByActor(targetActor) !=
-         Networking::InvalidUserId ||
-       HumanoidNpc(*targetActor, partOne.worldState));
-    if ((playerSwing || hostedSwing) && gatedTarget &&
+    const bool hostedSwing =
+      !playerSwing && partOne.worldState.HostOf(*aggressor) == myActor;
+    if ((playerSwing || hostedSwing) && targetActor &&
         !IsBowOrCrossbowShot(hitData, &partOne.worldState)) {
-      if (auto facts =
-            MeleeFacts(*aggressor, *targetActor, partOne.worldState)) {
+      const NiPoint3 targetPos = targetActor->NearestPositionSince(
+        aggressor->GetPos(),
+        std::chrono::steady_clock::now() -
+          std::chrono::milliseconds(partOne.worldState.hitReachToleranceMs));
+      if (auto facts = MeleeFacts(*aggressor, *targetActor, targetPos,
+                                  partOne.worldState)) {
         const auto verdict = skymp::rules::melee_within_reach(*facts);
         if (!verdict.allowed) {
           spdlog::warn("ActionListener::OnHit - E_HIT_REACH: {:x} hits {:x} "
@@ -12570,10 +12585,15 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
           return;
         }
       }
-      const auto cone = ConeFacts(*aggressor, *targetActor,
+      const bool humanoids =
+        (playerSwing || HumanoidNpc(*aggressor, partOne.worldState)) &&
+        (partOne.serverState.UserByActor(targetActor) !=
+           Networking::InvalidUserId ||
+         HumanoidNpc(*targetActor, partOne.worldState));
+      const auto cone = ConeFacts(*aggressor, *targetActor, targetPos,
                                   hitData.isPowerAttack, partOne.worldState);
       const auto coneVerdict = skymp::rules::melee_within_cone(cone);
-      if (!coneVerdict.allowed) {
+      if (humanoids && !coneVerdict.allowed) {
         spdlog::warn("ActionListener::OnHit - E_HIT_CONE: {:x} hits {:x} "
                      "outside {:.0f} degrees of its heading {:.0f}; refused",
                      aggressor->GetFormId(), targetActor->GetFormId(),

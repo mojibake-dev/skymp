@@ -1059,8 +1059,10 @@ TEST_CASE("Under questStoryInstances seat a Story Manager instance with an "
   p.Messages().clear();
   ReportCaused(p, 0, kJailQuest, 20, 0, 1,
                "QF_EscapeJailQuest2_0010DCD8.Fragment_0");
+  // the record: A Lovely Letter's stage 10 from above, and now JailQuest's
   REQUIRE(p.GetQuestStages() ==
           std::vector<QuestStageDone>{
+            { FormDesc::FromString("74a83:Skyrim.esm"), 10 },
             { FormDesc::FromString("10d9f4:Skyrim.esm"), 20 } });
   REQUIRE(WordsTo(p, 1) ==
           std::vector<Word>{ W(kJailQuest, 20, 0, kReporter) });

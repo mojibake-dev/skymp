@@ -86,4 +86,27 @@ inline std::uintptr_t Aim(const Candidate& speaker,
   }
   return aim;
 }
+
+// an NPC's greeting (the hello): the function that greets (Address Library
+// 37367) writes its game's player's handle to the speaker's
+// dialogueItemTarget (CommonLibSSE-NG include/RE/A/Actor.h,
+// ACTOR_RUNTIME_DATA) and then calls the second say wrapper (39162), which
+// speaks to that handle on either process path; the instruction after that
+// call, from 37367's entry, read from Ghidra's listing of 1.6.1170
+inline constexpr Bark kHello = { 37367, 0x10f };
+
+// the handle a greeting speaks to: `current`, the speaker's dialogue target
+// at the say wrapper's entry, as the engine has it
+inline std::uint32_t GreetingTarget(std::uint32_t current,
+                                    std::uint32_t enginePlayerHandle,
+                                    const Candidate& speaker,
+                                    const Candidate& enginePlayer,
+                                    const std::vector<Candidate>& figures)
+{
+  (void)enginePlayerHandle;
+  (void)speaker;
+  (void)enginePlayer;
+  (void)figures;
+  return current;
+}
 }

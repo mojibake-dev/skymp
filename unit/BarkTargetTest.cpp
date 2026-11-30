@@ -38,6 +38,23 @@ TEST_CASE("A bark stays aimed at the host's player when no figure stands "
   REQUIRE(BarkTarget::Aim(guard, host, {}) == kHostPlayer);
 }
 
+TEST_CASE("A guard's greeting, which the host's engine speaks to its own "
+          "player, is spoken to a guest's figure standing nearer to the "
+          "guard",
+          "[BarkTarget]")
+{
+  // handles as the handle table numbers them: the host's player, the guest's
+  // figure (its candidate carries its handle, as the figures' snapshot does)
+  constexpr std::uint32_t kHostHandle = 0x100014;
+  constexpr std::uint32_t kFigureHandle = 0x200e1a;
+  const BarkTarget::Candidate guard{ kGuard, 1000.0f, 1000.0f, 0.0f };
+  const BarkTarget::Candidate host{ kHostPlayer, 1400.0f, 1000.0f, 0.0f };
+  const std::vector<BarkTarget::Candidate> figures{ { kFigureHandle, 1100.0f,
+                                                      1000.0f, 0.0f } };
+  REQUIRE(BarkTarget::GreetingTarget(kHostHandle, kHostHandle, guard, host,
+                                     figures) == kFigureHandle);
+}
+
 TEST_CASE("A bark's call site is a call to the say call as 1.6.1170's code "
           "has it, and other bytes are not",
           "[BarkTarget]")

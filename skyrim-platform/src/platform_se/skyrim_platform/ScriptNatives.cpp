@@ -4477,7 +4477,7 @@ bool LoadRows()
         (coded ? wire.record < 1 || wire.record > 5 : wire.record != 0) ||
         wire.look > SKYMP_NATIVE_LOOK_ONLY ||
         wire.hook > SKYMP_NATIVE_HOOK_LAST ||
-        wire.scoped > SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE) {
+        wire.scoped > SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER) {
       logger::error("[verb:scripts] no table: MpClientPlugin's row {} holds "
                     "a name, a kind, a subject, a keep, a record, a look, a "
                     "hook or a scoped code this build does not read; no table "

@@ -2218,6 +2218,10 @@ pub const CLAIM_LEAD: u8 = 1;
 /// An ActorClaim's purpose: a scene the sender's seat started (the stage's
 /// cause seat for a scene a fragment starts).
 pub const CLAIM_SCENE: u8 = 2;
+/// An ActorClaim's purpose: a force-greet, the engine's own ForceGreet
+/// package on the actor walking up to the claimant's player and opening the
+/// dialogue there.
+pub const CLAIM_FORCE_GREET: u8 = 3;
 /// A lead's release `why` (SCHEMA_VERSION 49): the package
 /// the sender's engine started on the actor is not one of the lead's quest's
 /// own (its QNAM another quest, or none).

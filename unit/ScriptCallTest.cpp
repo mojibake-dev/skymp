@@ -795,6 +795,69 @@ TEST_CASE("A message a script the host runs shows for the guest goes to the "
   Leave(p);
 }
 
+// the ObjectReference.AddItem snippets served to `user`'s game
+size_t AddItemSnippetsTo(PartOne& p, Networking::UserId user)
+{
+  size_t n = 0;
+  for (const auto& snippet : SnippetsTo(p, user)) {
+    if (snippet["class"] == "ObjectReference" &&
+        snippet["function"] == "AddItem") {
+      ++n;
+    }
+  }
+  return n;
+}
+
+TEST_CASE("The ore a script the host runs gives the guest lands in the "
+          "guest's record and no snippet is served for it",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  auto& guest = p.worldState.GetFormAt<MpActor>(kGuestActor);
+  auto& host = p.worldState.GetFormAt<MpActor>(kHostActor);
+  const uint32_t held = guest.GetInventory().GetItemCount(kOreIron);
+  const uint32_t hostHeld = host.GetInventory().GetItemCount(kOreIron);
+  Act(p, 0, 0x14, "ObjectReference", "AddItem",
+      { Arg(SpSnippetObjectArgument{ kOreIron, "MiscObject" }), Arg(1.0),
+        Arg(false) },
+      kGuestActor, 6, kOreVein);
+  // the server's own AddItem put it in the acting player's inventory
+  REQUIRE(guest.GetInventory().GetItemCount(kOreIron) == held + 1);
+  REQUIRE(host.GetInventory().GetItemCount(kOreIron) == hostHeld);
+  // and neither game is told to add it itself
+  REQUIRE(AddItemSnippetsTo(p, 1) == 0);
+  REQUIRE(AddItemSnippetsTo(p, 0) == 0);
+  Leave(p);
+}
+
+TEST_CASE("A leveled list an act gives is rolled once by the server: an "
+          "entry may land, the list itself never does",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  auto& guest = p.worldState.GetFormAt<MpActor>(kGuestActor);
+  for (int i = 0; i < 3; ++i) {
+    Act(p, 0, 0x14, "ObjectReference", "AddItem",
+        { Arg(SpSnippetObjectArgument{ kGems10, "LeveledItem" }), Arg(1.0),
+          Arg(false) },
+        kGuestActor, 6, kOreVein);
+  }
+  // no game is handed the list to roll for itself
+  REQUIRE(AddItemSnippetsTo(p, 1) == 0);
+  REQUIRE(AddItemSnippetsTo(p, 0) == 0);
+  // whatever the rolls gave is an item of the game files, never a list
+  REQUIRE(guest.GetInventory().GetItemCount(kGems10) == 0);
+  auto& browser = p.GetEspm().GetBrowser();
+  for (const auto& entry : guest.GetInventory().entries) {
+    const auto rec = browser.LookupById(entry.baseId).rec;
+    REQUIRE(rec);
+    REQUIRE(rec->GetType().ToString() != "LVLI");
+  }
+  Leave(p);
+}
+
 TEST_CASE("An act reaches the acting player's game once: never when its cause "
           "is a quest stage every game ran, nor with no other player acting, "
           "nor a quit",

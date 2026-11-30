@@ -2866,6 +2866,11 @@ mod ffi {
         /// the share of a hit's damage the
         /// target's block stops (0 when it is not blocked).
         fn blocked_share(settings: &BlockSettings, facts: &BlockFacts) -> f32;
+        /// ADR-093: the damage a weapon hit deals, the block the victim's
+        /// own: the registering engine's number with the share it saw
+        /// blocked (`seen`) taken back out and the victim's (`victim`)
+        /// applied.
+        fn blocked_damage(damage: f32, seen: f32, victim: f32) -> f32;
         /// the stagger the victim's game plays
         /// (0 for none; at most 1); `roll` is 0 to 99, the caller's.
         fn stagger_magnitude(settings: &StaggerSettings, facts: &StaggerFacts, roll: u8) -> f32;
@@ -4307,6 +4312,10 @@ fn blocked_share(s: &BlockSettings, f: &BlockFacts) -> f32 {
             power: f.power,
         },
     )
+}
+
+fn blocked_damage(damage: f32, seen: f32, victim: f32) -> f32 {
+    block::blocked_damage(damage, seen, victim)
 }
 
 fn stagger_magnitude(s: &StaggerSettings, f: &StaggerFacts, roll: u8) -> f32 {

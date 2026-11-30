@@ -1187,13 +1187,16 @@ void InstallDetectionReachHook()
  * damage the engine hands its writer, which the client's hit report carries.
  * ProcessHitVictim (38586) calls DamageActor with the victim, its HitData's
  * totalDamage and the attacker, for melee and every projectile alike; that
- * call (+0x4a7) becomes a call to HitNumberWrite, which notes the number for
- * the pair and calls the writer it replaced (the DamageActor replacement's
- * cut runs after it as before). The call's arguments are the writer's own
- * (Windows x64: the damage in XMM1). AE only, 1.6.1170's code: a site whose
- * bytes differ, or a call that reaches another function than DamageActor,
- * leaves the function unwritten. The notes are written on the game's hit path
- * and taken on the JavaScript side, so they sit behind a lock
+ * call (+0x4a7) becomes a call to HitNumber::Stub, which hands
+ * HitNumberWrite the HitData (r13) in the fourth argument's place. It notes
+ * the number for the pair with the share of the hit the engine saw blocked
+ * (HitNumber::SeenBlocked) and calls the writer it replaced with the site's
+ * own arguments (the DamageActor replacement's cut runs after it as before).
+ * The call's arguments are the writer's own (Windows x64: the damage in
+ * XMM1). AE only, 1.6.1170's code: a site whose bytes differ, or a call that
+ * reaches another function than DamageActor, leaves the function unwritten.
+ * The notes are written on the game's hit path and taken on the JavaScript
+ * side, so they sit behind a lock
  */
 namespace {
 std::mutex g_hitNumberLock;
@@ -1209,20 +1212,26 @@ std::uint64_t HitNumberNowMs()
       .count());
 }
 
-struct HitNumberWrite
+// DamageActor as ProcessHitVictim calls it: the victim, the damage, the
+// attacker and a fourth argument the site sets to 0
+using HitNumberWriter = bool (*)(RE::Actor*, float, RE::Actor*,
+                                 std::uintptr_t);
+HitNumberWriter g_hitNumberWriter = nullptr;
+
+bool HitNumberWrite(RE::Actor* a_victim, float a_damage, RE::Actor* a_attacker,
+                    const RE::HitData* a_hit)
 {
-  static bool thunk(RE::Actor* a_victim, float a_damage, RE::Actor* a_attacker,
-                    bool a_killMove)
-  {
-    if (a_victim && a_attacker && a_attacker != a_victim) {
-      std::lock_guard lock(g_hitNumberLock);
-      g_hitNumbers.Put(a_attacker->formID, a_victim->formID,
-                       HitNumber::Number{ a_damage, 0.f }, HitNumberNowMs());
-    }
-    return func(a_victim, a_damage, a_attacker, a_killMove);
+  if (a_victim && a_attacker && a_attacker != a_victim) {
+    const float seen = a_hit
+      ? HitNumber::SeenBlocked(a_hit->flags.underlying(),
+                               a_hit->percentBlocked)
+      : 0.f;
+    std::lock_guard lock(g_hitNumberLock);
+    g_hitNumbers.Put(a_attacker->formID, a_victim->formID,
+                     HitNumber::Number{ a_damage, seen }, HitNumberNowMs());
   }
-  static inline REL::Relocation<decltype(thunk)> func;
-};
+  return g_hitNumberWriter(a_victim, a_damage, a_attacker, 0);
+}
 }
 
 std::optional<HitNumber::Number> Hooks::TakeHitNumber(std::uint32_t attacker,
@@ -1251,10 +1260,18 @@ void InstallHitNumberHook()
                  "weapon hit's report carries no number");
     return;
   }
-  Hooks::write_thunk_call<HitNumberWrite>(entry + HitNumber::kWriterCall);
+  g_hitNumberWriter = reinterpret_cast<HitNumberWriter>(found->writer);
+  auto& trampoline = SKSE::GetTrampoline();
+  const auto stubBytes =
+    HitNumber::Stub(reinterpret_cast<std::uint64_t>(&HitNumberWrite));
+  void* stub = trampoline.allocate(stubBytes.size());
+  std::memcpy(stub, stubBytes.data(), stubBytes.size());
+  trampoline.write_call<5>(entry + HitNumber::kWriterCall,
+                           reinterpret_cast<std::uintptr_t>(stub));
   g_hitNumberIn.store(true, std::memory_order_relaxed);
   logger::info("[verb:hit-number] hit number hook installed at "
-               "ProcessHitVictim's call of DamageActor (+{:x})",
+               "ProcessHitVictim's call of DamageActor (+{:x}), the HitData "
+               "handed to it for the share its engine saw blocked",
                HitNumber::kWriterCall);
 }
 

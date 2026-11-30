@@ -1,5 +1,7 @@
 #pragma once
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -40,12 +42,11 @@ class Notes
 public:
   static constexpr std::size_t kSize = 32;
 
-  // a hit's number as the writer's call carries it; the share is not kept
+  // a hit's number as the writer's call carries it
   void Put(std::uint32_t attacker, std::uint32_t victim, Number number,
            std::uint64_t nowMs)
   {
-    notes[next] = Note{ attacker, victim,    Number{ number.damage, 0.f },
-                        nowMs,    ++written, false };
+    notes[next] = Note{ attacker, victim, number, nowMs, ++written, false };
     next = (next + 1) % kSize;
   }
 
@@ -82,12 +83,14 @@ private:
 inline constexpr std::uint32_t kBlockedFlag = 1u << 0;
 
 // the share of a hit its engine saw blocked, from the HitData's flags and
-// percentBlocked (include/RE/H/HitData.h:66): none is read
+// percentBlocked (include/RE/H/HitData.h:66): the share of a hit flagged
+// blocked, held to 0 to 1 (the block pass writes it only for one), else none
 inline float SeenBlocked(std::uint32_t flags, float percentBlocked)
 {
-  (void)flags;
-  (void)percentBlocked;
-  return 0.f;
+  if ((flags & kBlockedFlag) == 0 || !std::isfinite(percentBlocked)) {
+    return 0.f;
+  }
+  return std::clamp(percentBlocked, 0.f, 1.f);
 }
 
 // ProcessHitVictim's code, read from Ghidra's listing of 1.6.1170: the
@@ -121,10 +124,12 @@ inline constexpr std::array<std::uint8_t, 20> kWindowBytes = {
 inline constexpr std::size_t kCodeSize = kWindow + kWindowBytes.size();
 
 // the stub the writer's call reaches, ahead of the hook's function at `fn`:
-// `jmp [rip]` to it, with the arguments the site set
+// `mov r9, r13` hands it the HitData as its fourth argument (the site's own
+// fourth is 0, the `xor r9d, r9d` above, which the hook passes on), and
+// `jmp [rip]` goes to it with the other arguments the site set
 inline std::array<std::uint8_t, 17> Stub(std::uint64_t fn)
 {
-  std::array<std::uint8_t, 17> s = { 0x90, 0x90, 0x90, 0xff, 0x25,
+  std::array<std::uint8_t, 17> s = { 0x4d, 0x8b, 0xcd, 0xff, 0x25,
                                      0x00, 0x00, 0x00, 0x00 };
   std::memcpy(s.data() + 9, &fn, sizeof(fn));
   return s;
@@ -136,15 +141,17 @@ struct Found
   std::uintptr_t writer = 0;
 };
 
-// the two sites read from the function's code (kCodeSize bytes from its
+// the three sites read from the function's code (kCodeSize bytes from its
 // entry, the function at `entry`): the writer the call reaches, RIP-relative,
-// or nothing when either site's bytes differ from the ones above, and then
+// or nothing when any site's bytes differ from the ones above, and then
 // nothing is written
 inline std::optional<Found> Find(const std::uint8_t* code,
                                  std::uintptr_t entry)
 {
   if (std::memcmp(code + kDamageLoad, kDamageLoadBytes.data(),
                   kDamageLoadBytes.size()) != 0 ||
+      std::memcmp(code + kBlockLoad, kBlockLoadBytes.data(),
+                  kBlockLoadBytes.size()) != 0 ||
       std::memcmp(code + kWindow, kWindowBytes.data(), kWindowBytes.size()) !=
         0) {
     return std::nullopt;

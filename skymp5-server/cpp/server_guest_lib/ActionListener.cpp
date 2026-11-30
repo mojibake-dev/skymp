@@ -13146,15 +13146,25 @@ void ActionListener::OnWeaponHit(MpActor* aggressor,
 
   float healthPercentage = currentActorValues.healthPercentage;
 
-  // a block's share is the rule's (the formula counts no block)
   // ADR-093: the damage is the number the hitter's
-  // engine computed, its HitData.totalDamage (the block, an arrow's draw,
-  // the power and sneak multipliers and the perks are in it), recorded as it
-  // came; the server checks above that the hit happened and computes no
-  // number of its own. The wire refuses a negative or non-finite one
+  // engine computed, its HitData.totalDamage (an arrow's draw, the power and
+  // sneak multipliers and the perks are in it); the server checks above that
+  // the hit happened and computes no number of its own. The block is the
+  // victim's own: the share of the hit the hitter's engine saw blocked,
+  // carried beside the number, is taken back out of it and the share the
+  // victim's block stops by the server's records (blockedShare above)
+  // applied, by the block rule (wire-rules block). The wire refuses a
+  // negative or non-finite number and a share outside 0 to 1
   float damage = 0.f;
   if (hitData.damage) {
-    damage = *hitData.damage;
+    const float seen = hitData.blockedShare.value_or(0.f);
+    if (seen >= 1.f) {
+      spdlog::warn("OnWeaponHit - E_HIT_WHOLE_BLOCK: {:x}'s engine saw its "
+                   "hit on {:x} wholly blocked; its number {} holds nothing "
+                   "to take the block back out of and stands",
+                   aggressor->GetFormId(), hitData.target, *hitData.damage);
+    }
+    damage = skymp::rules::blocked_damage(*hitData.damage, seen, blockedShare);
   } else {
     spdlog::warn("OnWeaponHit - E_HIT_NO_NUMBER: {:x} hits {:x} with {:x} "
                  "and no damage of its engine's; it takes nothing",
@@ -13197,8 +13207,8 @@ void ActionListener::OnWeaponHit(MpActor* aggressor,
 
   // the damage recorded for every weapon hit, at info as OnSpellHit's, so a
   // lab run can tell it from what the victim's game shows afterwards; the
-  // blocked share is the server's own verdict, for scripts (the number holds
-  // the hitter's engine's block)
+  // blocked share is the server's own verdict, the victim's block, applied
+  // to the number and heard by scripts
   spdlog::info("OnWeaponHit - {:x} hits {:x} with {:x} for {} damage "
                "(blocked share {}): health {} -> {} of base {}",
                aggressor->GetFormId(), hitData.target, hitData.source, damage,

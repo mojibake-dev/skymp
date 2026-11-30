@@ -55,6 +55,41 @@ TEST_CASE("A guard's greeting, which the host's engine speaks to its own "
                                      figures) == kFigureHandle);
 }
 
+TEST_CASE("A greeting stays the host's when its player stands nearest, and a "
+          "greeting spoken to someone else is left alone",
+          "[BarkTarget]")
+{
+  constexpr std::uint32_t kHostHandle = 0x100014;
+  constexpr std::uint32_t kFigureHandle = 0x200e1a;
+  constexpr std::uint32_t kOtherHandle = 0x300abc;
+  const BarkTarget::Candidate guard{ kGuard, 1000.0f, 1000.0f, 0.0f };
+  const BarkTarget::Candidate host{ kHostPlayer, 1100.0f, 1000.0f, 0.0f };
+  const std::vector<BarkTarget::Candidate> figures{ { kFigureHandle, 1400.0f,
+                                                      1000.0f, 0.0f } };
+  REQUIRE(BarkTarget::GreetingTarget(kHostHandle, kHostHandle, guard, host,
+                                     figures) == kHostHandle);
+  const std::vector<BarkTarget::Candidate> nearFigure{ { kFigureHandle,
+                                                         1050.0f, 1000.0f,
+                                                         0.0f } };
+  REQUIRE(BarkTarget::GreetingTarget(kOtherHandle, kHostHandle, guard, host,
+                                     nearFigure) == kOtherHandle);
+}
+
+TEST_CASE("The greeting's call site is a call to the second say wrapper as "
+          "1.6.1170's code has it",
+          "[BarkTarget]")
+{
+  // the second say wrapper at 0x1406d71e0; 37367's call at 0x14066b51a, its
+  // bytes as the listing reads them, ending kHello's offset past 37367's
+  // entry 0x14066b410
+  constexpr std::uintptr_t kSayTopic = 0x1406d71e0;
+  constexpr std::uintptr_t kGreet = 0x14066b410;
+  const std::uint8_t greet[] = { 0xe8, 0xc1, 0xbc, 0x06, 0x00 };
+  REQUIRE(BarkTarget::kHello.function == 37367);
+  REQUIRE(BarkTarget::CallsTarget(
+    greet, kGreet + BarkTarget::kHello.returnOffset, kSayTopic));
+}
+
 TEST_CASE("A bark's call site is a call to the say call as 1.6.1170's code "
           "has it, and other bytes are not",
           "[BarkTarget]")

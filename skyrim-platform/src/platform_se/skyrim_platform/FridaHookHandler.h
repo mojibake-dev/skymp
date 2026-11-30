@@ -65,7 +65,11 @@ enum HookID
   // ADR-094: the say call (Address Library 39333) a flee or trespass bark
   // aims at its game's player, aimed at the player nearest the speaker
   // (BarkTarget.h, Hooks.cpp)
-  HOOK_BARK_SAY
+  HOOK_BARK_SAY,
+  // ADR-094: the second say wrapper (Address Library 39162) a greeting
+  // speaks to its game's player through, spoken to the player nearest the
+  // speaker (BarkTarget.h, Hooks.cpp)
+  HOOK_GREETING_SAY
 };
 
 struct Hook

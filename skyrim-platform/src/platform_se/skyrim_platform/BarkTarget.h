@@ -95,18 +95,26 @@ inline std::uintptr_t Aim(const Candidate& speaker,
 // call, from 37367's entry, read from Ghidra's listing of 1.6.1170
 inline constexpr Bark kHello = { 37367, 0x10f };
 
-// the handle a greeting speaks to: `current`, the speaker's dialogue target
-// at the say wrapper's entry, as the engine has it
+// the handle a greeting speaks to, given `current`, the speaker's dialogue
+// target at the say wrapper's entry: when that is the engine's own player,
+// the handle of the player nearest the speaker (Aim; each figure's candidate
+// carries its handle), the engine's own player's on a tie; any other target
+// is left as it is. The greeting's decision (its game's player detected and
+// within greeting distance) and the greet target the greeting function sets
+// stay the engine's own
 inline std::uint32_t GreetingTarget(std::uint32_t current,
                                     std::uint32_t enginePlayerHandle,
                                     const Candidate& speaker,
                                     const Candidate& enginePlayer,
                                     const std::vector<Candidate>& figures)
 {
-  (void)enginePlayerHandle;
-  (void)speaker;
-  (void)enginePlayer;
-  (void)figures;
-  return current;
+  if (current != enginePlayerHandle) {
+    return current;
+  }
+  const std::uintptr_t aim = Aim(speaker, enginePlayer, figures);
+  if (aim == enginePlayer.ref) {
+    return current;
+  }
+  return static_cast<std::uint32_t>(aim);
 }
 }

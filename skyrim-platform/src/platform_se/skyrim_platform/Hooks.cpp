@@ -1421,6 +1421,106 @@ void InstallBarkHook()
 }
 
 /**
+ * The greeting hook (BarkTarget.h; ADR-094). The greeting function (37367)
+ * greets its game's player once that player is detected and within greeting
+ * distance: it writes the player's handle to the speaker's dialogueItemTarget
+ * and calls the second say wrapper (39162), which speaks to that handle on
+ * either process path. At the wrapper's entry, for the call returning into
+ * the greeting function (its call site checked at install), a target that is
+ * this game's own player becomes the player nearest the speaker
+ * (BarkTarget::GreetingTarget). The wrapper runs many times a second on the
+ * AI threads, so the return address is compared before anything else is
+ * read. The greeting's decision and the greet target 37367 sets stay this
+ * game's
+ */
+namespace {
+std::uintptr_t g_greetingReturn = 0;
+std::atomic<std::uint64_t> g_greetingAims{ 0 };
+
+void OnGreetingSayEnter(GumInvocationContext* ic)
+{
+  const auto ret = reinterpret_cast<std::uintptr_t>(
+    gum_invocation_context_get_return_address(ic));
+  if (ret != g_greetingReturn) {
+    return;
+  }
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  auto* speaker =
+    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 1));
+  if (!player || !speaker) {
+    return;
+  }
+  RE::ObjectRefHandle& target =
+    speaker->GetActorRuntimeData().dialogueItemTarget;
+  const std::uint32_t current = target.native_handle();
+  const std::uint32_t playerHandle = player->GetHandle().native_handle();
+  if (current != playerHandle) {
+    return;
+  }
+  const std::vector<Puppets::FigureAt> figures = Puppets::GetFigures();
+  if (figures.empty()) {
+    return;
+  }
+  std::vector<BarkTarget::Candidate> candidates;
+  candidates.reserve(figures.size());
+  for (const Puppets::FigureAt& f : figures) {
+    candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
+  }
+  const RE::NiPoint3 s = speaker->GetPosition();
+  const RE::NiPoint3 p = player->GetPosition();
+  const std::uint32_t aim = BarkTarget::GreetingTarget(
+    current, playerHandle, BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+    BarkTarget::Candidate{ reinterpret_cast<std::uintptr_t>(player), p.x, p.y,
+                           p.z },
+    candidates);
+  if (aim == current) {
+    return;
+  }
+  const RE::NiPointer<RE::TESObjectREFR> figure =
+    RE::TESObjectREFR::LookupByHandle(static_cast<RE::RefHandle>(aim));
+  if (!figure) {
+    return;
+  }
+  target = figure->CreateRefHandle();
+  const std::uint64_t n = ++g_greetingAims;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] a greeting by {:x} is spoken to figure "
+                 "{:x}, nearer to it than this game's player (greeting {})",
+                 speaker->formID, figure->formID, n);
+  }
+}
+}
+
+void InstallGreetingHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the greeting hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t sayTopic = REL::ID(39162).address();
+  const std::uintptr_t ret = REL::ID(BarkTarget::kHello.function).address() +
+    BarkTarget::kHello.returnOffset;
+  if (!BarkTarget::CallsTarget(reinterpret_cast<const std::uint8_t*>(ret - 5),
+                               ret, sayTopic)) {
+    logger::warn("[verb:the-player] greeting {} +{:x} is not a call to the "
+                 "second say wrapper on this game's code: greetings stay "
+                 "spoken to this game's player",
+                 BarkTarget::kHello.function, BarkTarget::kHello.returnOffset);
+    return;
+  }
+  g_greetingReturn = ret;
+  auto* handler = Frida::HookHandler::GetSingleton();
+  handler->Register(Frida::HookID::HOOK_GREETING_SAY,
+                    std::make_shared<Frida::Hook>(
+                      OnGreetingSayEnter, [](GumInvocationContext*) {}));
+  const bool attached =
+    handler->Attach(Frida::HookID::HOOK_GREETING_SAY, sayTopic);
+  logger::info("[verb:the-player] greeting hook on the second say wrapper "
+               "(39162): {}",
+               attached ? "attached" : "NOT attached");
+}
+
+/**
  * The graph's answers to a cast request.
  * The engine's caster sets the hand's want variable and performs the Attack
  * action only when the graph answers with the BeginCastRight (BeginCastLeft,
@@ -1617,6 +1717,7 @@ void Hooks::Install()
   InstallDetectionReachHook();
   InstallConditionPlayerHook();
   InstallBarkHook();
+  InstallGreetingHook();
 
   logger::info("CommonLib hooks installed.");
 }

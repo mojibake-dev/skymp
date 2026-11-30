@@ -14,13 +14,11 @@ namespace ForceGreet {
 
 // whether a dialogue's start is refused on this game, given whether it is a
 // force-greet and whether this game's engine simulates the actor (the
-// server's word names this game and it is no puppet here): as the engine
-// has it, never
+// server's word names this game and it is no puppet here): a force-greet by
+// an actor another game simulates, its copy here
 inline bool Refuse(bool forceGreet, bool simulatedHere)
 {
-  (void)forceGreet;
-  (void)simulatedHere;
-  return false;
+  return forceGreet && !simulatedHere;
 }
 
 // one location input of a package, as the reach reads it: whether it is a
@@ -34,13 +32,23 @@ struct Location
 
 // how near a player must stand to the actor for a package to force-greet
 // that player, given whether the package's procedure tree holds a
-// ForceGreet procedure and its location inputs: as the engine has it, no
-// reach is read (0)
+// ForceGreet procedure and its location inputs: the nearest of its places
+// near the player (the procedure's own test of its player; which place the
+// test reads is not read here); 0 for a package that holds no ForceGreet or
+// no place near the player
 inline std::uint32_t Reach(bool forceGreets,
                            const std::vector<Location>& locations)
 {
-  (void)forceGreets;
-  (void)locations;
-  return 0;
+  if (!forceGreets) {
+    return 0;
+  }
+  std::uint32_t reach = 0;
+  for (const Location& place : locations) {
+    if (place.nearPlayer && place.radius > 0 &&
+        (reach == 0 || place.radius < reach)) {
+      reach = place.radius;
+    }
+  }
+  return reach;
 }
 }

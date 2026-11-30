@@ -3558,10 +3558,8 @@ mod tests {
         assert_eq!(recorded(&s.judge(set_av, &variable, &Facts { epoch: 0, ..simulated(DRAUGR) }, 0)), (DRAUGR, 1, RecordKind::AiVariables));
         assert_eq!(code(&s.judge(set_av, &variable, &simulated(0x14), 0)), Some(Code::Row));
         assert_eq!(code(&s.judge(set_av, &variable, &Facts { sender: GUEST, ..simulated(DRAUGR) }, 0)), Some(Code::Owner));
-        match s.judge(set_av, &variable, &unsimulated(AMBUSH), 0) {
-            Verdict::Refuse(r) => assert_eq!((r.code, r.why), (Code::Owner, "nobody simulates 380ba".to_owned())),
-            other => panic!("not refused: {other:?}"),
-        }
+        let unsimulated_actor = s.judge(set_av, &variable, &unsimulated(AMBUSH), 0);
+        assert!(matches!(&unsimulated_actor, Verdict::Refuse(r) if r.code == Code::Owner && r.why == "nobody simulates 380ba"), "{unsimulated_actor:?}");
         // a world object has no AI variables
         for kind in [SubjectKind::WorldObject, SubjectKind::Record, SubjectKind::DoorOrContainer] {
             assert_eq!(code(&s.judge(set_av, &variable, &Facts { kind, ..hosted(COBWEB) }, 0)), Some(Code::Row), "{kind:?}");

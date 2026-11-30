@@ -4,7 +4,8 @@
 // and played on this game's graph one at a time, each through the engine's own PlayAnimationAndWait, the next only
 // after the one before has ended). The platform module is a stand-in loaded under its name. Its natives answer only
 // inside an update, as Skyrim Platform's do; a pillar's PlayAnimationAndWait is this file's: each call is kept with
-// the promise the case ends, as the engine ends its wait when the graph raises the end event.
+// the promise the case ends, as the engine ends its wait when the graph raises the end event. The animation hook's
+// handlers are kept too, so a case can raise an event the engine sent to a graph.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import type { ScriptCallService as ScriptCallServiceClass } from "../src/services/services/scriptCallService";
@@ -42,12 +43,13 @@ type Pillar = {
   throws: boolean;
   waited: Array<[string, string]>;
   ends: Array<(ok: boolean) => void>;
+  fails: Array<(e: Error) => void>;
   plays: string[];
   ref: Record<string, unknown>;
 };
 const pillars = new Map<number, Pillar>();
 const pillarOf = (id: number): Pillar => {
-  const p: Pillar = { here: true, loaded: true, throws: false, waited: [], ends: [], plays: [], ref: {} };
+  const p: Pillar = { here: true, loaded: true, throws: false, waited: [], ends: [], fails: [], plays: [], ref: {} };
   p.ref = {
     getFormID: native(() => id),
     is3DLoaded: native(() => p.loaded),
@@ -60,8 +62,9 @@ const pillarOf = (id: number): Pillar => {
         throw new Error("the native failed");
       }
       p.waited.push([event, until]);
-      return new Promise<boolean>((end) => {
+      return new Promise<boolean>((end, fail) => {
         p.ends.push(end);
+        p.fails.push(fail);
       });
     }),
     getParentCell: native(() => ({ getFormID: () => TEMPLE })),
@@ -96,8 +99,14 @@ require.cache["skyrimPlatform"] = { id: "skyrimPlatform", filename: "skyrimPlatf
 const { ScriptCallService } = require("../src/services/services/scriptCallService") as { ScriptCallService: typeof ScriptCallServiceClass };
 const { ObjectAnimationService } = require("../src/services/services/objectAnimationService") as { ObjectAnimationService: typeof ObjectAnimationServiceClass };
 
+// the animation hook's handlers as the service registered them, and what it sent the server
+type HookEvent = { selfId: number; animEventName: string; animationSucceeded: boolean };
+const hooks: Array<{ leave: (ctx: HookEvent) => void }> = [];
+const sent: unknown[] = [];
+
 const sp: any = new Proxy({
   settings: { "skymp5-client": {} },
+  hooks: { sendAnimationEvent: { add: (handler: { leave: (ctx: HookEvent) => void }) => { hooks.push(handler); } } },
   Actor: { from: native(() => null) },
   Game: {
     getFormEx: native((id: number) => {
@@ -112,10 +121,11 @@ let hosted = true;
 const others: Record<string, unknown> = {
   ScriptStateService: { noteCall: () => {}, viewOf: () => undefined, afterHosting: () => {} },
   SpSnippetService: { seqOf: () => undefined },
-  HostService: { epochForActor: () => (hosted ? 3 : 0), ownerFlips: () => 0, hostsCell: () => hosted },
+  HostService: { epochForActor: () => (hosted ? 3 : 0), ownerFlips: () => 0, hostsCell: () => hosted, isHostedHere: () => hosted },
 };
 
-const seat = () => {
+// a game's services; `hooked` keeps the service's own read of the animation hook's events in its update
+const seat = (hooked = false) => {
   const handlers: Record<string, Array<(e?: unknown) => void>> = {};
   const onces: Record<string, Array<(e?: unknown) => void>> = {};
   const messages: Record<string, Array<(e?: unknown) => void>> = {};
@@ -125,7 +135,7 @@ const seat = () => {
     once: (name: string, fn: (e?: unknown) => void) => { (onces[name] ??= []).push(fn); },
     emitter: {
       on: (name: string, fn: (e?: unknown) => void) => { (messages[name] ??= []).push(fn); },
-      emit: () => {},
+      emit: (_name: string, e: unknown) => { sent.push(e); },
     },
     lookupListener: (cls: { name: string }) => listeners[cls.name],
   };
@@ -134,7 +144,9 @@ const seat = () => {
   listeners.ObjectAnimationService = animation;
   listeners.ScriptCallService = calls;
   // the updates' other work, which reads the engine for other objects and sends nothing here
-  animation.onUpdate = () => {};
+  if (!hooked) {
+    animation.onUpdate = () => {};
+  }
   animation.retryHeldPlays = () => {};
   calls.onUpdate = () => {};
   // the platform raises its events in turn; a handler's throw is the platform's to log, and the event goes on
@@ -157,8 +169,8 @@ const seat = () => {
       inUpdate = false;
     }
   };
-  // a message of the client's own (a release of the cell), outside any update
-  const message = (name: string, e: unknown) => {
+  // a message of the client's own (a release of the cell, a new connection), outside any update
+  const message = (name: string, e?: unknown) => {
     for (const fn of messages[name] ?? []) {
       fn(e);
     }
@@ -169,13 +181,13 @@ const seat = () => {
 // a promise's continuations run before the next update, as they do between two of the platform's ticks
 const settle = () => new Promise<void>((done) => setImmediate(done));
 
-// the host's defaultPuzzlePillarScript turning a pillar to its next face for another player's press, answered at
-// once by the seam
-const turn = (id: number, event: string) => ({
+// the host's defaultPuzzlePillarScript turning a pillar to its next face: for another player's press, answered at
+// once by the seam, or for the host's own, run on the host's graph
+const turn = (id: number, event: string, answered = true) => ({
   calls: [{
     cls: "ObjectReference", fn: "PlayAnimationAndWait", kind: "action", self: id,
     args: [event, event.replace(/trigger/i, "Turned")], caller: "defaultPuzzlePillarScript", handler: "OnActivate",
-    callerSelf: id, latent: true, stackId: 1, answered: true,
+    callerSelf: id, latent: true, stackId: 1, answered,
   }],
 });
 
@@ -186,6 +198,8 @@ const world = async (run: (pass: (ms: number) => void) => Promise<void>) => {
   Date.now = () => now;
   hosted = true;
   pillars.clear();
+  hooks.length = 0;
+  sent.length = 0;
   try {
     await run((ms: number) => { now += ms; });
   } finally {
@@ -346,5 +360,119 @@ test("the turns stop when the host releases the cell, and when the pillar is gon
       update();
     }
     assert.equal(first.waited.length, 1);
+  });
+});
+
+test("a turn whose wait fails is played again", async () => {
+  await world(async (pass) => {
+    const p = pillarOf(FIRST);
+    const { raise, update } = seat();
+    raise("scriptCalls", turn(FIRST, "Trigger01"));
+    update();
+    assert.equal(p.waited.length, 1);
+    p.fails[0](new Error("the stack was lost"));
+    await settle();
+    pass(1000);
+    update();
+    assert.deepEqual(p.waited, [["Trigger01", "Turned01"], ["Trigger01", "Turned01"]]);
+  });
+});
+
+test("a turn owed on a pillar this game hosts no longer is dropped at its first step, and a new connection starts over", async () => {
+  await world(async (pass) => {
+    const first = pillarOf(FIRST);
+    const second = pillarOf(SECOND);
+    const { raise, update, message } = seat();
+    raise("scriptCalls", turn(SECOND, "Trigger01"));
+    update();
+    assert.equal(second.waited.length, 1);
+    // the first pillar's turn is noted, and the cell's hosting ends before any update
+    raise("scriptCalls", turn(FIRST, "Trigger01"));
+    hosted = false;
+    update();
+    hosted = true;
+    pass(5000);
+    update();
+    assert.equal(first.waited.length, 0);
+    // a new connection: the second pillar's turn, not ended, is not played again
+    message("connectionAccepted");
+    second.ends[0](false);
+    await settle();
+    pass(5000);
+    update();
+    assert.equal(second.waited.length, 1);
+  });
+});
+
+test("an answered call that names no end event is not played, and no more than 256 turns are kept", async () => {
+  await world(async () => {
+    const p = pillarOf(FIRST);
+    const { raise, update } = seat();
+    const nameless = turn(FIRST, "Trigger01");
+    nameless.calls[0].args.pop();
+    raise("scriptCalls", nameless);
+    update();
+    assert.equal(p.waited.length, 0);
+    const events = ["Trigger01", "trigger02", "Trigger03"];
+    for (let n = 0; n < 257; n++) {
+      raise("scriptCalls", turn(FIRST, events[n % 3]));
+    }
+    update();
+    assert.equal(p.waited.length, 1);
+    for (let n = 0; n < 256; n++) {
+      p.ends[n](true);
+      await settle();
+      update();
+    }
+    assert.equal(p.waited.length, 256);
+    assert.deepEqual(p.waited[255], ["Trigger01", "Turned01"]);
+  });
+});
+
+test("the host's own turn, run on its graph, puts the graph and the script on one side and leaves nothing owed", async () => {
+  await world(async (pass) => {
+    const p = pillarOf(FIRST);
+    const { raise, update, animation } = seat();
+    raise("scriptCalls", turn(FIRST, "Trigger01", false));
+    update();
+    pass(5000);
+    update();
+    assert.equal(p.waited.length, 0);
+    assert.equal(animation.graphSide?.get(FIRST), 2);
+    assert.equal(animation.scriptSide.get(FIRST), 2);
+  });
+});
+
+test("an owed turn's own event, were the animation hook to see it, is neither the script's act nor a report; another event the hook sees is reported and drops none of the turns owed", async () => {
+  await world(async (pass) => {
+    const p = pillarOf(FIRST);
+    const { raise, update, animation } = seat(true);
+    raise("scriptCalls", turn(FIRST, "Trigger01"));
+    update();
+    assert.equal(p.waited.length, 1);
+    // the engine's event for the play itself
+    hooks[0].leave({ selfId: FIRST, animEventName: "Trigger01", animationSucceeded: true });
+    update();
+    assert.deepEqual(sent, []);
+    // the turn is still owed: not ended, it is played again
+    p.ends[0](false);
+    await settle();
+    pass(1000);
+    update();
+    assert.equal(p.waited.length, 2);
+    // an event the engine sent the graph outside any script call, which the hook sees: reported, and the side it
+    // names is the graph's and the script's
+    pass(5000);
+    hooks[0].leave({ selfId: FIRST, animEventName: "StartState03", animationSucceeded: true });
+    update();
+    assert.equal(sent.length, 1);
+    assert.equal(animation.graphSide?.get(FIRST), 3);
+    assert.equal(animation.scriptSide.get(FIRST), 3);
+    // the turn is owed still: not ended again, it is played a third time
+    p.ends[1](false);
+    await settle();
+    pass(5000);
+    update();
+    assert.equal(p.waited.length, 3);
   });
 });

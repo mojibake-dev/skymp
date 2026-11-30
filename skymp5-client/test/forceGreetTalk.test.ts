@@ -8,8 +8,10 @@ import * as assert from "node:assert/strict";
 import type { TalkService as TalkServiceClass } from "../src/services/services/talkService";
 
 const GUARD = 0xdc9e4;
+const OTHER = 0xdc9e5;
 const FORCEGREET = 0xd198b;
 const IDX = 5;
+const IDX_OTHER = 6;
 
 // every property of the stand-in a function that returns the stand-in, so module-level reads load and a call made
 // through it does nothing
@@ -31,12 +33,13 @@ const guard = {
   getBaseObject: () => ({ getFormID: () => 0xd1985 }),
   isInDialogueWithPlayer: () => false,
 };
+const other = { ...guard, getFormID: () => OTHER };
 const player = { getFormID: () => 0x14 };
 const platform = new Proxy(
   {
     storage: {},
     Game: {
-      getFormEx: (id: number) => (id === GUARD ? guard : null),
+      getFormEx: (id: number) => (id === GUARD ? guard : id === OTHER ? other : null),
       getPlayer: () => player,
       getCurrentCrosshairRef: () => null,
     },
@@ -58,7 +61,7 @@ const { TalkService } = require("../src/services/services/talkService") as { Tal
 
 // one TalkService on a seat: which actors this game simulates, which are puppets here, what the native exports answer,
 // and every message it sends
-const seat = (mine: Set<number>, puppets: Set<number>, starts: number[]) => {
+const seat = (mine: Set<number>, puppets: Set<number>, starts: number[], exports = true) => {
   const on: Record<string, (e: unknown) => void> = {};
   const heard: Record<string, (e: unknown) => void> = {};
   const sent: any[] = [];
@@ -68,8 +71,8 @@ const seat = (mine: Set<number>, puppets: Set<number>, starts: number[]) => {
     PuppetService: { isPuppet: (id: number) => puppets.has(id) },
     VoiceService: { lastSpoke: () => 0 },
     RemoteServer: {
-      getIdManager: () => ({ getId: (idx: number) => (idx === IDX ? 0 : -1) }),
-      getWorldModel: () => ({ forms: [{ refrId: GUARD }] }),
+      getIdManager: () => ({ getId: (idx: number) => (idx === IDX ? 0 : idx === IDX_OTHER ? 1 : -1) }),
+      getWorldModel: () => ({ forms: [{ refrId: GUARD }, { refrId: OTHER }] }),
       getMyRemoteRefrId: () => 0xff000001,
     },
   };
@@ -83,13 +86,15 @@ const seat = (mine: Set<number>, puppets: Set<number>, starts: number[]) => {
   };
   const sp: any = {
     settings: { "skymp5-client": {} },
-    takeForceGreetStarts: () => starts.splice(0),
-    forceGreetReach: (pkg: number) => (pkg === FORCEGREET ? 500 : 0),
     activatePickRef: () => {
       activations.push(Date.now());
       return true;
     },
   };
+  if (exports) {
+    sp.takeForceGreetStarts = () => starts.splice(0);
+    sp.forceGreetReach = (pkg: number) => (pkg === FORCEGREET ? 500 : 0);
+  }
   new TalkService(sp, controller);
   return { on, heard, sent, activations };
 };
@@ -121,5 +126,39 @@ test("the host's game claims the gate guard for its own player when his force-gr
   assert.deepEqual(
     s.sent.map((m) => [m.claim, m.purpose, m.package, m._refrId]),
     [[true, 3, FORCEGREET, GUARD]],
+  );
+});
+
+test("a relayed state for an actor this game holds no form of is ignored, one naming no package forgets the last, and a reported actor that is no puppet here is never claimed", () => {
+  const s = seat(new Set<number>(), new Set<number>(), []);
+  s.heard["hostedActorStateMessage"]?.({ message: { idx: 99, package: FORCEGREET } });
+  s.heard["hostedActorStateMessage"]?.({ message: { idx: IDX, package: FORCEGREET } });
+  s.heard["hostedActorStateMessage"]?.({ message: { idx: IDX_OTHER, package: FORCEGREET } });
+  s.on["update"](undefined);
+  s.heard["hostedActorStateMessage"]?.({ message: { idx: IDX, package: 0 } });
+  assert.deepEqual(s.sent, []);
+});
+
+test("on a game whose platform has no force-greet exports nothing is taken or claimed", () => {
+  const s = seat(new Set<number>([GUARD]), new Set<number>(), [GUARD], false);
+  s.on["update"](undefined);
+  assert.deepEqual(s.sent, []);
+});
+
+test("a force-greet start for an actor this game already claimed or does not simulate claims nothing new, and one for another of its actors gives the first claim back", () => {
+  const starts = [GUARD];
+  const s = seat(new Set<number>([GUARD, OTHER]), new Set<number>(), starts);
+  s.on["update"](undefined);
+  starts.push(GUARD, 0xabc);
+  s.on["update"](undefined);
+  starts.push(OTHER);
+  s.on["update"](undefined);
+  assert.deepEqual(
+    s.sent.map((m) => [m.claim, m.purpose, m.package, m._refrId]),
+    [
+      [true, 3, FORCEGREET, GUARD],
+      [false, undefined, undefined, GUARD],
+      [true, 3, FORCEGREET, OTHER],
+    ],
   );
 });

@@ -188,7 +188,8 @@ TEST_CASE("Bleak Falls' boss, a leveled draugr, is judged by its template's "
   const auto& form = p.worldState.LookupFormById(kBoss, nullptr, true);
   REQUIRE(form);
   REQUIRE(form->AsActor());
-  // whichever draugr the pick rolled: its race, never the base's
+  // whichever actor the pick rolled, a draugr (DraugrRace, d53) or a dragon
+  // priest (DragonPriestRace, 131ef): its race, never the base's
   // placeholder, and not playable, so the rule judges the boss a creature
   const uint32_t race = form->AsActor()->GetRaceId();
   REQUIRE(race != 0);

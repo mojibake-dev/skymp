@@ -162,7 +162,7 @@ TEST_CASE("A guest who lacks a word wall's word gets nothing while the wall "
   REQUIRE(override["scripts"].size() == 2);
   REQUIRE(override["scripts"][0]["type"] == "WordWallTriggerScript");
   REQUIRE(override["scripts"][0]["state"] == "");
-  REQUIRE(override["scripts"][0]["vars"].size() == 1);
+  REQUIRE(override["scripts"][0]["vars"].size() == 2);
   REQUIRE(override["scripts"][0]["vars"][0]["name"] == "::wordLearned_var");
   REQUIRE(override["scripts"][0]["vars"][0]["k"] == 5);
   REQUIRE(override["scripts"][0]["vars"][0]["b"] == false);
@@ -178,6 +178,40 @@ TEST_CASE("A guest who lacks a word wall's word gets nothing while the wall "
   ReportWall(p, 1);
   REQUIRE(guest.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
   REQUIRE(SentAboutTheWall(p, 0).empty());
+  Leave(p);
+}
+
+TEST_CASE("A fired word wall put back for a later learner has its count of "
+          "players inside set to none, so the walk-up raised after it is the "
+          "one the wall's loop counts",
+          "[WordWallOverride][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  RecordWall(p, "done");
+  ReportWall(p, 1);
+  nlohmann::json override;
+  for (auto& m : p.Messages()) {
+    if (m.userId == 0 && m.j["t"] == kScriptStateOverride) {
+      override = m.j;
+    }
+  }
+  REQUIRE(override["scripts"].size() == 2);
+  REQUIRE(override["scripts"][0]["type"] == "WordWallTriggerScript");
+  // WordWallTriggerScript's StartWordWall adds one to iInTrigger and only its
+  // StopWordWall takes one away; a learner leaves through the listener's
+  // "done" state, which calls neither, so a fired wall's count is one too
+  // many and its update loop (while iInTrigger > 0) would outlive a later
+  // learner's walk-out
+  nlohmann::json count;
+  for (auto& v : override["scripts"][0]["vars"]) {
+    if (v["name"] == "iInTrigger") {
+      count = v;
+    }
+  }
+  REQUIRE(count.is_object());
+  REQUIRE(count["k"] == 3);
+  REQUIRE(count["i"] == 0);
   Leave(p);
 }
 

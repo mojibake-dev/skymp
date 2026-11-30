@@ -714,6 +714,71 @@ TEST_CASE("An act on the guest's player a script the host runs for it goes "
   Leave(p);
 }
 
+// an act on the player's own state: an iron vein's script (the ACTI reference
+// 0x10d4c0, MineOreScript) the host runs for the guest gives the player ore
+// (MISC 0x71cf3, OreIron) and a roll of a leveled list (LVLI 0x10e992,
+// lItemGems10) and shows a message (MESG 0xe2bc9, MiningDepletedMessage); the
+// cause is the guest's hit on the vein, relayed to the host's game
+constexpr uint32_t kOreVein = 0x10d4c0;
+constexpr uint32_t kOreIron = 0x71cf3;
+constexpr uint32_t kGems10 = 0x10e992;
+constexpr uint32_t kDepletedMessage = 0xe2bc9;
+
+TEST_CASE("An item a script the host runs gives the guest's player goes to "
+          "the guest's own game alone, on that game's own player",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  // the ore: the host's script named the player, the host's game reports it
+  // as 0x14, and the guest's game adds it to its own player
+  Act(p, 0, 0x14, "ObjectReference", "AddItem",
+      { Arg(SpSnippetObjectArgument{ kOreIron, "MiscObject" }), Arg(1.0),
+        Arg(false) },
+      kGuestActor, 6, kOreVein);
+  auto toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["class"] == "ObjectReference");
+  REQUIRE(toGuest[0]["function"] == "AddItem");
+  REQUIRE(toGuest[0]["selfId"] == 0x14);
+  REQUIRE(toGuest[0]["arguments"][0]["formId"] == kOreIron);
+  REQUIRE(!toGuest[0].contains("question"));
+  REQUIRE(SnippetsTo(p, 0).empty());
+  // the leveled list goes as the list: the guest's game alone rolls it
+  p.Messages().clear();
+  Act(p, 0, 0x14, "ObjectReference", "AddItem",
+      { Arg(SpSnippetObjectArgument{ kGems10, "LeveledItem" }), Arg(1.0),
+        Arg(false) },
+      kGuestActor, 6, kOreVein);
+  toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["function"] == "AddItem");
+  REQUIRE(toGuest[0]["selfId"] == 0x14);
+  REQUIRE(toGuest[0]["arguments"][0]["formId"] == kGems10);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  Leave(p);
+}
+
+TEST_CASE("A message a script the host runs shows for the guest goes to the "
+          "guest's own game alone, the message its self",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  Act(p, 0, kDepletedMessage, "Message", "Show",
+      { Arg(0.0), Arg(0.0), Arg(0.0), Arg(0.0), Arg(0.0), Arg(0.0), Arg(0.0),
+        Arg(0.0), Arg(0.0) },
+      kGuestActor, 6, kOreVein);
+  const auto toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["class"] == "Message");
+  REQUIRE(toGuest[0]["function"] == "Show");
+  REQUIRE(toGuest[0]["selfId"] == kDepletedMessage);
+  REQUIRE(toGuest[0]["arguments"].size() == 9);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  Leave(p);
+}
+
 TEST_CASE("An act reaches the acting player's game once: never when its cause "
           "is a quest stage every game ran, nor with no other player acting, "
           "nor a quit",

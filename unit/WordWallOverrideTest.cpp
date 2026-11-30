@@ -181,6 +181,40 @@ TEST_CASE("A guest who lacks a word wall's word gets nothing while the wall "
   Leave(p);
 }
 
+TEST_CASE("A fired word wall put back for a later learner has its count of "
+          "players inside set to none, so the walk-up raised after it is the "
+          "one the wall's loop counts",
+          "[WordWallOverride][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  RecordWall(p, "done");
+  ReportWall(p, 1);
+  nlohmann::json override;
+  for (auto& m : p.Messages()) {
+    if (m.userId == 0 && m.j["t"] == kScriptStateOverride) {
+      override = m.j;
+    }
+  }
+  REQUIRE(override["scripts"].size() == 2);
+  REQUIRE(override["scripts"][0]["type"] == "WordWallTriggerScript");
+  // WordWallTriggerScript's StartWordWall adds one to iInTrigger and only its
+  // StopWordWall takes one away; a learner leaves through the listener's
+  // "done" state, which calls neither, so a fired wall's count is one too
+  // many and its update loop (while iInTrigger > 0) would outlive a later
+  // learner's walk-out
+  nlohmann::json count;
+  for (auto& v : override["scripts"][0]["vars"]) {
+    if (v["name"] == "iInTrigger") {
+      count = v;
+    }
+  }
+  REQUIRE(count.is_object());
+  REQUIRE(count["k"] == 3);
+  REQUIRE(count["i"] == 0);
+  Leave(p);
+}
+
 TEST_CASE("At a fired word wall a guest who knows the word gets nothing, and "
           "the host of the wall's cell who lacks it gets the wall put back on "
           "its own copy and its own walk-up raised",

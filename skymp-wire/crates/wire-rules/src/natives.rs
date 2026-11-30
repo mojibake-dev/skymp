@@ -229,7 +229,9 @@ pub enum Audience {
     Askers,
     /// The acting player's own game alone: an act a script another seat
     /// runs for that player makes on the player ([`Scoped::ActingSeatAlone`]
-    /// rows: Game.TeachWord, ImageSpaceModifier.Apply, Debug.Notification).
+    /// rows: Game.TeachWord, ImageSpaceModifier.Apply, Debug.Notification;
+    /// [`Scoped::OnActingPlayer`] rows called on the player:
+    /// ObjectReference.AddItem, Actor.PlayIdle).
     Acting,
 }
 
@@ -1327,11 +1329,19 @@ enum Channel {
 /// owner runs. A staged row is counted on its seat until its batch unstages,
 /// an action row relays from its owner, and a latent row would leave the
 /// owner's game waiting in a call no stack of its own made; each is refused
-/// by its row (`E_SCRIPTCALL_ROW`).
-fn forward_channel_of(row: &Row) -> Result<Channel, Refusal> {
+/// by its row (`E_SCRIPTCALL_ROW`). A row scoped on the acting player
+/// ([`Scoped::OnActingPlayer`]) whose forward names the player as its
+/// subject (`names_player`: 0x14, which a forward carries only with its
+/// acting player) is an act on that player, latent or staged alike; on any
+/// other subject it is judged as every other row.
+fn forward_channel_of(row: &Row, names_player: bool) -> Result<Channel, Refusal> {
     // a read only the player's own game can answer, asked of that game
     if row.hook == Hook::ActingLook {
         return Ok(Channel::Question);
+    }
+    // a call on the acting player, run on that player's own game
+    if row.scoped == Scoped::OnActingPlayer && names_player {
+        return Ok(Channel::Act);
     }
     // an act on the player, run on the acting player's own game; a quit is
     // never another seat's to make
@@ -1796,7 +1806,8 @@ fn question_accept(row: Row, facts: &Facts) -> Verdict {
     })
 }
 
-/// The owner step on an act (an [`Scoped::ActingSeatAlone`] row a script
+/// The owner step on an act (an [`Scoped::ActingSeatAlone`] row, or an
+/// [`Scoped::OnActingPlayer`] row called on the acting player, that a script
 /// another seat runs for the acting player called, skipped on that seat):
 /// the acting player is a connected player other than the reporter, and a
 /// quest stage that started it never reached every seat (the acting
@@ -1930,7 +1941,7 @@ impl ScriptCalls {
         let Some(row) = row else {
             return Err(refusal(Code::Row, "the pair has no row in the table".to_owned()));
         };
-        let channel = if forward { forward_channel_of(row)? } else { channel_of(row)? };
+        let channel = if forward { forward_channel_of(row, self_id == OWN_PLAYER)? } else { channel_of(row)? };
         if args.len() != row.params.len() {
             return Err(refusal(Code::Args, format!("{} argument(s), the row's {}", args.len(), row.params.len())));
         }
@@ -1940,8 +1951,10 @@ impl ScriptCalls {
             }
         }
         // an act of a static on no object names the player it is about as
-        // 0x14 (the acting player, ScriptCall's `acting`)
-        let subject = if channel == Channel::Act && row.subject == Subject::Nothing && self_id == OWN_PLAYER {
+        // 0x14 (the acting player, ScriptCall's `acting`), and so does an act
+        // of a static on the player (its first argument the reporter's id of
+        // the acting player's figure, which the relay hands on as it came)
+        let subject = if channel == Channel::Act && matches!(row.subject, Subject::Nothing | Subject::Arg0) && self_id == OWN_PLAYER {
             Some(OWN_PLAYER)
         } else {
             subject_of(row, self_id, args)

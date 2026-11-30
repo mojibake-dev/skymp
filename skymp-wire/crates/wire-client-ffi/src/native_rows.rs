@@ -506,7 +506,7 @@ mod tests {
             assert_eq!(scoped(cls, func), Some(SKYMP_NATIVE_SCOPED_RUNS), "{cls}.{func}");
         }
         assert_eq!(
-            rows.iter().filter(|r| r.staged == 0 && r.scoped != SKYMP_NATIVE_SCOPED_RUNS).count(),
+            rows.iter().filter(|r| r.staged == 0 && r.scoped == SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE).count(),
             0,
             "no live row is scoped to the acting seat"
         );

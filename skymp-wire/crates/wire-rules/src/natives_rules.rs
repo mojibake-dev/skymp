@@ -70,7 +70,11 @@
 //! (ADR-068's "the action rows"), else never. The scope (New 1):
 //! inside another player's acting scope, a non-latent call with no result
 //! whose subject is nothing runs on the acting player's seat alone, the
-//! skip keyed on the subject column instead of a name.
+//! skip keyed on the subject column instead of a name. A state or an action
+//! row whose owner is asked, on its self or its first argument, is scoped on
+//! the acting player: called on that player's figure it runs on the acting
+//! player's seat alone, on that seat's own player (ADR-063), and on any
+//! other subject as the scope has it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -616,6 +620,11 @@ pub fn derive(dump: &Dump, native: &Native) -> Derived {
     };
     let scoped = if subject == Subject::Nothing && !native.latent && !has_result {
         Scoped::ActingSeatAlone
+    } else if matches!(kind, Kind::State | Kind::Action)
+        && owner == Owner::Asked
+        && matches!(subject, Subject::SelfRef | Subject::Arg0)
+    {
+        Scoped::OnActingPlayer
     } else {
         Scoped::Runs
     };

@@ -281,6 +281,7 @@ TEST_CASE("A door's open reaches a game with its cell loaded and out of its "
   REQUIRE(toGuest.size() == 1);
   REQUIRE(toGuest[0]["arguments"][0] == true);
   REQUIRE(CallsTo(p, 0, "SetOpen", kDoor).empty());
+  p.Messages().clear();
   door.SetOpen(false);
   const auto shut = CallsTo(p, 1, "SetOpen", kDoor);
   REQUIRE(shut.size() == 1);

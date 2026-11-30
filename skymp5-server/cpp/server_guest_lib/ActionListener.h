@@ -443,10 +443,12 @@ public:
     NiPoint3 pos;
     uint32_t refId = 0;
     bool trap = false;
+    // the player whose game set the trap off, 0 for none known (ADR-048's B)
+    uint32_t setter = 0;
   };
   void NoteActivation(const MpObjectReference& target,
                       std::chrono::steady_clock::time_point now,
-                      bool trap = false);
+                      bool trap = false, uint32_t setter = 0);
   void NoteTrapFiring(const MpObjectReference& trigger,
                       std::chrono::steady_clock::time_point now);
   std::optional<RecentActivation> ActivationSeenNear(
@@ -665,6 +667,9 @@ private:
                             MsgType msgType = MsgType::Invalid);
 
   std::deque<RecentActivation> recentActivations;
+  // a trap's setter by its reference: the player whose report took it from
+  // rest, until a report takes it from rest again
+  std::unordered_map<uint32_t, uint32_t> trapSetters;
   std::deque<RecentTrapHit> recentTrapHits;
 
   // The message, as received, to every user listening to the actor. A

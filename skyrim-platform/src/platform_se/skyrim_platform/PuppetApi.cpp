@@ -1,6 +1,7 @@
 #include "PuppetApi.h"
 #include "ActingScope.h"
 #include "CallNativeApi.h"
+#include "ChangeForm.h"
 #include "FridaHooks.h"
 #include "Hooks.h"
 #include "Hosted.h"
@@ -4113,6 +4114,14 @@ Napi::Value PuppetApi::TakeHitNumber(const Napi::CallbackInfo& info)
 Napi::Value PuppetApi::IsDamageActorReplaced(const Napi::CallbackInfo& info)
 {
   return Napi::Boolean::New(info.Env(), Frida::IsDamageActorReplaced());
+}
+
+Napi::Value PuppetApi::CompleteDying(const Napi::CallbackInfo& info)
+{
+  const uint32_t formId = NapiHelper::ExtractUInt32(info[0], "formId");
+  g_nativeCallRequirements.gameThrQ->AddTask(
+    [formId](Viet::Void) { ChangeForm::CompleteDying(formId); });
+  return info.Env().Undefined();
 }
 
 namespace {

@@ -295,6 +295,45 @@ TEST_CASE("A trap's kill of a hosted NPC is taken on a destruction record "
   Leave(p);
 }
 
+// ADR-048's B: a trap's script names the actor that set it off as its cause
+// (TrapOilPool's gasExplode: SetActorCause), on the game that set it off; a
+// death the trap's evidence backs, reported with no killer, credits the
+// player whose game took the trap from rest, whoever reports its later stages
+TEST_CASE("A trap's kill reported with no killer credits the player whose "
+          "game set the trap off",
+          "[TrapKill][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& draugr = Enter(p);
+  const NiPoint3 lamp =
+    p.worldState.GetFormAt<MpObjectReference>(kLamp).GetPos();
+  const NiPoint3 body = lamp + NiPoint3{ 120.f, 0.f, 0.f };
+  draugr.SetPos(body);
+
+  const auto stage = [&](Networking::UserId user, uint32_t n) {
+    DestructionStageMessage msg;
+    msg.refr = kLamp;
+    msg.stage = n;
+    msg.destroyed = false;
+    msg.served = false;
+    RawMessageData raw;
+    raw.userId = user;
+    p.GetActionListener().OnDestructionStage(raw, msg);
+  };
+  // the guest's fire takes the lamp from rest; the host's game reports the
+  // next stage it plays
+  stage(1, 1);
+  stage(0, 2);
+  {
+    LogCapture log;
+    ReportDeath(p, kDraugr, body);
+    REQUIRE(log.Count("the killer ff000fd2 credited as the trap's setter") ==
+            1);
+  }
+  REQUIRE(draugr.IsDead());
+  Leave(p);
+}
+
 TEST_CASE("A trap's note backs a death in its own cell alone",
           "[TrapKill][espm]")
 {

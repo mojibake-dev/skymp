@@ -14,6 +14,7 @@ import { partsPast } from "../../sync/boneAnchor";
 import { PlaceRefusal, RowRefusal, placeRefusal } from "../../sync/gripRow";
 import { liveNoRowHeld, noRowEntry } from "../../sync/kindCache";
 import { clearFollowedDown, clearOwnHanded, markFollowedDown, markOwnHanded } from "../../sync/knockState";
+import { DeadBodyFacts, streamCarries, trackedInPlace } from "../../sync/bodyStream";
 import { NiPoint3 } from "../../sync/movement";
 import { FOLLOW_SAMPLES_MAX, FollowBone, FollowBoneVelocity, FollowSample, FollowStep, PropFollow, bonesApart, lerpBones, segmentVelocities } from "../../sync/propFollow";
 import { simulatorOf } from "../../sync/propOwner";
@@ -803,6 +804,22 @@ export class PropService extends ClientListener {
             const prop = this.props.get(m.refr);
             if (prop) {
                 prop.restAgain = true;
+            }
+        }
+        // a word naming this seat for a dead body (the death's) puts the
+        // engine's own body in place (trackedInPlace): one the rescan
+        // tracked moments ago drops its grace, never put back at its record,
+        // and one not tracked yet is looked for at the next update
+        if (mine) {
+            const known = this.props.get(m.refr);
+            if (known === undefined) {
+                this.lastRescan = 0;
+            } else if (known.trackedAt !== 0 && trackedInPlace(known.live, this.isDeadBody(known.localId, known.refr), true)) {
+                known.trackedAt = 0;
+                if (!known.placed && !known.placing) {
+                    known.placed = true;
+                    known.placedAt = clockMs();
+                }
             }
         }
         // the knock's delay (0.07 to 0.13 s from the
@@ -1595,15 +1612,13 @@ export class PropService extends ClientListener {
     // body the update's read left out are read whole (readBody). Due samples
     // go out after the ticks, within the budget (sendDue)
     private stream(prop: Prop, refr: ObjectReference, now: number, read: Body | undefined) {
-        // physics rung 5: a body whose death fall this
-        // seat's settle still samples (sendInputsService, 5a's window) is the
-        // movement path's until that rest, the death word's grant included
-        // (its announce dropped: the settle is the death's stream, and an
-        // opening sample after it woke a resting body for nothing); the stream takes it from its first
-        // wake after, the baseline read then. A hand on it takes it at once:
-        // the settle hands it over (sendInputsService's streamsBody), since a
-        // dragged body never dwells and its settle samples move no view
-        if (this.isBody(prop) && !prop.held && this.controller.lookupListener(SendInputsService).bodySettling(prop.refr)) {
+        // a body whose death fall this seat's settle still samples
+        // (sendInputsService's window) is the settle's until that rest
+        // unless the stream carries it (bodyStream.ts streamCarries); the
+        // settle hands such a body over at its next sample (streamsBody).
+        // Left to the settle, its announce is dropped and the stream takes
+        // it from its first wake after, the baseline read then
+        if (this.isBody(prop) && !streamCarries(this.deadBodyFacts(prop)) && this.controller.lookupListener(SendInputsService).bodySettling(prop.refr)) {
             prop.lastSent = undefined;
             prop.announce = false;
             return;
@@ -3333,11 +3348,12 @@ export class PropService extends ClientListener {
                 }
             } else if (!prop) {
                 prop = PropService.newProp(c.refr, c.localId, c.formIdx, c.cell, c.distance, now, c.world, c.parts);
-                if (this.kinds.get(c.localId)?.live === true) {
-                    // a knocked actor is where its engine has it (never put
-                    // back at its record), and its knock's first second is
-                    // its flight: no grace
-                    prop.live = true;
+                const live = this.kinds.get(c.localId)?.live === true;
+                if (trackedInPlace(live, this.isDeadBody(c.localId, c.refr), this.namesMe(c.refr))) {
+                    // the engine's own body in place (bodyStream.ts
+                    // trackedInPlace): where its engine has it, never put
+                    // back at its record, and no grace
+                    prop.live = live;
                     prop.placed = true;
                     prop.placedAt = now;
                     prop.loaded3D = true;
@@ -3727,9 +3743,6 @@ export class PropService extends ClientListener {
         return prop !== undefined && (prop.imposing || this.followLive(prop, clockMs()));
     }
 
-    // physics rung 5: whether this seat streams the
-    // body (a hand on it, or its stream open), so sendInputsService's death
-    // settle hands it over and samples it no more
     bodyOwnedElsewhere(localId: number): boolean {
         // whether another seat's stream owns the knocked body of an actor this
         // seat's engine holds (a grip's or a throw's row this seat follows):
@@ -3755,9 +3768,23 @@ export class PropService extends ClientListener {
         return { held: !!prop.held, streaming: !!prop.streaming, followedLive: this.followedLive(refr) };
     }
 
+    // whether this seat's prop stream carries the body (bodyStream.ts
+    // streamCarries), so sendInputsService's death settle hands it over and
+    // samples it no more
     streamsBody(refr: number): boolean {
         const prop = this.props.get(refr);
-        return prop !== undefined && this.isBody(prop) && (prop.held || prop.streaming);
+        return prop !== undefined && this.isBody(prop) && streamCarries(this.deadBodyFacts(prop));
+    }
+
+    // what streamCarries reads of a tracked body
+    private deadBodyFacts(prop: Prop): DeadBodyFacts {
+        return { held: prop.held, streaming: prop.streaming, named: this.namesMe(prop.refr) };
+    }
+
+    // the prop row's word names this seat
+    private namesMe(refr: number): boolean {
+        const word = this.owners.get(refr);
+        return word !== undefined && word.player !== 0 && word.player === this.myId();
     }
 
     // whether this seat still runs the body's fall: its stream awake or held,
@@ -3774,6 +3801,13 @@ export class PropService extends ClientListener {
     followsBody(refr: number): boolean {
         const prop = this.props.get(refr);
         return prop !== undefined && this.isBody(prop) && (prop.imposing || this.followLive(prop, clockMs()));
+    }
+
+    // whether the reference is a dead NPC's body, not a knocked live one
+    // (kindOfBody's entry)
+    private isDeadBody(localId: number, refr: number): boolean {
+        const k = this.kinds.get(localId);
+        return k !== undefined && k.refr === refr && k.body === true && !k.live;
     }
 
     // whether the prop is a dead NPC's body (kindOfBody's entry)

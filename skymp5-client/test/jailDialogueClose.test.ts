@@ -35,6 +35,8 @@ const platform = new Proxy(
     Ui: { isMenuOpen: (name: string) => menus.has(name) },
     Game: {
       getFormEx: () => null,
+    isMovementControlsEnabled: () => true,
+    isActivateControlsEnabled: () => true,
       getPlayer: () =>
         player.loaded
           ? {

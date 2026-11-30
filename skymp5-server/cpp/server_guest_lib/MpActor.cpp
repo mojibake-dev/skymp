@@ -913,6 +913,30 @@ void MpActor::SetRelationshipRank(const FormDesc& other, int8_t rank)
   });
 }
 
+std::vector<MpChangeFormREFR::AiVariable> MpActor::GetAiVariables() const
+{
+  const auto& variables = ChangeForm().aiVariables;
+  return variables ? *variables : std::vector<MpChangeFormREFR::AiVariable>();
+}
+
+void MpActor::SetAiVariable(uint8_t index, float value)
+{
+  EditChangeForm([&](MpChangeFormREFR& changeForm) {
+    if (!changeForm.aiVariables.has_value()) {
+      changeForm.aiVariables = std::vector<MpChangeFormREFR::AiVariable>();
+    }
+    auto& variables = *changeForm.aiVariables;
+    for (auto& variable : variables) {
+      if (variable.index == index) {
+        variable.value = value;
+        return;
+      }
+    }
+    variables.push_back({ index, value });
+    std::sort(variables.begin(), variables.end());
+  });
+}
+
 void MpActor::VisitProperties(CreateActorMessage& message,
                               VisitPropertiesMode mode)
 {

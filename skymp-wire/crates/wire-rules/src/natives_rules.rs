@@ -1261,15 +1261,17 @@ pub fn ts_source(generated: &Generated) -> String {
     let mut out = String::from(TS_HEADER);
     out.push_str("\n// the record rows by their keep (Keep::Record): \"ref\" the ref state's, \"standing\"\n");
     out.push_str("// the standing's, \"own\" a player's own, \"marker\" a quest's map marker (an\n");
-    out.push_str("// everyone row, ADR-073 step 4's S6); a placement's is none of them (W3: the\n");
-    out.push_str("// platform never batches it)\n");
-    out.push_str("export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: \"ref\" | \"standing\" | \"own\" | \"marker\" } = {\n");
+    out.push_str("// everyone row, ADR-073 step 4's S6), \"ai\" an NPC's AI variables (ADR-062's\n");
+    out.push_str("// SetAV row as amended); a placement's is none of them (W3: the platform never\n");
+    out.push_str("// batches it)\n");
+    out.push_str("export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: \"ref\" | \"standing\" | \"own\" | \"marker\" | \"ai\" } = {\n");
     for row in &rows {
         let family = match row.keep {
             Keep::Record(RecordKind::RefState) => "ref",
             Keep::Record(RecordKind::Standing) => "standing",
             Keep::Record(RecordKind::PlayerOwn) => "own",
             Keep::Record(RecordKind::Marker) => "marker",
+            Keep::Record(RecordKind::AiVariables) => "ai",
             Keep::Record(RecordKind::Placement) | Keep::Nothing | Keep::Last | Keep::Evidence | Keep::Variable | Keep::Look(_) => continue,
         };
         out.push_str(&format!("  {}: {},\n", ts_text(&format!("{}.{}", row.cls, row.func)), ts_text(family)));
@@ -1726,11 +1728,11 @@ mod tests {
             assert_eq!(generated, committed);
             assert_eq!(generated.line(), committed.line());
         }
-        // the sixty-two live rows first (GetItemCount the last),
-        // every other native after them staged (S5), the dump's whole
+        // the sixty-three live rows first (SetActorValue's AI variables the
+        // last), every other native after them staged (S5), the dump's whole
         assert_eq!(table.len(), 1411);
-        assert_eq!(table.iter().position(|r| r.staged), Some(62));
-        assert!(table.iter().skip(62).all(|r| r.staged));
+        assert_eq!(table.iter().position(|r| r.staged), Some(63));
+        assert!(table.iter().skip(63).all(|r| r.staged));
         assert_eq!(index_of(&rows), natives::INDEX.to_vec());
         // every live row is a decided entry's, or a stopgap's whose only cell
         // is a hook naming its own deleting condition (the scene starts,
@@ -1797,6 +1799,7 @@ mod tests {
             ("Actor", &["SetFactionRank", "ModFactionRank", "RemoveFromFaction", "RemoveFromAllFactions", "SetCrimeFaction", "SetRelationshipRank"][..], "standing"),
             ("Actor", &["SetRace", "AddSpell", "RemoveSpell", "AddShout", "RemoveShout", "EquipItem", "ChangeHeadPart"][..], "own"),
             ("ObjectReference", &["AddToMap"][..], "marker"),
+            ("Actor", &["SetActorValue"][..], "ai"),
         ] {
             families.extend(funcs.iter().map(|f| format!("\"{cls}.{f}\": \"{family}\"")));
         }

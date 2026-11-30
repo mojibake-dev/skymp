@@ -412,12 +412,23 @@ pub enum RecordKind {
     /// record holding quest-owned markers (ADR-073 decision 2 (c)); deletes when
     /// that record serves them.
     Marker,
+    /// An NPC's AI variables (ADR-062's SetAV row as amended: its
+    /// simulator's, kept as its record so they follow the actor to the next
+    /// game that simulates it): Actor.SetActorValue on Variable01 to
+    /// Variable10, the values its packages' and idles' conditions read
+    /// (WebIdleExit's GetActorValue(Variable03) == 5, a webbed actor's sit
+    /// while Variable03 != 5), judged by wire-rules ai_variables, recorded on
+    /// the actor's change form and carried to every seat with a copy as
+    /// SetActorValue, at once and behind its create word. Any other actor
+    /// value the call names runs on the simulator alone, as before. R2:
+    /// recorded as the simulator's engine set it.
+    AiVariables,
 }
 
 impl RecordKind {
     /// The bridge's number for the kind: 1 the ref state, 2 the standing, 3
-    /// a placement, 4 a player's own, 5 a quest's map marker; 0 is no
-    /// record.
+    /// a placement, 4 a player's own, 5 a quest's map marker, 6 an NPC's AI
+    /// variables; 0 is no record.
     #[must_use]
     pub fn code(self) -> u8 {
         match self {
@@ -426,6 +437,7 @@ impl RecordKind {
             RecordKind::Placement => 3,
             RecordKind::PlayerOwn => 4,
             RecordKind::Marker => 5,
+            RecordKind::AiVariables => 6,
         }
     }
 }
@@ -1534,6 +1546,9 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         (RecordKind::Standing, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             Err(refusal(Code::Row, "the subject is no actor: a standing row is an NPC's".to_owned()))
         }
+        (RecordKind::AiVariables, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
+            Err(refusal(Code::Row, "the subject is no actor: an AI variable row is an NPC's".to_owned()))
+        }
         (_, SubjectKind::Actor) if facts.owner != 0 => {
             if facts.owner == facts.sender {
                 Ok(())
@@ -1541,7 +1556,7 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
                 Err(refusal(Code::Owner, format!("{:x} simulates {subject:x}, not the reporter", facts.owner)))
             }
         }
-        (RecordKind::Standing, SubjectKind::Actor) => Err(refusal(Code::Owner, format!("nobody simulates {subject:x}"))),
+        (RecordKind::Standing | RecordKind::AiVariables, SubjectKind::Actor) => Err(refusal(Code::Owner, format!("nobody simulates {subject:x}"))),
         (RecordKind::RefState | RecordKind::Placement, SubjectKind::Actor) => hosts_at_epoch(facts, facts.host, facts.host_epoch, UNSIMULATED),
         (RecordKind::RefState | RecordKind::Placement, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             hosts_at_epoch(facts, facts.owner, facts.owner_epoch, placed)
@@ -2847,7 +2862,7 @@ mod tests {
         // 62 table rows bound". The flip's AddItem and
         // RemoveItem stay in place as the player's own inventory, so nine rows are
         // the player's own, in player_own's order
-        assert_eq!(live().count(), 62);
+        assert_eq!(live().count(), 63);
         let own: Vec<(&str, &str)> = live().filter(|r| r.keep == Keep::Record(RecordKind::PlayerOwn)).map(|r| (r.cls, r.func)).collect();
         assert_eq!(own, crate::player_own::rows().collect::<Vec<_>>());
         assert_eq!(own.len(), 9);
@@ -2925,7 +2940,7 @@ mod tests {
                 // host for the ref state, the simulator for the standing, the
                 // reporter's own player for a player's own)
                 assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::State, Subject::SelfRef, Audience::Nobody, Relay::Never), "{name}");
-                assert!(matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn), "{name}");
+                assert!(matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables), "{name}");
             } else {
                 assert_eq!((r.relay, r.keep), (Relay::Never, Keep::Nothing), "{name}");
             }
@@ -2954,10 +2969,10 @@ mod tests {
         }
         let everyone: Vec<String> = live().filter(|r| r.kind == Kind::Everyone).map(|r| format!("{}.{}", r.cls, r.func)).collect();
         assert_eq!(everyone, ["Quest.SetCurrentStageID", "Quest.Start", "Quest.Stop", "GlobalVariable.SetValue", "ReferenceAlias.ForceRefTo", "ReferenceAlias.Clear", "ObjectReference.AddToMap"]);
-        // the flip's nineteen state rows, the three trap rows, the standing's six and
-        // rung 5's seven player's own; the two scene starts are creations,
-        // judged as state rows (channel_of)
-        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 35);
+        // the flip's nineteen state rows, the traps' three, the standing's six,
+        // rung 5's seven player's own and the AI variables' SetActorValue; the
+        // two scene starts are creations, judged as state rows (channel_of)
+        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 36);
         let creations: Vec<String> = live().filter(|r| r.kind == Kind::Create).map(|r| format!("{}.{}", r.cls, r.func)).collect();
         assert_eq!(creations, ["Scene.Start", "Scene.ForceStart"]);
         assert_eq!((row_index("Scene", "Start"), row_index("Scene", "ForceStart")), (Some(50), Some(51)));
@@ -3032,6 +3047,10 @@ mod tests {
         assert_eq!(records(RecordKind::Placement), ["PlaceAtMe", "PlaceActorAtMe"]);
         assert_eq!(records(RecordKind::Standing), ["SetFactionRank", "ModFactionRank", "RemoveFromFaction", "RemoveFromAllFactions", "SetCrimeFaction", "SetRelationshipRank"]);
         assert!(live().filter(|r| matches!(r.keep, Keep::Record(RecordKind::Standing))).all(|r| r.cls == "Actor"));
+        // ADR-062's SetAV row as amended: an NPC's AI variables, appended last
+        assert_eq!(records(RecordKind::AiVariables), ["SetActorValue"]);
+        assert_eq!(row_index("Actor", "SetActorValue"), Some(62));
+        assert_eq!(RecordKind::AiVariables.code(), 6);
         // rung 4's seven are appended: every earlier row keeps its place
         assert_eq!(row_index("ObjectReference", "ApplyHavokImpulse"), Some(33));
         assert_eq!(row_index("Actor", "SetFactionRank"), Some(34));
@@ -3067,8 +3086,8 @@ mod tests {
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
         assert_eq!(TABLE.len(), 1411);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1349);
-        assert_eq!(TABLE.iter().position(|r| r.staged), Some(62));
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1348);
+        assert_eq!(TABLE.iter().position(|r| r.staged), Some(63));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());
         let mut longest = 0usize;
@@ -3527,6 +3546,27 @@ mod tests {
         assert_eq!(code(&s.judge(row("Actor", "SetRelationshipRank"), &[Arg::Object(0x14)], &simulated(DRAUGR), 0)), Some(Code::Args));
         // ReferenceAlias.Clear is an everyone row: AliasFill 79 carries it
         assert_eq!(code(&s.judge(row("ReferenceAlias", "Clear"), &[], &hosted(COBWEB), 0)), Some(Code::Row));
+    }
+
+    // ADR-062's SetAV row as amended: SetActorValue is the AI variables'
+    // record row, its simulator's alone, as the standing's
+    #[test]
+    fn an_ai_variable_row_is_an_npcs_simulators_alone() {
+        let mut s = ScriptCalls::default();
+        let set_av = row("Actor", "SetActorValue");
+        let variable = [Arg::String, Arg::Number];
+        assert_eq!(recorded(&s.judge(set_av, &variable, &Facts { epoch: 0, ..simulated(DRAUGR) }, 0)), (DRAUGR, 1, RecordKind::AiVariables));
+        assert_eq!(code(&s.judge(set_av, &variable, &simulated(0x14), 0)), Some(Code::Row));
+        assert_eq!(code(&s.judge(set_av, &variable, &Facts { sender: GUEST, ..simulated(DRAUGR) }, 0)), Some(Code::Owner));
+        match s.judge(set_av, &variable, &unsimulated(AMBUSH), 0) {
+            Verdict::Refuse(r) => assert_eq!((r.code, r.why), (Code::Owner, "nobody simulates 380ba".to_owned())),
+            other => panic!("not refused: {other:?}"),
+        }
+        // a world object has no AI variables
+        for kind in [SubjectKind::WorldObject, SubjectKind::Record, SubjectKind::DoorOrContainer] {
+            assert_eq!(code(&s.judge(set_av, &variable, &Facts { kind, ..hosted(COBWEB) }, 0)), Some(Code::Row), "{kind:?}");
+        }
+        assert_eq!(code(&s.judge(set_av, &[Arg::String], &simulated(DRAUGR), 0)), Some(Code::Args));
     }
 
     #[test]

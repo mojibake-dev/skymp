@@ -5948,6 +5948,83 @@ void RecordStanding(
                msg.caller, msg.handler, applier, verdict.seq, relayed);
 }
 
+// ADR-062's SetAV row as amended (ADR-068 rung 4's state rows): an NPC's
+// simulator's SetActorValue, its AI variables (Variable01 to
+// Variable10, wire-rules ai_variables) recorded on the NPC's change form and
+// relayed at once to its other listeners as SetActorValue with the
+// variable's own spelling and the call's sequence (SpSnippet::Relay), so
+// every copy holds the value its packages' and idles' conditions read and
+// the next game that simulates the NPC reads it too. Any other actor value
+// ran on the simulator alone and is not recorded. Refusal once a minute per
+// reporter and code (E_AIVAR_VALUE). R2: the simulator's engine set the
+// value; it is bounded, never judged.
+void RecordAiVariable(
+  PartOne& partOne, MpActor& reporter, const ScriptCallMessage& msg,
+  const skymp::rules::ScriptCallVerdict& verdict, MpObjectReference* subject,
+  std::map<std::pair<uint32_t, std::string>,
+           std::pair<std::chrono::steady_clock::time_point, uint32_t>>&
+    refusals)
+{
+  MpActor* npc = subject ? subject->AsActor() : nullptr;
+  if (!npc || msg.args.size() < 2 || !msg.args[0] || !msg.args[1]) {
+    return;
+  }
+  const auto* name = std::get_if<std::string>(&*msg.args[0]);
+  const auto* value = std::get_if<double>(&*msg.args[1]);
+  if (!name || !value) {
+    return;
+  }
+  std::vector<skymp::rules::AiVariableValue> record;
+  for (const auto& variable : npc->GetAiVariables()) {
+    record.push_back({ variable.index, variable.value });
+  }
+  const auto rule = skymp::rules::ai_variable_judge(
+    *name, *value,
+    rust::Slice<const skymp::rules::AiVariableValue>(record.data(),
+                                                     record.size()));
+  if (rule.code == 3) {
+    return;
+  }
+  if (rule.code == 2) {
+    RefuseStateRow(refusals, reporter.GetFormId(), std::string(rule.name),
+                   fmt::format("[verb:scripts] {}: {:x} reports {}.{} on {:x} "
+                               "(from {}.{}): {}",
+                               std::string(rule.name), reporter.GetFormId(),
+                               msg.cls, msg.fn, npc->GetFormId(), msg.caller,
+                               msg.handler, std::string(rule.why)));
+    return;
+  }
+  if (rule.code == 1) {
+    spdlog::debug("[verb:scripts] {:x} reports {}.{} on {:x}: its AI "
+                  "variables hold it already",
+                  reporter.GetFormId(), msg.cls, msg.fn, npc->GetFormId());
+    return;
+  }
+  npc->SetAiVariable(rule.index, rule.value);
+  const std::string variable(rule.name);
+  std::vector<std::optional<
+    std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+    args;
+  args.push_back(variable);
+  args.push_back(static_cast<double>(rule.value));
+  SpSnippet relay("Actor", "SetActorValue", args, npc->GetFormId());
+  size_t relayed = 0;
+  for (MpActor* listener : npc->GetActorListeners()) {
+    if (!listener || listener == &reporter ||
+        partOne.serverState.UserByActor(listener) ==
+          Networking::InvalidUserId) {
+      continue;
+    }
+    relay.Relay(listener, verdict.seq);
+    ++relayed;
+  }
+  spdlog::info("[verb:scripts] {:x} reports {}.{} on {:x} (from {}.{}): its "
+               "AI variable {} recorded at {}, seq {}, relayed to {} game(s)",
+               reporter.GetFormId(), msg.cls, msg.fn, npc->GetFormId(),
+               msg.caller, msg.handler, variable, rule.value, verdict.seq,
+               relayed);
+}
+
 // a call's argument `i` as an object's form id (0 for None, an argument that
 // is no object, or none at `i`)
 uint32_t ObjectArgAt(const ScriptCallMessage& msg, size_t i)
@@ -7464,6 +7541,11 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   if (verdict.record == 2) {
     return RecordStanding(partOne, *reporter, msg, verdict, subject,
                           stateRowRefusals);
+  }
+  // ADR-062's SetAV row as amended: an NPC's AI variables, its simulator's
+  if (verdict.record == 6) {
+    return RecordAiVariable(partOne, *reporter, msg, verdict, subject,
+                            stateRowRefusals);
   }
   // ADR-068 rung 5: a player's own row, its subject the reporter's own
   // player at any epoch (the owner step reads none), judged by player_own

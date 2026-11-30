@@ -2,7 +2,7 @@
 //! facts from its world model and asks; wire-rules decides. Plain values both
 //! ways; the movement budgets and the game clock (ADR-021) live here.
 
-use wire_rules::{activation, actor_looks, actor_values, alias_fills, appearance, ash, attributes, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, rest, perks, ref_state, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_globals, world_streamer};
+use wire_rules::{activation, ai_variables, actor_looks, actor_values, alias_fills, appearance, ash, attributes, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, rest, perks, ref_state, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_globals, world_streamer};
 
 // the perk table's effect calls carry a CTDA's five parts flat, as add_condition does
 #[allow(clippy::too_many_arguments)]
@@ -1729,7 +1729,8 @@ mod ffi {
         /// standing, 3 a placement, 4 a player's own (rung 5: its subject
         /// 0x14, judged by player_own_judge after the owner step), 5 a
         /// quest's map marker (ADR-073 step 4's S6: its marker and
-        /// cause facts gathered).
+        /// cause facts gathered), 6 an NPC's AI variables (ADR-062's SetAV
+        /// row as amended, judged by ai_variable_judge).
         record: u8,
         /// The row's look channel, so the core gathers the subject's firing
         /// facts (ADR-068, wire-rules natives::Look): 0 never,
@@ -2413,6 +2414,35 @@ mod ffi {
         other: u32,
         /// The rank.
         rank: i8,
+    }
+
+    /// One AI variable's value on an NPC's record (wire-rules
+    /// ai_variables::Value).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    struct AiVariableValue {
+        /// The variable, 1 (Variable01) to 10 (Variable10).
+        index: u8,
+        /// Its value.
+        value: f32,
+    }
+
+    /// The AI variables' rule on one SetActorValue (wire-rules
+    /// ai_variables::judge).
+    #[derive(Debug, Clone, PartialEq)]
+    struct AiVariableVerdict {
+        /// 0 recorded (`index`, `value`, `name` the variable's own spelling
+        /// for the applier), 1 folded, 2 refused (`name` E_AIVAR_VALUE,
+        /// `why`), 3 the actor value is no AI variable.
+        code: u8,
+        /// The variable, 1 to 10, when recorded.
+        index: u8,
+        /// The value recorded.
+        value: f32,
+        /// The variable's spelling when recorded, the refusal's name when
+        /// refused; empty otherwise.
+        name: String,
+        /// Why, for a refusal's log; empty otherwise.
+        why: String,
     }
 
     /// The standing's rule on one call (wire-rules standing::judge).
@@ -3950,6 +3980,13 @@ mod ffi {
             crime_faction: u32,
             relationships: &[StandingRelation],
         ) -> StandingVerdict;
+        /// ADR-062's SetAV row as amended: one SetActorValue(`name`, `value`)
+        /// against the NPC's recorded AI variables (wire-rules
+        /// ai_variables::judge).
+        fn ai_variable_judge(name: &str, value: f64, record: &[AiVariableValue]) -> AiVariableVerdict;
+        /// The AI variable's own spelling for its index 1 to 10 (Variable03
+        /// for 3), the applier's argument; empty outside them.
+        fn ai_variable_name(index: u8) -> String;
 
         /// ADR-068 rung 4 (the script set, W3): a script's PlaceAtMe or
         /// PlaceActorAtMe by `caster` on `self_id`, which stood at (x, y,
@@ -4156,7 +4193,7 @@ mod ffi {
     }
 }
 
-pub use ffi::{CreatedVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, ScriptPropertyRow, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, RefStateVerdict, ScriptPlacementRow, ScriptRequestRow, ScriptSetOpen, StandingFaction, StandingRelation, StandingVerdict, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, QuestAliasRow, StreamerElection, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge, AvBase, CellHost, CellHostRow, CellFollowRow, AliasActorFill, CellMove, HostDecision, HostKind, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, GraphVariableKept, GraphVariableSlot, LookCallRow, ServedLookRow, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, PercentHold, AvChange, BondBreak, AvLegendary, AvMerge, AvSkill, AvSnapshot, BedFacts, BlockFacts, BlockSettings, CastCheck, CastClaim, CastFacts, CastHit, CastKind, ConeFacts, ConsoleDecision, DerivedParts, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, DeathBlast, HeadshotCheck, HeadshotFacts, HostilityFacts, JumpCheck, LookAppearance, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, DestructionRow, DestructionVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PropReturn, PropSampleFacts, PropSampleVerdict, QuestStageEntry, RaceFacts, Regen, RestFacts, RestRefusal, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, SummonDue, SummonFacts, SummonRow, SummonVerdict, PerkVerdict, TeleportLook, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, ThrallRecord, ScriptProperty, AshStep, AshCall, AshPlan};
+pub use ffi::{CreatedVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, ScriptPropertyRow, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, RefStateVerdict, ScriptPlacementRow, ScriptRequestRow, ScriptSetOpen, StandingFaction, StandingRelation, StandingVerdict, AiVariableValue, AiVariableVerdict, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, QuestAliasRow, StreamerElection, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge, AvBase, CellHost, CellHostRow, CellFollowRow, AliasActorFill, CellMove, HostDecision, HostKind, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, GraphVariableKept, GraphVariableSlot, LookCallRow, ServedLookRow, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, PercentHold, AvChange, BondBreak, AvLegendary, AvMerge, AvSkill, AvSnapshot, BedFacts, BlockFacts, BlockSettings, CastCheck, CastClaim, CastFacts, CastHit, CastKind, ConeFacts, ConsoleDecision, DerivedParts, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, DeathBlast, HeadshotCheck, HeadshotFacts, HostilityFacts, JumpCheck, LookAppearance, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, DestructionRow, DestructionVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PropReturn, PropSampleFacts, PropSampleVerdict, QuestStageEntry, RaceFacts, Regen, RestFacts, RestRefusal, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, SummonDue, SummonFacts, SummonRow, SummonVerdict, PerkVerdict, TeleportLook, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, ThrallRecord, ScriptProperty, AshStep, AshCall, AshPlan};
 
 fn verdict(v: wire_rules::Verdict) -> Verdict {
     Verdict { allowed: v.allowed, bound: v.bound }
@@ -6999,6 +7036,21 @@ fn standing_judge(
     }
 }
 
+fn ai_variable_name(index: u8) -> String {
+    ai_variables::name_of(index).unwrap_or_default().to_owned()
+}
+
+fn ai_variable_judge(name: &str, value: f64, record: &[AiVariableValue]) -> AiVariableVerdict {
+    let record: Vec<ai_variables::Value> = record.iter().map(|v| ai_variables::Value { index: v.index, value: v.value }).collect();
+    let out = |code, index, value, name: &str, why: String| AiVariableVerdict { code, index, value, name: name.to_owned(), why };
+    match ai_variables::judge(&record, name, value) {
+        ai_variables::Verdict::Recorded(v) => out(0, v.index, v.value, ai_variables::name_of(v.index).unwrap_or_default(), String::new()),
+        ai_variables::Verdict::Folded => out(1, 0, 0.0, "", String::new()),
+        ai_variables::Verdict::Refuse(why) => out(2, 0, 0.0, "E_AIVAR_VALUE", why),
+        ai_variables::Verdict::NotAiVariable => out(3, 0, 0.0, "", String::new()),
+    }
+}
+
 /// ADR-068 rung 4: the world streamer (wire-rules world_streamer).
 #[derive(Debug, Default)]
 pub struct WorldStreamer(world_streamer::WorldStreamer);
@@ -9073,6 +9125,18 @@ mod tests {
         let other = standing_judge("SetRelationshipRank", 0x1347b, 3, false, true, &[], 0, &[StandingRelation { other: 0x1347b, rank: 1 }]);
         assert_eq!((other.change, other.form, other.rank), (5, 0x1347b, 3));
         assert_eq!(standing_judge("AddToFaction", 0x5c84e, 0, true, false, &[], 0, &[]).code, 3);
+        // ADR-062's SetAV row as amended: SetActorValue is the AI variables'
+        // record row, and its rule records Variable01 to Variable10 alone
+        let name = ScriptArg { kind: 3, form_id: 0 };
+        let number = ScriptArg { kind: 2, form_id: 0 };
+        assert_eq!(script_call_subject("Actor", "SetActorValue", 0x39655, &[name, number]).record, 6);
+        let set = ai_variable_judge("variable03", 5.0, &[]);
+        assert_eq!((set.code, set.index, set.value, set.name.as_str()), (0, 3, 5.0, "Variable03"));
+        assert_eq!(ai_variable_judge("Variable03", 5.0, &[AiVariableValue { index: 3, value: 5.0 }]).code, 1);
+        let refused = ai_variable_judge("Variable03", f64::INFINITY, &[]);
+        assert_eq!((refused.code, refused.name.as_str()), (2, "E_AIVAR_VALUE"));
+        assert_eq!(ai_variable_judge("Aggression", 1.0, &[]).code, 3);
+        assert_eq!((ai_variable_name(3).as_str(), ai_variable_name(11).as_str()), ("Variable03", ""));
         // the script set through the Placements box
         let Ok(mut p) = new_placements("[]") else {
             return;

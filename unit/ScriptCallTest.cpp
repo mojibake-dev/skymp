@@ -714,6 +714,22 @@ TEST_CASE("An act on the guest's player a script the host runs for it goes "
   Leave(p);
 }
 
+TEST_CASE("An act served to the guest's game names the guest as the player "
+          "whose act it is, as that game names its own player",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  Act(p, 0, 0x14, "Game", "TeachWord", { WordFus() }, kGuestActor);
+  auto toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0].contains("acting"));
+  REQUIRE(toGuest[0]["acting"] == 0x14);
+  // an act carries no sequence: it is no relay of an owner's call
+  REQUIRE(!toGuest[0].contains("seq"));
+  Leave(p);
+}
+
 // an act on the player's own state: an iron vein's script (the ACTI reference
 // 0x10d4c0, MineOreScript) the host runs for the guest gives the player ore
 // (MISC 0x71cf3, OreIron) and a roll of a leveled list (LVLI 0x10e992,

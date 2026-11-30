@@ -2469,26 +2469,17 @@ mod tests {
         let mut s = ScriptCalls::default();
         let acting = Facts { kind: SubjectKind::Actor, acting: GUEST, acting_other: true, ..hosted(OWN_PLAYER) };
         for item in [0x71cf3, 0x0010_e992] {
-            let shaped = match s.shape_forward(add, &[Arg::Object(item), Arg::Number, Arg::Bool], HOST, OWN_PLAYER, 0) {
-                Ok(shaped) => shaped,
-                Err(r) => panic!("{r:?}"),
-            };
+            let Ok(shaped) = s.shape_forward(add, &[Arg::Object(item), Arg::Number, Arg::Bool], HOST, OWN_PLAYER, 0) else { panic!("the forward was refused") };
             let a = accepted(&s.owner(shaped, &acting));
             assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.seq), (Audience::Acting, GUEST, "ObjectReference", "AddItem", 0));
             assert_eq!(a.relay_args, &[0, 1, 2]);
         }
         // nobody else acting: nobody to send it to
-        let shaped = match s.shape_forward(add, &[Arg::Object(0x71cf3), Arg::Number, Arg::Bool], HOST, OWN_PLAYER, 0) {
-            Ok(shaped) => shaped,
-            Err(r) => panic!("{r:?}"),
-        };
+        let Ok(shaped) = s.shape_forward(add, &[Arg::Object(0x71cf3), Arg::Number, Arg::Bool], HOST, OWN_PLAYER, 0) else { panic!("the forward was refused") };
         assert_eq!(code(&s.owner(shaped, &Facts { acting_other: false, ..acting })), Some(Code::Owner));
         // a static on the player (Debug.SendAnimationEvent's reference): its
         // first argument is the reporter's id of the figure, its self the player
-        let shaped = match s.shape_forward(row("Debug", "SendAnimationEvent"), &[Arg::Object(u64::from(GUEST)), Arg::String], HOST, OWN_PLAYER, 0) {
-            Ok(shaped) => shaped,
-            Err(r) => panic!("{r:?}"),
-        };
+        let Ok(shaped) = s.shape_forward(row("Debug", "SendAnimationEvent"), &[Arg::Object(u64::from(GUEST)), Arg::String], HOST, OWN_PLAYER, 0) else { panic!("the forward was refused") };
         let a = accepted(&s.owner(shaped, &acting));
         assert_eq!((a.audience, a.relay_self, a.relay_fn), (Audience::Acting, 0, "SendAnimationEvent"));
         // the same latent row on a chest another seat owns is no act
@@ -2502,10 +2493,7 @@ mod tests {
         let show = row("Message", "Show");
         let mut s = ScriptCalls::default();
         let acting = Facts { kind: SubjectKind::Record, acting: GUEST, acting_other: true, ..hosted(0xe2bc9) };
-        let shaped = match s.shape_forward(show, &[Arg::Number; 9], HOST, 0xe2bc9, 0) {
-            Ok(shaped) => shaped,
-            Err(r) => panic!("{r:?}"),
-        };
+        let Ok(shaped) = s.shape_forward(show, &[Arg::Number; 9], HOST, 0xe2bc9, 0) else { panic!("the forward was refused") };
         let a = accepted(&s.owner(shaped, &acting));
         assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.seq), (Audience::Acting, 0xe2bc9, "Message", "Show", 0));
     }

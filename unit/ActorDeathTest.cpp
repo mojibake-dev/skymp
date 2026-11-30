@@ -962,6 +962,8 @@ TEST_CASE("A numbered hit on a hosted NPC reaches its host as a cause and "
   auto& other = Arrive(p, 1, kOther);
   Host(p, 0, 0x9810);
   auto& predator = Standing(p, kPredator);
+  // beside the players, within the other player's reach (ADR-093 item 6)
+  predator.SetPos(kForest + NiPoint3{ 100.f, 0.f, 0.f });
   predator.SetPercentages(ActorValues{}, nullptr);
   REQUIRE(predator.HostedBy() == &host);
   REQUIRE_FALSE(predator.IsDead());

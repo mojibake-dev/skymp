@@ -1048,8 +1048,8 @@ void Swings(PartOne& p, Networking::UserId user, uint32_t target)
 // HitTest's) of `aggressor`, an actor its game simulates, on `target`: the
 // target at full health, the cooldown past, then the deferred snippets. The
 // predator is a forest animal (LvlAnimalForestPredator, NpcFateTest's) and
-// the summon a flame atronach, so no humanoid reach or cone applies
-// (ActionListener's HumanoidNpc)
+// the summon a flame atronach, so no humanoid cone applies (ActionListener's
+// HumanoidNpc); reach does (ADR-093 item 6), and each stands within it
 void Strikes(PartOne& p, Networking::UserId user, uint32_t aggressor,
              uint32_t target)
 {

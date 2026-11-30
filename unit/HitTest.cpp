@@ -252,13 +252,15 @@ TEST_CASE("A melee hit on a player from beyond reach does nothing", "[Hit]")
   // an iron sword (reach 1.0) on a Nord
   // (height 1.03) reaches max(141 * 1.03, 162) = 162, plus both forward
   // extents (14 * 1.03 each) and 256 for stale positions: about 447 units.
-  // NPC targets too ("NPC melee reach and hit
-  // cone"): a humanoid NPC target (a playable race, not a created actor on
-  // the player's base) is gated as a player is; see CellHostTest.
+  // Every actor target is gated by reach (ADR-093 item 6); see HitRuleTest
+  // for the defender's positions within the tolerance, which this case sets
+  // to 0 so the bound is judged at each target's current position.
   // The aggressor faces north (+y) and every target stands on its heading,
   // so the hit cone never decides here but
   // for the two cases at the end.
   PartOne& p = GetPartOne();
+  const uint32_t tolerance = p.worldState.hitReachToleranceMs;
+  p.worldState.hitReachToleranceMs = 0;
   DoConnect(p, 0);
   DoConnect(p, 1);
   const uint32_t aggressor = 0xff000000;
@@ -302,10 +304,8 @@ TEST_CASE("A melee hit on a player from beyond reach does nothing", "[Hit]")
   REQUIRE(hitFrom(target, { 0, 400, 0 }));
   REQUIRE(!hitFrom(target, { 0, 500, 0 }));
   REQUIRE(!hitFrom(target, { 0, 2000, 0 }));
-  // the created actor carries the player's base (IsCreatedAsPlayer), so it is
-  // no humanoid NPC to the gate and keeps the old bound; the humanoid NPC
-  // case is CellHostTest's hosted resident
-  REQUIRE(hitFrom(npc, { 0, -2000, 0 }));
+  // an actor no user plays is judged by the same reach (ADR-093 item 6)
+  REQUIRE(!hitFrom(npc, { 0, -2000, 0 }));
 
   // within reach but behind the aggressor
   // (180 degrees off its heading, past any bound: 95 for a Nord, 80 for a
@@ -314,6 +314,7 @@ TEST_CASE("A melee hit on a player from beyond reach does nothing", "[Hit]")
   REQUIRE(!hitFrom(target, { 0, -100, 0 }));
   REQUIRE(hitFrom(target, { 50, 86.6f, 0 }));
 
+  p.worldState.hitReachToleranceMs = tolerance;
   p.DestroyActor(aggressor);
   p.DestroyActor(target);
   p.DestroyActor(npc);

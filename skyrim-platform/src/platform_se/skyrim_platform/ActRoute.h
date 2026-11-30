@@ -27,6 +27,10 @@ struct Facts
 {
   // the row's scoped column is the acting seat alone
   bool actingSeatAlone = false;
+  // the row's scoped column is on the acting player, and the call's subject
+  // (its self, or its first argument) is that player's figure here; the
+  // route does not read it: such a call runs here, on the figure
+  bool onActingPlayer = false;
   // the call runs inside another player's acting scope (ActingScope::Swaps)
   bool otherPlayerActs = false;
   // the scope's root is a press or an entry this game runs for its presser

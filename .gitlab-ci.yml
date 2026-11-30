@@ -230,6 +230,7 @@ server-build:
           - skyrim-platform/src/platform_se/skyrim_platform/OwnedObject.h
           - skyrim-platform/src/platform_se/skyrim_platform/FigureNoise.h
           - skyrim-platform/src/platform_se/skyrim_platform/DetectionReach.h
+          - skyrim-platform/src/platform_se/skyrim_platform/ForceGreet.h
         compare_to: refs/heads/canon
   script:
     - |

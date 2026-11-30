@@ -506,6 +506,12 @@ public:
   // ones past it
   uint32_t bodySettleMs = 15000;
   std::unordered_set<uint32_t> settlingBodies;
+  // ADR-093 item 6: how far back a melee hit's defender's own reported
+  // positions count toward the attacker's reach (server setting
+  // hitReachToleranceMs): a round trip and the attacker's copy of the
+  // defender following its reports, sent every 130 ms
+  // (skymp5-client sendInputsService.ts)
+  uint32_t hitReachToleranceMs = 400;
   // the sneak attack multiplier for bows, staffs and crossbows, which the
   // game names no setting for: measured against the engine
   // and set here (server setting sneakRangedMult); 0 keeps SkyMP's 1.3

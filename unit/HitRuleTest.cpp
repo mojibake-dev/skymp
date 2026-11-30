@@ -1,0 +1,184 @@
+#include "ActionListener.h"
+#include "HitMessage.h"
+#include "TestUtils.hpp"
+#include "wire_bridge_cxx/rules.h"
+#include <catch2/catch_all.hpp>
+#include <chrono>
+#include <memory>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
+#include <string>
+#include <thread>
+
+PartOne& GetPartOne();
+
+// ADR-093 item 6: a melee hit counts when the attacker's game registers it
+// and the defender's own game doesn't contradict it, one rule for an NPC's
+// hit and a player's: the defender's own reported positions within the
+// tolerance (a round trip and the copies' follow, the server setting
+// hitReachToleranceMs) put it within the attacker's reach. The defender's
+// engine is not asked to detect the hit.
+namespace {
+constexpr uint32_t kTamriel = 0x3c;
+constexpr uint32_t kC1 = 0xff000f71;
+constexpr uint32_t kC2 = 0xff000f72;
+// Riverwood's Sigrid (unit/NpcExists.cpp), loaded by a host's sighting as
+// CellHostTest loads her
+constexpr uint32_t kSigrid = 0x13483;
+const NiPoint3 kSigridPos{ 24063.7f, -45204.2f, -40.6f };
+const NiPoint3 kLanding{ 17225.f, -47204.f, -128.f };
+constexpr uint32_t kIronSword = 0x00012eb7;
+// MAG_EnchDraugrSwordFrost01 (Skyrim.esm 5bf0c), Bleak Falls' boss's
+// sword, enchanted with frost
+constexpr uint32_t kFrostSword = 0x0005bf0c;
+// Bleak Falls' boss, a leveled draugr (LvlDraugrAmbushBossMale)
+constexpr uint32_t kBoss = 0x0009bcd6;
+constexpr uint32_t kDraugrRace = 0x00000d53;
+
+const auto kWorn = [] {
+  Inventory::ExtraData extra;
+  extra.worn_ = true;
+  return extra;
+}();
+
+MpActor& Player(PartOne& p, Networking::UserId user, uint32_t id,
+                const NiPoint3& pos)
+{
+  DoConnect(p, user);
+  p.CreateActor(id, pos, 0, kTamriel);
+  p.SetUserActor(user, id);
+  return p.worldState.GetFormAt<MpActor>(id);
+}
+
+void Arm(MpActor& actor, uint32_t weapon)
+{
+  if (!actor.GetInventory().HasItem(weapon)) {
+    actor.AddItem(weapon, 1);
+  }
+  Equipment eq;
+  eq.inv.entries.push_back(Inventory::Entry(weapon, 1, kWorn));
+  actor.SetEquipment(eq);
+}
+
+// c1 hosts Riverwood's cell and has sighted Sigrid; c2 stands far north of
+// her
+MpActor& HostedSigrid(PartOne& p)
+{
+  p.worldState.npcEnabled = true;
+  REQUIRE(p.worldState.LookupFormByIdNoLoad(kSigrid) == nullptr);
+  Player(p, 0, kC1, kLanding);
+  Player(p, 1, kC2, kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
+  const auto cell = p.worldState.CellOf(kTamriel, kSigridPos);
+  REQUIRE(cell.has_value());
+  DoMessage(p, 0,
+            nlohmann::json{ { "t", MsgType::CellLoaded },
+                            { "cell", *cell },
+                            { "loaded", true } });
+  REQUIRE(p.GetCellHost(*cell).player == kC1);
+  DoMessage(p, 0,
+            nlohmann::json{
+              { "t", MsgType::ActorSightings },
+              { "sightings",
+                nlohmann::json::array({ nlohmann::json{
+                  { "refrId", kSigrid },
+                  { "worldOrCell", kTamriel },
+                  { "pos", { kSigridPos.x, kSigridPos.y, kSigridPos.z } },
+                  { "rot", { 0.f, 0.f, 0.f } } } }) } });
+  REQUIRE(p.worldState.LookupFormByIdNoLoad(kSigrid) != nullptr);
+  return p.worldState.GetFormAt<MpActor>(kSigrid);
+}
+
+// `aggressor`'s melee hit on `victim` as `user`'s game reports it (naming
+// the aggressor as `reported`, 0x14 for that game's own player); whether it
+// counts by the reach and cone rule (no E_HIT_REACH or E_HIT_CONE said),
+// whatever the damage that follows
+bool Hit(PartOne& p, Networking::UserId user, uint32_t aggressor,
+         MpActor& victim, uint32_t weapon, uint32_t reported = 0)
+{
+  struct LogCapture
+  {
+    std::shared_ptr<spdlog::logger> old = spdlog::default_logger();
+    std::ostringstream oss;
+    LogCapture()
+    {
+      auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(oss);
+      auto logger = std::make_shared<spdlog::logger>("hit-rule-test", sink);
+      logger->set_pattern("%v");
+      logger->set_level(spdlog::level::info);
+      spdlog::set_default_logger(logger);
+    }
+    ~LogCapture() { spdlog::set_default_logger(old); }
+  } log;
+  p.worldState.GetFormAt<MpActor>(aggressor).SetLastHitTime(
+    victim.GetFormId(),
+    std::chrono::steady_clock::now() - std::chrono::seconds(10));
+  RawMessageData raw;
+  raw.userId = user;
+  HitMessage hit;
+  hit.data.aggressor = reported ? reported : aggressor;
+  hit.data.target = victim.GetFormId();
+  hit.data.source = weapon;
+  p.GetActionListener().OnHit(raw, hit);
+  const std::string said = log.oss.str();
+  return said.find("E_HIT_REACH") == std::string::npos &&
+    said.find("E_HIT_CONE") == std::string::npos;
+}
+
+void Leave(PartOne& p)
+{
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+  if (p.worldState.LookupFormByIdNoLoad(kSigrid)) {
+    p.DestroyActor(kSigrid);
+  }
+}
+}
+
+TEST_CASE("A resident's hit on a player whose own reports stood within her "
+          "reach only before the tolerance is refused",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& sigrid = HostedSigrid(p);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+  Arm(sigrid, kIronSword);
+
+  // in her reach, then well past the tolerance, then far north
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 60.f, 0.f });
+  std::this_thread::sleep_for(
+    std::chrono::milliseconds(p.worldState.hitReachToleranceMs + 300));
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
+  REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));
+  Leave(p);
+}
+
+TEST_CASE("A refused hit with an enchanted weapon runs none of its "
+          "enchantment on the victim",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& sigrid = HostedSigrid(p);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+  Arm(sigrid, kFrostSword);
+
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
+  REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kFrostSword));
+  REQUIRE_FALSE(victim.HasRunningEffects());
+  Leave(p);
+}
+
+TEST_CASE("Bleak Falls' boss, a leveled draugr, is judged by its template's "
+          "race, not its base record's",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  const auto& form = p.worldState.LookupFormById(kBoss, nullptr, true);
+  REQUIRE(form);
+  REQUIRE(form->AsActor());
+  REQUIRE(form->AsActor()->GetRaceId() == kDraugrRace);
+  p.DestroyActor(kBoss);
+}

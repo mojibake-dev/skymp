@@ -1,3 +1,4 @@
+import { asksAgain } from "../../sync/dyingCompletion";
 import { logLab, logTrace } from "../../logging";
 import { Actor } from "skyrimPlatform";
 import { ApplyDeathStateEvent } from "../events/applyDeathStateEvent";
@@ -230,6 +231,20 @@ export class DeathService extends ClientListener {
   // kill mark, the puppet's rest and the loot block stay as for any kill; the
   // player's own death never comes this way (the dead check skips 0x14), so
   // the flag means nothing on that branch
+  // asks the platform to complete a killed copy's dying death now and on
+  // each update for the engine's dying timer (sync/dyingCompletion.ts); an
+  // ask on a copy not yet dying or dead already changes nothing
+  private completeDyingCopy(formId: number): void {
+    const firstAt = Date.now();
+    const ask = () => {
+      this.sp.completeDying(formId);
+      if (asksAgain(Date.now() - firstAt)) {
+        this.controller.once("update", ask);
+      }
+    };
+    ask();
+  }
+
   private killActor = (actor: Actor, killer: Actor | null = null, silent = false): void => {
     if (this.isPlayer(actor) === true) {
       this.playerDead = true;
@@ -308,6 +323,14 @@ export class DeathService extends ClientListener {
       // word never takes a held record over this seat's own engine's death
       // of an actor it simulates
       this.controller.lookupListener(ChangeFormService).onKilledHere(actor.getFormID(), silent);
+      // ADR-050 decision 2 (ChangeForm.cpp's read 5): a puppet's engine, its
+      // AI off, never completes the death this kill starts (the dying timer
+      // ticks in the AI update alone), so a copy whose owner's body falls
+      // walks dying until the record lands; the platform completes it on the
+      // game thread, asked each update while the kill's queued task lands
+      if (this.sp.isPuppet(actor.getFormID())) {
+        this.completeDyingCopy(actor.getFormID());
+      }
       // ADR-067 decision 6 (the exclusive container hold): the body is the
       // server's container, its activation blocked as a CONT's is
       // (dealWithRef's shape), so the engine's own loot menu never opens

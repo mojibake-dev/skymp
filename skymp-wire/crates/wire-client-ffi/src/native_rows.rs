@@ -114,6 +114,10 @@ pub const SKYMP_NATIVE_SCOPED_RUNS: u8 = 0;
 /// Scoped: inside another player's acting scope the call runs on the acting
 /// player's seat alone, skipped on the others by the row's cell.
 pub const SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE: u8 = 1;
+/// Scoped: inside another player's acting scope a call whose subject is the
+/// acting player's figure runs on the acting player's seat alone, on that
+/// seat's own player; on any other subject it runs as the scope has it.
+pub const SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER: u8 = 2;
 
 /// Parameter: Bool.
 pub const SKYMP_NATIVE_PARAM_BOOL: u8 = 0;
@@ -293,6 +297,7 @@ fn scoped_code(scoped: Scoped) -> u8 {
     match scoped {
         Scoped::Runs => SKYMP_NATIVE_SCOPED_RUNS,
         Scoped::ActingSeatAlone => SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE,
+        Scoped::OnActingPlayer => SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER,
     }
 }
 
@@ -501,7 +506,7 @@ mod tests {
             assert_eq!(scoped(cls, func), Some(SKYMP_NATIVE_SCOPED_RUNS), "{cls}.{func}");
         }
         assert_eq!(
-            rows.iter().filter(|r| r.staged == 0 && r.scoped != SKYMP_NATIVE_SCOPED_RUNS).count(),
+            rows.iter().filter(|r| r.staged == 0 && r.scoped == SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE).count(),
             0,
             "no live row is scoped to the acting seat"
         );
@@ -520,5 +525,27 @@ mod tests {
             unsafe { SkympNativeRows(std::ptr::null_mut()) },
             rows.as_ptr()
         );
+    }
+
+    // the platform reads the scope's cell by its code: a row on the acting
+    // player, a message's show, and a push that keeps its own route
+    #[test]
+    fn a_row_scoped_on_the_acting_player_reaches_the_platform_by_its_code() {
+        let mut n = 0usize;
+        // SAFETY: `n` is a writable usize for the call.
+        let rows = unsafe { SkympNativeRows(&mut n) };
+        assert!(!rows.is_null());
+        // SAFETY: SkympNativeRows returned `n` rows valid for the process.
+        let rows = unsafe { std::slice::from_raw_parts(rows, n) };
+        let scoped = |cls: &str, func: &str| {
+            rows.iter()
+                .find(|r| text(r.cls).eq_ignore_ascii_case(cls) && text(r.func).eq_ignore_ascii_case(func))
+                .map(|r| r.scoped)
+        };
+        assert_eq!(scoped("ObjectReference", "AddItem"), Some(SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER));
+        assert_eq!(scoped("Actor", "PlayIdle"), Some(SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER));
+        assert_eq!(scoped("Message", "Show"), Some(SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE));
+        assert_eq!(scoped("ObjectReference", "PushActorAway"), Some(SKYMP_NATIVE_SCOPED_RUNS));
+        assert_eq!(rows.iter().filter(|r| r.scoped == SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER).count(), 216);
     }
 }

@@ -13,7 +13,12 @@
 // (wire-rules natives' Audience::Acting). From a stage or a word another
 // game set (the root kRelayed), that game ran the same script and made the
 // act itself, so the call is skipped here and sent nowhere. Outside such a
-// scope, or for any other row, the call runs here.
+// scope, or for any other row, the call runs here. A native the scoped
+// column puts on the acting player (an item given, an idle played, a move:
+// any state or action row whose owner is asked) takes the same route when
+// its subject, its self or its first argument, is the acting player's
+// figure here: a player's own game owns that player, so the call never runs
+// on the figure. On any other subject such a row runs here.
 namespace ActRoute {
 
 enum class Route
@@ -27,6 +32,9 @@ struct Facts
 {
   // the row's scoped column is the acting seat alone
   bool actingSeatAlone = false;
+  // the row's scoped column is on the acting player, and the call's subject
+  // (its self, or its first argument) is that player's figure here
+  bool onActingPlayer = false;
   // the call runs inside another player's acting scope (ActingScope::Swaps)
   bool otherPlayerActs = false;
   // the scope's root is a press or an entry this game runs for its presser
@@ -35,7 +43,7 @@ struct Facts
 
 inline Route Of(const Facts& f)
 {
-  if (!f.actingSeatAlone || !f.otherPlayerActs) {
+  if ((!f.actingSeatAlone && !f.onActingPlayer) || !f.otherPlayerActs) {
     return Route::kRun;
   }
   return f.pressRoot ? Route::kForward : Route::kSkip;

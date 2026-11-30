@@ -49,8 +49,10 @@ public:
   // ADR-068 rung 4 (the standing's serve): a recorded state's applier
   // to one listener's game behind a create word, at once, no answer and no
   // sequence (several appliers serve one subject, and a receiver drops a
-  // seq at or below the last it took)
-  void Serve(MpActor* listener);
+  // seq at or below the last it took). `acting` names the player whose act
+  // the snippet runs as (an act a script another game ran for that player
+  // makes on it, ADR-086), as the listener's game names it, 0 for none
+  void Serve(MpActor* listener, uint32_t acting = 0);
 
   static VarValue VarValueFromSpSnippetReturnValue(
     const std::optional<std::variant<bool, double, std::string>>& returnValue);

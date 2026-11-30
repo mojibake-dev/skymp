@@ -3995,16 +3995,19 @@ Napi::Value PuppetApi::SetEngineDamageCut(const Napi::CallbackInfo& info)
   return info.Env().Undefined();
 }
 
-Napi::Value PuppetApi::TakeHitDamage(const Napi::CallbackInfo& info)
+Napi::Value PuppetApi::TakeHitNumber(const Napi::CallbackInfo& info)
 {
   const uint32_t aggressor =
     NapiHelper::ExtractUInt32(info[0], "aggressorFormId");
   const uint32_t target = NapiHelper::ExtractUInt32(info[1], "targetFormId");
-  const auto damage = Hooks::TakeHitNumber(aggressor, target);
-  if (!damage) {
+  const auto number = Hooks::TakeHitNumber(aggressor, target);
+  if (!number) {
     return info.Env().Null();
   }
-  return Napi::Number::New(info.Env(), *damage);
+  auto obj = Napi::Object::New(info.Env());
+  obj.Set("damage", Napi::Number::New(info.Env(), number->damage));
+  obj.Set("blockedShare", Napi::Number::New(info.Env(), number->blockedShare));
+  return obj;
 }
 
 Napi::Value PuppetApi::IsDamageActorReplaced(const Napi::CallbackInfo& info)

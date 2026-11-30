@@ -21,10 +21,10 @@ TEST_CASE("A weapon hit's number is taken by the report of its attacker and "
           "[HitNumber]")
 {
   HitNumber::Notes notes;
-  notes.Put(kPlayer, kBandit, 23.5f, 1000);
+  notes.Put(kPlayer, kBandit, { 23.5f, 0.f }, 1000);
   const auto taken = notes.Take(kPlayer, kBandit, 1010, kAge);
   REQUIRE(taken.has_value());
-  REQUIRE(*taken == 23.5f);
+  REQUIRE(taken->damage == 23.5f);
   REQUIRE_FALSE(notes.Take(kPlayer, kBandit, 1020, kAge).has_value());
 }
 
@@ -32,11 +32,11 @@ TEST_CASE("Of two hits on one victim, the report takes the newest number",
           "[HitNumber]")
 {
   HitNumber::Notes notes;
-  notes.Put(kPlayer, kBandit, 10.f, 1000);
-  notes.Put(kPlayer, kBandit, 30.f, 1005);
+  notes.Put(kPlayer, kBandit, { 10.f, 0.f }, 1000);
+  notes.Put(kPlayer, kBandit, { 30.f, 0.f }, 1005);
   const auto taken = notes.Take(kPlayer, kBandit, 1010, kAge);
   REQUIRE(taken.has_value());
-  REQUIRE(*taken == 30.f);
+  REQUIRE(taken->damage == 30.f);
 }
 
 TEST_CASE("Another pair's hit, and a hit older than the report's age, give "
@@ -44,9 +44,9 @@ TEST_CASE("Another pair's hit, and a hit older than the report's age, give "
           "[HitNumber]")
 {
   HitNumber::Notes notes;
-  notes.Put(kPlayer, kOther, 12.f, 1000);
+  notes.Put(kPlayer, kOther, { 12.f, 0.f }, 1000);
   REQUIRE_FALSE(notes.Take(kPlayer, kBandit, 1010, kAge).has_value());
-  notes.Put(kPlayer, kBandit, 12.f, 1000);
+  notes.Put(kPlayer, kBandit, { 12.f, 0.f }, 1000);
   REQUIRE_FALSE(
     notes.Take(kPlayer, kBandit, 1000 + kAge + 1, kAge).has_value());
 }

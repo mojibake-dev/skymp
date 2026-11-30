@@ -4,13 +4,21 @@
 // the server; a spell's hit carries none.
 import type { HitSourceKind } from "./hitSource";
 
+// a weapon hit's number as the hook noted it, and the share of the hit its
+// engine saw blocked, which the number already holds
+export interface HitNumberNote {
+    damage: number;
+    blockedShare: number;
+}
+
 // the report with the engine's number for a weapon's hit, as the hook noted it
 // (null: no note, the engine wrote nothing for the hit)
-export const withEngineDamage = <T extends { damage?: number }>(report: T, kind: HitSourceKind, noted: number | null): T => {
-    const { damage: _drop, ...rest } = report;
+export const withEngineDamage = <T extends { damage?: number; blockedShare?: number }>(report: T, kind: HitSourceKind, noted: HitNumberNote | null): T => {
+    const { damage: _drop, blockedShare: _dropShare, ...rest } = report;
     void _drop;
-    if (kind !== "weapon" || noted === null || !Number.isFinite(noted) || noted < 0) {
+    void _dropShare;
+    if (kind !== "weapon" || noted === null || !Number.isFinite(noted.damage) || noted.damage < 0) {
         return rest as T;
     }
-    return { ...rest, damage: noted } as T;
+    return { ...rest, damage: noted.damage } as T;
 };

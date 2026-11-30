@@ -1216,8 +1216,8 @@ struct HitNumberWrite
   {
     if (a_victim && a_attacker && a_attacker != a_victim) {
       std::lock_guard lock(g_hitNumberLock);
-      g_hitNumbers.Put(a_attacker->formID, a_victim->formID, a_damage,
-                       HitNumberNowMs());
+      g_hitNumbers.Put(a_attacker->formID, a_victim->formID,
+                       HitNumber::Number{ a_damage, 0.f }, HitNumberNowMs());
     }
     return func(a_victim, a_damage, a_attacker, a_killMove);
   }
@@ -1225,8 +1225,8 @@ struct HitNumberWrite
 };
 }
 
-std::optional<float> Hooks::TakeHitNumber(std::uint32_t attacker,
-                                          std::uint32_t victim)
+std::optional<HitNumber::Number> Hooks::TakeHitNumber(std::uint32_t attacker,
+                                                      std::uint32_t victim)
 {
   if (!g_hitNumberIn.load(std::memory_order_relaxed)) {
     return std::nullopt;

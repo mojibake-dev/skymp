@@ -7377,6 +7377,16 @@ mod tests {
     /// The firing facts of a call the core gathered none for (all zero).
     const NO_FIRING: TriggerFiringFacts = TriggerFiringFacts { reporter: 0, cell: 0, host: 0, loader: false, nearest: 0.0, trigger_size: 0.0 };
 
+    // ADR-093: the block is the victim's own; the core's weapon hit takes the
+    // share the hitter's engine saw back out of its number and applies the
+    // victim's
+    #[test]
+    fn a_hit_s_block_crosses_as_the_victim_s_own() {
+        assert!((blocked_damage(30.0, 0.25, 0.0) - 40.0).abs() < 1e-4);
+        assert!((blocked_damage(30.0, 0.25, 0.499) - 20.04).abs() < 1e-4);
+        assert_eq!(blocked_damage(3.712, 0.0, 0.0), 3.712);
+    }
+
     #[test]
     fn a_hosted_state_crosses_value_by_value() {
         let value = |reported: f32, recorded: f32| HostedValueFacts { reported, recorded, held: false, lowered: false, lowered_ago_ms: 0 };

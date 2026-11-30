@@ -3239,11 +3239,11 @@ TEST_CASE("A host's lead on a quest's alias actor is its claim, outlives a "
   // another seat's lead (c1's game runs her: E_CLAIM_NOT_SIMULATOR), a
   // package MS13 does not own (E_CLAIM_PACKAGE), a form that is no quest
   // (E_CLAIM_QUEST), a purpose the contract names none of (E_CLAIM_PURPOSE,
-  // past the validator): no row
+  // past the validator; 3 is a force-greet's): no row
   claim(1, *actor, 1, kMs13, kTravel);
   claim(0, *actor, 1, kMs13, kWorkTrader);
   claim(0, *actor, 1, 0x3b, kTravel);
-  claim(0, *actor, 3, kMs13, kTravel);
+  claim(0, *actor, 4, kMs13, kTravel);
   REQUIRE(leadsOf(kCamilla).empty());
   REQUIRE_FALSE(rowed(kCamilla));
   // the host's own lead from its travel package: its claim, and no word,

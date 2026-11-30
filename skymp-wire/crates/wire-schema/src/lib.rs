@@ -40,8 +40,7 @@ use bounded::{String, Vec};
 /// listed spell's objects and places its copies as reported.
 /// 23: SkillUse: a player's
 /// skill uses batched for the server's formulas.
-/// 24: LockReport, LockPrompt and CreateActorProps.lock: the
-/// server's lock state on every
+/// 24: LockReport, LockPrompt and CreateActorProps.lock (m4-locks): the server's lock state on every
 /// reference, the prompt and the report around the engine's minigame.
 /// 25: SetWeather: the server's
 /// weather for the place a player is in.
@@ -51,16 +50,14 @@ use bounded::{String, Vec};
 /// trigger reported by the player's game, the word the server's.
 /// 28: RelayedActivation: a linked
 /// activation the cell's host reported, told to the cell's other games.
-/// 29: CreateActorProps.restricted_races and .permitted_races (the permit,
-/// by race): the races
+/// 29: CreateActorProps.restricted_races and .permitted_races (the permit, m5-race-permit): the races
 /// the server restricts to listed profiles and the ones the player's own
 /// profile may wear, on its own CreateActor.
 /// 30: ObjectAnimation (ADR-059 decision 3):
 /// a world object's animation event the cell's host
 /// reported, recorded as its lastAnimation and told to the cell's other games.
 /// 31: TrapHit. 32: SpellCast's `decal` (the rune's glyph).
-/// 33: ChangeForm, ChangeFormAck and ChangeFormApply (ADR-065 system 1,
-/// the wire half): an
+/// 33: ChangeForm, ChangeFormAck and ChangeFormApply (ADR-065 system 1, adr065-sys1-wire): an
 /// actor's change form as the owner's engine serialized it, recorded by the
 /// server, acked by its hash and served to every seat that sees the actor.
 /// Their `t` numbers 72 to 74 and wire ids 80 to 82 are positional (the wire
@@ -104,8 +101,8 @@ use bounded::{String, Vec};
 /// and RelayedActivation's optional `entry` (1 OnTriggerEnter, 2
 /// OnTriggerLeave), a guest's entry into a trigger whose world script runs
 /// on the cell's host, relayed to the host alone; no new message, so the
-/// next free MsgType stays 81. And ScriptStateApply's `graph_vars`: a world
-/// object's behavior graph variables served beside
+/// next free MsgType stays 81. And ScriptStateApply's `graph_vars`: a world object's behavior graph variables
+/// served beside
 /// the record's view, each with its own sequence.
 /// 41: rung 5's quests (ADR-068 rung 5):
 /// QuestStage's optional `word` (1 a start, 2 a stop), `acting` (the acting
@@ -136,8 +133,8 @@ use bounded::{String, Vec};
 /// <Function>") on a seat's report, so the server refuses a run word, or a
 /// report it judges a start, whose cause is the seat's own; R2, the seat's
 /// own word.
-/// 44: ScriptCall's optional `landed`: on a
-/// leveled AddItem on the sender's own player, the bases
+/// 44: ScriptCall's optional `landed` (thuum D-R1 C's leveled gap): on a leveled AddItem on the sender's own
+/// player, the bases
 /// and counts the engine's roll put in its inventory, read inside the call's
 /// AddItemFunctor, so the server records the roll where it refused the list
 /// by name (E_SCRIPTCALL_LEVELED).
@@ -161,8 +158,7 @@ use bounded::{String, Vec};
 /// guard as at 45: the handshake's protocol id carries the number,
 /// where a refused server message would otherwise be dropped into a counter
 /// without a word.
-/// 47: ActorClaim's optional `purpose`, `quest`, `package` and `scene`
-/// (ADR-073 step 5a): a claim
+/// 47: ActorClaim's optional `purpose`, `quest`, `package` and `scene` (ADR-073 step 5a, m4-owners-5a): a claim
 /// names a talk, a quest's lead (its own package on its alias actor) or a
 /// scene its seat started, and outlives a grant into its cell. Taken as the
 /// number the merge order gives ADR-073's first step after canon's 44,
@@ -202,7 +198,7 @@ use bounded::{String, Vec};
 /// positional, so a 50 client's report arrives two presence bytes short and is
 /// refused as Malformed while the handshake passed (45's reason, 42's and
 /// 48's precedent).
-/// 52: MagicEffects' per-effect `caster` (ADR-060's return): the
+/// 52: MagicEffects' per-effect `caster` (ADR-060's return, m4-reanimate-return 7ae7d7c2): the
 /// server's form id of who applied each effect, 0 for none, so a fresh game
 /// that simulates a full thrall knows whether its own player is the
 /// thrall's caster and commands it. Merged after 51's
@@ -236,8 +232,7 @@ use bounded::{String, Vec};
 /// (45's reason: postcard writes one presence byte per Option, so a 54
 /// peer would misread every ScriptCall of a 55 client while the handshake
 /// passed).
-/// 56: ScriptState's and ScriptStateApply's optional `graph` (the wire half
-/// and its
+/// 56: ScriptState's and ScriptStateApply's optional `graph` (m4-graph-state c55f878e, its
 /// platform half): a world object's animation graph
 /// state as its owner's engine saves it for a 3D unload and a save, the
 /// engine's frame as lowercase hex; the server keeps the last one given and
@@ -265,16 +260,14 @@ use bounded::{String, Vec};
 /// so the field takes the next number (45's reason: postcard writes a
 /// struct's fields in order, so a 57 server would read a 58 client's Summon
 /// four bytes long while the handshake passed).
-/// 59: CreateActorProps' optional `summon_effect`: the summon effect a
-/// watcher's copy
+/// 59: CreateActorProps' optional `summon_effect`: the summon effect a watcher's copy
 /// of a summon plays the arrival art of, on its create word to every listener
 /// but the caster within the record's arrival window. 58 has shipped (a
 /// client and a server image carried it), so the field
 /// takes the next number (45's reason: postcard writes a struct's fields
 /// in order with one presence byte per Option, so a 58 peer would misread
 /// every CreateActor of a 59 server while the handshake passed).
-/// 60: RelayedActivation's `presser_inventory`: a player's press of a scripted
-/// world object relayed to the
+/// 60: RelayedActivation's `presser_inventory`: a player's press of a scripted world object relayed to the
 /// cell's host with the presser's recorded inventory, which the host's
 /// acting scope answers GetItemCount from. A new trailing field, so the
 /// number moves for 45's reason.
@@ -331,7 +324,10 @@ use bounded::{String, Vec};
 /// rate and its graph plays the turn. A 69 peer would misread every
 /// UpdateMovement.
 /// MsgTypes 84 to 87 (wire ids 92 to 95) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 70;
+/// 76: ActorClaim's purpose CLAIM_FORCE_GREET (3) with its `package`: the
+/// claimant's game runs the actor's ForceGreet package for its own player. Taken past 71 to 75, which other open
+/// branches carry. A 70 peer refuses the purpose.
+pub const SCHEMA_VERSION: u16 = 76;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

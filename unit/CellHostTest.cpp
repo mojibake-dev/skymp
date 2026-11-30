@@ -3048,6 +3048,78 @@ TEST_CASE("A guest's claim on a hosted NPC names the guest as the simulator "
   p.DestroyActor(kC2);
 }
 
+// a force-greet's claim, the actor's ForceGreet package to run on the
+// claimant's game for its own player
+TEST_CASE("A guest's force-greet claim on a hosted NPC, beyond activation "
+          "reach and naming the package its host reports running, names the "
+          "guest as the simulator; one naming another package is refused",
+          "[CellHost][Talk][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
+  REQUIRE(actor);
+  const NiPoint3 kAt = actor->GetPos();
+  const auto cell = p.worldState.CellOf(*actor);
+  REQUIRE(cell.has_value());
+  // the host beside the actor, the guest 500 units off (Whiterun's gate guard
+  // force-greets within 500 of the player, PACK 0xd198b), past a talk's reach
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 500.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+  p.TickCellHosts(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count()));
+  constexpr uint32_t kForceGreet = 0xd198b;
+  actor->SetHostedState(0, kForceGreet);
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  const auto claim = [&](Networking::UserId user, bool want,
+                         uint32_t package) {
+    RawMessageData raw;
+    raw.userId = user;
+    raw.unparsed = unparsed;
+    raw.unparsedLength = sizeof(unparsed);
+    ActorClaimMessage msg;
+    msg.idx = actor->GetIdx();
+    msg.claim = want;
+    msg.purpose = 3;
+    msg.package = package;
+    p.GetActionListener().OnActorClaim(raw, msg);
+  };
+
+  // naming another package than the host reports: refused, nothing moves
+  p.Messages().clear();
+  claim(1, true, 0xd198a);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  REQUIRE(PropertiesSentTo(p, 1).empty());
+
+  // naming the host's: c2 simulates, the word names it on both seats
+  p.Messages().clear();
+  claim(1, true, kForceGreet);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(p.worldState.HostOf(*actor) == &c2);
+  REQUIRE(LastHostedWord(p, 1, *actor) == "false");
+  REQUIRE(LastHostedWord(p, 0, *actor) == "true");
+
+  // the release: the host again
+  p.Messages().clear();
+  claim(1, false, kForceGreet);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  actor->SetHostedState(0, 0);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}
+
 // ADR-073 step 5a (R-C2): the game
 // running a quest's own package on the quest's alias actor claims her for
 // the quest's lead, and a scene's starter its actors. Skyrim.esm as read on
@@ -3167,11 +3239,11 @@ TEST_CASE("A host's lead on a quest's alias actor is its claim, outlives a "
   // another seat's lead (c1's game runs her: E_CLAIM_NOT_SIMULATOR), a
   // package MS13 does not own (E_CLAIM_PACKAGE), a form that is no quest
   // (E_CLAIM_QUEST), a purpose the contract names none of (E_CLAIM_PURPOSE,
-  // past the validator): no row
+  // past the validator; 3 is a force-greet's): no row
   claim(1, *actor, 1, kMs13, kTravel);
   claim(0, *actor, 1, kMs13, kWorkTrader);
   claim(0, *actor, 1, 0x3b, kTravel);
-  claim(0, *actor, 3, kMs13, kTravel);
+  claim(0, *actor, 4, kMs13, kTravel);
   REQUIRE(leadsOf(kCamilla).empty());
   REQUIRE_FALSE(rowed(kCamilla));
   // the host's own lead from its travel package: its claim, and no word,

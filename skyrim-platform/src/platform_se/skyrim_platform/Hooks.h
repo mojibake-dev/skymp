@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -27,5 +28,10 @@ GetBoundNatives();
 // the seam's read-back at its first parked call
 std::pair<std::uintptr_t, std::uintptr_t> AddItemFunctorSlotWas();
 bool AddItemFunctorSlotHolds();
+
+// the actors whose force-greet started on this game since the last take
+// (the force-greet hook, Hooks.cpp), by form id, oldest first; the take
+// empties them
+std::vector<std::uint32_t> TakeForceGreetStarts();
 
 }

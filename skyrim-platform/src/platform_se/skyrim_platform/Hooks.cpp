@@ -4,6 +4,7 @@
 #include "EventHandler.h"
 #include "EventsApi.h"
 #include "FigureNoise.h"
+#include "ForceGreet.h"
 #include "FridaHookHandler.h"
 #include "FridaHooks.h"
 #include "Hosted.h"
@@ -1700,6 +1701,68 @@ Hooks::GetBoundNatives()
   return hook::internal::g_boundNatives;
 }
 
+/**
+ * The force-greet hook (ForceGreet.h; ADR-063). A force-greet opens its
+ * dialogue through Actor::SetDialogueWithPlayer (Address Library 37200, the
+ * slot 0x41 override of Character's vtable, CommonLibSSE-NG
+ * include/RE/A/Actor.h:288) with its force-greet argument true, aimed at this
+ * game's own player. A force-greet runs on the game whose engine simulates
+ * the actor (Hosted::SimulatedHere): this game's own NPC, or one whose claim
+ * this game holds. A copy's start is refused, as when a copy's AI runs while
+ * its seat is awaited. A start that runs is queued for the client
+ * (TakeForceGreetStarts), which claims the actor for this game's player so
+ * no other game greets with it at the same time. A dialogue the player opens
+ * passes the false argument and is not touched
+ */
+namespace {
+std::mutex g_forceGreetMutex;
+std::vector<std::uint32_t> g_forceGreetStarts;
+std::atomic<std::uint64_t> g_forceGreetsRefused{ 0 };
+
+struct CharacterSetDialogueWithPlayer
+{
+  static bool thunk(RE::Character* a_this, bool a_flag, bool a_forceGreet,
+                    RE::TESTopicInfo* a_topic)
+  {
+    if (a_this && a_forceGreet) {
+      const std::uint32_t id = a_this->GetFormID();
+      if (ForceGreet::Refuse(a_forceGreet, Hosted::SimulatedHere(id))) {
+        const std::uint64_t n = ++g_forceGreetsRefused;
+        if ((n & (n - 1)) == 0) {
+          logger::info("[verb:npc-talk] a force-greet by {:x} refused: this "
+                       "game does not simulate it ({} so far)",
+                       id, n);
+        }
+        return false;
+      }
+      std::lock_guard lock(g_forceGreetMutex);
+      if (g_forceGreetStarts.size() < 64) {
+        g_forceGreetStarts.push_back(id);
+      }
+    }
+    return func(a_this, a_flag, a_forceGreet, a_topic);
+  }
+  static inline REL::Relocation<decltype(thunk)> func;
+};
+
+void InstallForceGreetHook()
+{
+  REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_Character[0] };
+  CharacterSetDialogueWithPlayer::func =
+    vtbl.write_vfunc(0x41, CharacterSetDialogueWithPlayer::thunk);
+  logger::info("[verb:npc-talk] force-greet hook installed on Character's "
+               "SetDialogueWithPlayer (37200)");
+}
+}
+
+std::vector<std::uint32_t> Hooks::TakeForceGreetStarts()
+{
+  std::vector<std::uint32_t> starts;
+  std::lock_guard lock(g_forceGreetMutex);
+  starts.swap(g_forceGreetStarts);
+  return starts;
+}
+
 void Hooks::Install()
 {
   // InstallOnFrameUpdateHook();
@@ -1718,6 +1781,7 @@ void Hooks::Install()
   InstallConditionPlayerHook();
   InstallBarkHook();
   InstallGreetingHook();
+  InstallForceGreetHook();
 
   logger::info("CommonLib hooks installed.");
 }

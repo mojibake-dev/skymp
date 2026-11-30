@@ -19,7 +19,10 @@
 // set, so a talk reads and writes as before. A lead's release may say `why`: 1
 // the sender's game started a package that is not one of
 // the quest's own, 2 the actor is no longer loaded in the sender's game; its
-// own report (R2). The contract is skymp-wire's (wire-schema skymp.rs,
+// own report (R2). Since SCHEMA_VERSION 76 a purpose 3 is a force-greet
+// (`package`: the actor's ForceGreet package as its host reports it
+// running), run on the claimant's game for its own player; a talk's gates
+// but the reach. The contract is skymp-wire's (wire-schema skymp.rs,
 // ActorClaim, MsgType 56, wire id 64).
 struct ActorClaimMessage : public MessageBase<ActorClaimMessage>
 {
@@ -41,12 +44,13 @@ struct ActorClaimMessage : public MessageBase<ActorClaimMessage>
 
   uint32_t idx = 0;
   bool claim = true;
-  // since SCHEMA_VERSION 47: 0 a talk, 1 a lead, 2 a scene (a u8 on the
-  // wire); absent means a talk
+  // since SCHEMA_VERSION 47: 0 a talk, 1 a lead, 2 a scene, and since 76 3
+  // a force-greet (a u8 on the wire); absent means a talk
   std::optional<uint32_t> purpose;
   // a lead's or a scene's QUST, in the load order both ends share
   std::optional<uint32_t> quest;
-  // a lead's PACK, the package the sender's engine runs on the actor
+  // a lead's PACK, the package the sender's engine runs on the actor; a
+  // force-greet's, the package the actor's host reports
   std::optional<uint32_t> package;
   // a scene's SCEN
   std::optional<uint32_t> scene;

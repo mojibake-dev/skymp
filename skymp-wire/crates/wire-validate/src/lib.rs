@@ -4068,6 +4068,28 @@ mod tests {
         assert_eq!(validate(&purposed(Some(CLAIM_SCENE), argument_quest, None, argument), &mut guard, 1_000), Err(Reject::Rate));
     }
 
+    // a force-greet's claim names the package its host's engine reports
+    // running on the actor (Whiterun's gate guard's WhiterunGateGuardForcegreet
+    // 0xd198b, Skyrim.esm), and no quest or scene
+    #[test]
+    fn a_force_greet_claim_names_its_package_alone() {
+        use wire_schema::skymp::CLAIM_FORCE_GREET;
+        let forcegreet = Some(0xd198b);
+        assert_eq!(validate_server(&purposed(Some(CLAIM_FORCE_GREET), None, forcegreet, None)), Ok(()));
+        let release = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_FORCE_GREET), package: forcegreet, ..Default::default() });
+        assert_eq!(validate_server(&release), Ok(()));
+        let refused = [
+            purposed(Some(CLAIM_FORCE_GREET), None, None, None),
+            purposed(Some(CLAIM_FORCE_GREET), Some(0x39645), forcegreet, None),
+            purposed(Some(CLAIM_FORCE_GREET), None, forcegreet, Some(0x3839b)),
+            purposed(Some(CLAIM_FORCE_GREET), None, Some(0), None),
+            purposed(Some(CLAIM_FORCE_GREET), None, Some(0xff00_0001), None),
+        ];
+        for m in refused {
+            assert_eq!(validate_server(&m), Err(Reject::Range), "{m:?}");
+        }
+    }
+
     proptest! {
         // any purpose and any forms: a verdict, never a panic, and the
         // verdict the shape gives

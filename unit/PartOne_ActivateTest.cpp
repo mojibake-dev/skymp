@@ -17,28 +17,11 @@ extern espm::Loader& GetEspmLoader();
 constexpr auto kRelootWindow = std::chrono::milliseconds(1000);
 constexpr auto kRelootWait = kRelootWindow + std::chrono::milliseconds(250);
 
-class FakeDamageFormula : public IDamageFormula
-{
-public:
-  [[nodiscard]] float CalculateDamage(const MpActor&, const MpActor&,
-                                      const HitData&) const override
-  {
-    return 25.f;
-  }
-
-  [[nodiscard]] float CalculateDamage(const MpActor&, const MpActor&,
-                                      const SpellCastData&) const override
-  {
-    return 25.f;
-  }
-};
-
 // Actually, there are a few utils
 espm::CompressedFieldsCache g_dummyCache;
 PartOne& GetPartOne()
 {
   auto instance = std::make_shared<PartOne>();
-  instance->SetDamageFormula(std::make_unique<FakeDamageFormula>());
 
   instance->worldState.AttachScriptStorage(
     std::make_shared<DirectoryScriptStorage>(TEST_PEX_DIR));

@@ -3416,6 +3416,7 @@ TEST_CASE("A hosted resident's melee hit its host reports is gated by reach",
     hit.data.aggressor = kSigrid;
     hit.data.target = kC2;
     hit.data.source = ironSword;
+    hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
     p.GetActionListener().OnHit(raw, hit);
     return victim.GetChangeForm().actorValues.healthPercentage < 1.f;
   };

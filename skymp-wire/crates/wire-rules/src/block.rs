@@ -114,6 +114,28 @@ pub fn blocked_share(s: &BlockSettings, f: &BlockFacts) -> f32 {
     }
 }
 
+/// The damage a weapon hit deals, the block being the victim's own
+/// (ADR-093). `damage` is the number the engine that registered the hit
+/// computed, which holds the share of the hit that engine saw blocked
+/// (`seen`, its HitData.percentBlocked) as (1 - seen) times the hit: its
+/// block pass (ID 44014) multiplies it in, and only multipliers touch the
+/// number after it. That share is taken back out and the share the victim's
+/// own block stops (`victim`, [`blocked_share`] on the server's records of
+/// the victim's game) applied. A share seen whole (1, which only a cap of 100
+/// allows) leaves nothing to take it back out of, and the number stands.
+/// Shares are held to 0 to 1; a number below 0 or not a number deals
+/// nothing.
+#[must_use]
+pub fn blocked_damage(damage: f32, seen: f32, victim: f32) -> f32 {
+    if !damage.is_finite() || damage <= 0.0 {
+        return 0.0;
+    }
+    let share = |s: f32| if s.is_finite() { s.clamp(0.0, 1.0) } else { 0.0 };
+    let (seen, victim) = (share(seen), share(victim));
+    let whole = if seen < 1.0 { damage / (1.0 - seen) } else { damage };
+    whole * (1.0 - victim)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +232,41 @@ mod tests {
         assert!(near(blocked_share(&SKYRIM, &BlockFacts { shield_rating: f32::INFINITY, ..iron_shield() }), 0.0));
         let negative = BlockFacts { shield_rating: -50.0, block_skill: -10.0, shield_perks: -3.0, ..iron_shield() };
         assert!(near(blocked_share(&SKYRIM, &negative), 0.45));
+    }
+
+    #[test]
+    fn the_share_the_hitter_s_engine_saw_is_taken_back_out() {
+        // a hit of 40, a quarter of it blocked in the hitter's engine, on a
+        // victim not blocking
+        assert!(near(blocked_damage(30.0, 0.25, 0.0), 40.0));
+        // a hit no engine saw blocked passes as it came
+        assert_eq!(blocked_damage(3.712, 0.0, 0.0), 3.712);
+    }
+
+    #[test]
+    fn the_victim_s_own_block_stops_its_share() {
+        // unseen by the hitter's engine, blocked by the victim's shield
+        assert!(near(blocked_damage(40.0, 0.0, 0.499), 20.04));
+        // seen by both: the victim's share in place of the hitter's
+        assert!(near(blocked_damage(30.0, 0.25, 0.499), 20.04));
+    }
+
+    #[test]
+    fn a_whole_block_seen_leaves_the_number_as_it_came() {
+        assert_eq!(blocked_damage(0.0, 1.0, 0.0), 0.0);
+        assert!(near(blocked_damage(5.0, 1.0, 0.5), 2.5));
+        // a share above 1 is a whole one
+        assert!(near(blocked_damage(5.0, 1.5, 0.0), 5.0));
+    }
+
+    #[test]
+    fn nonsense_deals_nothing_and_a_nonsense_share_is_none() {
+        assert_eq!(blocked_damage(f32::NAN, 0.0, 0.0), 0.0);
+        assert_eq!(blocked_damage(f32::INFINITY, 0.0, 0.0), 0.0);
+        assert_eq!(blocked_damage(-4.0, 0.0, 0.0), 0.0);
+        assert!(near(blocked_damage(10.0, f32::NAN, 0.0), 10.0));
+        assert!(near(blocked_damage(10.0, -0.5, 0.0), 10.0));
+        assert!(near(blocked_damage(10.0, 0.0, -1.0), 10.0));
+        assert!(near(blocked_damage(10.0, 0.0, f32::NAN), 10.0));
     }
 }

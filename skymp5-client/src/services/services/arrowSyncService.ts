@@ -9,10 +9,10 @@ import { RemoteServer } from "./remoteServer";
 // a neighbour's arrow flies on this screen. The
 // server sends each shot it took from another player (ArrowShot); this game
 // launches the arrow from that player's figure along its shooter's aim
-// (TESModPlatform.LaunchArrow). The figure's arrow is drawn: a figure deals
-// no damage here (formView.ts, attackDamageMult 0), and the hit that counts
-// is the shooter's own game's, checked by the server. Natives need the VM's
-// context, so a shot waits for the next update.
+// (TESModPlatform.LaunchArrow). The figure's arrow is drawn: the damage cut
+// drops a figure's damage here (the platform's DamageActor replacement), and
+// the hit that counts is the shooter's own game's, checked by the server.
+// Natives need the VM's context, so a shot waits for the next update.
 export class ArrowSyncService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {
         super();

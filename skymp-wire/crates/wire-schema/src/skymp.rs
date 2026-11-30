@@ -909,12 +909,22 @@ wire_struct! {
         pub source: u32,
         /// Who was hit.
         pub target: u32,
+        /// The damage the engine that registered the hit computed, before
+        /// difficulty (its HitData.totalDamage as ProcessHitVictim hands it to
+        /// the damage writer; ADR-093); absent for a spell's hit.
+        pub damage: Option<f32>,
+        /// The share of the hit that engine saw blocked, 0 to 1 (its
+        /// HitData.percentBlocked, CommonLibSSE-NG include/RE/H/HitData.h:66),
+        /// already taken out of `damage`; the server takes it back out and
+        /// applies the victim's own block (ADR-093). Absent as 0.
+        pub blocked_share: Option<f32>,
     }
 }
 
 wire_struct! {
-    /// MsgType 17. Client to server, reliable: a hit the client saw (R1
-    /// intent; the server computes the damage). Not idempotent.
+    /// MsgType 17. Client to server, reliable: a hit the client's engine
+    /// registered and the damage it computed (R1: the server checks and
+    /// records it, ADR-093). Not idempotent.
     pub struct OnHit {
         /// `"t": 17`.
         #[serde(default)]

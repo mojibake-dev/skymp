@@ -144,6 +144,7 @@ void Swings(PartOne& p, MpActor& aggressor, uint32_t target, uint32_t weapon)
   hit.data.aggressor = aggressor.GetFormId();
   hit.data.target = target;
   hit.data.source = weapon;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
 }
 

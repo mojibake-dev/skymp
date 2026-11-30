@@ -2,9 +2,11 @@
 # (profiles 9 and 10, actors 0xff000002 and 0xff000003: see melee-reach),
 # both at the spawn. c1 rests an hour at 2 s, before any fight: the fixed
 # server restores it to full and tells it (ChangeValues); the legacy server
-# has no RestIntent. c2 sends a bare-handed hit on c1 at 3.5 s; standing on
-# each other passes the cone, and both servers lower c1's health. c1 rests
-# again at 5 s and at 16 s: the fixed server refuses both, the first inside
+# has no RestIntent. c2 sends a bare-handed hit on c1 at 3.5 s, carrying
+# the damage c2's game computed (ADR-093), 3.712, the legacy server's own
+# for it; standing on each other passes the cone, and both servers lower
+# c1's health alike. c1 rests again at 5 s and at 16 s: the fixed server
+# refuses both, the first inside
 # the 10 s after the hit and the second in the fight, which lasts a minute
 # without a hit unless the players walk apart (ADR-023); the legacy
 # server cannot answer. c2 steps aside at 17 s so it outlives c1 and sees c1
@@ -16,7 +18,7 @@ clients:
   c2: {profile_id: 10}
 steps:
   - {client: c1, at_ms: 2000, send: {t: 35, hours: 1, sleep: false}}
-  - {client: c2, at_ms: 3500, send: {t: 17, data: {aggressor: 20, target: 4278190082, source: 500, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0}}}
+  - {client: c2, at_ms: 3500, send: {t: 17, data: {aggressor: 20, target: 4278190082, source: 500, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0, damage: 3.712}}}
   - {client: c1, at_ms: 5000, send: {t: 35, hours: 1, sleep: false}}
   - {client: c1, at_ms: 16000, send: {t: 35, hours: 1, sleep: false}}
   - {client: c2, at_ms: 17000, move: {dx: 1, dy: 0}}

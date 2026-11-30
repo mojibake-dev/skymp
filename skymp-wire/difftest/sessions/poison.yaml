@@ -9,8 +9,9 @@
 # reports the box's Yes (the PoisonedWeapon event): the fixed server spends
 # the poison and marks the dagger with one dose (its inventory sent to c1
 # with the mark); the legacy server drinks it, and has c2's game drink it on
-# c1's figure. At 3.5 s c1 hits itself with the dagger, as the server's
-# PoisonTest does: the fixed server runs the poison's effects on c1, tells
+# c1's figure. At 3.5 s c1 hits itself with the dagger, carrying its game's
+# damage, 3.712 (ADR-093), as the server's PoisonTest does: the fixed
+# server runs the poison's effects on c1, tells
 # both games (MagicEffects), and spends the dose, the dagger back as it was,
 # where it was (the inventory equal to the legacy server's after its drink).
 # The poison's ticks send c1 its health at the effect's pace, as many as the
@@ -30,7 +31,7 @@ steps:
   - {client: c1, at_ms: 2000, send: {t: 12, data: {t: 12, commandName: additem, args: [20, 363771, 1]}}}
   - {client: c1, at_ms: 2300, send: {t: 5, idx: "{{idx}}", data: {inv: {entries: [{baseId: 80254, count: 1, worn: true}]}, numChanges: 1}}}
   - {client: c1, at_ms: 3000, send: {t: 11, baseId: 363771}}
-  - {client: c1, at_ms: 3500, send: {t: 17, data: {aggressor: 20, target: 20, source: 80254, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0}}}
+  - {client: c1, at_ms: 3500, send: {t: 17, data: {aggressor: 20, target: 20, source: 80254, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0, damage: 3.712}}}
   - {client: c2, at_ms: 0, move: {dx: 50}}
   - {client: c2, at_ms: 3500, move: {dx: 60}}
 divergences:

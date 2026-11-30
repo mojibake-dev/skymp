@@ -14,11 +14,6 @@
 #include "ScampServerListener.h"
 #include "WireServer.h"
 #include "condition_functions/ConditionFunctionFactory.h"
-#include "formulas/DamageMultConditionalFormula.h"
-#include "formulas/DamageMultFormula.h"
-#include "formulas/SweetPieDamageFormula.h"
-#include "formulas/SweetPieSpellDamageFormula.h"
-#include "formulas/TES5DamageFormula.h"
 #include "gamemode_events/DeathEvent.h"
 #include "libespm/IterateFields.h"
 #include "papyrus-vm/Utils.h"
@@ -592,34 +587,8 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
       ConditionFunctionFactory::CreateConditionFunctions();
     partOne->worldState.conditionFunctionMap = conditionFunctionMap;
 
-    auto sweetPieDamageFormulaSettings =
-      serverSettings["sweetPieDamageFormulaSettings"];
-
-    auto sweetPieSpellDamageFormulaSettings =
-      serverSettings["sweetPieSpellDamageFormulaSettings"];
-
-    auto damageMultFormulaSettings =
-      serverSettings["damageMultFormulaSettings"];
-
-    auto damageMultConditionalFormulaSettings =
-      serverSettings["damageMultConditionalFormulaSettings"];
-
     auto conditionsEvaluatorSettings =
       serverSettings["conditionsEvaluatorSettings"];
-
-    std::unique_ptr<IDamageFormula> formula;
-    formula = std::make_unique<TES5DamageFormula>();
-    formula = std::make_unique<DamageMultFormula>(std::move(formula),
-                                                  damageMultFormulaSettings);
-    formula = std::make_unique<SweetPieDamageFormula>(
-      std::move(formula), sweetPieDamageFormulaSettings);
-    formula = std::make_unique<SweetPieSpellDamageFormula>(
-      std::move(formula), sweetPieSpellDamageFormulaSettings);
-    formula = std::make_unique<DamageMultConditionalFormula>(
-      std::move(formula), damageMultConditionalFormulaSettings,
-      conditionsEvaluatorSettings,
-      std::make_shared<ConditionFunctionMap>(conditionFunctionMap));
-    partOne->SetDamageFormula(std::move(formula));
 
     partOne->worldState.AttachScriptStorage(
       ScriptStorageFactory::Create(serverSettings));

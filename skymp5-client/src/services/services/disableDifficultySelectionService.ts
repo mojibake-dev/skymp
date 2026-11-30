@@ -31,8 +31,9 @@ export class DisableDifficultySelectionService extends ClientListener {
     // fDiffMultHPToPC* at the engine's own table, so the difficulty in force is
     // the seat's own and upstream's pin never pinned
     // the damage. The
-    // damage one actor deals another is the server's and takes no difficulty
-    // yet (TES5DamageFormula.cpp's TODO)
+    // damage one actor deals another is the hitter's engine's number before
+    // difficulty (ADR-093), recorded by the server, and takes no difficulty
+    // yet
     private readDifficulty(): number {
         const s = this.sp.settings["skymp5-client"] as Record<string, unknown> | undefined;
         const v = s ? s["difficulty"] : undefined;

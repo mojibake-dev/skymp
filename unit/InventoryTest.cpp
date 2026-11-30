@@ -66,8 +66,8 @@ TEST_CASE("Not enough items to remove", "[Inventory]")
 
 // the undressed bandits: AddItems returned at the first
 // item that merged into a stack and dropped every later item of the call.
-// Skyrim.esm's Gold001 0xf and the iron helmet 0x12e4d and boots 0x12e4b (the
-// ids TES5DamageFormulaTest's armor case reads); Inventory reads no records
+// Skyrim.esm's Gold001 0xf and the iron helmet 0x12e4d and boots 0x12e4b;
+// Inventory reads no records
 namespace {
 constexpr uint32_t kGold = 0xf;
 constexpr uint32_t kIronHelmet = 0x12e4d;

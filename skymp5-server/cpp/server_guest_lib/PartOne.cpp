@@ -577,7 +577,6 @@ struct PartOne::Impl
   std::shared_ptr<spdlog::logger> logger;
 
   std::unique_ptr<PartOneSendTargetWrapper> sendTarget;
-  std::unique_ptr<IDamageFormula> damageFormula{};
   FakeSendTarget fakeSendTarget;
 
   GamemodeApi::State gamemodeApiState;
@@ -656,11 +655,6 @@ void PartOne::SetSendTarget(Networking::ISendTarget* sendTarget)
 
   pImpl->sendTarget.reset(
     new PartOneSendTargetWrapper(*underlyingSendTargetToSet));
-}
-
-void PartOne::SetDamageFormula(std::unique_ptr<IDamageFormula> dmgFormula)
-{
-  pImpl->damageFormula = std::move(dmgFormula);
 }
 
 void PartOne::AddListener(std::shared_ptr<Listener> listener)
@@ -1317,25 +1311,6 @@ PartOneSendTargetWrapper& PartOne::GetSendTarget() const
     throw std::runtime_error("No send target found");
   }
   return *pImpl->sendTarget;
-}
-
-float PartOne::CalculateDamage(const MpActor& aggressor, const MpActor& target,
-                               const HitData& hitData) const
-{
-  if (!pImpl->damageFormula) {
-    throw std::runtime_error("no damage formula");
-  }
-  return pImpl->damageFormula->CalculateDamage(aggressor, target, hitData);
-}
-
-float PartOne::CalculateDamage(const MpActor& aggressor, const MpActor& target,
-                               const SpellCastData& spellCastData) const
-{
-  if (!pImpl->damageFormula) {
-    throw std::runtime_error("no damage formula");
-  }
-  return pImpl->damageFormula->CalculateDamage(aggressor, target,
-                                               spellCastData);
 }
 
 void PartOne::NotifyGamemodeApiStateChanged(
@@ -10173,35 +10148,11 @@ void PartOne::LoadPerkTable()
     }
   }
   spdlog::info("[verb:perks] perk table: {} perk(s) from the game files, {} "
-               "playable, {} condition(s), {} effect(s) ({} the formulas "
-               "judge, {} left out: another function or a third tab)",
+               "playable, {} condition(s), {} effect(s) ({} an entry point "
+               "judges, {} left out: another function or a third tab)",
                pImpl->perkTable->perk_count(), playable, conditions, effects,
                pImpl->perkTable->judged_effects(),
                pImpl->perkTable->unjudged_effects());
-  // the formulas' way in (TES5DamageFormula): a value through the owner's
-  // held perks' effects on one entry point, perks off passing it unchanged
-  worldState.applyPerkEntryPoint =
-    [this](const MpActor& owner, uint8_t entryPoint, float value,
-           const std::vector<uint32_t>& subjectKeywords) {
-      if (!pImpl->perksEnabled) {
-        return value;
-      }
-      const auto record = owner.GetActorValueRecord();
-      if (!record || record->perks.empty()) {
-        return value;
-      }
-      std::vector<uint8_t> avs;
-      std::vector<float> values;
-      RecordConditionValues(*record, avs, values);
-      return pImpl->perkTable->apply_entry_point(
-        entryPoint, value, record->level,
-        rust::Slice<const uint32_t>(record->perks.data(),
-                                    record->perks.size()),
-        rust::Slice<const uint8_t>(avs.data(), avs.size()),
-        rust::Slice<const float>(values.data(), values.size()),
-        rust::Slice<const uint32_t>(subjectKeywords.data(),
-                                    subjectKeywords.size()));
-    };
 }
 
 bool PartOne::PickPerk(MpActor& actor, uint32_t perk)

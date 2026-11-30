@@ -343,8 +343,15 @@ use bounded::{String, Vec};
 /// object's scripts a player's own record decides, by name, put back on the
 /// copy the object's owner runs (a word wall's second learner).
 /// A 72 peer has no wire id 97.
+/// 74: OnHit's optional `damage`, the number the engine that registered the
+/// hit computed (ADR-093), which the server records in place of its
+/// own formula. A 73 peer would misread every OnHit.
+/// 75: OnHit's optional `blocked_share`, the share of the hit the
+/// registering engine saw blocked, which the server takes back out of the
+/// number to apply the victim's own block (ADR-093). A 74 peer would misread
+/// every OnHit.
 /// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 73;
+pub const SCHEMA_VERSION: u16 = 75;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

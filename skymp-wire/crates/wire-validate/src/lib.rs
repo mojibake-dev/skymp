@@ -532,6 +532,24 @@ fn check_game_time(m: &skymp::SetGameTime) -> Result<(), Reject> {
     }
 }
 
+/// ADR-093: a hit's damage is the number the engine
+/// that registered it computed (HitData.totalDamage), recorded, never
+/// recomputed: any finite number from 0 up is taken, a negative one (which
+/// would heal) is out of range, a non-finite one refused as any float is.
+/// The share of it that engine saw blocked is a share, 0 to 1.
+fn check_hit(m: &skymp::OnHit) -> Result<(), Reject> {
+    if !all_finite(m) {
+        return Err(Reject::NonFinite);
+    }
+    if matches!(m.data.damage, Some(d) if d < 0.0) {
+        return Err(Reject::Range);
+    }
+    match m.data.blocked_share {
+        Some(b) if !(0.0..=1.0).contains(&b) => Err(Reject::Range),
+        _ => Ok(()),
+    }
+}
+
 /// A bow shot's draw power (0 to 1) and aim pitch (a quarter turn either
 /// way, radians) and its launch
 /// ([`check_launch`]).
@@ -2807,6 +2825,7 @@ pub fn validate_server(msg: &Message) -> Result<(), Reject> {
         Message::CreateActor(m) => check_create_actor(m),
         Message::UpdateAppearance(m) => check_update_appearance(m),
         Message::SpSnippet(m) => check_sp_snippet(m),
+        Message::OnHit(m) => check_hit(m),
         // Everything else: the checks all messages share. A server-to-client
         // message arriving from a client is shape-valid here; the transport
         // rejects it by direction before it gets this far.
@@ -3072,6 +3091,56 @@ mod tests {
         assert!(validate(&at(Some(-412.0)), &mut g, 0).is_ok());
         assert_eq!(validate(&at(Some(f32::NAN)), &mut g, 0), Err(Reject::NonFinite));
         assert_eq!(validate(&at(Some(f32::INFINITY)), &mut g, 0), Err(Reject::NonFinite));
+    }
+
+    // a hit's damage is the registering engine's (ADR-093): absent (a spell's
+    // hit) or any finite number from 0 up is taken; a negative one is out of
+    // range and a non-finite one refused
+    #[test]
+    fn skymp_hit_damage_is_taken_from_zero_up() {
+        let mut g = ClientGuard::default();
+        let at = |damage: Option<f32>| {
+            Message::OnHit(skymp::OnHit {
+                t: skymp::MsgT,
+                data: skymp::HitData { aggressor: 0x14, source: 0x1397e, target: 0xff00_0003, damage, ..Default::default() },
+            })
+        };
+        assert!(validate(&at(None), &mut g, 0).is_ok());
+        assert!(validate(&at(Some(0.0)), &mut g, 0).is_ok());
+        assert!(validate(&at(Some(23.5)), &mut g, 0).is_ok());
+        assert_eq!(validate(&at(Some(-1.0)), &mut g, 0), Err(Reject::Range));
+        assert_eq!(validate(&at(Some(f32::NAN)), &mut g, 0), Err(Reject::NonFinite));
+        assert_eq!(validate(&at(Some(f32::INFINITY)), &mut g, 0), Err(Reject::NonFinite));
+        assert_eq!(validate_server(&at(Some(-1.0))), Err(Reject::Range));
+    }
+
+    // the share of a hit its engine saw blocked (ADR-093) is a share: absent,
+    // 0, a part or 1 is taken; below 0 or above 1 is out of range, a
+    // non-finite one refused
+    #[test]
+    fn skymp_hit_blocked_share_is_a_share() {
+        let mut g = ClientGuard::default();
+        let at = |blocked_share: Option<f32>| {
+            Message::OnHit(skymp::OnHit {
+                t: skymp::MsgT,
+                data: skymp::HitData {
+                    aggressor: 0x14,
+                    source: 0x1397e,
+                    target: 0xff00_0003,
+                    damage: Some(16.5),
+                    blocked_share,
+                    ..Default::default()
+                },
+            })
+        };
+        assert!(validate(&at(None), &mut g, 0).is_ok());
+        assert!(validate(&at(Some(0.0)), &mut g, 0).is_ok());
+        assert!(validate(&at(Some(0.25)), &mut g, 0).is_ok());
+        assert!(validate(&at(Some(1.0)), &mut g, 0).is_ok());
+        assert_eq!(validate(&at(Some(-0.1)), &mut g, 0), Err(Reject::Range));
+        assert_eq!(validate(&at(Some(1.5)), &mut g, 0), Err(Reject::Range));
+        assert_eq!(validate(&at(Some(f32::NAN)), &mut g, 0), Err(Reject::NonFinite));
+        assert_eq!(validate_server(&at(Some(1.5))), Err(Reject::Range));
     }
 
     #[test]

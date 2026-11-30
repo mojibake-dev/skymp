@@ -7,15 +7,25 @@
 // package for this player. JS state alone.
 
 export class ForceGreetApproaches {
+  // the actors this player's approach claimed, until the player leaves
+  // their reach
+  private claimed = new Set<number>();
+
   // whether this game claims the actor for a force-greet now, given the
   // reach of the package its host reports (0 none), this player's distance
-  // from it, and whether a claim or a dialogue is already under way here: as
-  // the client has it, never
+  // from it, and whether a claim or a dialogue is already under way here:
+  // once per approach inside the reach, none while busy; leaving the reach
+  // lets the next approach claim again, as walking away and back has the
+  // engine's force-greet stop the player again
   claim(actor: number, reach: number, distance: number, busy: boolean): boolean {
-    void actor;
-    void reach;
-    void distance;
-    void busy;
-    return false;
+    if (reach <= 0 || distance > reach) {
+      this.claimed.delete(actor);
+      return false;
+    }
+    if (busy || this.claimed.has(actor)) {
+      return false;
+    }
+    this.claimed.add(actor);
+    return true;
   }
 }

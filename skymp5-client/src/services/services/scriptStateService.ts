@@ -1227,6 +1227,9 @@ export class ScriptStateService extends ClientListener {
         h.carried = [];
         const snippets = this.controller.lookupListener(SpSnippetService);
         const animations = this.controller.lookupListener(ObjectAnimationService);
+        // the script holds the record's state from here: a pillar's script
+        // side is its view's, and a grant feeds it no turn
+        animations.noteRecordApplied(id, h.view);
         const last = snippets.seqOf(id);
         // current: this seat's seq is the record's and the 3D now loaded has
         // shown the object's last animation ("view Trigger01

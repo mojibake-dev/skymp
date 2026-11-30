@@ -132,6 +132,19 @@ bool TouchesEnabled();
 // still runs here (OnFamilyCall)
 void SetTriggerLook(bool on);
 bool TriggerLook();
+// a latent call the platform made on a form, ended (CallNative.cpp's latent
+// result, on the thread that returns it): `cls` and `fn` as the caller named
+// them, `self` the form's id (0 for none), `ended` its Bool result. When the
+// seam owes that object's graph turns answered at once on that native
+// (OwnedObject::AnswersAtOnce), a call that ended true is one of them played
+// to its end on this game's graph, and one fewer is owed. One atomic load
+// while nothing is owed; no game call; threadsafe
+void NotePlatformLatentEnd(const char* cls, const char* fn, std::uint32_t self,
+                           bool ended);
+// at a release of a cell this game hosted (TESModPlatform's SetCellHosted):
+// the turns owed to this game's graph on the cell's objects are dropped,
+// another game's script drives them from here on. No game call; threadsafe
+void ForgetOwedTurns(std::uint32_t cell);
 // the platform's direct call of a native (SkyrimPlatform.cpp's worker, under
 // PlatformCall::Scope), counted in the census as "(platform)" when the
 // native is tabled: made inside the OnUpdate native's own Call, it never

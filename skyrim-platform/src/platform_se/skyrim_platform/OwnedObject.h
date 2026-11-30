@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 
 // Two rules for a world object this game owns (its cell's host), whose
 // scripts run here for every player (ScriptNatives.cpp, OnCall).
@@ -12,10 +13,13 @@ namespace OwnedObject {
 // the presser's game renders the object while this game's player may be
 // away, and this game's engine accepts the graph event but does not advance
 // the graph until its own player comes near (the wait would hold the script
-// past every later press).
+// past every later press). `owedTurns` is the plays answered at once on the
+// object that this game's graph has not shown yet; the rule does not read
+// it.
 inline bool AnswersAtOnce(bool latentAction, bool actor, bool loaded3D,
-                          bool otherPlayersPress)
+                          bool otherPlayersPress, std::uint32_t owedTurns)
 {
+  (void)owedTurns;
   return latentAction && !actor && (!loaded3D || otherPlayersPress);
 }
 

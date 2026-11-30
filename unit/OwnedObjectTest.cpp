@@ -12,19 +12,19 @@ TEST_CASE("The host answers a pillar's turn a guest pressed at once, its 3D "
           "loaded or not",
           "[OwnedObject]")
 {
-  REQUIRE(OwnedObject::AnswersAtOnce(true, false, true, true));
-  REQUIRE(OwnedObject::AnswersAtOnce(true, false, false, true));
+  REQUIRE(OwnedObject::AnswersAtOnce(true, false, true, true, 0));
+  REQUIRE(OwnedObject::AnswersAtOnce(true, false, false, true, 0));
 }
 
 TEST_CASE("The host's own turn of a loaded pillar waits on its graph as the "
           "engine runs it; one with no 3D here is answered at once",
           "[OwnedObject]")
 {
-  REQUIRE(!OwnedObject::AnswersAtOnce(true, false, true, false));
-  REQUIRE(OwnedObject::AnswersAtOnce(true, false, false, false));
+  REQUIRE(!OwnedObject::AnswersAtOnce(true, false, true, false, 0));
+  REQUIRE(OwnedObject::AnswersAtOnce(true, false, false, false, 0));
   // an actor's animation is its stream's, and a non-latent row never waits
-  REQUIRE(!OwnedObject::AnswersAtOnce(true, true, false, true));
-  REQUIRE(!OwnedObject::AnswersAtOnce(false, false, false, true));
+  REQUIRE(!OwnedObject::AnswersAtOnce(true, true, false, true, 0));
+  REQUIRE(!OwnedObject::AnswersAtOnce(false, false, false, true, 0));
 }
 
 TEST_CASE("A cobweb's own tear sound on the host crosses to the games that "

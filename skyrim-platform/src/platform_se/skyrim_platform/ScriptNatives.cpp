@@ -4223,7 +4223,7 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     scope->root == ActingScope::RootKind::kTrigger;
   const bool answered = OwnedObject::AnswersAtOnce(
     info.latent && native.kind == NativeKind::Action, isActor,
-    ref->Is3DLoaded(), otherPlayersPress);
+    ref->Is3DLoaded(), otherPlayersPress, 0);
   call->answered = answered;
   QueueCall(std::move(*call));
   marks.action = native.kind == NativeKind::Action;

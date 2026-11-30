@@ -44,12 +44,13 @@ struct ActorClaimMessage : public MessageBase<ActorClaimMessage>
 
   uint32_t idx = 0;
   bool claim = true;
-  // since SCHEMA_VERSION 47: 0 a talk, 1 a lead, 2 a scene (a u8 on the
-  // wire); absent means a talk
+  // since SCHEMA_VERSION 47: 0 a talk, 1 a lead, 2 a scene, and since 76 3
+  // a force-greet (a u8 on the wire); absent means a talk
   std::optional<uint32_t> purpose;
   // a lead's or a scene's QUST, in the load order both ends share
   std::optional<uint32_t> quest;
-  // a lead's PACK, the package the sender's engine runs on the actor
+  // a lead's PACK, the package the sender's engine runs on the actor; a
+  // force-greet's, the package the actor's host reports
   std::optional<uint32_t> package;
   // a scene's SCEN
   std::optional<uint32_t> scene;

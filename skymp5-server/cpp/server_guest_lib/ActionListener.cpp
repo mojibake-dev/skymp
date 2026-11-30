@@ -970,6 +970,8 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
   MpActor* actor = form ? form->AsActor() : nullptr;
   const uint32_t kind = msg.purpose.value_or(0);
   PartOne::ClaimPurpose purpose;
+  // a force-greet (3) is held as a talk is: its lease, its release at the
+  // dialogue's end
   purpose.kind = static_cast<uint8_t>(kind <= 2 ? kind : 0);
   purpose.quest = msg.quest.value_or(0);
   purpose.scene = msg.scene.value_or(0);
@@ -980,7 +982,8 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
                   package)
     : kind == 2
     ? fmt::format(" for the scene {:x} of {:x}", purpose.scene, purpose.quest)
-    : std::string();
+    : kind == 3 ? fmt::format(" for a force-greet (package {:x})", package)
+                : std::string();
   const auto refuse = [&](const char* code, const std::string& why) {
     spdlog::warn("[verb:npc-talk] {}: {:x} {} idx {} ({:x}){}; {}", code,
                  myActor->GetFormId(), msg.claim ? "claims" : "releases",
@@ -990,7 +993,7 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
     refuse("E_CLAIM_NO_ACTOR", "no such actor");
     return;
   }
-  if (kind > 2) {
+  if (kind > 3) {
     // the validator refuses it first (wire-validate check_actor_claim)
     refuse("E_CLAIM_PURPOSE", fmt::format("no purpose {}", kind));
     return;
@@ -1059,7 +1062,7 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
     return;
   }
   std::string fillWords;
-  if (kind == 0) {
+  if (kind == 0 || kind == 3) {
     if (actor->GetHostedCombatTarget() != 0) {
       refuse("E_CLAIM_COMBAT", "the actor fights (its host's last state)");
       return;
@@ -1068,6 +1071,18 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
       refuse("E_CLAIM_REACH", "another cell or world");
       return;
     }
+  }
+  if (kind == 3) {
+    // a force-greet has no reach: the claimant's engine runs the actor's
+    // ForceGreet package, which walks it up to the claimant's player. Its
+    // package must be the one the actor's host reports running (R2)
+    if (actor->GetHostedPackage() != package) {
+      refuse("E_CLAIM_PACKAGE",
+             fmt::format("it names package {:x}, its host reports {:x}",
+                         package, actor->GetHostedPackage()));
+      return;
+    }
+  } else if (kind == 0) {
     const float distance = (myActor->GetPos() - actor->GetPos()).Length();
     const auto reach = skymp::rules::activation_within_reach(
       distance, ActivationTargetSize(*actor));

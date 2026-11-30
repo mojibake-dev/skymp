@@ -16,7 +16,11 @@ import { MsgType } from "../../messages";
 // finds the alias itself. A lead's release may say `why`: 1 this
 // game started a package on the actor that is not one of the quest's own, 2
 // the actor is no longer loaded in this game; the server records it as the
-// lead's end (R2) and the actor returns to her cell's host.
+// lead's end (R2) and the actor returns to her cell's host. Since
+// SCHEMA_VERSION 76 a purpose 3 is a force-greet (`package`: the actor's
+// ForceGreet package as its host reports it running), which this game's
+// engine runs for this player; the server grants it with a talk's gates but
+// the reach.
 export interface ActorClaimMessage {
     t: MsgType.ActorClaim;
     idx: number;

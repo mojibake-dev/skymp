@@ -37,5 +37,9 @@ bool AddItemFunctorSlotHolds();
 // (HitNumber.h); nothing for no such hit or before the hook went in
 std::optional<HitNumber::Number> TakeHitNumber(std::uint32_t attacker,
                                                std::uint32_t victim);
+// the actors whose force-greet started on this game since the last take
+// (the force-greet hook, Hooks.cpp), by form id, oldest first; the take
+// empties them
+std::vector<std::uint32_t> TakeForceGreetStarts();
 
 }

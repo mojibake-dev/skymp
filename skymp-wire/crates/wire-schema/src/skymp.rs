@@ -2257,6 +2257,10 @@ pub const CLAIM_LEAD: u8 = 1;
 /// An ActorClaim's purpose: a scene the sender's seat started (the stage's
 /// cause seat for a scene a fragment starts).
 pub const CLAIM_SCENE: u8 = 2;
+/// An ActorClaim's purpose: a force-greet, the engine's own ForceGreet
+/// package on the actor walking up to the claimant's player and opening the
+/// dialogue there.
+pub const CLAIM_FORCE_GREET: u8 = 3;
 /// A lead's release `why` (SCHEMA_VERSION 49): the package
 /// the sender's engine started on the actor is not one of the lead's quest's
 /// own (its QNAM another quest, or none).
@@ -2289,11 +2293,17 @@ wire_struct! {
     /// release may say `why`: absent or 0 a release,
     /// [`CLAIM_WHY_PACKAGE`] or [`CLAIM_WHY_UNLOADED`] the sender's game no
     /// longer running the actor, its own report (R2), which the server
-    /// records as the lead's end. Reason codes besides: `E_VAL_RANGE` (a
-    /// purpose above 2; a lead without its quest or package, or with a
-    /// scene; a scene without its quest or scene, or with a package; a talk
+    /// records as the lead's end. Since SCHEMA_VERSION 76
+    /// [`CLAIM_FORCE_GREET`] with `package`: the actor's ForceGreet package,
+    /// as its host's engine reports it running (HostedActorState's
+    /// `package`), to run on the claimant's game for its own player; the
+    /// server grants it with a talk's gates but the reach, the package having
+    /// to be the one its host reports. Reason codes besides: `E_VAL_RANGE` (a
+    /// purpose above 3; a lead without its quest or package, or with a
+    /// scene; a scene without its quest or scene, or with a package; a
+    /// force-greet without its package, or with a quest or a scene; a talk
     /// with any of the three; any of them 0 or at or above 0xff000000; a
-    /// `why` above 2, or on a claim, a talk or a scene).
+    /// `why` above 2, or on a claim, a talk, a scene or a force-greet).
     pub struct ActorClaim {
         /// `"t": 56`.
         #[serde(default)]
@@ -2303,13 +2313,15 @@ wire_struct! {
         /// True asks for the actor, false releases it.
         pub claim: bool,
         /// Since SCHEMA_VERSION 47: [`CLAIM_TALK`], [`CLAIM_LEAD`] or
-        /// [`CLAIM_SCENE`]; absent means a talk.
+        /// [`CLAIM_SCENE`], and since 76 [`CLAIM_FORCE_GREET`]; absent means
+        /// a talk.
         pub purpose: Option<u8>,
         /// Since SCHEMA_VERSION 47: a lead's or a scene's QUST, its form id in
         /// the load order both ends share.
         pub quest: Option<u32>,
         /// Since SCHEMA_VERSION 47: a lead's PACK, the package the sender's
-        /// engine runs on the actor (TESPackage's ownerQuest the quest).
+        /// engine runs on the actor (TESPackage's ownerQuest the quest); since
+        /// 76 a force-greet's, the package the actor's host reports.
         pub package: Option<u32>,
         /// Since SCHEMA_VERSION 47: a scene's SCEN.
         pub scene: Option<u32>,

@@ -2,6 +2,7 @@
 #include "ActingScope.h"
 #include "CallNativeApi.h"
 #include "ChangeForm.h"
+#include "ForceGreet.h"
 #include "FridaHooks.h"
 #include "Hooks.h"
 #include "Hosted.h"
@@ -15,6 +16,9 @@
 #include "game/Offsets.h"
 #include <RE/A/ActivateHandler.h>
 #include <RE/A/ActiveEffect.h>
+#include <RE/B/BGSPackageDataLocation.h>
+#include <RE/B/BGSProcedureTreeBranch.h>
+#include <RE/B/BGSProcedureTreeProcedure.h>
 #include <RE/B/BSXFlags.h>
 #include <RE/B/bhkCharacterController.h>
 #include <RE/B/bhkWorld.h>
@@ -24,14 +28,18 @@
 #include <RE/D/DialogueMenu.h>
 #include <RE/E/EffectSetting.h>
 #include <RE/E/ExtraTeleport.h>
+#include <RE/I/IProcedureTreeItem.h>
 #include <RE/I/InterfaceStrings.h>
 #include <RE/M/MagicSystem.h>
 #include <RE/M/MagicTarget.h>
 #include <RE/M/Main.h>
 #include <RE/M/MenuTopicManager.h>
+#include <RE/P/PackageLocation.h>
 #include <RE/P/PlayerControls.h>
+#include <RE/T/TESCustomPackageData.h>
 #include <RE/T/TESFaction.h>
 #include <RE/T/TESObjectCELL.h>
+#include <RE/T/TESPackage.h>
 #include <RE/T/TESTopic.h>
 #include <RE/T/TESTopicInfo.h>
 #include <RE/T/TESWorldSpace.h>
@@ -3468,6 +3476,98 @@ Napi::Value PuppetApi::ConsumeActivatePress(const Napi::CallbackInfo& info)
                  "release of this press activates nothing");
   });
   return Napi::Boolean::New(info.Env(), true);
+}
+
+Napi::Value PuppetApi::TakeForceGreetStarts(const Napi::CallbackInfo& info)
+{
+  const std::vector<std::uint32_t> starts = Hooks::TakeForceGreetStarts();
+  auto array = Napi::Array::New(info.Env(), starts.size());
+  for (std::size_t i = 0; i < starts.size(); ++i) {
+    array.Set(static_cast<uint32_t>(i),
+              Napi::Number::New(info.Env(), starts[i]));
+  }
+  return array;
+}
+
+namespace {
+// whether a package's procedure tree item, or one under it, is a ForceGreet
+// procedure (BGSProcedureTreeProcedure's procedure whose vtable is
+// VTABLE_BGSProcedureForceGreet, CommonLibSSE-NG Offsets_VTABLE.h), reading
+// a branch's or a sequence's items (BGSProcedureTreeBranch::conditions) to a
+// bounded depth
+bool HoldsForceGreet(RE::IProcedureTreeItem* a_item, int a_depth)
+{
+  if (!a_item || a_depth > 16) {
+    return false;
+  }
+  if (auto* leaf = skyrim_cast<RE::BGSProcedureTreeProcedure*>(a_item)) {
+    static const REL::Relocation<std::uintptr_t> forceGreet{
+      RE::VTABLE_BGSProcedureForceGreet[0]
+    };
+    return leaf->procedure &&
+      *reinterpret_cast<const std::uintptr_t*>(leaf->procedure) ==
+      forceGreet.address();
+  }
+  if (auto* branch = skyrim_cast<RE::BGSProcedureTreeBranch*>(a_item)) {
+    for (auto* child : branch->conditions) {
+      if (HoldsForceGreet(child, a_depth + 1)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// whether a package's place is near the player: a PackageLocation near a
+// reference (CommonLibSSE-NG include/RE/P/PackageLocation.h) whose reference,
+// by its object or its handle, is the player
+bool NearPlayer(const RE::PackageLocation& a_place)
+{
+  if (a_place.locType != RE::PackageLocation::Type::kNearReference) {
+    return false;
+  }
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  if (!player) {
+    return false;
+  }
+  if (a_place.data.object == player) {
+    return true;
+  }
+  const auto ref = a_place.data.refHandle.get();
+  return ref && ref.get() == player;
+}
+}
+
+// the package's record read on the calling thread: a package's data, its
+// procedure tree (its template's when it holds none) and its location
+// inputs are set at the master files' load and never written after
+Napi::Value PuppetApi::ForceGreetReach(const Napi::CallbackInfo& info)
+{
+  const auto packageId = NapiHelper::ExtractUInt32(info[0], "packageId");
+  std::uint32_t reach = 0;
+  auto* package = RE::TESForm::LookupByID<RE::TESPackage>(packageId);
+  auto* custom =
+    package ? skyrim_cast<RE::TESCustomPackageData*>(package->data) : nullptr;
+  if (custom) {
+    RE::IProcedureTreeItem* tree = custom->procedureTree;
+    if (!tree && custom->templateParent) {
+      auto* parent =
+        skyrim_cast<RE::TESCustomPackageData*>(custom->templateParent->data);
+      tree = parent ? parent->procedureTree : nullptr;
+    }
+    std::vector<ForceGreet::Location> places;
+    for (std::uint16_t i = 0; custom->data.data && i < custom->data.dataSize;
+         ++i) {
+      auto* input =
+        skyrim_cast<RE::BGSPackageDataLocation*>(custom->data.data[i]);
+      if (input && input->pointer) {
+        places.push_back(ForceGreet::Location{ NearPlayer(*input->pointer),
+                                               input->pointer->rad });
+      }
+    }
+    reach = ForceGreet::Reach(HoldsForceGreet(tree, 0), places);
+  }
+  return Napi::Number::New(info.Env(), reach);
 }
 
 namespace {

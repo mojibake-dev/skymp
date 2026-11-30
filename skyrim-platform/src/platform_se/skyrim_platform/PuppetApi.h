@@ -342,6 +342,16 @@ Napi::Value RefreshContainerMenu(const Napi::CallbackInfo& info);
 // consumeActivatePress() marks the current E press's held action done, so
 // the engine's own release activates nothing (one activation per claim)
 Napi::Value ConsumeActivatePress(const Napi::CallbackInfo& info);
+// takeForceGreetStarts() answers the
+// form ids of the actors whose force-greet started on this game since the
+// last take, oldest first (the force-greet hook, Hooks.cpp), and empties
+// them
+Napi::Value TakeForceGreetStarts(const Napi::CallbackInfo& info);
+// forceGreetReach(packageId) answers how near a player must stand to the
+// actor for that package to force-greet the player (ForceGreet::Reach): the
+// nearest of its places near the player when its procedure tree holds a
+// ForceGreet procedure; 0 for any other package or an unknown id
+Napi::Value ForceGreetReach(const Napi::CallbackInfo& info);
 // ADR-050 decision 2, deaths by the engine:
 // damageActor(actorFormId, health, attackerFormId, killMove): the server's
 // cause applied to an actor this game simulates on the game thread, through
@@ -545,6 +555,12 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("consumeActivatePress",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(ConsumeActivatePress)));
+  exports.Set("takeForceGreetStarts",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(TakeForceGreetStarts)));
+  exports.Set(
+    "forceGreetReach",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(ForceGreetReach)));
   exports.Set(
     "damageActor",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(DamageActor)));

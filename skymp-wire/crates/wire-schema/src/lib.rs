@@ -350,8 +350,11 @@ use bounded::{String, Vec};
 /// registering engine saw blocked, which the server takes back out of the
 /// number to apply the victim's own block (ADR-093). A 74 peer would misread
 /// every OnHit.
+/// 76: ActorClaim's purpose CLAIM_FORCE_GREET (3) with its `package`: the
+/// claimant's game runs the actor's ForceGreet package for its own player. A
+/// 75 peer refuses the purpose.
 /// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 75;
+pub const SCHEMA_VERSION: u16 = 76;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

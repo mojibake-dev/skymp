@@ -2049,6 +2049,10 @@ export declare function faceKeyframes(actorFormId: number): [number[], number[],
 export declare function refreshContainerMenu(refId: number): boolean;
 // the current E press's held action is marked done on the engine's ActivateHandler, so its release activates nothing: one activation per claim (a second TESNPC::Activate on a running dialogue clears the partner's talking-to-player state)
 export declare function consumeActivatePress(): boolean;
+// the form ids of the actors whose force-greet started on this game since the last take, oldest first (the force-greet hook at Actor::SetDialogueWithPlayer); the take empties them
+export declare function takeForceGreetStarts(): number[];
+// how near a player must stand to the actor for the package to force-greet that player: the nearest of its places near the player when its procedure tree holds a ForceGreet procedure; 0 for any other package or an unknown id
+export declare function forceGreetReach(packageId: number): number;
 // ADR-050 decision 2 (deaths by the engine): the server's cause applied to an actor this game simulates on the game thread, through the engine's own damage entry (the delta from the engine's current health to the resulting percentage, downward with the attacker so the engine reacts, records the killer and dies by itself at zero; upward through its restore); false for an invalid id or a health that is not a number
 export declare function damageActor(actorFormId: number, health: number, attackerFormId: number, killMove: boolean): boolean;
 // the replacement's cut of this game's own engine damage to a puppet and, from a player's or a figure's hand, to an NPC this game simulates (the server's number is the one number); the client setting npcEngineDamage's mirror, default on

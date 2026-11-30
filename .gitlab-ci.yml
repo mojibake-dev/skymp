@@ -235,6 +235,7 @@ server-build:
           - skyrim-platform/src/platform_se/skyrim_platform/DetectionReach.h
           - skyrim-platform/src/platform_se/skyrim_platform/PlayerContext.h
           - skyrim-platform/src/platform_se/skyrim_platform/BarkTarget.h
+          - skyrim-platform/src/platform_se/skyrim_platform/ForceGreet.h
         compare_to: refs/heads/canon
   script:
     - |

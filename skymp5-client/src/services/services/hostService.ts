@@ -16,6 +16,7 @@ import { LoginCellService } from "./loginCellService";
 import { RefStateService } from "./refStateService";
 import { RemoteServer } from "./remoteServer";
 import { ScriptStateService } from "./scriptStateService";
+import { doorLinkBatches } from "../../sync/doorLinks";
 
 // one actor's hold: the record to stand at, the word's arrival, the asks made
 // (the gate's move counts as the first), the checks run and the reports
@@ -394,6 +395,32 @@ export class HostService extends ClientListener {
         }
     }
 
+    // a granted cell's load doors' links, asked at the gate in the same walk's
+    // shape (Cell.getNumRefs and getNthRef for doors; PuppetApi::
+    // PollLinkedDoors reads each link on the game thread and answers it by
+    // the next update), so a resident's first try at one of its doors finds
+    // the link read: a door asked cold answers "no load door" once, and a
+    // walker's activation of it mid-swing is dropped
+    // (ActivationService.isLoadDoor). Game-file doors alone, LINK_POLL_MOST a
+    // call
+    private askDoorLinks(cell: number) {
+        if (typeof this.sp.pollLinkedDoors !== "function") {
+            return;
+        }
+        const form = this.sp.Game.getFormEx(cell);
+        const cellForm = form ? this.sp.Cell.from(form) : null;
+        if (!cellForm) {
+            return;
+        }
+        const kind = this.sp.FormType.Door;
+        const n = cellForm.getNumRefs(kind);
+        const batches = doorLinkBatches(n, (i) => cellForm.getNthRef(i, kind)?.getFormID() ?? 0);
+        for (const batch of batches) {
+            this.sp.pollLinkedDoors(batch);
+        }
+        logTrace(this, `cell ${cell.toString(16)}: the links of ${batches.reduce((sum, b) => sum + b.length, 0)} door(s) asked at the grant`);
+    }
+
     // a grant's gate, from ScriptStateService's pass in an update's context
     // (ADR-068 rung 3, the script record): the platform's hosted set
     // and the activation lift at once, after the cell's script records are
@@ -409,6 +436,7 @@ export class HostService extends ClientListener {
         this.controller.lookupListener(RefStateService).applyAtGrant(cell);
         this.tellPlatform(cell, true, true);
         this.liftCellActivation(cell, true, true);
+        this.askDoorLinks(cell);
         this.noteOwnerFlip();
     }
 

@@ -24,6 +24,7 @@ export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "stand
   "ObjectReference.Disable": "ref",
   "ObjectReference.DisableNoWait": "ref",
   "ObjectReference.Delete": "ref",
+  "ObjectReference.SetDestroyed": "destruction",
   "Actor.SetFactionRank": "standing",
   "Actor.ModFactionRank": "standing",
   "Actor.RemoveFromFaction": "standing",
@@ -43,6 +44,7 @@ export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "stand
   "Faction.SetEnemy": "world",
   "Faction.SetReaction": "world",
   "ActorBase.SetEssential": "world",
+  "ObjectReference.ClearDestruction": "destruction",
 };
 
 // the look rows as a relay names them (class.function in lower case): every

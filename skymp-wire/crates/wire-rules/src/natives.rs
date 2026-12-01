@@ -3216,8 +3216,9 @@ mod tests {
         // RemoveItem stay in place as the player's own inventory, so nine rows are
         // the player's own, in player_own's order; then the four writes to a
         // form nobody owns (a faction's relation, an actor base's essential
-        // flag), appended
-        assert_eq!(live().count(), 67);
+        // flag), appended, and ClearDestruction, an owner's write to its
+        // reference's destruction, after them
+        assert_eq!(live().count(), 68);
         let own: Vec<(&str, &str)> = live().filter(|r| r.keep == Keep::Record(RecordKind::PlayerOwn)).map(|r| (r.cls, r.func)).collect();
         assert_eq!(own, crate::player_own::rows().collect::<Vec<_>>());
         assert_eq!(own.len(), 9);
@@ -3300,7 +3301,10 @@ mod tests {
                 // host for the ref state, the simulator for the standing, the
                 // reporter's own player for a player's own)
                 assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::State, Subject::SelfRef, Audience::Nobody, Relay::Never), "{name}");
-                assert!(matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables), "{name}");
+                assert!(
+                    matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables | RecordKind::Destruction),
+                    "{name}"
+                );
             } else {
                 assert_eq!((r.relay, r.keep), (Relay::Never, Keep::Nothing), "{name}");
             }
@@ -3345,9 +3349,10 @@ mod tests {
             ]
         );
         // the flip's nineteen state rows, the traps' three, the standing's six,
-        // rung 5's seven player's own and the AI variables' SetActorValue; the
-        // two scene starts are creations, judged as state rows (channel_of)
-        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 36);
+        // rung 5's seven player's own, the AI variables' SetActorValue and
+        // ClearDestruction, an owner's write to its reference's destruction;
+        // the two scene starts are creations, judged as state rows (channel_of)
+        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 37);
         let creations: Vec<String> = live().filter(|r| r.kind == Kind::Create).map(|r| format!("{}.{}", r.cls, r.func)).collect();
         assert_eq!(creations, ["Scene.Start", "Scene.ForceStart"]);
         assert_eq!((row_index("Scene", "Start"), row_index("Scene", "ForceStart")), (Some(50), Some(51)));
@@ -3435,6 +3440,10 @@ mod tests {
         // a script's writes to forms nobody owns, appended after it
         assert_eq!(records(RecordKind::WorldForm), ["SetAlly", "SetEnemy", "SetReaction", "SetEssential"]);
         assert_eq!((row_index("Faction", "SetAlly"), row_index("ActorBase", "SetEssential")), (Some(63), Some(66)));
+        // an owner's writes to its reference's destruction: SetDestroyed in
+        // its old place, ClearDestruction appended
+        assert_eq!(records(RecordKind::Destruction), ["SetDestroyed", "ClearDestruction"]);
+        assert_eq!((row_index("ObjectReference", "SetDestroyed"), row_index("ObjectReference", "ClearDestruction")), (Some(20), Some(67)));
         // rung 4's seven are appended: every earlier row keeps its place
         assert_eq!(row_index("ObjectReference", "ApplyHavokImpulse"), Some(33));
         assert_eq!(row_index("Actor", "SetFactionRank"), Some(34));
@@ -3470,8 +3479,8 @@ mod tests {
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
         assert_eq!(TABLE.len(), 1411);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1344);
-        assert_eq!(TABLE.iter().position(|r| r.staged), Some(67));
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1343);
+        assert_eq!(TABLE.iter().position(|r| r.staged), Some(68));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());
         let mut longest = 0usize;

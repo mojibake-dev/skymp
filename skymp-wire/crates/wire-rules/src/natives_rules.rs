@@ -1746,12 +1746,12 @@ mod tests {
             assert_eq!(generated, committed);
             assert_eq!(generated.line(), committed.line());
         }
-        // the sixty-seven live rows first (the four writes to a form nobody
-        // owns the last), every other native after them staged (S5), the
-        // dump's whole
+        // the sixty-eight live rows first (ClearDestruction, an owner's write
+        // to its reference's destruction, the last), every other native after
+        // them staged (S5), the dump's whole
         assert_eq!(table.len(), 1411);
-        assert_eq!(table.iter().position(|r| r.staged), Some(67));
-        assert!(table.iter().skip(67).all(|r| r.staged));
+        assert_eq!(table.iter().position(|r| r.staged), Some(68));
+        assert!(table.iter().skip(68).all(|r| r.staged));
         assert_eq!(index_of(&rows), natives::INDEX.to_vec());
         // every live row is a decided entry's, or a stopgap's whose only cell
         // is a hook naming its own deleting condition (the scene starts,
@@ -1821,6 +1821,7 @@ mod tests {
             ("Actor", &["SetActorValue"][..], "ai"),
             ("Faction", &["SetAlly", "SetEnemy", "SetReaction"][..], "world"),
             ("ActorBase", &["SetEssential"][..], "world"),
+            ("ObjectReference", &["SetDestroyed", "ClearDestruction"][..], "destruction"),
         ] {
             families.extend(funcs.iter().map(|f| format!("\"{cls}.{f}\": \"{family}\"")));
         }
@@ -1991,7 +1992,7 @@ mod tests {
     fn the_table_scopes_its_rows_on_the_acting_player() {
         let on_player: Vec<&natives::Row> = natives::TABLE.iter().filter(|r| r.scoped == Scoped::OnActingPlayer).collect();
         assert_eq!(on_player.len(), 216);
-        assert_eq!(on_player.iter().filter(|r| !r.staged).count(), 45);
+        assert_eq!(on_player.iter().filter(|r| !r.staged).count(), 46);
         assert_eq!(on_player.iter().filter(|r| r.kind == Kind::Action).count(), 21);
         assert_eq!(on_player.iter().filter(|r| r.subject == Subject::Arg0).count(), 26);
         for r in &on_player {

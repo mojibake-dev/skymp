@@ -73,6 +73,16 @@ inline bool ForwardsListen(bool otherPlayerActs, bool pressRoot)
   return otherPlayerActs && pressRoot;
 }
 
+// Whether an OnAnimationEvent the Papyrus event gate blanks is reported to
+// the server as heard. No event is reported: a blanked one ends here.
+inline bool ReportsHeard(bool worldObject, bool hostedHere, bool fromOwnPlayer)
+{
+  (void)worldObject;
+  (void)hostedHere;
+  (void)fromOwnPlayer;
+  return false;
+}
+
 // The self a forwarded act names: the player (0x14, which the server reads
 // as the acting player) for a static on no object or for a method on the
 // acting player's figure, where the script named the player; the frame's

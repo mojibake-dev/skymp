@@ -47,6 +47,10 @@ void EventManager::InitCustom()
   // scripted trigger in a cell this seat does not host (FridaHooks'
   // triggerEntry, the Papyrus event gate's)
   manager->EmplaceEvent("triggerEntry");
+  // an OnAnimationEvent from this game's own player that the Papyrus event
+  // gate blanked on a world object another game runs (FridaHooks'
+  // heardAnimation)
+  manager->EmplaceEvent("heardAnimation");
   // The furniture branch:
   // an engine event to a furniture's own graph (FridaHooks'
   // furnitureAnimation, the animation hook's)

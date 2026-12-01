@@ -530,6 +530,16 @@ declare module "skyrimPlatform" {
     }
     function on(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle;
     function once(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle;
+    // an OnAnimationEvent the gate blanked on a world object another game
+    // runs, raised by this game's own player's graph: the object and the
+    // event's name. No game call in its handler; an older platform never
+    // raises it
+    interface HeardAnimationEvent {
+        refrId: number;
+        event: string;
+    }
+    function on(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle;
+    function once(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle;
     function setTriggerPresserRule(enabled: boolean): boolean;
     // the plan's 7.2(a): the gate's look switch, off by default in
     // the platform and acting only with the presser rule on, turned on by

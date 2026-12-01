@@ -1,4 +1,5 @@
 #include "FridaHooks.h"
+#include "ActRoute.h"
 #include "ActingScope.h"
 #include "CauseOwner.h"
 #include "ChangeForm.h"
@@ -1489,6 +1490,22 @@ RE::TESObjectREFR* FirstRefArgument(RE::BSScript::IObjectHandlePolicy* policy,
   return nullptr;
 }
 
+// an event's argument at `index` as text, read as FirstRefArgument reads the
+// first; empty for no such argument or one that is no string
+std::string StringArgument(const void* argsPtr, std::uint32_t index)
+{
+  if (!argsPtr) {
+    return std::string();
+  }
+  const auto* args =
+    static_cast<const RE::BSScript::IFunctionArguments*>(argsPtr);
+  RE::BSScrapArray<RE::BSScript::Variable> vars;
+  if (!(*args)(vars) || vars.size() <= index || !vars[index].IsString()) {
+    return std::string();
+  }
+  return std::string(vars[index].GetString());
+}
+
 // the event the rule names, if any, for a handle that names no reference:
 // - an event to a quest's reference alias (BGSRefAlias::VMTYPEID,
 //  BGSRefAlias.h:18, ADR-073 decision 6 as this rule's header
@@ -2267,6 +2284,31 @@ void OnSendEventEnter(GumInvocationContext* ic)
     }
 
     vm->attachedScriptsLock.Unlock();
+  }
+
+  // the heard animation rule (ActRoute::ReportsHeard): an OnAnimationEvent
+  // (akSource, asEventName) blanked here whose source is this game's own
+  // player is told to the client as heardAnimation, the reference and the
+  // event's name, for the server to hand to the game that runs the
+  // reference's script; the event stays blanked here
+  if (blockEvents && policy &&
+      _stricmp(eventNameStr.c_str(), "OnAnimationEvent") == 0) {
+    const void* args = gum_invocation_context_get_nth_argument(ic, 3);
+    const RE::TESObjectREFR* source = FirstRefArgument(policy, args);
+    if (ActRoute::ReportsHeard(worldObject, inHostedCell,
+                               source && source->formID == 0x14)) {
+      std::string heard = StringArgument(args, 1);
+      if (!heard.empty()) {
+        const uint32_t refrId = selfId;
+        SkyrimPlatform::GetSingleton()->AddTickTask(
+          [refrId, heard = std::move(heard)](Napi::Env env) {
+            auto obj = Napi::Object::New(env);
+            AddObjProperty(&obj, "refrId", refrId);
+            AddObjProperty(&obj, "event", heard);
+            EventsApi::SendEvent("heardAnimation", { obj });
+          });
+      }
+    }
   }
 
   if (blockEvents) {

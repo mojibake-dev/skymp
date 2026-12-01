@@ -8,6 +8,7 @@
 #include <catch2/catch_all.hpp>
 #include <optional>
 #include <simdjson.h>
+#include <tuple>
 #include <variant>
 
 PartOne& GetPartOne();
@@ -177,6 +178,76 @@ TEST_CASE("A listed global's report is recorded, an unlisted one refused, "
     }
   }
   REQUIRE(sent);
+  Leave(p);
+}
+
+namespace {
+constexpr uint32_t kViewer = 0xff000bce;
+
+// another player's own globals as user `user`'s game was told them since the
+// last clear: (the player named, the global, its value), in order; every
+// such word names no global to watch
+std::vector<std::tuple<uint32_t, uint32_t, float>> FiguresGlobals(
+  PartOne& p, Networking::UserId user)
+{
+  std::vector<std::tuple<uint32_t, uint32_t, float>> out;
+  for (auto& m : p.Messages()) {
+    if (m.userId == user && m.j.contains("t") &&
+        m.j["t"] == MsgType::PlayerGlobals && m.j.contains("actor")) {
+      REQUIRE(m.j["watch"].empty());
+      for (auto& v : m.j["values"]) {
+        out.emplace_back(m.j["actor"].get<uint32_t>(),
+                         v["global"].get<uint32_t>(), v["value"].get<float>());
+      }
+    }
+  }
+  return out;
+}
+}
+
+TEST_CASE("A player's own globals reach every game that sees its figure, "
+          "named by the player, at the figure's sight and at each change, "
+          "and never the player's own game as another's",
+          "[PlayerGlobals][espm]")
+{
+  PartOne& p = GetPartOne();
+  p.SetPlayerGlobalsSettings(R"(["38:Skyrim.esm"])");
+  auto& ac = Player(p);
+  Report(p, kGameHour, 2.f);
+
+  // a second player comes into sight: its game is told the first player's
+  // record with the figure; the first player's game is told nothing of the
+  // second's, which has none
+  DoConnect(p, 1);
+  p.CreateActor(kViewer, { 0, 0, 0 }, 0, 0x3c);
+  p.SetUserActor(1, kViewer);
+  auto& viewer = p.worldState.GetFormAt<MpActor>(kViewer);
+  p.Messages().clear();
+  for (MpActor* each : { &ac, &viewer }) {
+    each->SetPos({ 0, 0, 0 });
+    each->ForceSubscriptionsUpdate();
+  }
+  REQUIRE(FiguresGlobals(p, 1) ==
+          std::vector<std::tuple<uint32_t, uint32_t, float>>{
+            { kActor, kGameHour, 2.f } });
+  REQUIRE(FiguresGlobals(p, 0).empty());
+
+  // the first player's game reports a change: the viewer's game is told the
+  // record again, the reporter's own hears nothing as another's
+  p.Messages().clear();
+  Report(p, kGameHour, 3.f);
+  REQUIRE(FiguresGlobals(p, 1) ==
+          std::vector<std::tuple<uint32_t, uint32_t, float>>{
+            { kActor, kGameHour, 3.f } });
+  REQUIRE(FiguresGlobals(p, 0).empty());
+
+  // an unchanged report tells nobody
+  p.Messages().clear();
+  Report(p, kGameHour, 3.f);
+  REQUIRE(FiguresGlobals(p, 1).empty());
+
+  p.DestroyActor(kViewer);
+  DoDisconnect(p, 1);
   Leave(p);
 }
 

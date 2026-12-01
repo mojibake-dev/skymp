@@ -19,14 +19,17 @@ void Install();
 
 // another player's figure's perks, its player's (FigurePerks.h): the list
 // noted for the figure at `formId`, replacing the last one, and the change
-// from that one to apply; every perk an addition when `fresh` (the figure's
-// process table was just rebuilt from its base). The JS thread, no game call
+// from that one to apply; when `fresh` (the figure made or loaded anew, its
+// process table rebuilt from its base) every perk of the last list and of
+// this one is removed and this one's applied (FigurePerks::Fresh). The JS
+// thread, no game call
 FigurePerks::Change NoteFigurePerks(std::uint32_t formId,
                                     const std::vector<std::uint32_t>& perks,
                                     bool fresh);
 
 // the noted list held for the figure as Character's ForEachPerk hook visits
-// it, its perks looked up; the game thread
+// it, its perks looked up; an empty one hands the id back to the engine's
+// own; the game thread
 void HoldFigurePerks(std::uint32_t formId,
                      const std::vector<std::uint32_t>& perks);
 // the sink on SKSE's action events that

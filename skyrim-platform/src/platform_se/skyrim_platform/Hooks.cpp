@@ -1994,9 +1994,19 @@ void Hooks::HoldFigurePerks(std::uint32_t formId,
     }
   }
   std::lock_guard lock(g_figurePerks.m);
-  auto& held = g_figurePerks.held[formId];
-  g_figurePerks.retired[formId] = held;
-  held = std::move(list);
+  const auto it = g_figurePerks.held.find(formId);
+  if (it != g_figurePerks.held.end()) {
+    g_figurePerks.retired[formId] = it->second;
+  }
+  if (list->empty()) {
+    // the id back to the engine's own ForEachPerk: a figure gone or made
+    // anew elsewhere, its id free for another actor
+    if (it != g_figurePerks.held.end()) {
+      g_figurePerks.held.erase(it);
+    }
+    return;
+  }
+  g_figurePerks.held[formId] = std::move(list);
 }
 
 void Hooks::Install()

@@ -364,6 +364,13 @@ declare module "skyrimPlatform" {
     // the turns owed to this game's graph on an object it owns, lowered by the ones
     // settled with a jump (Definitions.txt); the turns still owed
     function settleOwedTurns(formId: number, turns: number): number;
+    // another player's figure holds that player's perks (Definitions.txt,
+    // ADR-094): the list replaces the last one held for the figure at
+    // actorFormId; fresh when the figure is made or loaded anew, whatever the
+    // last list and this one hold is removed before this one is applied; []
+    // hands the id back to the engine. An older platform has none, and its use
+    // is guarded
+    function setFigurePerks(actorFormId: number, perks: number[], fresh?: boolean): boolean;
     // the relayed scope (Definitions.txt): a
     // relay's stage (0 to 65535), start (-1) or stop (-2) whose acting player
     // is this seat's own or unnamed, scoped at the relay with no swap; false,

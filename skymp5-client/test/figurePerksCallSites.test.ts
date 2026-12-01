@@ -108,3 +108,25 @@ test("another player's perk state and actor values go onto its figure on this ga
   assert.deepEqual(s.calls, [`setFigurePerks ff000e1a [1e001] true`, "figure Sneak 62"]);
   assert.equal(s.queued(), 0);
 });
+
+test("this game's own perk state and actor values still go onto its own player, and no figure takes them", () => {
+  const s = seat();
+  s.hear("perkStateMessage", { t: 68, perks: [PERK], points: 1 });
+  s.hear("actorValuesMessage", {
+    t: 40,
+    bases: [{ av: 15, base: 62 }],
+    skills: [],
+    xp: 0,
+    threshold: 0,
+    level: 21,
+    legendary: [],
+  });
+  s.update();
+  // PerkService's apply waits for the next update; ActorValuesService's ran on this one
+  assert.equal(s.queued(), 1);
+  assert.ok(s.calls.includes("TESModPlatform.SetActorValueBase"));
+  assert.deepEqual(
+    s.calls.filter((c) => c.startsWith("setFigurePerks") || c.startsWith("figure ")),
+    [],
+  );
+});

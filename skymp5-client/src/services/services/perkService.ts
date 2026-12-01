@@ -4,6 +4,8 @@ import { ConnectionMessage } from '../events/connectionMessage';
 import { PerkStateMessage } from '../messages/perkStateMessage';
 import { MsgType } from '../../messages';
 import { logError, logTrace } from '../../logging';
+import { SKILL_NAMES } from '../../sync/actorvalues';
+import { namedPlayer } from '../../sync/figurePerks';
 
 // M5: perks are the server's transactions. The
 // Skills menu's pick happens on this game first (the engine spends a point it
@@ -29,28 +31,6 @@ interface State {
 
 const hex = (n: number) => n.toString(16);
 
-// the eighteen skills' actor value names (CommonLibSSE-NG ActorValues.h, 6 to
-// 23), as ActorValueInfo.getActorValueInfoByName takes them
-const skillNames = [
-  'OneHanded',
-  'TwoHanded',
-  'Marksman',
-  'Block',
-  'Smithing',
-  'HeavyArmor',
-  'LightArmor',
-  'Pickpocket',
-  'Lockpicking',
-  'Sneak',
-  'Alchemy',
-  'Speechcraft',
-  'Alteration',
-  'Conjuration',
-  'Destruction',
-  'Illusion',
-  'Restoration',
-  'Enchanting',
-];
 
 export class PerkService extends ClientListener {
   constructor(
@@ -74,6 +54,9 @@ export class PerkService extends ClientListener {
   }
 
   private onPerkState(e: ConnectionMessage<PerkStateMessage>) {
+    if (namedPlayer(e.message) !== undefined) {
+      return; // another player's, its figure's here (FigurePerksService)
+    }
     this.state = {
       perks: new Set(e.message.perks),
       points: e.message.points,
@@ -113,7 +96,7 @@ export class PerkService extends ClientListener {
   // form ids are kept, never the objects, which do not outlive a tick)
   private heldTreePerks(player: Actor): Set<number> {
     const held = new Set<number>();
-    for (const name of skillNames) {
+    for (const name of SKILL_NAMES) {
       const info = ActorValueInfo.getActorValueInfoByName(name);
       if (!info) {
         continue;
@@ -143,7 +126,7 @@ export class PerkService extends ClientListener {
       return new Set();
     }
     const all = new Set<number>();
-    for (const name of skillNames) {
+    for (const name of SKILL_NAMES) {
       const info = ActorValueInfo.getActorValueInfoByName(name);
       if (!info) {
         continue;

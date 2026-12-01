@@ -653,11 +653,12 @@ Napi::Value PuppetApi::SetFigurePerks(const Napi::CallbackInfo& info)
   const auto change = Hooks::NoteFigurePerks(actorFormId, perks, fresh);
   g_nativeCallRequirements.gameThrQ->AddTask(
     [actorFormId, perks, change](Viet::Void) {
+      // the held list follows the id whether or not an actor holds it now
+      Hooks::HoldFigurePerks(actorFormId, perks);
       auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
       if (!actor) {
         return;
       }
-      Hooks::HoldFigurePerks(actorFormId, perks);
       // each entry of rank 0 (a perk's first rank, every rank a vanilla
       // perk has) by its type and entry point
       size_t applied = 0, left = 0;

@@ -6078,6 +6078,86 @@ void RecordRefState(PartOne& partOne, MpActor& reporter,
   }
 }
 
+// An owner's write to its reference's destruction (wire-rules destruction's
+// write): SetDestroyed sets or lifts the destroyed flag, ClearDestruction
+// takes the stage to none. The record after is kept on the reference, and
+// the call goes to the reference's other listeners as the same native with
+// the object's sequence, so each runs it on its own copy; a write the record
+// holds already is relayed to nobody. A game that subscribes later is served
+// the record as it stands then (PartOne's ServeReferenceRecords)
+void RecordDestructionWrite(PartOne& partOne, MpActor& reporter,
+                            const ScriptCallMessage& msg,
+                            const skymp::rules::ScriptCallVerdict& verdict,
+                            MpObjectReference* subject)
+{
+  const uint32_t id = verdict.subject;
+  if (!subject && partOne.worldState.AttachForRecord(id)) {
+    const auto& form = partOne.worldState.LookupFormByIdNoLoad(id);
+    subject = form ? form->AsObjectReference() : nullptr;
+  }
+  if (!subject) {
+    spdlog::info("[verb:scripts] {:x} reports {}.{} on {:x} (from {}.{}): no "
+                 "reference attaches by its record; not recorded",
+                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                 msg.handler);
+    return;
+  }
+  // SetDestroyed's one flag; ClearDestruction has no argument
+  bool on = false;
+  if (!msg.args.empty() && msg.args.front()) {
+    if (const auto* flag = std::get_if<bool>(&*msg.args.front())) {
+      on = *flag;
+    }
+  }
+  skymp::rules::DestructionRow record{};
+  if (const auto kept = subject->GetDestruction()) {
+    record.stage = kept->stage;
+    record.destroyed = kept->destroyed;
+  }
+  const auto rule = skymp::rules::destruction_write(record, msg.fn, on);
+  if (rule.verdict == 2) {
+    return; // the table's row names no destruction native
+  }
+  if (rule.verdict == 1) {
+    spdlog::debug("[verb:scripts] {:x} reports {}.{} on {:x} (from {}.{}): "
+                  "its destruction record says so already (stage {}, "
+                  "destroyed {}); nothing recorded",
+                  reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                  msg.handler, static_cast<int>(record.stage),
+                  record.destroyed);
+    return;
+  }
+  MpChangeFormREFR::Destruction after;
+  after.stage = rule.record.stage;
+  after.destroyed = rule.record.destroyed;
+  subject->SetDestruction(after);
+  // the snippet reads its arguments where they stand
+  std::vector<std::optional<
+    std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+    args;
+  if (!msg.args.empty()) {
+    args.push_back(on);
+  }
+  SpSnippet relay(msg.cls.c_str(), msg.fn.c_str(), args, id);
+  size_t relayed = 0;
+  for (MpActor* listener : subject->GetActorListeners()) {
+    if (!listener || listener == &reporter ||
+        partOne.serverState.UserByActor(listener) ==
+          Networking::InvalidUserId) {
+      continue;
+    }
+    relay.Relay(listener, verdict.seq);
+    ++relayed;
+  }
+  spdlog::info("[verb:scripts] {:x} reports {}.{} on {:x} (from {}.{}): its "
+               "destruction recorded as stage {}, destroyed {} (was stage "
+               "{}, destroyed {}), seq {}, relayed to {} game(s)",
+               reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+               msg.handler, static_cast<int>(after.stage), after.destroyed,
+               static_cast<int>(record.stage), record.destroyed, verdict.seq,
+               relayed);
+}
+
 // a call's object argument and number, as the standing's rule reads them (a
 // None object as 0, the first number as an integer)
 std::pair<uint32_t, int64_t> StandingArgs(const ScriptCallMessage& msg)
@@ -8254,6 +8334,10 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   // a script's write to a form nobody owns: the world's record
   if (verdict.record == 7) {
     return RecordWorldForm(partOne, *reporter, msg, verdict, stateRowRefusals);
+  }
+  // an owner's write to its reference's destruction
+  if (verdict.record == 8) {
+    return RecordDestructionWrite(partOne, *reporter, msg, verdict, subject);
   }
   if (verdict.record == 3) {
     uint32_t worldOrCell = 0;

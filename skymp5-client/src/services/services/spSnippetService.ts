@@ -4,12 +4,13 @@ import { FinishSpSnippetMessage } from "../messages/finishSpSnippetMessage";
 import { SpSnippetMessage } from "../messages/spSnippetMessage";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { LookKind, ObjectAnimationService } from "./objectAnimationService";
+import { TrapResultService } from "./trapResultService";
 import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
 
 // TODO: refactor worldViewMisc into service
 import { gameFileIdOfLongId, remoteIdToLocalId, snippetIdToLocalId } from '../../view/worldViewMisc';
 import { waitEndOf } from '../../sync/shownFrame';
-import { NATIVE_GRAPH_VAR_KINDS, NATIVE_LOOK_ONLY_FNS, NATIVE_LOOK_RELAYS } from "../../lib/nativeRows.generated";
+import { NATIVE_GRAPH_VAR_KINDS, NATIVE_LOOK_ONLY_FNS, NATIVE_LOOK_RELAYS, NATIVE_RECORD_FAMILIES } from "../../lib/nativeRows.generated";
 import { logError, logLab, logTrace } from "../../logging";
 import { noteSpellAddedSinceLogin } from "../../sync/spell";
 import { actingLine, answerMessage, lookAnswer, lookQuestion, snippetRole } from "../../sync/scriptChannel";
@@ -529,6 +530,16 @@ export class SpSnippetService extends ClientListener {
   private async run(snippet: SpSnippetMessage): Promise<unknown> {
     const functionLowerCase = snippet.function.toLowerCase();
     const classLowerCase = snippet.class.toLowerCase();
+
+    // an owner's write to a reference's destruction, relayed here to run on
+    // this seat's copy (the generated table's family, never a native's
+    // spelling): what this seat knows of the reference follows it
+    const native = `${snippet.class}.${snippet.function}`;
+    if (snippet.selfId
+      && Object.prototype.hasOwnProperty.call(NATIVE_RECORD_FAMILIES, native)
+      && NATIVE_RECORD_FAMILIES[native] === "destruction") {
+      this.controller.lookupListener(TrapResultService).noteWrite(snippetIdToLocalId(snippet.selfId), snippet.function, snippet.arguments[0] === true);
+    }
 
     // keep in sync with remoteServer.ts
     if (classLowerCase === "objectreference") {

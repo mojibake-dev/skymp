@@ -3,6 +3,7 @@ import { ObjectReference, SendPapyrusEventHook } from 'skyrimPlatform';
 import { ObjectReferenceEx } from '../../extensions/objectReferenceEx';
 import { logError, logLab, logTrace } from '../../logging';
 import { MsgType } from '../../messages';
+import { afterWrite, servedPlan } from '../../sync/destructionRecord';
 import { localIdToRemoteId, remoteIdToLocalId } from '../../view/worldViewMisc';
 import { ConnectionMessage } from '../events/connectionMessage';
 import { CreateActorMessage } from '../messages/createActorMessage';
@@ -72,6 +73,9 @@ type PendingRecord = {
   stage: number;
   destroyed: boolean;
   served: boolean;
+  // a served record's: this seat knew the reference destroyed before the
+  // word (a flag the copy may hold that no read of a plain reference shows)
+  knewDestroyed: boolean;
   // it waited for its reference (no reference, or no 3D, on an update)
   late: boolean;
   since: number;
@@ -122,6 +126,16 @@ type PendingRecord = {
 // assumption above, for a live relay's climb too), its destroyed
 // flag after FIRE_GRACE_MS so this seat's own copy fires first. Every form is
 // taken again by id after a wait (a wrapper lives one Papyrus update).
+//
+// The record moves back by its owner's script alone (wire-rules destruction's
+// write: ClearDestruction, SetDestroyed(false); sync/destructionRecord). Such
+// a write, this seat's own script's or one the server relayed and this seat
+// ran, lowers what this seat knows of the reference (noteWrite), so its next
+// rise is reported again. And a served record is the record as it stands, in
+// both directions: a game keeps its copy of a reference while it runs, so a
+// copy spent when this seat left can be behind its owner's reset when it
+// comes back; the apply clears such a copy (ClearDestruction) and lifts a
+// destroyed flag the record lacks before any climb.
 //
 // Lines for the lab: "trap result <refr>: stage <n>, destroyed <b> reported",
 // "trap result <refr> applied from the record: stage <n>, destroyed <b> (here
@@ -181,24 +195,93 @@ export class TrapResultService extends ClientListener {
     this.toReport.set(localId, true);
   }
 
+  // an owner's write to a reference's destruction: this seat's own script's
+  // (ScriptCallService's record row) or one the server relayed and this seat
+  // ran (SpSnippetService). What this seat knows follows it, so the
+  // reference's next rise is reported again; a rise still waiting here for
+  // the reference came before the write and follows it too (a record to
+  // apply, a destroyed flag's wait, a flag to report). JS state alone
+  noteWrite(localId: number, fn: string, on: boolean) {
+    if (localId === 0 || localId > LAST_GAME_FILE_ID) {
+      return;
+    }
+    const remote = localIdToRemoteId(localId);
+    const known = remote ? this.known.get(remote) : undefined;
+    if (remote && known !== undefined) {
+      this.known.set(remote, afterWrite(known, fn, on));
+    }
+    const copy = remote ? this.copies.get(remote) : undefined;
+    if (remote && copy !== undefined) {
+      this.copies.set(remote, afterWrite(copy, fn, on));
+    }
+    const queued = this.records.get(localId);
+    if (queued !== undefined) {
+      const after = afterWrite(queued, fn, on);
+      if (after.stage === 0 && !after.destroyed && !queued.served) {
+        this.records.delete(localId);
+      } else {
+        queued.stage = after.stage;
+        queued.destroyed = after.destroyed;
+      }
+    }
+    if (!afterWrite({ stage: 0, destroyed: true }, fn, on).destroyed) {
+      this.destroyLater.delete(localId);
+      if (this.toReport.get(localId) === true) {
+        this.toReport.set(localId, false);
+      }
+    }
+    logLab(
+      TAG,
+      `trap result ${localId.toString(16)}: its owner's ${fn}${fn.toLowerCase() === 'setdestroyed' ? `(${on})` : ''} noted, known ${known ? `stage ${known.stage}, destroyed ${known.destroyed}` : 'nothing'} before`,
+    );
+  }
+
   // a record from the server, relayed or served: JS state alone here (a
   // message handler may call no native), applied on the update. What this
   // seat knows rises to it at once, so a report of the same step is not sent
   private onRecord(e: ConnectionMessage<DestructionStageMessage>) {
     const m = e.message;
+    // what this seat's copy was last brought to (it outlives a reconnect,
+    // which empties `known`)
+    const knew = this.copies.get(m.refr);
+    const stale =
+      m.served &&
+      knew !== undefined &&
+      (knew.stage > m.stage || (knew.destroyed && !m.destroyed));
     // ADR-068 amendment B (rung 4): the word also
     // carries a reference's ref state now; one with no destruction step
     // (stage 0, not destroyed) is RefStateService's alone, and every word
-    // with a step takes the path below as before
+    // with a step takes the path below as before. A served word behind what
+    // this seat knows is the record after its owner's write: it takes the
+    // path below too, step or none
     if (
       (m.disabled !== undefined || m.deleted !== undefined) &&
       m.stage === 0 &&
-      !m.destroyed
+      !m.destroyed &&
+      !stale
     ) {
       return;
     }
     const localId = remoteIdToLocalId(m.refr);
     if (!localId) {
+      return;
+    }
+    if (stale) {
+      // the record as it stands: what this seat knows goes back to it, and
+      // a rise queued before the word is behind it
+      this.known.set(m.refr, { stage: m.stage, destroyed: m.destroyed });
+      this.copies.set(m.refr, { stage: m.stage, destroyed: m.destroyed });
+      const before = this.records.get(localId);
+      this.records.set(localId, {
+        remote: m.refr,
+        stage: m.stage,
+        destroyed: m.destroyed,
+        served: true,
+        knewDestroyed: knew.destroyed,
+        late: before ? before.late : false,
+        since: before ? before.since : Date.now(),
+      });
+      this.destroyLater.delete(localId);
       return;
     }
     this.know(m.refr, m.stage, m.destroyed);
@@ -208,6 +291,7 @@ export class TrapResultService extends ClientListener {
       stage: Math.max(m.stage, queued ? queued.stage : 0),
       destroyed: m.destroyed || (queued ? queued.destroyed : false),
       served: m.served || (queued ? queued.served : false),
+      knewDestroyed: queued ? queued.knewDestroyed : false,
       late: queued ? queued.late : false,
       since: queued ? queued.since : Date.now(),
     });
@@ -361,7 +445,20 @@ export class TrapResultService extends ClientListener {
     const here = Math.max(0, first.getCurrentDestructionStage());
     const role = ObjectReferenceEx.trapRole(localId);
     const hereDestroyed = role !== null && role.destroyed;
-    if (here >= rec.stage && (!rec.destroyed || hereDestroyed)) {
+    // a served record is the record as it stands: a copy past it is cleared
+    // and a destroyed flag it lacks is lifted (sync/destructionRecord)
+    const undo = rec.served
+      ? servedPlan(
+          { stage: here, destroyed: hereDestroyed || rec.knewDestroyed },
+          { stage: rec.stage, destroyed: rec.destroyed },
+        )
+      : { clear: false, lift: false };
+    if (
+      !undo.clear &&
+      !undo.lift &&
+      here >= rec.stage &&
+      (!rec.destroyed || hereDestroyed)
+    ) {
       logLab(TAG, `trap result ${id} from the record: here already`);
       return;
     }
@@ -372,6 +469,23 @@ export class TrapResultService extends ClientListener {
     let stage = here;
     let calls = 0;
     try {
+      if (undo.clear) {
+        first.clearDestruction();
+        const cleared = ObjectReference.from(this.sp.Game.getFormEx(localId));
+        stage = cleared ? Math.max(0, cleared.getCurrentDestructionStage()) : 0;
+      }
+      if (undo.lift) {
+        const ref = ObjectReference.from(this.sp.Game.getFormEx(localId));
+        if (ref) {
+          ref.setDestroyed(false);
+        }
+      }
+      if (undo.clear || undo.lift) {
+        logLab(
+          TAG,
+          `trap result ${id}: this copy stood past the served record (here stage ${here}, record stage ${rec.stage}, destroyed ${rec.destroyed}): ${undo.clear ? `destruction cleared, stage ${stage} now` : 'stage kept'}${undo.lift ? ', destroyed flag lifted' : ''}`,
+        );
+      }
       let step = DAMAGE_FIRST;
       while (stage < rec.stage && calls < DAMAGE_CALLS) {
         const ref = ObjectReference.from(this.sp.Game.getFormEx(localId));
@@ -511,6 +625,14 @@ export class TrapResultService extends ClientListener {
       stage: Math.max(stage, known ? known.stage : 0),
       destroyed: destroyed || (known ? known.destroyed : false),
     });
+    if (this.copies.size >= KNOWN_MAX && !this.copies.has(remote)) {
+      this.copies.clear();
+    }
+    const copy = this.copies.get(remote);
+    this.copies.set(remote, {
+      stage: Math.max(stage, copy ? copy.stage : 0),
+      destroyed: destroyed || (copy ? copy.destroyed : false),
+    });
   }
 
   private refill(now: number) {
@@ -531,6 +653,14 @@ export class TrapResultService extends ClientListener {
   // the highest step this seat knows for each reference, by the server's id:
   // its own reports and the server's records
   private readonly known = new Map<
+    number,
+    { stage: number; destroyed: boolean }
+  >();
+  // the step this seat's own copy of each reference stands at, as far as
+  // its reports and the records it took say: `known`'s twin that a reconnect
+  // leaves alone (the engine keeps its copies while the game runs), read for
+  // a served record that lies behind the copy
+  private readonly copies = new Map<
     number,
     { stage: number; destroyed: boolean }
   >();

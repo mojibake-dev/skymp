@@ -438,12 +438,22 @@ pub enum RecordKind {
     /// native and served at every login. R2: recorded as reported, the
     /// forms' classes and the record's size consistency bounds.
     WorldForm,
+    /// An owner's write to its reference's destruction (ADR-068, ADR-063):
+    /// SetDestroyed sets or lifts the destroyed flag and ClearDestruction
+    /// takes the stage to none (wire-rules destruction's `write`), the
+    /// record DestructionStage 78's reports only move forward. A world
+    /// object's, its cell's host's at the epoch as the ref state's is;
+    /// relayed to the reference's other listeners as the same native with
+    /// the object's sequence, and served with the record. R2: recorded as
+    /// the owner's script made it.
+    Destruction,
 }
 
 impl RecordKind {
     /// The bridge's number for the kind: 1 the ref state, 2 the standing, 3
     /// a placement, 4 a player's own, 5 a quest's map marker, 6 an NPC's AI
-    /// variables, 7 a write to a form nobody owns; 0 is no record.
+    /// variables, 7 a write to a form nobody owns, 8 an owner's write to a
+    /// reference's destruction; 0 is no record.
     #[must_use]
     pub fn code(self) -> u8 {
         match self {
@@ -454,6 +464,7 @@ impl RecordKind {
             RecordKind::Marker => 5,
             RecordKind::AiVariables => 6,
             RecordKind::WorldForm => 7,
+            RecordKind::Destruction => 8,
         }
     }
 }
@@ -1633,6 +1644,7 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         (RecordKind::AiVariables, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             Err(refusal(Code::Row, "the subject is no actor: an AI variable row is an NPC's".to_owned()))
         }
+        (RecordKind::Destruction, SubjectKind::Actor) => Err(refusal(Code::Row, "the subject is an actor: a destruction row is a world object's".to_owned())),
         (_, SubjectKind::Actor) if facts.owner != 0 => {
             if facts.owner == facts.sender {
                 Ok(())
@@ -1642,7 +1654,7 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         }
         (RecordKind::Standing | RecordKind::AiVariables, SubjectKind::Actor) => Err(refusal(Code::Owner, format!("nobody simulates {subject:x}"))),
         (RecordKind::RefState | RecordKind::Placement, SubjectKind::Actor) => hosts_at_epoch(facts, facts.host, facts.host_epoch, UNSIMULATED),
-        (RecordKind::RefState | RecordKind::Placement, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
+        (RecordKind::RefState | RecordKind::Placement | RecordKind::Destruction, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             hosts_at_epoch(facts, facts.owner, facts.owner_epoch, placed)
         }
         // judged above, its subject alone, and its cause alone
@@ -3204,8 +3216,9 @@ mod tests {
         // RemoveItem stay in place as the player's own inventory, so nine rows are
         // the player's own, in player_own's order; then the four writes to a
         // form nobody owns (a faction's relation, an actor base's essential
-        // flag), appended
-        assert_eq!(live().count(), 67);
+        // flag), appended, and ClearDestruction, an owner's write to its
+        // reference's destruction, after them
+        assert_eq!(live().count(), 68);
         let own: Vec<(&str, &str)> = live().filter(|r| r.keep == Keep::Record(RecordKind::PlayerOwn)).map(|r| (r.cls, r.func)).collect();
         assert_eq!(own, crate::player_own::rows().collect::<Vec<_>>());
         assert_eq!(own.len(), 9);
@@ -3288,7 +3301,10 @@ mod tests {
                 // host for the ref state, the simulator for the standing, the
                 // reporter's own player for a player's own)
                 assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::State, Subject::SelfRef, Audience::Nobody, Relay::Never), "{name}");
-                assert!(matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables), "{name}");
+                assert!(
+                    matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables | RecordKind::Destruction),
+                    "{name}"
+                );
             } else {
                 assert_eq!((r.relay, r.keep), (Relay::Never, Keep::Nothing), "{name}");
             }
@@ -3333,9 +3349,10 @@ mod tests {
             ]
         );
         // the flip's nineteen state rows, the traps' three, the standing's six,
-        // rung 5's seven player's own and the AI variables' SetActorValue; the
-        // two scene starts are creations, judged as state rows (channel_of)
-        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 36);
+        // rung 5's seven player's own, the AI variables' SetActorValue and
+        // ClearDestruction, an owner's write to its reference's destruction;
+        // the two scene starts are creations, judged as state rows (channel_of)
+        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 37);
         let creations: Vec<String> = live().filter(|r| r.kind == Kind::Create).map(|r| format!("{}.{}", r.cls, r.func)).collect();
         assert_eq!(creations, ["Scene.Start", "Scene.ForceStart"]);
         assert_eq!((row_index("Scene", "Start"), row_index("Scene", "ForceStart")), (Some(50), Some(51)));
@@ -3423,6 +3440,10 @@ mod tests {
         // a script's writes to forms nobody owns, appended after it
         assert_eq!(records(RecordKind::WorldForm), ["SetAlly", "SetEnemy", "SetReaction", "SetEssential"]);
         assert_eq!((row_index("Faction", "SetAlly"), row_index("ActorBase", "SetEssential")), (Some(63), Some(66)));
+        // an owner's writes to its reference's destruction: SetDestroyed in
+        // its old place, ClearDestruction appended
+        assert_eq!(records(RecordKind::Destruction), ["SetDestroyed", "ClearDestruction"]);
+        assert_eq!((row_index("ObjectReference", "SetDestroyed"), row_index("ObjectReference", "ClearDestruction")), (Some(20), Some(67)));
         // rung 4's seven are appended: every earlier row keeps its place
         assert_eq!(row_index("ObjectReference", "ApplyHavokImpulse"), Some(33));
         assert_eq!(row_index("Actor", "SetFactionRank"), Some(34));
@@ -3458,8 +3479,8 @@ mod tests {
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
         assert_eq!(TABLE.len(), 1411);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1344);
-        assert_eq!(TABLE.iter().position(|r| r.staged), Some(67));
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1343);
+        assert_eq!(TABLE.iter().position(|r| r.staged), Some(68));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());
         let mut longest = 0usize;
@@ -4220,6 +4241,71 @@ mod tests {
     // 0x383a3 (PNAM MS13 0x39645), whose SF_MS13CamillaStage10Scene_000383A3
     // names BleakFallsMapMarker 0x16232 (base 0x10), by Skyrim.esm's VMAD
     // and NAME fields
+    mod destruction_write {
+        use super::*;
+
+        // an ore vein, a world object in a cell its host runs at epoch 3
+        const VEIN: u32 = 0x10d4c0;
+
+        #[test]
+        fn the_two_rows_are_live_state_rows_kept_as_the_destruction_record() {
+            let set = row("ObjectReference", "SetDestroyed");
+            let clear = row("ObjectReference", "ClearDestruction");
+            for r in [set, clear] {
+                assert_eq!(
+                    r.map(|r| (r.kind, r.subject, r.owner, r.relay, r.keep, r.staged, r.latent)),
+                    Some((Kind::State, Subject::SelfRef, Owner::Asked, Relay::Never, Keep::Record(RecordKind::Destruction), false, false))
+                );
+                assert!(r.is_some_and(|r| matches!(channel_of(r), Ok(Channel::Record(RecordKind::Destruction)))));
+            }
+            // a trap family's SetDestroyed still reaches the trap result by its hook
+            assert_eq!((set.map(|r| r.hook), clear.map(|r| r.hook)), (Some(Hook::TrapDestroyed), Some(Hook::None)));
+            assert_eq!(RecordKind::Destruction.code(), 8);
+            // Reset is no row of the record: it stays its seat's own
+            assert!(row("ObjectReference", "Reset").is_some_and(|r| r.staged && r.keep == Keep::Nothing));
+        }
+
+        #[test]
+        fn the_hosts_write_is_recorded_with_the_objects_next_sequence() {
+            let mut s = ScriptCalls::default();
+            let set = row("ObjectReference", "SetDestroyed");
+            let clear = row("ObjectReference", "ClearDestruction");
+            // the vein's reset on its cell's host: the object's first two numbers
+            assert_eq!(recorded(&s.judge(clear, &[], &hosted(VEIN), 0)), (VEIN, 1, RecordKind::Destruction));
+            assert_eq!(recorded(&s.judge(set, &[Arg::Bool], &hosted(VEIN), 0)), (VEIN, 2, RecordKind::Destruction));
+            // a placement the server holds by its record alone, and a door: the cell's host's too
+            let by_record = Facts { kind: SubjectKind::Record, ..hosted(VEIN) };
+            assert_eq!(recorded(&s.judge(clear, &[], &by_record, 0)).2, RecordKind::Destruction);
+            let door = Facts { kind: SubjectKind::DoorOrContainer, ..hosted(VEIN) };
+            assert_eq!(recorded(&s.judge(set, &[Arg::Bool], &door, 0)).2, RecordKind::Destruction);
+            // each row's own arguments
+            assert_eq!(code(&s.judge(clear, &[Arg::Bool], &hosted(VEIN), 0)), Some(Code::Args));
+            assert_eq!(code(&s.judge(set, &[], &hosted(VEIN), 0)), Some(Code::Args));
+            assert_eq!(code(&s.judge(set, &[Arg::Number], &hosted(VEIN), 0)), Some(Code::Args));
+        }
+
+        #[test]
+        fn a_guests_write_and_a_write_on_an_actor_are_refused() {
+            let mut s = ScriptCalls::default();
+            let set = row("ObjectReference", "SetDestroyed");
+            let clear = row("ObjectReference", "ClearDestruction");
+            let f = hosted(VEIN);
+            // the record moves back by its owner's word alone
+            assert_eq!(code(&s.judge(clear, &[], &Facts { sender: GUEST, ..f }, 0)), Some(Code::Owner));
+            assert_eq!(code(&s.judge(set, &[Arg::Bool], &Facts { sender: GUEST, ..f }, 0)), Some(Code::Owner));
+            // nobody hosts the cell, or the report names an older grant
+            assert_eq!(code(&s.judge(clear, &[], &Facts { owner: 0, ..f }, 0)), Some(Code::Owner));
+            assert_eq!(code(&s.judge(clear, &[], &Facts { epoch: 2, ..f }, 0)), Some(Code::Owner));
+            // an actor has no destruction record, whoever simulates it
+            assert_eq!(code(&s.judge(set, &[Arg::Bool], &simulated(DRAUGR), 0)), Some(Code::Row));
+            assert_eq!(code(&s.judge(clear, &[], &unsimulated(DRAUGR), 0)), Some(Code::Row));
+            // the reporter's own player is no record row's
+            assert_eq!(code(&s.judge(set, &[Arg::Bool], &Facts { kind: SubjectKind::Actor, ..hosted(0x14) }, 0)), Some(Code::Row));
+            // nothing was recorded: the vein's next write is its first
+            assert_eq!(recorded(&s.judge(clear, &[], &f, 0)), (VEIN, 1, RecordKind::Destruction));
+        }
+    }
+
     mod world_form {
         use super::*;
 

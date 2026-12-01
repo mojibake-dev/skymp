@@ -39,6 +39,8 @@ const TRAP_MOTION: &str = "ADR-068: a trap body's motion, its toucher's, a firin
 const STANDING: &str = "ADR-068 rung 4, amendment B: an NPC's standing, its simulator's, kept as its record";
 /// Cited by Faction.SetAlly, Faction.SetEnemy, Faction.SetReaction, ActorBase.SetEssential.
 const WORLD_FORMS: &str = "ADR-068's one script system and ADR-063: a form nobody owns is the world's, so a script's write to it is reported by the game that made it, kept as the world's record and run on every other game";
+/// Cited by ObjectReference.ClearDestruction.
+const DESTRUCTION_WRITE: &str = "ADR-068 and ADR-063: a reference's destruction record moves back by its owner's word, the cell's host's, kept as the record and run on every other listener as the same native";
 /// Cited by Actor.SetActorValue.
 const AI_VARIABLES: &str = "ADR-062's SetAV row as amended: an NPC's AI variables, its simulator's, kept as its record so they follow the actor to the next game that simulates it (ADR-068 rung 4's state rows)";
 /// Cited by ReferenceAlias.Clear.
@@ -247,8 +249,13 @@ pub const OVERLAY: &[Entry] = &[
         native: "ObjectReference.SetDestroyed",
         class: Class::Decided { cites: FLIP_OBJECT },
         live: true,
-        note: &[],
-        cells: &[Cell::Relay(Relay::Never), Cell::Hook(Hook::TrapDestroyed)],
+        note: &[
+            "Also its owner's write to the reference's destruction record (the",
+            "destroyed flag set or lifted, wire-rules destruction's write), relayed to",
+            "the reference's other listeners as the same native; a trap family's call,",
+            "which every seat runs, still reaches DestructionStage's report by its hook",
+        ],
+        cells: &[Cell::Relay(Relay::Never), Cell::Keep(Keep::Record(RecordKind::Destruction)), Cell::Hook(Hook::TrapDestroyed)],
     },
     Entry {
         native: "ObjectReference.DamageObject",
@@ -928,5 +935,25 @@ pub const OVERLAY: &[Entry] = &[
             "the record carries it to a game that logs in after the stage",
         ],
         cells: &[Cell::Keep(Keep::Record(RecordKind::WorldForm))],
+    },
+    // A reference's destruction record only moved forward, by the report of a
+    // step some game's engine reached, so a reference its owner's script
+    // reset (an ore vein's OnReset: ClearDestruction, SetDestroyed(false))
+    // stayed destroyed in the record and on every other game. The record
+    // moves back by its owner's word: the cell's host's ClearDestruction and
+    // SetDestroyed are kept as the destruction record (wire-rules
+    // destruction's write) and every other listener runs the same native.
+    // Appended so no earlier row's place moves
+    Entry {
+        native: "ObjectReference.ClearDestruction",
+        class: Class::Decided { cites: DESTRUCTION_WRITE },
+        live: true,
+        note: &[
+            "Its owner's write to the reference's destruction record: the stage back",
+            "to none, the destroyed flag kept (SetDestroyed's), relayed to the",
+            "reference's other listeners as the same native with the object's",
+            "sequence. Appended so no earlier row's place moves",
+        ],
+        cells: &[Cell::Relay(Relay::Never), Cell::Keep(Keep::Record(RecordKind::Destruction))],
     },
 ];

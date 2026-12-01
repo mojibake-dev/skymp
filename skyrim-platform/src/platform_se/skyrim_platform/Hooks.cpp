@@ -1979,7 +1979,7 @@ FigurePerks::Change Hooks::NoteFigurePerks(
   std::lock_guard lock(g_figurePerks.m);
   auto& noted = g_figurePerks.noted[formId];
   auto change =
-    FigurePerks::Diff(fresh ? std::vector<std::uint32_t>{} : noted, perks);
+    fresh ? FigurePerks::Fresh(noted, perks) : FigurePerks::Diff(noted, perks);
   noted = perks;
   return change;
 }

@@ -2232,12 +2232,23 @@ std::optional<ActorValueRecord> MpActor::GetActorValueRecord() const
 
 bool MpActor::SetActorValueRecord(ActorValueRecord record)
 {
-  if (GetActorValueRecord() == record) {
+  const auto had = GetActorValueRecord();
+  if (had == record) {
     return false;
   }
+  const bool perks = !had || had->perks != record.perks;
+  const bool values = !had || had->bases != record.bases;
   EditChangeForm([&](MpChangeForm& changeForm) {
     changeForm.actorValueRecord = std::move(record);
   });
+  if (perks || values) {
+    for (MpObjectReference* listener : GetListeners()) {
+      MpActor* viewer = listener ? listener->AsActor() : nullptr;
+      if (viewer && viewer != this) {
+        SendFigureStateTo(*viewer, perks, values);
+      }
+    }
+  }
   return true;
 }
 
@@ -2343,27 +2354,65 @@ std::optional<float> MpActor::GetRecordedActorValueBase(uint8_t av) const
   return std::nullopt;
 }
 
+namespace {
+ActorValuesMessage ActorValuesOf(const ActorValueRecord& record)
+{
+  ActorValuesMessage message;
+  for (const auto& [av, base] : record.bases) {
+    message.bases.push_back(ActorValuesMessage::Base{ av, base });
+  }
+  for (const auto& skill : record.skills) {
+    message.skills.push_back(ActorValuesMessage::Skill{
+      skill.skill, skill.level, skill.xp, skill.threshold });
+  }
+  message.xp = record.xp;
+  message.threshold = record.threshold;
+  message.level = record.level;
+  for (const auto& [skill, count] : record.legendary) {
+    message.legendary.push_back(ActorValuesMessage::Legendary{ skill, count });
+  }
+  return message;
+}
+}
+
 void MpActor::SendActorValueRecord()
 {
   const auto record = GetActorValueRecord();
   if (!record) {
     return;
   }
-  ActorValuesMessage message;
-  for (const auto& [av, base] : record->bases) {
-    message.bases.push_back(ActorValuesMessage::Base{ av, base });
+  SendToUser(ActorValuesOf(*record), true);
+}
+
+void MpActor::SendFigureStateTo(MpActor& listener, bool perks, bool values)
+{
+  const auto record = GetActorValueRecord();
+  if (!record) {
+    return;
   }
-  for (const auto& skill : record->skills) {
-    message.skills.push_back(ActorValuesMessage::Skill{
-      skill.skill, skill.level, skill.xp, skill.threshold });
+  auto* worldState = GetParent();
+  perks = perks && worldState && worldState->perksEnabled;
+  if (perks) {
+    PerkStateMessage message;
+    message.perks = record->perks;
+    message.actor = GetFormId();
+    listener.SendToUser(message, true);
   }
-  message.xp = record->xp;
-  message.threshold = record->threshold;
-  message.level = record->level;
-  for (const auto& [skill, count] : record->legendary) {
-    message.legendary.push_back(ActorValuesMessage::Legendary{ skill, count });
+  if (values) {
+    auto message = ActorValuesOf(*record);
+    message.actor = GetFormId();
+    listener.SendToUser(message, true);
   }
-  SendToUser(message, true);
+  if (perks || values) {
+    spdlog::info("[verb:the-player] {:x}'s {} sent to {:x}'s game for its "
+                 "figure: {} perk(s), {} base(s)",
+                 GetFormId(),
+                 perks && values ? "perks and actor values"
+                   : perks       ? "perks"
+                                 : "actor values",
+                 listener.GetFormId(), record->perks.size(),
+                 record->bases.size());
+  }
 }
 
 bool MpActor::HasPerk(uint32_t perk) const

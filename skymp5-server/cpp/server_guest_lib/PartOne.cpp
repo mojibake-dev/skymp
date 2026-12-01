@@ -2223,6 +2223,8 @@ void PartOne::Init()
         presetMessage.preset = RaceMenuPresetForOthers(*emitterAsActor);
         sendTarget->Send(listenerUserId, presetMessage, true);
       }
+      // and its perks and actor values, so the figure holds them (ADR-094)
+      emitterAsActor->SendFigureStateTo(*listenerAsActor);
     }
   };
 

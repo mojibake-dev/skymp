@@ -73,9 +73,21 @@ inline Change Diff(std::vector<std::uint32_t> had,
   return change;
 }
 
+// the perks to remove and to apply when a figure is made or loaded anew:
+// whatever it may still hold of `had` and of `now` is removed, then `now`'s
+// are applied, so no entry is applied twice whether or not the engine kept
+// the last ones; each ascending
 inline Change Fresh(std::vector<std::uint32_t> had,
                     std::vector<std::uint32_t> now)
 {
-  return Diff({}, std::move(now));
+  for (auto* list : { &had, &now }) {
+    std::sort(list->begin(), list->end());
+    list->erase(std::unique(list->begin(), list->end()), list->end());
+  }
+  Change change;
+  std::set_union(had.begin(), had.end(), now.begin(), now.end(),
+                 std::back_inserter(change.remove));
+  change.add = std::move(now);
+  return change;
 }
 }

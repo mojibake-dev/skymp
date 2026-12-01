@@ -16,6 +16,8 @@ constexpr uint32_t kLateHolder = 0xff000fd1;
 constexpr uint32_t kLateViewer = 0xff000fd2;
 constexpr uint32_t kHolder = 0xff000fd3;
 constexpr uint32_t kViewer = 0xff000fd4;
+constexpr uint32_t kOffHolder = 0xff000fd5;
+constexpr uint32_t kOffViewer = 0xff000fd6;
 constexpr uint32_t kTamriel = 0x0000003c;
 constexpr uint32_t kArmsman = 0xbabe4;
 constexpr uint32_t kArmsman20 = 0x79343;
@@ -132,4 +134,24 @@ TEST_CASE("A player's changed perks and skill bases reach every game that "
   Leave(p, 1, kViewer);
   Leave(p, 0, kHolder);
   p.SetPerksEnabled(false);
+}
+
+TEST_CASE("With perks off no player's perks reach the games that show its "
+          "figure",
+          "[FigurePerks]")
+{
+  PartOne& p = GetPartOne();
+  p.SetPerksEnabled(false);
+  Enter(p, 0, kOffHolder);
+
+  DoConnect(p, 1);
+  p.CreateActor(kOffViewer, { 0, 0, 0 }, 0, kTamriel);
+  p.Messages().clear();
+  p.SetUserActor(1, kOffViewer);
+  const auto perks = Got(p, 1, MsgType::PerkState);
+  REQUIRE(std::none_of(perks.begin(), perks.end(),
+                       [](auto& j) { return Names(j, kOffHolder); }));
+
+  Leave(p, 1, kOffViewer);
+  Leave(p, 0, kOffHolder);
 }

@@ -7662,15 +7662,71 @@ std::vector<MpChangeFormREFR::CellLeftHour> PartOne::GetCellLeftHours()
   return WorldJournal().GetCellLeftHours();
 }
 
+namespace {
+// the most cells an hour is kept for: every cell of the game's worldspaces
+// and interiors a server's players have left is far below it, and past it a
+// new cell's hour is not kept, said by its name
+constexpr size_t kCellLeftHoursMax = 32768;
+}
+
 void PartOne::NoteCellLeft(uint32_t cell)
 {
-  (void)cell;
+  FormDesc desc;
+  try {
+    desc = FormDesc::FromFormId(cell, worldState.espmFiles);
+  } catch (const std::exception&) {
+    // a cell of no plugin in the load order: nothing to name it by
+    return;
+  }
+  // the world state's clock, the one every game-time stamp reads
+  const float daysPassed =
+    worldState.gameTime ? worldState.gameTime().daysPassed : 0.f;
+  const uint32_t hour = skymp::rules::calendar_hour(daysPassed);
+  auto hours = GetCellLeftHours();
+  const auto kept =
+    std::find_if(hours.begin(), hours.end(),
+                 [&](const auto& entry) { return entry.cell == desc; });
+  if (kept != hours.end()) {
+    kept->hour = hour;
+  } else if (hours.size() >= kCellLeftHoursMax) {
+    spdlog::warn("[verb:cell-reset] E_CELLRESET_FULL: {} cells' left hours "
+                 "kept, the most; cell {:x}'s is not",
+                 hours.size(), cell);
+    return;
+  } else {
+    hours.push_back({ desc, hour });
+  }
+  WorldJournal().SetCellLeftHours(std::move(hours));
+  spdlog::info("[verb:cell-reset] cell {:x} left by its last host at hour "
+               "{}: kept for its next host's engine",
+               cell, hour);
 }
 
 std::optional<uint32_t> PartOne::TakeCellLeftHour(uint32_t cell)
 {
-  (void)cell;
-  return std::nullopt;
+  auto hours = GetCellLeftHours();
+  if (hours.empty()) {
+    return std::nullopt;
+  }
+  FormDesc desc;
+  try {
+    desc = FormDesc::FromFormId(cell, worldState.espmFiles);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  const auto kept =
+    std::find_if(hours.begin(), hours.end(),
+                 [&](const auto& entry) { return entry.cell == desc; });
+  if (kept == hours.end()) {
+    return std::nullopt;
+  }
+  const uint32_t hour = kept->hour;
+  hours.erase(kept);
+  WorldJournal().SetCellLeftHours(std::move(hours));
+  spdlog::info("[verb:cell-reset] cell {:x}'s left hour {} goes with its "
+               "grant: its reset is its new host's engine's to judge",
+               cell, hour);
+  return hour;
 }
 
 std::vector<MpChangeFormREFR::QuestRun> PartOne::GetQuestRuns()

@@ -746,6 +746,15 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
     }
     res["worldForms"] = { { "entries", std::move(entries) } };
   }
+  if (changeForm.cellLeftHours.has_value() &&
+      !changeForm.cellLeftHours->empty()) {
+    auto entries = nlohmann::json::array();
+    for (const auto& entry : *changeForm.cellLeftHours) {
+      entries.push_back(
+        { { "formDesc", entry.cell.ToString() }, { "hour", entry.hour } });
+    }
+    res["cellLeftHours"] = { { "entries", std::move(entries) } };
+  }
 
   // ADR-068 rung 5: the world's quest runs and the condition-read
   // script variables (the journal's world keys, a player's own); absent in
@@ -998,6 +1007,7 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
   static const JsonPointer aliasFills("aliasFills");
   static const JsonPointer worldGlobals("worldGlobals");
   static const JsonPointer worldForms("worldForms");
+  static const JsonPointer cellLeftHours("cellLeftHours");
   static const JsonPointer questRuns("questRuns");
   static const JsonPointer scriptVariables("scriptVariables");
   static const JsonPointer graphVariables("graphVariables");
@@ -1648,6 +1658,27 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
       writes.push_back(std::move(write));
     }
     res.worldForms = std::move(writes);
+  }
+
+  // read only where present: an older record reads as none
+  if (element.at_pointer(cellLeftHours.GetData()).error() ==
+      simdjson::error_code::SUCCESS) {
+    ReadEx(element, cellLeftHours, &jTmp);
+    static const JsonPointer entries("entries"), hour("hour");
+    std::vector<simdjson::dom::element> parsedEntries;
+    ReadVector(jTmp, entries, &parsedEntries);
+    std::vector<MpChangeFormREFR::CellLeftHour> hours;
+    for (auto& entry : parsedEntries) {
+      MpChangeFormREFR::CellLeftHour kept;
+      const char* cellTmp = "";
+      ReadEx(entry, formDesc, &cellTmp);
+      kept.cell = FormDesc::FromString(cellTmp);
+      int64_t hourTmp = 0;
+      ReadEx(entry, hour, &hourTmp);
+      kept.hour = static_cast<uint32_t>(hourTmp);
+      hours.push_back(std::move(kept));
+    }
+    res.cellLeftHours = std::move(hours);
   }
 
   // ADR-068 rung 5: the keys as ToJson writes them, read only where

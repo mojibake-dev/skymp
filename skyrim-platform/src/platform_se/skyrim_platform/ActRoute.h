@@ -61,13 +61,16 @@ inline Route Of(const Facts& f)
 
 // Whether a script's registration for an animation event on the acting
 // player's figure (Form.RegisterForAnimationEvent, and its unregistration)
-// is also sent for that player's own game to make. It runs here as the
-// script wrote it and goes nowhere else.
+// is also sent for that player's own game to make. The figure's graph here
+// follows the player and raises none of its own animation's events, so a
+// registration on it alone hears nothing: the event comes from the player's
+// own game's graph. From a press or an entry this game runs for that player
+// the player's game never ran the script, so the registration goes to it;
+// from a stage that game set it ran the same script and registered itself.
+// The call runs here as written either way.
 inline bool ForwardsListen(bool otherPlayerActs, bool pressRoot)
 {
-  (void)otherPlayerActs;
-  (void)pressRoot;
-  return false;
+  return otherPlayerActs && pressRoot;
 }
 
 // The self a forwarded act names: the player (0x14, which the server reads

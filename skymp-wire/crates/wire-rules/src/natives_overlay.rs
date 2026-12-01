@@ -82,6 +82,8 @@ const PUSH_FIGURE: &str = "ADR-073 decision 6's owner asked of the pushed actor 
 const PUSH_FIGURE_DELETES: &str = "when owner_of answers a knock's cause seat and the row is unstaged with its target the subject";
 /// Cited by Form.RegisterForAnimationEvent, Form.UnregisterForAnimationEvent.
 const PLAYER_GRAPH: &str = "ADR-086's one script channel and ADR-063: a player's body, and so its animation graph, is its own game's, so a script another seat runs for that player has its registration on the player made on that game too";
+/// Cited by GlobalVariable.GetValue.
+const ACTING_GLOBAL: &str = "ADR-063 and ADR-086: a player's own global is that player's, so a script another game runs for the player reads the player's value, which that game holds with the player's figure (R2)";
 /// Cited by Actor.IsInCombat.
 const FIGURE_COMBAT: &str = "ADR-063: one engine owns each actor's combat, so whether a player is in combat is computed by the game that runs the actors fighting it (R2), and a script that game runs for the player reads it there";
 /// Cited by Actor.HasLOS.
@@ -824,6 +826,17 @@ pub const OVERLAY: &[Entry] = &[
         live: false,
         note: &[],
         cells: &[Cell::Hook(Hook::FigureCombat)],
+    },
+    // a word wall's script picks which of a shout's words to teach by the
+    // shout's count of words found, a global each player's own game keeps for
+    // its player; run by the wall's host for a guest it read the host's own
+    // count. A derived row's hook, so no live row's place moves
+    Entry {
+        native: "GlobalVariable.GetValue",
+        class: Class::Decided { cites: ACTING_GLOBAL },
+        live: false,
+        note: &[],
+        cells: &[Cell::Hook(Hook::ActingGlobal)],
     },
     // a mining furniture's script (MineOreFurnitureScript) run by the host for
     // a guest who pressed its vein registers for the mining animation's

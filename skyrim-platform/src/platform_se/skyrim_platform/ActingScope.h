@@ -30,8 +30,8 @@
 // - arms, a subject (a quest, a trigger) to its scope for kArmMs: a stack
 //   whose root frame's self is the subject joins the scope at its first
 //   native call inside the window (the seam's Join)
-// - joined stacks, a stack id to its scope, kept for the stack's life (at
-//   most kJoinedMs)
+// - joined stacks, a stack id to its scope, kept while the stack runs: until
+//   kJoinedMs after its last read of it (ScopeArm.h)
 // Cleared at a game load (PapyrusTESModPlatform.cpp's load sink): a stack id
 // names nothing in the new world. Beside them, rung 5's two per-player sets:
 // the globals each player keeps, whose SetValue a
@@ -57,7 +57,8 @@ constexpr int32_t kActivation = -4;
 // stack alone, one join per item, a word's every stack in the window;
 // the refused joins, Line::kRefuse, would show it)
 constexpr uint64_t kArmMs = 2000;
-// JOINED_MS: a joined stack keeps its scope this long at most
+// JOINED_MS: a joined stack keeps its scope this long after its last read
+// of it (ScopeArm::LapsesAt)
 constexpr uint64_t kJoinedMs = 120000;
 // a chained request's life (the seam's propagation): the client's suppress
 // safety's 10 s, so a stage the VM queues on an unstarted quest still finds
@@ -179,6 +180,10 @@ bool Requested();
 // arm's, lets Widen find it
 Scope Arm(uint32_t subject, Player player, uint64_t ttlMs, RootKind root,
           uint32_t maxJoins = 0, std::optional<int32_t> stage = std::nullopt);
+// ends the subject's live arm at an event sent to the subject for `presser`
+// when ScopeArm::EndsAt says the arm does not outlive that event: the stacks
+// the event starts then join nothing. True when an arm ended
+bool EndArm(uint32_t subject, uint32_t presser);
 // a later item's event of the stage that opened the subject's live capped
 // arm: the arm joins one stack more; false for none
 bool Widen(uint32_t subject, int32_t stage);

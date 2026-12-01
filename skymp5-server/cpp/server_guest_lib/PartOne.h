@@ -340,11 +340,12 @@ public:
   // ADR-068 rung 5: server-settings.json's `questStoryInstances`, its value's
   // JSON text
   // ("seat", the default, or "world"); a bad value stops the server here,
-  // named. With the game files every quest a Story Manager quest node names
-  // (libespm SMQN, its NNAMs) goes to wire-rules quest_runs, whose judge
-  // keeps such a quest's runs per seat under "seat" (its Code::Instance, a
-  // plain line in OnQuestStage) and whose login serves none of them; its
-  // stages still cross. One line names the nodes and quests read
+  // named. With the game files every quest the Story Manager starts on an
+  // event (its QUST ENAM) with an alias its conditions pick goes to
+  // wire-rules quest_runs, whose judge keeps such a quest's runs and stages
+  // per seat under "seat" (its Code::Instance, a plain line in OnQuestStage)
+  // and whose login serves none of its runs; an instance whose aliases are
+  // all fixed is judged by its cause. One line counts the quests read
   void SetQuestStoryInstancesSettings(const std::string& settingJson);
   // server-settings.json's
   // `questPlayerAliasCause`, its value's JSON
@@ -364,6 +365,12 @@ public:
   // (the first, and how many more), empty for none or without the game
   // files: the nodes the line keeping such a quest's run to its seat names
   std::string StoryNodesOf(const FormDesc& quest);
+  // the aliases of a Story Manager instance's cast its conditions pick, by
+  // name, ", " between them: empty for an instance whose aliases are all
+  // fixed, a quest the Story Manager starts on no event, or without the game
+  // files (ADR-073 decision 14: a picked alias keeps the instance's runs and
+  // stages to each seat)
+  std::string StoryPickedOf(const FormDesc& quest);
   // the quests the class marks the player's, measured in either mode; and
   // the ones composed in (empty while the scope does not act)
   const std::vector<FormDesc>& QuestScopeMarked() const;
@@ -1250,7 +1257,11 @@ public:
     // a lead past the row's MAX_LEADS quests
     Full,
     // a purpose code the rules do not know
-    NoPurpose
+    NoPurpose,
+    // the actor is leaving its furniture on its simulator's engine
+    // (ADR-063): the claim waits for the stand, judged again then
+    // (HostKind::ClaimWaited)
+    Waiting
   };
   // what a claim or a release is for: `kind` 0 a talk, 1 the lead of `quest`
   // through its alias `alias` (the server's read), 2 the scene `scene` of
@@ -1276,6 +1287,11 @@ public:
     Kept,
     Ended
   };
+  // ADR-063: `reporter`'s engine reports `actor`'s sit state `sit`
+  // (SIT_SLEEP_STATE, R2): from its simulator, a furniture exit (4 or 8)
+  // holds a claim that would move it until the stand or
+  // wire-rules cells::EXIT_HOLD_MS, and the stand judges a waiting claim
+  void NoteSitState(MpActor& actor, MpActor& reporter, uint8_t sit);
   ClaimRelease ReleaseClaim(MpActor& claimant, MpActor& actor,
                             const ClaimPurpose& purpose, uint8_t why = 0);
   // ADR-073 decision 6: the world's record took `quest`'s stop, so its

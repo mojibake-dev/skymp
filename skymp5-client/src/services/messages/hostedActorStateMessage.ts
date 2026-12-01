@@ -43,4 +43,8 @@ export interface HostedActorStateMessage {
     // (detectionRelay.ts), absent otherwise (a receiver keeps the last); the server relays it reliable, a guest takes
     // its own player's entry for its puppet's detection (PuppetDetection.h)
     detects?: { player: number; level: number }[];
+    // the actor's sit state on this engine (Actor.getSitState, SIT_SLEEP_STATE 0 to 8; 4 and 8 a furniture exit under
+    // way), on every report (sync/sitState.ts); a change goes reliable; the server takes the simulator's and holds a
+    // claim through an exit (ADR-063), not relayed
+    sitState?: number;
 }

@@ -1409,6 +1409,13 @@ mod ffi {
         /// 1) while another player hosts the cell: the cell's rule names that
         /// host again, the word follows.
         HoldEnded,
+        /// A claim by `player` on `actor` in `cell` that waited for the
+        /// actor's furniture exit (claim_actor's 7, ADR-063) was judged
+        /// again at the simulator's report of its stand or at EXIT_HOLD_MS:
+        /// `why` is that judgment, claim_actor's code (0 granted, 3 renewed:
+        /// the word follows as a claim's grant has it), and `epoch` the
+        /// actor's owner epoch after it.
+        ClaimWaited,
     }
 
     /// One decision of the cell host table, for the core to send to its
@@ -3561,7 +3568,9 @@ mod ffi {
         /// another player (any purpose), 2 the claimant has not loaded the
         /// cell (a talk or a scene), 3 renewed, 4 a lead from a player that
         /// does not simulate the actor, 5 a lead past MAX_LEADS quests, 6 no
-        /// such purpose.
+        /// such purpose, 7 the actor is leaving its furniture on its
+        /// simulator's engine: the claim waits (ADR-063), judged again in a
+        /// ClaimWaited decision.
         fn claim_actor(self: &mut Cells, actor: u32, player: u32, cell: u32, purpose: u8, quest: u32, alias: u32, scene: u32, now_ms: u64) -> u8;
         /// `player` releases `purpose` of its claim on `actor` (0 a talk, 1
         /// the lead of `quest`, 2 the scene `scene`), `why` a lead's release's
@@ -3580,6 +3589,11 @@ mod ffi {
         fn alias_filled(self: &mut Cells, quest: u32, alias: u32, refr: u32) -> Vec<HostDecision>;
         /// `actor` died: its claim ends whole.
         fn actor_died(self: &mut Cells, actor: u32) -> Vec<HostDecision>;
+        /// `player`'s engine reports `actor`'s sit state `sit` in `cell`
+        /// (SIT_SLEEP_STATE, R2): from its simulator, 4 or 8 opens a
+        /// furniture exit and any other state ends it, a waiting claim's
+        /// ClaimWaited following.
+        fn sit_state(self: &mut Cells, actor: u32, player: u32, cell: u32, sit: u8, now_ms: u64) -> Vec<HostDecision>;
         /// Whether `player` holds a lead or a scene on any actor (a seat
         /// whose silence the core judges though it hosts no cell).
         fn holds_lead_or_scene(self: &Cells, player: u32) -> bool;
@@ -4081,14 +4095,18 @@ mod ffi {
         /// the game files attach to player aliases alone
         /// (`script_on_player_aliases_only`, the core's index).
         fn quest_root_is_seat_own(function: &str, script_on_player_aliases_only: bool) -> bool;
-        /// The Story Manager's quests (every quest an SMQN node of the game
-        /// files names, the core's read; stage 0 in each entry) and the
-        /// setting (`world`, quest_story_instances_world's answer), both
-        /// replaced whole.
+        /// The Story Manager's instances with an alias their conditions pick
+        /// (the core's read of each quest with a QUST ENAM; stage 0 in each
+        /// entry) and the setting (`world`, quest_story_instances_world's
+        /// answer), both replaced whole.
         fn quest_runs_set_story(self: &mut QuestRuns, quests: &[QuestStageEntry], world: bool);
-        /// Whether a Story Manager quest node names the quest, whatever the
-        /// setting says.
+        /// Whether the quest is a Story Manager instance with an alias its
+        /// conditions pick, whatever the setting says.
         fn quest_runs_story_named(self: &QuestRuns, short_id: u32, file: &str) -> bool;
+        /// Whether the quest's runs and stages are kept to each seat: a Story
+        /// Manager instance with an alias its conditions pick, under
+        /// questStoryInstances "seat" (ADR-073 decision 14).
+        fn quest_runs_story_instance(self: &QuestRuns, short_id: u32, file: &str) -> bool;
         /// How many quests the Story Manager's nodes name.
         fn quest_runs_story_count(self: &QuestRuns) -> usize;
         /// Whether the quest is held (a seat's churn) for the run.
@@ -5255,6 +5273,19 @@ fn new_cells() -> Box<Cells> {
     Box::default()
 }
 
+/// A claim's verdict as the bridge's code (claim_actor's).
+fn claim_verdict_code(verdict: cells::ClaimVerdict) -> u8 {
+    match verdict {
+        cells::ClaimVerdict::Granted => 0,
+        cells::ClaimVerdict::Held => 1,
+        cells::ClaimVerdict::Unloaded => 2,
+        cells::ClaimVerdict::Reclaimed => 3,
+        cells::ClaimVerdict::NotSimulator => 4,
+        cells::ClaimVerdict::Full => 5,
+        cells::ClaimVerdict::Waiting => 7,
+    }
+}
+
 fn host_decisions(table: &cells::Cells, decisions: Vec<cells::Decision>) -> Vec<HostDecision> {
     decisions
         .into_iter()
@@ -5281,6 +5312,14 @@ fn host_decisions(table: &cells::Cells, decisions: Vec<cells::Decision>) -> Vec<
             cells::Decision::HoldEnded { actor, cell, player, left } => {
                 HostDecision { actor, kind: HostKind::HoldEnded, player, cell, epoch: table.epoch_of(cell), why: u8::from(left) }
             }
+            cells::Decision::ClaimWaited { actor, cell, player, verdict, .. } => HostDecision {
+                actor,
+                kind: HostKind::ClaimWaited,
+                player,
+                cell,
+                epoch: table.owner_epoch_of(actor),
+                why: claim_verdict_code(verdict),
+            },
         })
         .collect()
 }
@@ -5400,25 +5439,11 @@ impl Cells {
         let Some(purpose) = claim_purpose(purpose, quest, alias, scene) else {
             return 6;
         };
-        match self.0.claim(actor, player, cell, purpose, now_ms) {
-            cells::ClaimVerdict::Granted => 0,
-            cells::ClaimVerdict::Held => 1,
-            cells::ClaimVerdict::Unloaded => 2,
-            cells::ClaimVerdict::Reclaimed => 3,
-            cells::ClaimVerdict::NotSimulator => 4,
-            cells::ClaimVerdict::Full => 5,
-        }
+        claim_verdict_code(self.0.claim(actor, player, cell, purpose, now_ms))
     }
 
     fn claim_commanded(&mut self, actor: u32, player: u32, cell: u32, effect_s: u32, now_ms: u64) -> u8 {
-        match self.0.claim_commanded(actor, player, cell, effect_s, now_ms) {
-            cells::ClaimVerdict::Granted => 0,
-            cells::ClaimVerdict::Held => 1,
-            cells::ClaimVerdict::Unloaded => 2,
-            cells::ClaimVerdict::Reclaimed => 3,
-            cells::ClaimVerdict::NotSimulator => 4,
-            cells::ClaimVerdict::Full => 5,
-        }
+        claim_verdict_code(self.0.claim_commanded(actor, player, cell, effect_s, now_ms))
     }
 
     fn returning(&mut self, player: u32, thralls: &[ThrallRecord], now_ms: u64) -> Vec<u32> {
@@ -5460,6 +5485,11 @@ impl Cells {
 
     fn actor_died(&mut self, actor: u32) -> Vec<HostDecision> {
         let decisions = self.0.actor_died(actor);
+        host_decisions(&self.0, decisions)
+    }
+
+    fn sit_state(&mut self, actor: u32, player: u32, cell: u32, sit: u8, now_ms: u64) -> Vec<HostDecision> {
+        let decisions = self.0.sit_state(actor, player, cell, sit, now_ms);
         host_decisions(&self.0, decisions)
     }
 
@@ -7236,6 +7266,10 @@ impl QuestRuns {
         self.0.story_named(&forms::FormDesc { short_id, file: file.to_owned() })
     }
 
+    fn quest_runs_story_instance(&self, short_id: u32, file: &str) -> bool {
+        self.0.story_instance(&forms::FormDesc { short_id, file: file.to_owned() })
+    }
+
     fn quest_runs_story_count(&self) -> usize {
         self.0.story_count()
     }
@@ -7522,6 +7556,34 @@ mod tests {
         assert_eq!(c.host_of(0x9732), CellHost { hosted: false, player: 0, epoch: 1 });
         assert_eq!(c.epoch_of(0x9732), 1);
         assert_eq!(c.hosts(), vec![CellHostRow { cell: 0x9732, hosted: false, player: 0, epoch: 1 }]);
+    }
+
+    #[test]
+    fn a_claim_through_a_furniture_exit_crosses_as_its_wait_and_its_judgment() {
+        // ADR-063: Arvel 0x39655 in Bleak Falls Temple 0x371de, hosted by c2;
+        // its engine reports his fall (sit state 4), c1's run scene 0x3a1e4
+        // of MS13 0x39645 waits (7), and the stand's report crosses as the
+        // judgment, granted (0), with his owner epoch
+        let (c1, c2, temple, arvel, ms13, runs) = (0xff00_0000, 0xff00_0001, 0x371de, 0x39655, 0x39645, 0x3a1e4);
+        let mut c = new_cells();
+        assert!(c.reach(c1, &[temple], 0).is_empty());
+        assert!(c.reach(c2, &[temple], 0).is_empty());
+        assert_eq!(c.loaded(c2, temple, 1_000).len(), 1);
+        assert!(c.loaded(c1, temple, 1_100).is_empty());
+        assert!(c.sit_state(arvel, c2, temple, 4, 2_000).is_empty());
+        assert_eq!(c.claim_actor(arvel, c1, temple, 2, ms13, 0, runs, 2_200), 7);
+        assert_eq!(
+            c.sit_state(arvel, c2, temple, 0, 4_500),
+            vec![HostDecision { actor: arvel, kind: HostKind::ClaimWaited, player: c1, cell: temple, epoch: 1, why: 0 }]
+        );
+        assert_eq!(c.claim_actor(arvel, c1, temple, 2, ms13, 0, runs, 4_600), 3);
+        // a claimant that has not loaded the cell, and a fifth quest's lead
+        const C3: u32 = 0xff00_0002;
+        assert_eq!(c.claim_actor(arvel, C3, temple, 0, 0, 0, 0, 5_000), 2);
+        for (i, quest) in [0x1001, 0x1002, 0x1003, 0x1004].iter().enumerate() {
+            assert_eq!(c.claim_actor(arvel, c1, temple, 1, *quest, 1, 0, 5_100 + i as u64), 0);
+        }
+        assert_eq!(c.claim_actor(arvel, c1, temple, 1, 0x1005, 1, 0, 5_200), 5);
     }
 
     #[test]
@@ -8763,25 +8825,28 @@ mod tests {
         assert_eq!(runs.quest_runs_judge(&[], 0xb6fef, "Skyrim.esm", 1, 0, 0xff00_0000, 0).code, 0);
         // a Story Manager instance under "seat": refused whatever its cause
         // says, and the login serves none of its runs
-        runs.quest_runs_set_story(&[e(0x74a83)], false);
+        runs.quest_runs_set_story(&[e(0x10d9f4)], false);
         assert_eq!(runs.quest_runs_story_count(), 1);
-        assert!(runs.quest_runs_story_named(0x74a83, "skyrim.esm") && !runs.quest_runs_story_named(0xb6fef, "Skyrim.esm"));
-        let v = runs.quest_runs_judge(&[], 0x74a83, "Skyrim.esm", 1, 1, 0xff00_0000, 0);
+        assert!(runs.quest_runs_story_named(0x10d9f4, "skyrim.esm") && !runs.quest_runs_story_named(0xb6fef, "Skyrim.esm"));
+        // its stages kept to the seat too (JailQuest, its EscapeHold picked by
+        // its conditions), and a quest the core passed none of judged as any
+        assert!(runs.quest_runs_story_instance(0x10d9f4, "Skyrim.esm") && !runs.quest_runs_story_instance(0x74a83, "Skyrim.esm"));
+        let v = runs.quest_runs_judge(&[], 0x10d9f4, "Skyrim.esm", 1, 1, 0xff00_0000, 0);
         assert_eq!((v.code, v.name.as_str()), (5, "E_QUEST_INSTANCE"));
-        assert_eq!(runs.quest_runs_judge(&[], 0x74a83, "Skyrim.esm", 1, 2, 0xff00_0000, 0).code, 4, "the cause first");
+        assert_eq!(runs.quest_runs_judge(&[], 0x10d9f4, "Skyrim.esm", 1, 2, 0xff00_0000, 0).code, 4, "the cause first");
         let all = new_shared_quests(r#"{"mode": "all"}"#).unwrap_or_else(|_| Box::new(SharedQuests(quest_stages::SharedQuests::default())));
-        let record = vec![row(0x74a83, true, 1), row(0xb6fef, true, 1)];
+        let record = vec![row(0x10d9f4, true, 1), row(0xb6fef, true, 1)];
         let login = runs.quest_runs_at_login(&record, &all, &[]);
         assert_eq!((login.starts, login.stops), (vec![e(0xb6fef)], vec![]));
-        // a stopped instance with its stage 10 (which crosses): no start
-        // either
-        let stopped = vec![row(0x74a83, false, 2)];
-        let login = runs.quest_runs_at_login(&stopped, &all, &[QuestStageEntry { stage: 10, ..e(0x74a83) }]);
+        // a stopped instance with a stage recorded before: no start either
+        let stopped = vec![row(0x10d9f4, false, 2)];
+        let login = runs.quest_runs_at_login(&stopped, &all, &[QuestStageEntry { stage: 10, ..e(0x10d9f4) }]);
         assert_eq!((login.starts, login.stops), (vec![], vec![]));
         // "world": judged like any other quest, served at the login
-        runs.quest_runs_set_story(&[e(0x74a83)], true);
-        assert_eq!(runs.quest_runs_judge(&[], 0x74a83, "Skyrim.esm", 1, 1, 0xff00_0000, 0).code, 0);
-        assert_eq!(runs.quest_runs_at_login(&record, &all, &[]).starts, vec![e(0x74a83), e(0xb6fef)]);
+        runs.quest_runs_set_story(&[e(0x10d9f4)], true);
+        assert!(!runs.quest_runs_story_instance(0x10d9f4, "Skyrim.esm"));
+        assert_eq!(runs.quest_runs_judge(&[], 0x10d9f4, "Skyrim.esm", 1, 1, 0xff00_0000, 0).code, 0);
+        assert_eq!(runs.quest_runs_at_login(&record, &all, &[]).starts, vec![e(0x10d9f4), e(0xb6fef)]);
     }
 
     #[test]

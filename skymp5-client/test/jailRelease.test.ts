@@ -48,7 +48,7 @@ const platform = new Proxy({
   storage: {},
   Ui: { isMenuOpen: (name: string) => menus.has(name) },
   Faction: { from: (f: unknown) => (f === faction ? faction : null) },
-  Game: { getFormEx: (id: number) => (id === WHITERUN && engine.factionFound ? faction : null) },
+  Game: { getFormEx: (id: number) => (id === WHITERUN && engine.factionFound ? faction : null), getPlayer: () => null },
 }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
 
 const Module = require("module");

@@ -195,14 +195,17 @@ export function opensLead(r: LeadReading): boolean {
 // from a platform that tells such a start). A mark not seen playing within
 // SCENE_START_WAIT_MS is let go (a start the engine refused); one seen
 // playing and then not has ended. A claim is
-// pending for CLAIM_PENDING_MS (TalkService's unanswered claim, 3 s), from
+// pending for CLAIM_PENDING_MS, from
 // its mark until it is pushed to the claims' outbox, then from its push
 // (behind a backlog the window can pass before the claim leaves); a claim of
 // an actor this seat simulated when it was sent is never pending once she is
 // a puppet here (the word took her after the claim: another seat's claim won
-// her, the first claim winning).
+// her, the first claim winning). The window outlasts the server's hold of a
+// claim through the actor's furniture exit (wire-rules cells::EXIT_HOLD_MS,
+// 4 s from the exit's start, ADR-063), so a held claim's word finds its scene
+// still playing here.
 export const SCENE_START_WAIT_MS = 10_000;
-export const CLAIM_PENDING_MS = 3_000;
+export const CLAIM_PENDING_MS = 5_000;
 export const MARKS_MAX = 64;
 
 export type SceneState = "waiting" | "playing" | "ended" | "expired";

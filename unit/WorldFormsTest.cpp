@@ -222,3 +222,130 @@ TEST_CASE("The change form keeps the world's writes to forms nobody owns in "
   auto olderElement = parser.parse(olderDump).value();
   REQUIRE(!MpChangeForm::JsonToChangeForm(olderElement).worldForms);
 }
+
+TEST_CASE("An escape's enemy and an arrest's ally, each reported by the game "
+          "whose script made it, are the world's: the later replaces the "
+          "earlier and each is run on the other game alone",
+          "[WorldForms][espm]")
+{
+  PartOne& p = GetPartOne();
+  Both(p);
+
+  // a prisoner walks out of the Chill, which the host's game runs: its
+  // trigger's script makes the jail's faction the players' enemy there
+  Escape(p, 0);
+  REQUIRE(p.GetWorldForms() ==
+          std::vector<Write>{ Kept(p, kJail, 2, kPlayers) });
+  REQUIRE(RunOn(p, 1) == std::vector<std::string>{ kEnemyRun });
+  REQUIRE(RunOn(p, 0).empty());
+
+  // the same player is arrested in Winterhold again: the guard's line runs
+  // on that player's own game and allies the two; the host's game, whose
+  // atronachs guard the Chill, is told
+  p.Messages().clear();
+  Arrest(p, 1);
+  REQUIRE(p.GetWorldForms() ==
+          std::vector<Write>{ Kept(p, kJail, 1, kPlayers) });
+  REQUIRE(RunOn(p, 0) == std::vector<std::string>{ kAllyRun });
+  REQUIRE(RunOn(p, 1).empty());
+
+  // the record ends with it: a second report changes nothing and goes to
+  // nobody, from either game
+  p.Messages().clear();
+  Arrest(p, 1);
+  Arrest(p, 0);
+  REQUIRE(p.GetWorldForms() ==
+          std::vector<Write>{ Kept(p, kJail, 1, kPlayers) });
+  REQUIRE(RunOn(p, 0).empty());
+  REQUIRE(RunOn(p, 1).empty());
+
+  LeaveBoth(p);
+}
+
+TEST_CASE("The world's writes to forms nobody owns survive a restart through "
+          "the journal's record, and a login after it runs them in their "
+          "order at its first movement",
+          "[WorldForms][espm]")
+{
+  PartOne& running = GetPartOne();
+  Both(running);
+  // the Reach's arrest after the ambush makes Thonar killable; the escape
+  // and a one-way reaction stand beside it
+  Report(running, 0, "ActorBase", "SetEssential", kThonar, { Arg(false) },
+         "QF_MS02_00040A5E", "Fragment_47");
+  Escape(running, 0);
+  Report(running, 1, "Faction", "SetReaction", kPlayers,
+         { Faction(kJail), Arg(3.0) }, "WinterholdJailTriggerScript",
+         "OnTriggerEnter");
+  const std::vector<Write> kept = {
+    Kept(running, kThonar, 4, 0), Kept(running, kJail, 2, kPlayers),
+    Kept(running, kPlayers, 3, kJail, false, false, 3)
+  };
+  REQUIRE(running.GetWorldForms() == kept);
+  const MpChangeForm saved = running.WorldJournal().GetChangeForm();
+  REQUIRE(saved.worldForms == kept);
+  LeaveBoth(running);
+
+  // The restarted server: a fresh world reading the saved record
+  PartOne& restarted = GetPartOne();
+  restarted.worldState.LoadChangeForm(saved, restarted.CreateFormCallbacks());
+  REQUIRE(restarted.GetWorldForms() == kept);
+
+  // nothing at the login itself; at the player's first movement, each
+  // write as its native, in the order they were made
+  auto& player = Join(restarted, 0, kHost);
+  restarted.Messages().clear();
+  REQUIRE(RunOn(restarted, 0).empty());
+  Stand(restarted, 0, player);
+  REQUIRE(
+    RunOn(restarted, 0) ==
+    std::vector<std::string>{
+      R"(ActorBase.SetEssential 133ba [false])", kEnemyRun,
+      R"(Faction.SetReaction db1 [{"formId":3752,"type":"Faction"},3.0])" });
+  // once: a second movement runs nothing again
+  restarted.Messages().clear();
+  Stand(restarted, 0, player);
+  REQUIRE(RunOn(restarted, 0).empty());
+
+  restarted.SetWorldForms({});
+  restarted.DestroyActor(kHost);
+  DoDisconnect(restarted, 0);
+}
+
+TEST_CASE("A write on a form that is no record of the native's class, toward "
+          "a form that is no faction, or with a reaction the engine has "
+          "none of, is refused by name and recorded nowhere",
+          "[WorldForms][espm]")
+{
+  PartOne& p = GetPartOne();
+  Both(p);
+  {
+    LogCapture log;
+    // a faction's native on an actor base, and a base's on a faction
+    Report(p, 0, "Faction", "SetAlly", kThonar,
+           { Faction(kPlayers), Arg(false), Arg(false) }, "TIF__00020F99",
+           "Fragment_0");
+    Report(p, 0, "ActorBase", "SetEssential", kJail, { Arg(false) },
+           "QF_MS02_00040A5E", "Fragment_47");
+    REQUIRE(log.Count("is no record of the native's class by the master "
+                      "files") == 2);
+    // toward the frost atronach's base, which is no faction
+    Report(p, 0, "Faction", "SetEnemy", kJail,
+           { Faction(kAtronach), Arg(false), Arg(false) },
+           "WinterholdJailTriggerScript", "OnTriggerEnter");
+    REQUIRE(log.Count("E_WORLDFORM_OTHER") == 1);
+    Report(p, 1, "Faction", "SetReaction", kJail,
+           { Faction(kPlayers), Arg(7.0) }, "WinterholdJailTriggerScript",
+           "OnTriggerEnter");
+    REQUIRE(log.Count("E_WORLDFORM_VALUE") == 1);
+  }
+  REQUIRE(p.GetWorldForms().empty());
+  REQUIRE(RunOn(p, 0).empty());
+  REQUIRE(RunOn(p, 1).empty());
+  // a fitting write is taken right after them
+  Arrest(p, 1);
+  REQUIRE(p.GetWorldForms() ==
+          std::vector<Write>{ Kept(p, kJail, 1, kPlayers) });
+
+  LeaveBoth(p);
+}

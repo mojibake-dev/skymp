@@ -4262,6 +4262,14 @@ void ActionListener::OnPlayerGlobals(const RawMessageData& rawMsgData,
 namespace {
 // a monotonic clock in ms, defined with the lock rules below
 uint64_t MonotonicMs();
+// a name in lower case, ASCII: the engine's event names compare without case
+std::string LowerAscii(std::string text)
+{
+  for (auto& c : text) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return text;
+}
 
 // Rule 5: the stage index is the
 // record's to check. A quest's stages are its INDX fields (libespm QUST.h
@@ -5747,7 +5755,27 @@ void ActionListener::OnObjectAnimation(const RawMessageData& rawMsgData,
   facts.cell = *cell;
   const auto host = partOne.GetCellHost(*cell);
   facts.host = host.hosted ? host.player : 0;
+  // a heard event (SCHEMA_VERSION 79): the reporter's own player's graph
+  // raised it, and the reference's script registered for it on that player
+  // when the server served that registration to the player's game
+  facts.heard = msg.heard.value_or(false);
+  if (facts.heard) {
+    const auto served = servedListens.find(
+      (static_cast<uint64_t>(msg.refr) << 32) | reporter->GetFormId());
+    facts.registered = served != servedListens.end() &&
+      served->second.count(LowerAscii(msg.event)) > 0;
+  }
   const auto verdict = skymp::rules::object_animation_owner(facts);
+  // the script's owner raises OnAnimationEvent on its copy for the player's
+  // figure (RelayedActivation's kEventAnimation); no copy plays the event
+  // and nothing keeps it
+  if (verdict.code == skymp::rules::ObjectAnimationCode::Script) {
+    RelayedActivationMessage heard;
+    heard.event = RelayedActivationMessage::kEventAnimation;
+    heard.name = msg.event;
+    SendScriptEventToOwner(*reporter, *refrPtr, heard, "OnAnimationEvent");
+    return;
+  }
   const bool byUser = verdict.code == skymp::rules::ObjectAnimationCode::User;
   if (!byUser && verdict.code != skymp::rules::ObjectAnimationCode::Host) {
     spdlog::info("[verb:traps] {}: {:x} reports '{}' on {:x} in cell {:x}, {}",
@@ -7846,6 +7874,19 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
                      msg.handler, outcome);
         return;
       }
+      // a registration for an animation event on the acting player, served
+      // to that player's game, is noted: the events it names are the ones
+      // that game may report as heard for the reference (OnObjectAnimation)
+      if (player && subject && msg.args.size() > 1 && msg.args[1] &&
+          NamesFunc(msg.cls, "Form")) {
+        const bool listen = NamesFunc(msg.fn, "RegisterForAnimationEvent");
+        const auto* name = std::get_if<std::string>(&*msg.args[1]);
+        if (name && !name->empty() &&
+            (listen || NamesFunc(msg.fn, "UnregisterForAnimationEvent"))) {
+          NoteListen(subject->GetFormId(), player->GetFormId(),
+                     LowerAscii(*name), listen);
+        }
+      }
       if (player) {
         ask.Serve(player, facts.acting);
       }
@@ -8411,6 +8452,31 @@ bool ActionListener::IsScriptedWorldObject(const MpObjectReference& target)
     return true;
   }
   return target.IsEspmForm() && scripted(target.GetFormId());
+}
+
+void ActionListener::NoteListen(uint32_t reference, uint32_t player,
+                                const std::string& name, bool listen)
+{
+  constexpr size_t kListensHeld = 256;
+  constexpr size_t kListenNames = 16;
+  const uint64_t key = (static_cast<uint64_t>(reference) << 32) | player;
+  if (!listen) {
+    const auto held = servedListens.find(key);
+    if (held != servedListens.end()) {
+      held->second.erase(name);
+      if (held->second.empty()) {
+        servedListens.erase(held);
+      }
+    }
+    return;
+  }
+  if (servedListens.size() >= kListensHeld && servedListens.count(key) == 0) {
+    servedListens.erase(servedListens.begin());
+  }
+  auto& names = servedListens[key];
+  if (names.size() < kListenNames) {
+    names.insert(name);
+  }
 }
 
 void ActionListener::SendScriptEventToOwner(MpActor& actor,

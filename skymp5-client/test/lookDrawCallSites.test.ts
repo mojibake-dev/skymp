@@ -91,6 +91,8 @@ test("RaceMenuService says a figure's look is due until its look pass loads that
   svc.openRaceMenuIfTintsSaved = () => undefined;
   svc.sendTintSaveIfDue = () => undefined;
   assert.equal(lookDraws.after(FIGURE, true, Date.now(), false), "wait");
+  // a figure no look is wanted for is never held
+  assert.equal(lookDraws.after(0xff000e19, true, Date.now(), false), "none");
   svc.onUpdate();
   assert.equal(lookDraws.after(FIGURE, true, Date.now() + LOOK_SETTLE_MS, false), "apply");
 });

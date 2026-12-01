@@ -1835,6 +1835,11 @@ mod ffi {
         /// The cause is a quest stage of a quest whose stages the server
         /// relays to every seat (PartOne::CheckSharedQuest 0).
         origin_relayed: bool,
+        /// How long ago the reporter's own player pressed the subject, as
+        /// the core noted the press it relayed to the subject's owner,
+        /// milliseconds; u64::MAX for no press it still holds. Read for a
+        /// shown frame alone (`shape_shown`).
+        pressed_ago_ms: u64,
     }
 
     /// The rule's word on a reported script call.
@@ -3833,6 +3838,12 @@ mod ffi {
         /// its own player (ScriptCall's `answer`), which `owner` then sends to
         /// the seats that asked (audience 5).
         fn shape_answer(self: &mut ScriptCalls, row: i32, args: &[ScriptArg], sender: u32, self_id: u32, now_ms: u64) -> ScriptCallVerdict;
+        /// The shape step on a shown frame (ScriptCall's `graph`): the call
+        /// names an animation the table keeps as its subject's last, which
+        /// `owner` then sends to the subject's owner alone (audience 3) at
+        /// the subject's sequence as it stands, when the reporter's own
+        /// player pressed the subject a moment ago (`pressed_ago_ms`).
+        fn shape_shown(self: &mut ScriptCalls, row: i32, args: &[ScriptArg], sender: u32, self_id: u32, now_ms: u64) -> ScriptCallVerdict;
         /// The seats that asked `player` the question an accepted answer of
         /// the table's `row` with this arguments' digest answers, each
         /// within its ask's window, ascending (the core sends the answer to
@@ -6580,6 +6591,21 @@ impl ScriptCalls {
         }
     }
 
+    fn shape_shown(&mut self, row: i32, args: &[ScriptArg], sender: u32, self_id: u32, now_ms: u64) -> ScriptCallVerdict {
+        let row = usize::try_from(row).ok().and_then(|i| natives::TABLE.get(i));
+        self.1 = None;
+        match self.0.shape_shown(row, &native_args(args), sender, self_id, now_ms) {
+            Ok(shaped) => {
+                let mut out = quiet_script_call();
+                out.code = ScriptCallCode::Accepted;
+                out.subject = shaped.subject();
+                self.1 = Some(shaped);
+                out
+            }
+            Err(r) => refused_script_call(r),
+        }
+    }
+
     fn shape_with(&mut self, row: i32, args: &[ScriptArg], sender: u32, self_id: u32, now_ms: u64, forward: bool) -> ScriptCallVerdict {
         let row = usize::try_from(row).ok().and_then(|i| natives::TABLE.get(i));
         // one call at a time: a shape step drops a call no owner step took
@@ -6640,6 +6666,7 @@ impl ScriptCalls {
             origin: natives::Origin { kind: f.origin_kind, form: f.origin_form, n: f.origin_n },
             args_digest: f.args_digest,
             origin_relayed: f.origin_relayed,
+            pressed_ago_ms: (f.pressed_ago_ms != u64::MAX).then_some(f.pressed_ago_ms),
         };
         let mut out = quiet_script_call();
         match self.0.owner(shaped, &facts) {
@@ -8434,7 +8461,7 @@ mod tests {
         let notification = script_call_subject("Debug", "Notification", 0, &[text]);
         assert!(notification.row >= 52);
         assert_eq!(at.record, 0, "an action row keeps no record");
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[text, text], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.relay_self), (ScriptCallCode::Accepted, 0xaa8cb, 1, 0xaa8cb));
@@ -8482,7 +8509,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "AddToMap", 0x92496, &[flag]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record, at.look), (0x92496, 5, 0));
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x92496, epoch: 0, subject_kind: 4, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: true, cause: 2, cause_live: true, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x92496, epoch: 0, subject_kind: 4, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: true, cause: 2, cause_live: true, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[flag], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.keep_evidence, v.relay_fn.as_str()), (ScriptCallCode::Accepted, 0x92496, 0, 5, false, ""));
@@ -8518,7 +8545,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "ProcessTrapHit", 0x800a6, &args);
         assert!(at.row >= 0);
         assert_eq!(at.subject, 0x800a6);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x800a6, epoch: 3, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x800a6, epoch: 3, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &args, &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.keep_evidence, v.keep_last, v.audience), (ScriptCallCode::Accepted, 0x800a6, 0, true, false, 2));
@@ -8550,7 +8577,7 @@ mod tests {
         let at = script_call_subject("EffectShader", "Play", 0xd22fb, &[draugr, number]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record, at.look), (0x800a6, 0, 0));
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xd22fb, epoch: 0, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xd22fb, epoch: 0, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[draugr, number], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.relay_self, v.audience), (ScriptCallCode::Accepted, 0x800a6, 1, 0xd22fb, 0));
@@ -8636,6 +8663,7 @@ mod tests {
             origin_n: 0,
             args_digest: 0,
             origin_relayed: false,
+            pressed_ago_ms: u64::MAX,
         };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[none], &facts, 0);
@@ -8852,7 +8880,7 @@ mod tests {
         let at = script_call_subject("Actor", "SetRace", 0x14, &[race]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record), (0x14, 4));
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x14, epoch: 0, subject_kind: 3, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x14, epoch: 0, subject_kind: 3, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[race], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.audience), (ScriptCallCode::Accepted, 0x14, 0, 4, 2));
@@ -9037,7 +9065,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "Disable", 0x1fc43, &[flag]);
         assert!(at.row >= 0);
         assert_eq!(at.subject, 0x1fc43);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x1fc43, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x1fc43, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[flag], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.keep_evidence, v.keep_last, v.audience), (ScriptCallCode::Accepted, 0x1fc43, 1, 1, false, false, 2));
@@ -9192,7 +9220,7 @@ mod tests {
         // of malformed calls is cut off by the rate
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut s = new_script_calls();
         // a shape that holds names the subject whose facts the core gathers
         let shaped = s.shape(at.row, &[text], facts.sender, facts.self_id, 0);
@@ -9255,7 +9283,7 @@ mod tests {
         // the next relay runs on from there
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut calls = new_script_calls();
         assert_eq!(calls.seq_of(0xaa8cb), 0);
         calls.seed(0xaa8cb, 5);
@@ -9373,7 +9401,7 @@ mod tests {
         let float = ScriptArg { kind: 2, form_id: 0 };
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "SetAnimationVariableFloat", 0x3758c, &[text, float]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x3758c, epoch: 1, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 1, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x3758c, epoch: 1, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 1, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut calls = new_script_calls();
         let v = calls.judge(at.row, &[text, float], &facts, 0);
         assert_eq!((v.code, v.seq, v.keep_var, v.keep_last, v.relay_fn.as_str()), (ScriptCallCode::Accepted, 1, 4, false, "SetAnimationVariableFloat"));
@@ -9401,7 +9429,7 @@ mod tests {
         assert_eq!(script_call_subject("ObjectReference", "PlayAnimation", 0xb6d3f, &[text]).look, 1);
         assert_eq!(script_call_subject("ObjectReference", "SetOpen", 0xb6d3f, &[flag]).look, 0);
         let firing = TriggerFiringFacts { reporter: 0xff00_0001, cell: 0x371de, host: 0xff00_0000, loader: true, nearest: 40.0, trigger_size: 64.0 };
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0xb6d3f, epoch: 0, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0xb6d3f, epoch: 0, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX };
         let mut calls = new_script_calls();
         let v = calls.judge(motion.row, &[number, flag], &facts, 0);
         assert_eq!((v.code, v.look, v.seq, v.relay_self, v.relay_fn.as_str(), v.relay_args.as_slice()), (ScriptCallCode::Accepted, true, 1, 0xb6d3f, "SetMotionType", &[0u8, 1][..]));

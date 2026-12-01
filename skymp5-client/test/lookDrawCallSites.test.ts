@@ -1,6 +1,8 @@
-// The two call sites of src/sync/lookDraw.ts: RaceMenuService's look pass marks another player's figure when it loads
-// that player's look onto it, and the drawn state's apply (src/sync/movementApply.ts applyWeapDrawn) asks drawn through
-// the graph event once the look's rebuild settles. The platform module is a stand-in loaded under its name; the
+// The two call sites of src/sync/lookDraw.ts: RaceMenuService says which figure's look is due and marks another
+// player's figure when it loads that player's look onto it, and the drawn state's apply (src/sync/movementApply.ts
+// applyWeapDrawn) holds a figure's draw until its look's rebuild settles, then asks it through the native; a figure the
+// rebuild found drawn is sheathed and drawn again, never sent WeapEquip, which its graph takes when drawn only for the
+// player (IsNPC == 0). The platform module is a stand-in loaded under its name; the
 // figure, its engine's drawn state and the graph events it is sent are this file's, and the look pass and the apply
 // are the client's own.
 import { test } from "node:test";
@@ -53,15 +55,16 @@ const { lookDraws, LOOK_SETTLE_MS } = require("../src/sync/lookDraw") as {
   LOOK_SETTLE_MS: typeof LookSettleMs;
 };
 
-// another player's figure on this seat, its engine reporting its bow drawn
+// another player's figure on this seat, its engine's drawn state this file's
+let engineDrawn = true;
 const figureActor = {
   getFormID: () => FIGURE,
   getBaseObject: () => ({ getFormID: () => 0x7 }),
-  isWeaponDrawn: () => true,
+  isWeaponDrawn: () => engineDrawn,
   is3DLoaded: () => true,
 };
 
-test("RaceMenuService's look pass, loading another player's look onto that player's figure, marks the figure for its drawn state's apply", () => {
+test("RaceMenuService says a figure's look is due until its look pass loads that player's look onto it, and marks the figure for its drawn state's apply", () => {
   const sp: any = new Proxy(
     {
       storage: {},
@@ -87,16 +90,32 @@ test("RaceMenuService's look pass, loading another player's look onto that playe
   svc.openRaceMenuIfLookOn = () => undefined;
   svc.openRaceMenuIfTintsSaved = () => undefined;
   svc.sendTintSaveIfDue = () => undefined;
+  assert.equal(lookDraws.after(FIGURE, true, Date.now(), false), "wait");
   svc.onUpdate();
-  assert.equal(lookDraws.after(FIGURE, true, Date.now() + LOOK_SETTLE_MS), "event");
+  assert.equal(lookDraws.after(FIGURE, true, Date.now() + LOOK_SETTLE_MS, false), "apply");
 });
 
-test("the drawn state's apply of a figure whose look was just loaded asks nothing while the rebuild settles, then asks drawn through the graph event WeapEquip though its engine reports drawn", () => {
+test("the drawn state's apply never sends WeapEquip to a figure", () => {
   sent.length = 0;
+  engineDrawn = false;
   lookDraws.looked(FIGURE, Date.now());
   applyWeapDrawn(figureActor as any, true);
   assert.deepEqual(sent, []);
   lookDraws.looked(FIGURE, Date.now() - LOOK_SETTLE_MS);
   applyWeapDrawn(figureActor as any, true);
-  assert.deepEqual(sent, ["WeapEquip"]);
+  assert.deepEqual(sent, ["setWeaponDrawnMode 1"]);
+  assert.ok(!(sent as string[]).includes("WeapEquip"));
+});
+
+test("a figure its look's rebuild found drawn is sheathed, then drawn, through the native", () => {
+  sent.length = 0;
+  engineDrawn = true;
+  lookDraws.looked(FIGURE, Date.now() - LOOK_SETTLE_MS);
+  applyWeapDrawn(figureActor as any, true);
+  assert.deepEqual(sent, ["setWeaponDrawnMode 0"]);
+  // the sheathe done, the next movement's apply asks the draw
+  engineDrawn = false;
+  applyWeapDrawn(figureActor as any, true);
+  assert.deepEqual(sent, ["setWeaponDrawnMode 0", "setWeaponDrawnMode 1"]);
+  assert.ok(!(sent as string[]).includes("WeapEquip"));
 });

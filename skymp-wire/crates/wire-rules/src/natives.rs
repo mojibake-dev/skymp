@@ -4232,6 +4232,71 @@ mod tests {
     // 0x383a3 (PNAM MS13 0x39645), whose SF_MS13CamillaStage10Scene_000383A3
     // names BleakFallsMapMarker 0x16232 (base 0x10), by Skyrim.esm's VMAD
     // and NAME fields
+    mod destruction_write {
+        use super::*;
+
+        // an ore vein, a world object in a cell its host runs at epoch 3
+        const VEIN: u32 = 0x10d4c0;
+
+        #[test]
+        fn the_two_rows_are_live_state_rows_kept_as_the_destruction_record() {
+            let set = row("ObjectReference", "SetDestroyed");
+            let clear = row("ObjectReference", "ClearDestruction");
+            for r in [set, clear] {
+                assert_eq!(
+                    r.map(|r| (r.kind, r.subject, r.owner, r.relay, r.keep, r.staged, r.latent)),
+                    Some((Kind::State, Subject::SelfRef, Owner::Asked, Relay::Never, Keep::Record(RecordKind::Destruction), false, false))
+                );
+                assert!(r.is_some_and(|r| matches!(channel_of(r), Ok(Channel::Record(RecordKind::Destruction)))));
+            }
+            // a trap family's SetDestroyed still reaches the trap result by its hook
+            assert_eq!((set.map(|r| r.hook), clear.map(|r| r.hook)), (Some(Hook::TrapDestroyed), Some(Hook::None)));
+            assert_eq!(RecordKind::Destruction.code(), 8);
+            // Reset is no row of the record: it stays its seat's own
+            assert!(row("ObjectReference", "Reset").is_some_and(|r| r.staged && r.keep == Keep::Nothing));
+        }
+
+        #[test]
+        fn the_hosts_write_is_recorded_with_the_objects_next_sequence() {
+            let mut s = ScriptCalls::default();
+            let set = row("ObjectReference", "SetDestroyed");
+            let clear = row("ObjectReference", "ClearDestruction");
+            // the vein's reset on its cell's host: the object's first two numbers
+            assert_eq!(recorded(&s.judge(clear, &[], &hosted(VEIN), 0)), (VEIN, 1, RecordKind::Destruction));
+            assert_eq!(recorded(&s.judge(set, &[Arg::Bool], &hosted(VEIN), 0)), (VEIN, 2, RecordKind::Destruction));
+            // a placement the server holds by its record alone, and a door: the cell's host's too
+            let by_record = Facts { kind: SubjectKind::Record, ..hosted(VEIN) };
+            assert_eq!(recorded(&s.judge(clear, &[], &by_record, 0)).2, RecordKind::Destruction);
+            let door = Facts { kind: SubjectKind::DoorOrContainer, ..hosted(VEIN) };
+            assert_eq!(recorded(&s.judge(set, &[Arg::Bool], &door, 0)).2, RecordKind::Destruction);
+            // each row's own arguments
+            assert_eq!(code(&s.judge(clear, &[Arg::Bool], &hosted(VEIN), 0)), Some(Code::Args));
+            assert_eq!(code(&s.judge(set, &[], &hosted(VEIN), 0)), Some(Code::Args));
+            assert_eq!(code(&s.judge(set, &[Arg::Number], &hosted(VEIN), 0)), Some(Code::Args));
+        }
+
+        #[test]
+        fn a_guests_write_and_a_write_on_an_actor_are_refused() {
+            let mut s = ScriptCalls::default();
+            let set = row("ObjectReference", "SetDestroyed");
+            let clear = row("ObjectReference", "ClearDestruction");
+            let f = hosted(VEIN);
+            // the record moves back by its owner's word alone
+            assert_eq!(code(&s.judge(clear, &[], &Facts { sender: GUEST, ..f }, 0)), Some(Code::Owner));
+            assert_eq!(code(&s.judge(set, &[Arg::Bool], &Facts { sender: GUEST, ..f }, 0)), Some(Code::Owner));
+            // nobody hosts the cell, or the report names an older grant
+            assert_eq!(code(&s.judge(clear, &[], &Facts { owner: 0, ..f }, 0)), Some(Code::Owner));
+            assert_eq!(code(&s.judge(clear, &[], &Facts { epoch: 2, ..f }, 0)), Some(Code::Owner));
+            // an actor has no destruction record, whoever simulates it
+            assert_eq!(code(&s.judge(set, &[Arg::Bool], &simulated(DRAUGR), 0)), Some(Code::Row));
+            assert_eq!(code(&s.judge(clear, &[], &unsimulated(DRAUGR), 0)), Some(Code::Row));
+            // the reporter's own player is no record row's
+            assert_eq!(code(&s.judge(set, &[Arg::Bool], &Facts { kind: SubjectKind::Actor, ..hosted(0x14) }, 0)), Some(Code::Row));
+            // nothing was recorded: the vein's next write is its first
+            assert_eq!(recorded(&s.judge(clear, &[], &f, 0)), (VEIN, 1, RecordKind::Destruction));
+        }
+    }
+
     mod world_form {
         use super::*;
 

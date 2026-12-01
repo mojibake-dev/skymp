@@ -7553,8 +7553,8 @@ mod tests {
         // a claimant that has not loaded the cell, and a fifth quest's lead
         const C3: u32 = 0xff00_0002;
         assert_eq!(c.claim_actor(arvel, C3, temple, 0, 0, 0, 0, 5_000), 2);
-        for (i, quest) in [0x1001, 0x1002, 0x1003, 0x1004].iter().enumerate() {
-            assert_eq!(c.claim_actor(arvel, c1, temple, 1, *quest, 1, 0, 5_100 + i as u64), 0);
+        for (quest, at) in [(0x1001, 5_100), (0x1002, 5_101), (0x1003, 5_102), (0x1004, 5_103)] {
+            assert_eq!(c.claim_actor(arvel, c1, temple, 1, quest, 1, 0, at), 0);
         }
         assert_eq!(c.claim_actor(arvel, c1, temple, 1, 0x1005, 1, 0, 5_200), 5);
     }

@@ -33,6 +33,7 @@ const plays: string[] = [];
 // the graph's events the engine was asked to wait for on the pillar, and the ends of those waits
 const waits: string[] = [];
 const ends: Array<(ended: boolean) => void> = [];
+const fails: Array<(why: unknown) => void> = [];
 const pillar = {
   getFormID: native(() => PILLAR),
   is3DLoaded: native(() => loaded),
@@ -42,7 +43,10 @@ const pillar = {
   }),
   waitForAnimationEvent: native((until: string) => {
     waits.push(until);
-    return new Promise<boolean>((resolve) => ends.push(resolve));
+    return new Promise<boolean>((resolve, reject) => {
+      ends.push(resolve);
+      fails.push(reject);
+    });
   }),
   getParentCell: native(() => ({ getFormID: () => TEMPLE })),
   getBaseObject: native(() => ({ getFormID: () => 0xaa8ce, getType: () => 0 })),
@@ -82,6 +86,7 @@ const seat = () => {
   plays.length = 0;
   waits.length = 0;
   ends.length = 0;
+  fails.length = 0;
   sent.length = 0;
   forgetPresses();
   const handlers: Record<string, Array<(e?: unknown) => void>> = {};
@@ -190,6 +195,15 @@ test("no frame for a turn this game's player did not press for, a relay that is 
     await end(2, true);
     update();
     assert.deepEqual(sentNow(), []);
+    // the engine's wait itself fails (the reference went): nothing is read, and nothing is left due
+    frame = FRAME;
+    update(() => animation.play(PILLAR, "Trigger02", 10, "Turned02"));
+    fails[3](new Error("the reference is gone"));
+    await Promise.resolve();
+    await Promise.resolve();
+    update();
+    assert.deepEqual(sentNow(), []);
+    assert.equal(animation.framesDue.size, 0);
   });
 });
 

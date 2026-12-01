@@ -1134,14 +1134,10 @@ mod tests {
             assert_eq!(validate_server(&m), want, "{name}");
         }
         let graph = "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000";
-        match recognize(&read("75-ScriptCall-13.json")) {
-            Ok(Message::ScriptCall(c)) => assert_eq!((c.self_id, c.func.as_str(), c.graph.as_ref().map(|g| g.as_str())), (0xaa8cb, "PlayAnimation", Some(graph))),
-            other => panic!("{other:?}"),
-        }
-        match recognize(&read("30-SpSnippet-6.json")) {
-            Ok(Message::SpSnippet(s)) => assert_eq!((s.self_id, s.seq, s.graph.as_ref().map(|g| g.as_str())), (0xaa8cb, Some(7), Some(graph))),
-            other => panic!("{other:?}"),
-        }
+        let call = recognize(&read("75-ScriptCall-13.json"));
+        assert!(matches!(&call, Ok(Message::ScriptCall(c)) if (c.self_id, c.func.as_str(), c.graph.as_ref().map(|g| g.as_str())) == (0xaa8cb, "PlayAnimation", Some(graph))), "{call:?}");
+        let snippet = recognize(&read("30-SpSnippet-6.json"));
+        assert!(matches!(&snippet, Ok(Message::SpSnippet(s)) if (s.self_id, s.seq, s.graph.as_ref().map(|g| g.as_str())) == (0xaa8cb, Some(7), Some(graph))), "{snippet:?}");
         // a call and a snippet with no frame carry no key
         for name in ["75-ScriptCall-9.json", "30-SpSnippet-5.json"] {
             let m = recognize(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));

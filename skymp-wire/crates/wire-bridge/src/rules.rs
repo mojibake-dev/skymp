@@ -8505,6 +8505,32 @@ mod tests {
     }
 
     #[test]
+    fn the_bridge_passes_a_shown_frame_through() {
+        // SCHEMA_VERSION 80: the guest 0xff000001 pressed Bleak Falls
+        // Temple's pillar 0xaa8cb, its host 0xff000000 turned it, and the
+        // guest's game sends its own copy's frame of the relayed turn
+        let text = ScriptArg { kind: 3, form_id: 0 };
+        let play = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
+        let facts = |sender: u32, pressed_ago_ms: u64| ScriptCallFacts { sender, epoch: 0, pressed_ago_ms, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX } };
+        let mut s = new_script_calls();
+        // the host's own turn took the pillar's first sequence
+        let turn = script_call_subject("ObjectReference", "PlayAnimationAndWait", 0xaa8cb, &[text, text]);
+        assert_eq!(s.judge(turn.row, &[text, text], &ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, pressed_ago_ms: u64::MAX }, 0).seq, 1);
+        assert_eq!(s.shape_shown(play.row, &[text], 0xff00_0001, 0xaa8cb, 0).code, ScriptCallCode::Accepted);
+        let v = s.owner(&facts(0xff00_0001, 1700));
+        assert_eq!((v.code, v.subject, v.seq, v.relay_self, v.audience), (ScriptCallCode::Accepted, 0xaa8cb, 1, 0xaa8cb, 3));
+        assert_eq!((v.relay_cls.as_str(), v.relay_fn.as_str(), v.relay_args.as_slice()), ("ObjectReference", "PlayAnimation", &[0u8][..]));
+        // no press held for the sender, and the host's own frame: refused
+        assert_eq!(s.shape_shown(play.row, &[text], 0xff00_0001, 0xaa8cb, 0).code, ScriptCallCode::Accepted);
+        assert_eq!(s.owner(&facts(0xff00_0001, u64::MAX)).code, ScriptCallCode::Owner);
+        assert_eq!(s.shape_shown(play.row, &[text], 0xff00_0000, 0xaa8cb, 0).code, ScriptCallCode::Accepted);
+        assert_eq!(s.owner(&facts(0xff00_0000, 1700)).code, ScriptCallCode::Owner);
+        // a frame beside a call that is no kept animation is refused at its shape
+        let lock = script_call_subject("ObjectReference", "Lock", 0xaa8cb, &[ScriptArg { kind: 1, form_id: 0 }, ScriptArg { kind: 1, form_id: 0 }]);
+        assert_eq!(s.shape_shown(lock.row, &[ScriptArg { kind: 1, form_id: 0 }, ScriptArg { kind: 1, form_id: 0 }], 0xff00_0001, 0xaa8cb, 0).code, ScriptCallCode::Row);
+    }
+
+    #[test]
     fn the_bridge_passes_script_calls_through() {
         // ADR-068: Bleak Falls Temple's pillar 0xaa8cb turned by its
         // host 0xff000000 at epoch 3, a guest 0xff000001 beside it

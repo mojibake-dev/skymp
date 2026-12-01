@@ -2452,6 +2452,7 @@ mod tests {
         assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { kind: SubjectKind::Actor, ..pressed })), Some(Code::Row));
         // a frame rides an animation the table keeps as the last, nothing else
         assert_eq!(refused_by(s.shape_shown(row("ObjectReference", "Lock"), &[Arg::Bool, Arg::Bool], GUEST, PILLAR, 0)), Some(Code::Row));
+        assert_eq!(code(&shown_by(&mut s, row("ObjectReference", "Lock"), &[Arg::Bool, Arg::Bool], &pressed)), Some(Code::Row));
         assert_eq!(refused_by(s.shape_shown(play, &args, GUEST, OWN_PLAYER, 0)), Some(Code::Args));
     }
 

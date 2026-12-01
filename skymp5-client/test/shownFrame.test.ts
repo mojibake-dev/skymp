@@ -23,6 +23,19 @@ test("a press is held by its reference", () => {
   assert.deepStrictEqual([pressedAt(0xaa8cb), pressedAt(0xaa8cc), pressedAt(0xaa8cd)], [5000, 6000, undefined]);
 });
 
+test("the presses held are bounded: past the bound the set starts over with the new press", () => {
+  forgetPresses();
+  for (let i = 0; i < 64; i++) {
+    notePress(0x1000 + i, i);
+  }
+  assert.strictEqual(pressedAt(0x1000), 0);
+  // a press of a reference already held takes no room
+  notePress(0x1000, 100);
+  assert.strictEqual(pressedAt(0x1001), 1);
+  notePress(0x2000, 200);
+  assert.deepStrictEqual([pressedAt(0x1000), pressedAt(0x1001), pressedAt(0x2000)], [undefined, undefined, 200]);
+});
+
 test("a latent animation's relay names the event its wait ends on behind the animation's own; a relay with none is no latent call", () => {
   assert.strictEqual(waitEndOf(["Trigger01", "Turned01"]), "Turned01");
   assert.strictEqual(waitEndOf(["Open"]), undefined);

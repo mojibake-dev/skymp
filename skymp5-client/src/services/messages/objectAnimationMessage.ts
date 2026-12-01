@@ -9,4 +9,9 @@ export interface ObjectAnimationMessage {
     t: MsgType.ObjectAnimation;
     refr: number; // the animated reference's form id, never 0
     event: string; // the behavior graph event name, never empty
+    // since SCHEMA_VERSION 79: true on this game's report of an event its own
+    // player's graph raised that the reference's script registered for; the
+    // server sends it to the script's owner as a script event and no copy
+    // plays it. Absent on every other animation
+    heard?: boolean;
 }

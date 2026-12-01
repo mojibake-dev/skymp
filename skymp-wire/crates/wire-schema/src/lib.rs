@@ -356,8 +356,14 @@ use bounded::{String, Vec};
 /// 77: HostedActorState's optional `sit_state`, the actor's sit state on the
 /// simulator's engine, so a claim waits through a furniture exit (ADR-063). A
 /// 76 peer would misread every HostedActorState.
+/// 78 is held for a change not built here.
+/// 79: ObjectAnimation's optional `heard`, a client's report of an event its
+/// own player's graph raised that a reference's script registered for, and
+/// RelayedActivation's script event 6 (OnAnimationEvent) with its optional
+/// `name`, which carries it to the script's owner. A 77 peer would misread
+/// both messages.
 /// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 77;
+pub const SCHEMA_VERSION: u16 = 79;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -2401,11 +2407,11 @@ mod tests {
         // wire id, two five-byte varints and the entry's presence and byte,
         // and since SCHEMA_VERSION 60 the absent inventory's presence
         // byte, and since SCHEMA_VERSION 69 the absent script event's five
-        // presence bytes; the report's two ten-byte varints, the flag and the
-        // same two. The relay's cap is SetInventory's, for the presser's
-        // inventory
+        // presence bytes, and since SCHEMA_VERSION 79 its absent name's; the
+        // report's two ten-byte varints, the flag and the same two. The
+        // relay's cap is SetInventory's, for the presser's inventory
         let relay = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, entry: Some(skymp::ENTRY_LEAVE), ..Default::default() });
-        assert_eq!(postcard::to_allocvec(&relay).map(|b| b.len()), Ok(19));
+        assert_eq!(postcard::to_allocvec(&relay).map(|b| b.len()), Ok(20));
         assert_eq!(Message::max_len(relay.wire_id()), Some(2 * MIB));
         let report = Message::Activate(skymp::Activate {
             data: skymp::ActivateData { caster: u64::MAX, target: u64::MAX, entry: Some(skymp::ENTRY_ENTER), ..Default::default() },
@@ -2414,9 +2420,9 @@ mod tests {
         assert_eq!(postcard::to_allocvec(&report).map(|b| b.len()), Ok(24));
         assert_eq!(Message::max_len(report.wire_id()), Some(64));
         // an absent entry, an absent inventory and an absent script event
-        // cost their presence bytes alone
+        // with its absent name cost their presence bytes alone
         let plain = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, ..Default::default() });
-        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(18));
+        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(19));
     }
 
     #[test]

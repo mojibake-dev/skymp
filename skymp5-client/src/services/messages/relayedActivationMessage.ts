@@ -33,4 +33,8 @@ export interface RelayedActivationMessage {
     projectile?: number | null;
     count?: number | null;
     flags?: number | null;
+    // since SCHEMA_VERSION 79: event 6, OnAnimationEvent: the graph event of
+    // the caster (a player's figure here) that the target's script registered
+    // for, by its name; absent on every other event
+    name?: string | null;
 }

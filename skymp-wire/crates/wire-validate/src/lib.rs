@@ -1549,6 +1549,11 @@ fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> 
         return Err(Reject::Range);
     }
     let fields = (m.source, m.projectile, m.count, m.flags);
+    // since SCHEMA_VERSION 79 a name rides OnAnimationEvent alone, and that
+    // event carries its name and nothing else
+    if m.name.is_some() != (m.event == Some(skymp::SCRIPT_EVENT_ANIMATION)) || m.name.as_ref().is_some_and(|n| n.as_str().is_empty()) {
+        return Err(Reject::Range);
+    }
     match m.event {
         None => {
             if fields != (None, None, None, None) {
@@ -1577,6 +1582,11 @@ fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> 
                 return Err(Reject::Range);
             }
         }
+        Some(skymp::SCRIPT_EVENT_ANIMATION) => {
+            if fields != (None, None, None, None) {
+                return Err(Reject::Range);
+            }
+        }
         Some(_) => return Err(Reject::Range),
     }
     if let Some(inventory) = &m.presser_inventory {
@@ -1591,7 +1601,8 @@ fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> 
 /// 3): a reference, never 0, and an event name, never empty; the host's
 /// budget is `object_animation_budget`, the same shape both ways.
 fn check_object_animation(m: &skymp::ObjectAnimation) -> Result<(), Reject> {
-    if m.refr == 0 || m.event.as_str().is_empty() {
+    // since SCHEMA_VERSION 79 a heard event is marked only as true
+    if m.refr == 0 || m.event.as_str().is_empty() || m.heard == Some(false) {
         return Err(Reject::Range);
     }
     Ok(())

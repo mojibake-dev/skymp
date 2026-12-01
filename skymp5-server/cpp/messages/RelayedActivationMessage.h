@@ -4,6 +4,7 @@
 #include "MsgType.h"
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <type_traits>
 
 // M4: a linked activation the cell's host reported
@@ -36,7 +37,8 @@ struct RelayedActivationMessage : public MessageBase<RelayedActivationMessage>
       .Serialize("source", source)
       .Serialize("projectile", projectile)
       .Serialize("count", count)
-      .Serialize("flags", flags);
+      .Serialize("flags", flags)
+      .Serialize("name", name);
   }
 
   // RelayedActivation's script events (wire-schema SCRIPT_EVENT_*)
@@ -45,6 +47,7 @@ struct RelayedActivationMessage : public MessageBase<RelayedActivationMessage>
   static constexpr uint32_t kEventItemAdded = 3;
   static constexpr uint32_t kEventItemRemoved = 4;
   static constexpr uint32_t kEventEffectApply = 5;
+  static constexpr uint32_t kEventAnimation = 6;
 
   uint32_t target = 0; // the activated reference, never 0
   uint32_t caster = 0; // the reference that activated it, never 0
@@ -68,4 +71,8 @@ struct RelayedActivationMessage : public MessageBase<RelayedActivationMessage>
   std::optional<uint32_t> projectile;
   std::optional<int32_t> count;
   std::optional<uint32_t> flags;
+  // since SCHEMA_VERSION 79: OnAnimationEvent's asEventName
+  // (kEventAnimation), the graph event of the caster the target's script
+  // registered for; absent on every other event
+  std::optional<std::string> name;
 };

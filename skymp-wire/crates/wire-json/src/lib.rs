@@ -1111,6 +1111,41 @@ mod tests {
         }
     }
 
+    /// SCHEMA_VERSION 79: a heard animation event's fixtures. 71-2 is a
+    /// guest's game reporting "AddToInventory" from its own player's graph,
+    /// which Bleak Falls Temple's mining furniture 0x10d4bf's script
+    /// registered for; 71-3 the mark as false, which is no mark. 70-9 is the
+    /// server's send of it to the furniture's owner as OnAnimationEvent with
+    /// its name; 70-10 that event with no name; 70-11 a name on OnActivate.
+    #[test]
+    fn heard_animation_event_fixtures_validate_as_named() {
+        use wire_validate::{validate, validate_server, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let verdicts: [(&str, Result<(), Reject>); 5] = [
+            ("71-ObjectAnimation-2.json", Ok(())),
+            ("71-ObjectAnimation-3.json", Err(Reject::Range)),
+            ("70-RelayedActivation-9.json", Ok(())),
+            ("70-RelayedActivation-10.json", Err(Reject::Range)),
+            ("70-RelayedActivation-11.json", Err(Reject::Range)),
+        ];
+        for (name, want) in verdicts {
+            let m = recognize(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(validate_server(&m), want, "{name}");
+        }
+        let heard = recognize(&read("71-ObjectAnimation-2.json"));
+        assert!(matches!(&heard, Ok(Message::ObjectAnimation(a)) if (a.refr, a.event.as_str(), a.heard) == (0x10d4bf, "AddToInventory", Some(true))), "{heard:?}");
+        // a client may send it
+        assert_eq!(heard.as_ref().map(|m| validate(m, &mut ClientGuard::default(), 0)), Ok(Ok(())));
+        let relayed = recognize(&read("70-RelayedActivation-9.json"));
+        assert!(matches!(&relayed, Ok(Message::RelayedActivation(r)) if (r.target, r.event, r.name.as_ref().map(|n| n.as_str())) == (0x10d4bf, Some(skymp::SCRIPT_EVENT_ANIMATION), Some("AddToInventory"))), "{relayed:?}");
+        // an animation with no mark and a relayed event with no name carry no key
+        for name in ["71-ObjectAnimation-0.json", "70-RelayedActivation-6.json"] {
+            let m = recognize(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let text = render(&m).unwrap_or_default();
+            assert!(!text.contains("\"heard\"") && !text.contains("\"name\""), "{name}: {text}");
+        }
+    }
+
     /// SCHEMA_VERSION 40: the trigger entry's
     /// fixtures, shapes and refusals. 06-2 is c2's own player (0x14)
     /// entering Bleak Falls Temple's web 0x37281 (FXtriggerAmbFX on

@@ -8680,6 +8680,14 @@ mod tests {
     }
 
     #[test]
+    fn the_bridge_passes_the_calendar_hour_through() {
+        // the clock's start, a day and eight hours passed, is hour 32; the
+        // first hour is never 0
+        assert_eq!(calendar_hour(1.0 + 8.0 / 24.0), 32);
+        assert_eq!(calendar_hour(0.0), 1);
+    }
+
+    #[test]
     fn the_bridge_passes_the_clock_through() {
         // 2026-10-03T00:00:00Z, the default epoch: Skyrim.esm's start
         let epoch = 1_790_985_600_000;

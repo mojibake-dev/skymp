@@ -1,5 +1,6 @@
 // @ts-expect-error (TODO: Remove in 2.10.0)
-import { callNative, settings, Actor, Form, FormType, MagicEffect, Menu, interruptCast, castSpellImmediate, placeAreaEffect, printConsole, applyAnimationVariablesToActor, getAnimationVariablesFromActor, ActorAnimationVariables } from 'skyrimPlatform';
+import { callNative, settings, Actor, Form, FormType, MagicEffect, Menu, interruptCast, castSpellImmediate, applyHitEnchantment, placeAreaEffect, printConsole, applyAnimationVariablesToActor, getAnimationVariablesFromActor, ActorAnimationVariables } from 'skyrimPlatform';
+import { contactHand, toldCastRoute } from "../../sync/hitEnchantment";
 import * as sp from 'skyrimPlatform';
 import { holdFigureAimOffset, releaseFigureAimOffset } from "../../sync/figureAim";
 import { landsOnItsTarget } from "../../sync/spellDelivery";
@@ -2087,6 +2088,19 @@ export class RemoteServer extends ClientListener {
         // it reached this game
         if (msg.data.castingSource === 3 && Enchantment.from(spellForm)) {
           logLab("verb:magic-effects", `an enchanted hit's cast ${spell.getFormID().toString(16)} by ${ac.getFormID().toString(16)} at ${target.toString(16)}${msg.data.createdSpell ? " (made at the enchanter)" : ""}`);
+        }
+        // an enchanted hit at this game's own player is applied by contact
+        // from the attacker's hand whose weapon carries it, as the engine's
+        // own hit applies it (sync/hitEnchantment.ts): nothing is launched
+        // from the attacker's copy, wherever it stands here
+        if (toldCastRoute({ castingSource: msg.data.castingSource, isEnchantment: !!Enchantment.from(spellForm), atPlayer }) === "contact") {
+          const right = ac.getEquippedWeapon(false);
+          const left = ac.getEquippedWeapon(true);
+          const hand = contactHand(spell.getFormID(), right?.getEnchantment()?.getFormID(), left?.getEnchantment()?.getFormID());
+          const weapon = hand === "left" ? left : hand === "right" ? right : null;
+          applyHitEnchantment(ac.getFormID(), hand === "left", spell.getFormID(), 0x14, weapon ? weapon.getFormID() : 0);
+          logLab("verb:magic-effects", `an enchanted hit's ${spell.getFormID().toString(16)} by ${ac.getFormID().toString(16)} applied by contact from its ${hand ?? "right (no weapon here names it)"} hand`);
+          return;
         }
         castSpellImmediate(ac.getFormID(), msg.data.castingSource, spell.getFormID(), target,
           msg.data.aimAngle, msg.data.aimHeading, actorAnimationVariables,

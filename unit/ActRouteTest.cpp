@@ -97,3 +97,26 @@ TEST_CASE("A call on the acting player's figure from a stage that player's "
 {
   REQUIRE(RouteOnPlayer(true, true, false) == ActRoute::Route::kSkip);
 }
+
+TEST_CASE("A furniture's seat of the acting player's figure, from a press "
+          "this game runs for that player, is forwarded as that player's "
+          "own use; from a stage that player's own game set it is skipped, "
+          "and outside a scope it runs here",
+          "[ActRoute]")
+{
+  ActRoute::Facts seat;
+  seat.usesAsActingPlayer = true;
+  // the mining furniture's self.Activate(akActionRef, True), reached from
+  // the guest's press of the vein: never run on the figure here
+  seat.otherPlayerActs = true;
+  seat.pressRoot = true;
+  REQUIRE(ActRoute::Of(seat) == ActRoute::Route::kForward);
+  seat.pressRoot = false;
+  REQUIRE(ActRoute::Of(seat) == ActRoute::Route::kSkip);
+  // this game's own player sits by its own engine
+  seat.otherPlayerActs = false;
+  seat.pressRoot = true;
+  REQUIRE(ActRoute::Of(seat) == ActRoute::Route::kRun);
+  // the forward names the furniture, the call's own subject
+  REQUIRE(ActRoute::SelfOf(false, 0x10d4bf, 0xff000e3a) == 0x10d4bf);
+}

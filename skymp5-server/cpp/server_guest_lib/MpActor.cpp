@@ -2222,6 +2222,12 @@ bool MpActor::SetPlayerGlobals(std::vector<PlayerGlobal> globals)
   EditChangeForm([&](MpChangeForm& changeForm) {
     changeForm.playerGlobals = std::move(globals);
   });
+  for (MpObjectReference* listener : GetListeners()) {
+    MpActor* viewer = listener ? listener->AsActor() : nullptr;
+    if (viewer && viewer != this) {
+      SendFigureGlobalsTo(*viewer);
+    }
+  }
   return true;
 }
 
@@ -2413,6 +2419,11 @@ void MpActor::SendFigureStateTo(MpActor& listener, bool perks, bool values)
                  listener.GetFormId(), record->perks.size(),
                  record->bases.size());
   }
+}
+
+void MpActor::SendFigureGlobalsTo(MpActor& listener)
+{
+  (void)listener;
 }
 
 bool MpActor::HasPerk(uint32_t perk) const

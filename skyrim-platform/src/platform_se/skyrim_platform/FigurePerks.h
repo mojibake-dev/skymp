@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <utility>
 #include <vector>
 
 // Another player's figure holds that player's perks on this game (ADR-094):
@@ -70,5 +71,11 @@ inline Change Diff(std::vector<std::uint32_t> had,
   std::set_difference(had.begin(), had.end(), now.begin(), now.end(),
                       std::back_inserter(change.remove));
   return change;
+}
+
+inline Change Fresh(std::vector<std::uint32_t> had,
+                    std::vector<std::uint32_t> now)
+{
+  return Diff({}, std::move(now));
 }
 }

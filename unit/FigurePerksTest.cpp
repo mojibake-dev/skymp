@@ -33,3 +33,15 @@ TEST_CASE("A figure's perks going from one list to another apply the new "
   REQUIRE(change.remove == std::vector<std::uint32_t>{ 0x58210 });
   REQUIRE(FigurePerks::Diff({}, {}).add.empty());
 }
+
+TEST_CASE("A figure made or loaded anew has the entries of its last list and "
+          "of this one removed, then this one's applied, so no entry is "
+          "applied twice",
+          "[FigurePerks]")
+{
+  const auto change =
+    FigurePerks::Fresh({ 0xbe126, 0x58210 }, { 0x105f19, 0xbe126 });
+  REQUIRE(change.remove ==
+          std::vector<std::uint32_t>{ 0x58210, 0xbe126, 0x105f19 });
+  REQUIRE(change.add == std::vector<std::uint32_t>{ 0xbe126, 0x105f19 });
+}

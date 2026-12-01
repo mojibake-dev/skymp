@@ -16,10 +16,18 @@ export const SEATED_UNITS = 4;
 // there (a resident linked to a bed across town is not waited for)
 export const NEAR_FURNITURE_UNITS = 128;
 
-// Seated: sit state 3 (sitting), or held in its linked furniture within
-// SEATED_UNITS of it (a ceiling spider hangs in its furniture at sit state 0)
-export const seated = (r: { sitState: number; furnitureIsLinked: boolean; unitsFromFurniture: number }): boolean =>
-    r.sitState === 3 || (r.furnitureIsLinked && r.unitsFromFurniture <= SEATED_UNITS);
+// Actor.GetSleepState of a user lying asleep in its furniture (a bed, a
+// sarcophagus): the engine's SIT_SLEEP_STATE kIsSleeping (CommonLibSSE-NG
+// include/RE/A/ActorState.h:65-80), which the Papyrus function reads as 3
+// (Creation Kit wiki, GetSleepState - Actor)
+export const SLEEPING = 3;
+// Seated: sit state 3 (sitting); asleep in a furniture (a lying user reads
+// sit state 0, its root off the furniture's origin by more than
+// SEATED_UNITS); or held in its linked furniture within SEATED_UNITS of it
+// (a ceiling spider hangs in its furniture at sit state 0). An absent sleep
+// state reads as awake
+export const seated = (r: { sitState: number; sleepState?: number; furnitureIsLinked: boolean; unitsFromFurniture: number }): boolean =>
+    r.sitState === 3 || r.sleepState === SLEEPING || (r.furnitureIsLinked && r.unitsFromFurniture <= SEATED_UNITS);
 
 // Whether the demote waits for the copy's seat: tied to a furniture, near it
 // and not seated in it, and its first 3D here less than SEAT_WAIT_MS ago

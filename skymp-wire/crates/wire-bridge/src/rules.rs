@@ -3707,6 +3707,11 @@ mod ffi {
         /// The grace a host keeps its cell after leaving it, ms
         /// (wire-rules cells::GRACE_MS), for the core's timer.
         fn host_grace_ms() -> u64;
+        /// The Calendar hour of a count of days passed (wire-rules
+        /// clock::calendar_hour): whole game hours, at least 1, the unit of
+        /// the engine's detach times, for the hour a cell's last host left
+        /// it.
+        fn calendar_hour(days_passed: f32) -> u32;
 
         /// ADR-052 decision 3: the server's summons, by their server
         /// actor (wire-rules summons).
@@ -5656,6 +5661,10 @@ impl Cells {
 
 const fn host_grace_ms() -> u64 {
     cells::GRACE_MS
+}
+
+fn calendar_hour(days_passed: f32) -> u32 {
+    wire_rules::clock::calendar_hour(days_passed)
 }
 
 /// A claim's purpose from the core's code (ADR-073 decision 6): 0 a

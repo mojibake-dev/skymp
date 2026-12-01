@@ -1152,6 +1152,10 @@ pub struct Facts {
     /// The cause is a quest stage the server relays to every seat, the
     /// subject's owner among them, whose own run of the stage makes the call.
     pub origin_relayed: bool,
+    /// The call is ObjectReference.Activate with default processing only
+    /// whose activator is the acting player, by the core's read of its two
+    /// arguments: the engine's own use of the subject by that player.
+    pub acting_use: bool,
 }
 
 /// What started a script call (ScriptCall's `cause`): its kind (1 a quest
@@ -1870,6 +1874,39 @@ fn act(row: Row, subject: u32, facts: &Facts) -> Verdict {
     })
 }
 
+/// The owner step on the acting player's own use of a reference: an
+/// ObjectReference.Activate with default processing only whose activator is
+/// the acting player, called by a script the reporter runs for that player
+/// and skipped there (a mining furniture's seat of the player who pressed
+/// its vein). The acting player is a connected player other than the
+/// reporter, and the subject a world object. Accepted for the acting player
+/// ([`Audience::Acting`]) with the subject as its self and every argument,
+/// no sequence, kept nowhere: the core runs it as that player's own
+/// activation of the reference, the path the player's own press of a
+/// furniture takes, and hands no game the native.
+fn use_by(row: Row, subject: u32, facts: &Facts) -> Verdict {
+    if facts.acting == 0 || !facts.acting_other {
+        return refuse(Code::Owner, format!("a use for {:x}: no other connected player acts", facts.acting));
+    }
+    if facts.kind != SubjectKind::WorldObject {
+        return refuse(Code::Row, "a use is of a world object: a door's, a container's and an actor's activations are the server's own paths".to_owned());
+    }
+    Verdict::Accept(Accept {
+        subject,
+        seq: 0,
+        relay_cls: row.cls,
+        relay_fn: row.func,
+        relay_args: EVERY_ARG.get(..row.params.len()).unwrap_or(&[]),
+        relay_self: subject,
+        audience: Audience::Acting,
+        keep: Keep::Nothing,
+        graph_event_arg: None,
+        variable_kind: None,
+        look: false,
+        figure_args: false,
+    })
+}
+
 /// The owner step on an answer: the reporter answers about its own player,
 /// sent to the seats that asked ([`Audience::Askers`]) as the same native on
 /// the reporter's actor, every argument, no sequence and nothing kept.
@@ -2146,6 +2183,11 @@ impl ScriptCalls {
         if facts.owner == 0 {
             return refuse(Code::Owner, format!("nobody owns {subject:x}: a forward waits for a seat that hosts its cell"));
         }
+        // the acting player's own use of a reference, which the reporter's
+        // script called for that player and skipped: no owner's to run
+        if row.hook == Hook::ActingActivation && facts.acting_use {
+            return use_by(row, subject, facts);
+        }
         if facts.owner == facts.sender {
             return refuse(Code::Owner, format!("the reporter owns {subject:x}: its own call runs on its own game"));
         }
@@ -2297,7 +2339,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -2347,6 +2389,31 @@ mod tests {
             Ok(shaped) => s.owner(shaped, facts),
             Err(r) => Verdict::Refuse(r),
         }
+    }
+
+    // a guest pressed Bleak Falls Temple's iron vein; the host's script
+    // handed the press to the mining furniture, whose script seats the
+    // player with self.Activate(akActionRef, True). The host's platform
+    // skipped it on the guest's figure and forwards it: the guest's own use
+    #[test]
+    fn a_seat_of_the_acting_player_is_that_players_own_use_of_the_furniture() {
+        const FURNITURE: u32 = 0x10d4bf;
+        let activate = row("ObjectReference", "Activate");
+        let args = [Arg::Object(u64::from(GUEST)), Arg::Bool];
+        let seat = Facts { acting: GUEST, acting_other: true, acting_use: true, ..hosted(FURNITURE) };
+        let mut s = ScriptCalls::default();
+        let a = accepted(&forwarded(&mut s, activate, &args, &seat));
+        assert_eq!((a.subject, a.relay_self, a.seq), (FURNITURE, FURNITURE, 0));
+        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "Activate", &[0u8, 1][..]));
+        assert_eq!((a.audience, a.keep, a.look, a.figure_args), (Audience::Acting, Keep::Nothing, false, false));
+        // with no other connected player acting, and of a door, it is no use
+        assert_eq!(code(&forwarded(&mut s, activate, &args, &Facts { acting_other: false, ..seat })), Some(Code::Owner));
+        assert_eq!(code(&forwarded(&mut s, activate, &args, &Facts { acting: 0, ..seat })), Some(Code::Owner));
+        assert_eq!(code(&forwarded(&mut s, activate, &args, &Facts { kind: SubjectKind::DoorOrContainer, ..seat })), Some(Code::Row));
+        // any other Activate the owner's own script made runs on its own
+        // game, as before, and no other row takes the use
+        assert_eq!(code(&forwarded(&mut s, activate, &args, &Facts { acting_use: false, ..seat })), Some(Code::Owner));
+        assert_eq!(code(&forwarded(&mut s, row("ObjectReference", "Lock"), &[Arg::Bool, Arg::Bool], &seat)), Some(Code::Owner));
     }
 
     #[test]
@@ -3216,7 +3283,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false }
     }
 
     #[test]
@@ -3441,7 +3508,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false }
     }
 
     #[test]

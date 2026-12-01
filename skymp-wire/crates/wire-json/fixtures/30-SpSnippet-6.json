@@ -1,0 +1,12 @@
+{
+  "arguments": [
+    "Trigger01"
+  ],
+  "class": "ObjectReference",
+  "function": "PlayAnimation",
+  "graph": "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000",
+  "selfId": 698571,
+  "seq": 7,
+  "snippetIdx": -1,
+  "t": 30
+}

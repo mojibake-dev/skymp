@@ -398,6 +398,11 @@ declare module "skyrimPlatform" {
     // none, and its use is guarded
     function markQuestCause(questId: number, stage: number, cause: 'world' | 'seat', root: string, ttlMs: number): { marked: number | null; running: boolean; startsEnabled: boolean } | null;
     function setPlayerGlobals(globalFormIds: number[]): boolean;
+    // another player's own globals for its figure here (one value for each
+    // global the players keep), replaced whole at each call: inside that
+    // player's acting scope a script's GlobalVariable.GetValue of a player's
+    // own global answers from them. No game call; false for no figure
+    function setFigureGlobals(actorFormId: number, globalFormIds: number[], values: number[]): boolean;
     // rung 5, the ownership rule for the per-player quests (the server's
     // player-class quests, QuestStage 57's login `player`): this seat runs its
     // own player's, so the platform's SendEvent gate lets their scripts'

@@ -1,8 +1,9 @@
 // The presser's side of a shown frame, through the service's own path (src/services/services/objectAnimationService.ts:
 // play, sendDueFrames; src/sync/shownFrame.ts). This game is a guest: its player pressed a pillar another game owns,
-// the owner's script turned it, and the relayed turn plays on this game's copy. A second and a half later this game
-// reads its copy's graph state and sends it on ScriptCall's `graph`. The platform module is a stand-in loaded under
-// its name; its natives answer only inside an update, and the pillar's reads are this file's.
+// the owner's script turned it, and the relayed turn plays on this game's copy. When the copy's own graph raises the
+// event the script's wait ends on, this game reads the copy's graph state and sends it on ScriptCall's `graph`. The
+// platform module is a stand-in loaded under its name; its natives answer only inside an update, and the pillar's
+// reads (its plays, the events its graph is waited on for and when each comes) are this file's.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import type { ObjectAnimationService as ObjectAnimationServiceClass } from "../src/services/services/objectAnimationService";
@@ -29,12 +30,19 @@ const native = <A extends unknown[], R>(fn: (...a: A) => R) => (...a: A): R => {
 
 let loaded = true;
 const plays: string[] = [];
+// the graph's events the engine was asked to wait for on the pillar, and the ends of those waits
+const waits: string[] = [];
+const ends: Array<(ended: boolean) => void> = [];
 const pillar = {
   getFormID: native(() => PILLAR),
   is3DLoaded: native(() => loaded),
   playAnimation: native((event: string) => {
     plays.push(event);
     return true;
+  }),
+  waitForAnimationEvent: native((until: string) => {
+    waits.push(until);
+    return new Promise<boolean>((resolve) => ends.push(resolve));
   }),
   getParentCell: native(() => ({ getFormID: () => TEMPLE })),
   getBaseObject: native(() => ({ getFormID: () => 0xaa8ce, getType: () => 0 })),
@@ -72,6 +80,8 @@ const seat = () => {
   loaded = true;
   frame = FRAME;
   plays.length = 0;
+  waits.length = 0;
+  ends.length = 0;
   sent.length = 0;
   forgetPresses();
   const handlers: Record<string, Array<(e?: unknown) => void>> = {};
@@ -109,79 +119,93 @@ const seat = () => {
   return { update, animation };
 };
 
-const clock = (run: (pass: (ms: number) => void, now: () => number) => void) => {
+const clock = async (run: (pass: (ms: number) => void, now: () => number) => Promise<void>) => {
   const realNow = Date.now;
   let now = realNow();
   Date.now = () => now;
   try {
-    run((ms) => { now += ms; }, () => now);
+    await run((ms) => { now += ms; }, () => now);
   } finally {
     Date.now = realNow;
   }
 };
 
-test("the relayed turn that answers this game's own press is followed, a second and a half on, by its copy's graph state sent for the pillar's owner", () => {
-  clock((pass, now) => {
+// a wait's end reaches the service outside any update
+const end = async (i: number, ended: boolean) => {
+  ends[i](ended);
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+test("the relayed turn that answers this game's own press is followed, when its copy's graph raises the turn's end, by the copy's graph state sent for the pillar's owner", async () => {
+  await clock(async (pass, now) => {
     const { update, animation } = seat();
     notePress(PILLAR, now());
     pass(300);
-    // the owner's script turned the pillar; its relay arrives with the pillar's sequence
-    update(() => animation.play(PILLAR, "Trigger01", 5));
+    // the owner's script turned the pillar; its relay arrives with the pillar's sequence and the wait's end event
+    update(() => animation.play(PILLAR, "Trigger01", 5, "Turned01"));
     assert.deepEqual(plays, ["Trigger01"]);
-    pass(1000);
+    assert.deepEqual(waits, ["Turned01"]);
+    // no clock sends it: the turn is not over until the graph says so
+    pass(5000);
     update();
     assert.deepEqual(sentNow(), []);
-    pass(500);
+    await end(0, true);
     update();
     assert.deepEqual(sentNow(), [{
       t: 75, epoch: 0, selfId: PILLAR, cls: "ObjectReference", fn: "PlayAnimation", args: ["Trigger01"],
       caller: "", handler: "", latent: false, graph: FRAME,
     }]);
     // once
-    pass(3000);
     update();
     assert.equal(sentNow().length, 1);
   });
 });
 
-test("a relayed turn this game's player did not press for sends no frame, and neither does a copy with no 3D or no graph state", () => {
-  clock((pass, now) => {
+test("no frame for a turn this game's player did not press for, a relay that is no latent call, a wait that ends false, a copy with no 3D or no graph state", async () => {
+  await clock(async (pass, now) => {
     const { update, animation } = seat();
-    // another player's press: this game only watches
-    update(() => animation.play(PILLAR, "Trigger01", 5));
-    pass(2000);
+    // another player's press: this game only watches, and waits for nothing
+    update(() => animation.play(PILLAR, "Trigger01", 5, "Turned01"));
+    assert.deepEqual(waits, []);
+    // this game's press, answered by a plain animation with no wait: its owner's own graph took it
+    notePress(PILLAR, now());
+    update(() => animation.play(PILLAR, "Open", 6));
+    assert.deepEqual(waits, []);
+    // the graph never raises the end
+    update(() => animation.play(PILLAR, "Trigger02", 7, "Turned02"));
+    await end(0, false);
     update();
     assert.deepEqual(sentNow(), []);
-    // this game's press, but its copy's 3D is gone when the read comes
-    notePress(PILLAR, now());
-    update(() => animation.play(PILLAR, "Trigger02", 6));
+    // the copy's 3D is gone when the end comes
+    update(() => animation.play(PILLAR, "Trigger03", 8, "Turned03"));
     loaded = false;
-    pass(2000);
+    await end(1, true);
     update();
     assert.deepEqual(sentNow(), []);
     // and a copy the engine saves nothing for
     loaded = true;
     frame = undefined;
-    notePress(PILLAR, now());
-    update(() => animation.play(PILLAR, "Trigger03", 7));
-    pass(2000);
+    update(() => animation.play(PILLAR, "Trigger01", 9, "Turned01"));
+    await end(2, true);
     update();
     assert.deepEqual(sentNow(), []);
   });
 });
 
-test("a second relay before the read takes its place: one frame, of the later turn", () => {
-  clock((pass, now) => {
+test("a second relay before the first one's end takes its place: one frame, of the later turn", async () => {
+  await clock(async (pass, now) => {
     const { update, animation } = seat();
     notePress(PILLAR, now());
-    update(() => animation.play(PILLAR, "Trigger01", 5));
+    update(() => animation.play(PILLAR, "Trigger01", 5, "Turned01"));
     pass(1000);
     notePress(PILLAR, now());
-    update(() => animation.play(PILLAR, "Trigger02", 6));
-    pass(1000);
+    update(() => animation.play(PILLAR, "Trigger02", 6, "Turned02"));
+    // the first turn's end comes: its frame is no longer the pillar's
+    await end(0, true);
     update();
     assert.deepEqual(sentNow(), []);
-    pass(600);
+    await end(1, true);
     update();
     assert.deepEqual(sentNow().map((m) => m.args), [["Trigger02"]]);
   });

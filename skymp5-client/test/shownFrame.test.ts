@@ -2,7 +2,7 @@
 // message its copy's graph state travels in, and which frame the owner's owed turns are settled with.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { FRAME_AFTER_MS, PRESS_FRAME_MS, answersOwnPress, forgetPresses, frameMessage, frameSettles, newerFrame, notePress, pressedAt } from "../src/sync/shownFrame";
+import { PRESS_FRAME_MS, answersOwnPress, forgetPresses, frameMessage, frameSettles, newerFrame, notePress, pressedAt, waitEndOf } from "../src/sync/shownFrame";
 
 const FRAME = "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000";
 
@@ -15,13 +15,19 @@ test("a relayed animation within ten seconds of this game's own press of the obj
   assert.strictEqual(answersOwnPress(2000, 1400), false);
 });
 
-test("a press is held by its reference, and the frame is read after the turn's own second", () => {
+test("a press is held by its reference", () => {
   forgetPresses();
   assert.strictEqual(pressedAt(0xaa8cb), undefined);
   notePress(0xaa8cb, 5000);
   notePress(0xaa8cc, 6000);
   assert.deepStrictEqual([pressedAt(0xaa8cb), pressedAt(0xaa8cc), pressedAt(0xaa8cd)], [5000, 6000, undefined]);
-  assert.ok(FRAME_AFTER_MS > 1000);
+});
+
+test("a latent animation's relay names the event its wait ends on behind the animation's own; a relay with none is no latent call", () => {
+  assert.strictEqual(waitEndOf(["Trigger01", "Turned01"]), "Turned01");
+  assert.strictEqual(waitEndOf(["Open"]), undefined);
+  assert.strictEqual(waitEndOf(["Open", ""]), undefined);
+  assert.strictEqual(waitEndOf(["Open", 3]), undefined);
 });
 
 test("the frame travels as the relay this game's copy played, by its own pair and event, with the copy's graph state and nothing of a script's own call", () => {

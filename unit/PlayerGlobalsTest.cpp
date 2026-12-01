@@ -226,22 +226,18 @@ TEST_CASE("A player's own globals reach every game that sees its figure, "
 {
   PartOne& p = GetPartOne();
   p.SetPlayerGlobalsSettings(R"(["38:Skyrim.esm"])");
-  auto& ac = Player(p);
+  Player(p);
   Report(p, kGameHour, 2.f);
 
-  // a second player comes into sight: its game is told the first player's
-  // record with the figure. The first player's game is told the second's
-  // too, which holds no value: a word that names the player and no global,
-  // so that game knows the figure's player keeps the game files' values
+  // a second player logs in beside the first: its game is told the first
+  // player's record with the figure. The first player's game is told the
+  // second's too, which holds no value: a word that names the player and no
+  // global, so that game knows the figure's player keeps the game files'
+  // values
   DoConnect(p, 1);
   p.CreateActor(kViewer, { 0, 0, 0 }, 0, 0x3c);
-  p.SetUserActor(1, kViewer);
-  auto& viewer = p.worldState.GetFormAt<MpActor>(kViewer);
   p.Messages().clear();
-  for (MpActor* each : { &ac, &viewer }) {
-    each->SetPos({ 0, 0, 0 });
-    each->ForceSubscriptionsUpdate();
-  }
+  p.SetUserActor(1, kViewer);
   REQUIRE(FiguresGlobals(p, 1) ==
           std::vector<std::tuple<uint32_t, uint32_t, float>>{
             { kActor, kGameHour, 2.f } });
@@ -262,6 +258,24 @@ TEST_CASE("A player's own globals reach every game that sees its figure, "
   p.Messages().clear();
   Report(p, kGameHour, 3.f);
   REQUIRE(FiguresGlobals(p, 1).empty());
+
+  p.DestroyActor(kViewer);
+  DoDisconnect(p, 1);
+  Leave(p);
+}
+
+TEST_CASE("With no global listed as the players' own, no game is told "
+          "another player's own globals",
+          "[PlayerGlobals]")
+{
+  PartOne& p = GetPartOne();
+  Player(p);
+  DoConnect(p, 1);
+  p.CreateActor(kViewer, { 0, 0, 0 }, 0, 0x3c);
+  p.Messages().clear();
+  p.SetUserActor(1, kViewer);
+  REQUIRE(FiguresNamed(p, 0).empty());
+  REQUIRE(FiguresNamed(p, 1).empty());
 
   p.DestroyActor(kViewer);
   DoDisconnect(p, 1);

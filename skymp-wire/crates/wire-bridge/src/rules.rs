@@ -7149,7 +7149,6 @@ fn ref_state_apply(disabled: bool, deleted: bool, func: &str) -> RefStateVerdict
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// A kept write as the rules read it. A code the bridge does not know (no
 /// build writes one) reads as a write on no form, which matches no call.
 fn world_form_of(w: &WorldFormWrite) -> world_forms::Write {
@@ -7204,6 +7203,7 @@ fn world_form_judge(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn standing_judge(
     func: &str,
     object: u32,

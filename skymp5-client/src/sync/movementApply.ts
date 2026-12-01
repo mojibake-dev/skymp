@@ -333,7 +333,7 @@ const weapDrawnAsked = new Map<number, { drawn: boolean; at: number }>();
 // said sheathed
 const weapDrawnSaid = new Map<number, { drawn: boolean; asks: number }>();
 
-const sayWeapDrawn = (ac: Actor, id: number, wanted: boolean, before: boolean, how: "skipped" | "asked" | "event"): void => {
+const sayWeapDrawn = (ac: Actor, id: number, wanted: boolean, before: boolean, how: "skipped" | "asked" | "event" | "redraw"): void => {
   const said = weapDrawnSaid.get(id);
   const fresh = !said || said.drawn !== wanted;
   const asks = (fresh || !said ? 0 : said.asks) + (how === "skipped" ? 0 : 1);
@@ -344,25 +344,28 @@ const sayWeapDrawn = (ac: Actor, id: number, wanted: boolean, before: boolean, h
   const state = (drawn: boolean) => (drawn ? "drawn" : "sheathed");
   const what = how === "skipped" ? "not asked, the engine reports it already"
     : how === "event" ? `asked as the graph event WeapEquip (${asks} for this state)`
-      : `asked through setWeaponDrawnMode (${asks} for this state)`;
+      : how === "redraw" ? "its look's rebuild found it drawn: asked sheathed through setWeaponDrawnMode, then drawn again"
+        : `asked through setWeaponDrawnMode (${asks} for this state)`;
   logLab("verb:movement", `weap-drawn ${id.toString(16)}: wanted ${state(wanted)}, the engine before ${state(before)}, 3D ${ac.is3DLoaded()}: ${what}`);
 };
 
 export const applyWeapDrawn = (ac: Actor, isWeapDrawn: boolean): void => {
   const before = ac.isWeaponDrawn();
   const id = ac.getFormID();
-  // a look loaded onto the actor rebuilt its 3D after its draw was asked
-  // (sync/lookDraw.ts): nothing while the rebuild settles, then drawn is
-  // asked once more through the graph event, whatever the engine reports
-  const afterLook = lookDraws.after(id, isWeapDrawn, Date.now());
+  // a figure's look and its 3D rebuild (sync/lookDraw.ts): nothing while its
+  // look is due or the rebuild settles; a figure the rebuild found drawn is
+  // asked sheathed through the native, so a later apply, the engine then
+  // reporting sheathed, draws it again; never WeapEquip, which a drawn
+  // figure's graph does not take
+  const afterLook = lookDraws.after(id, isWeapDrawn, Date.now(), before);
   if (afterLook === "wait") {
     return;
   }
-  if (afterLook === "event") {
-    weapDrawnAsked.set(id, { drawn: true, at: Date.now() });
+  if (afterLook === "redraw") {
+    weapDrawnAsked.set(id, { drawn: false, at: Date.now() });
     weapDrawnSaid.delete(id);
-    sayWeapDrawn(ac, id, true, before, "event");
-    Debug.sendAnimationEvent(ac, "WeapEquip");
+    sayWeapDrawn(ac, id, true, before, "redraw");
+    TESModPlatform.setWeaponDrawnMode(ac, 0);
     return;
   }
   if (before === isWeapDrawn) {

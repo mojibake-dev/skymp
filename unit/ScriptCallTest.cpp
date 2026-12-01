@@ -942,6 +942,40 @@ TEST_CASE("An act on the guest's player a script the host runs for it goes "
   Leave(p);
 }
 
+TEST_CASE("The wall's rise of the walker's count of a shout's words, "
+          "forwarded by the host, is served to the walker's own game alone "
+          "on the global; a global that is no player's own is refused",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  // the shout's count WWUnrelentingForce 0x7096d is a player's own
+  p.SetPlayerGlobalsSettings(R"(["7096d:Skyrim.esm"])");
+  Enter(p);
+  Act(p, 0, 0x7096d, "GlobalVariable", "SetValue", { Arg(1.0) }, kGuestActor);
+  auto toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["class"] == "GlobalVariable");
+  REQUIRE(toGuest[0]["function"] == "SetValue");
+  REQUIRE(toGuest[0]["selfId"] == 0x7096d);
+  REQUIRE(toGuest[0]["arguments"][0] == 1.0);
+  REQUIRE(toGuest[0]["acting"] == 0x14);
+  REQUIRE(SnippetsTo(p, 0).empty());
+
+  // the game hour 0x38 is no player's own: its write stays on the game that
+  // made it
+  p.Messages().clear();
+  {
+    LogCapture log;
+    Act(p, 0, 0x38, "GlobalVariable", "SetValue", { Arg(9.0) }, kGuestActor);
+    REQUIRE(log.Count("E_SCRIPTCALL_ROW") == 1);
+    REQUIRE(log.Count("38 is no player's own global") == 1);
+  }
+  REQUIRE(SnippetsTo(p, 1).empty());
+  REQUIRE(SnippetsTo(p, 0).empty());
+  p.SetPlayerGlobalsSettings("[]");
+  Leave(p);
+}
+
 TEST_CASE("An act served to the guest's game names the guest as the player "
           "whose act it is, as that game names its own player",
           "[ScriptCall][espm]")

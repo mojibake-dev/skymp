@@ -1997,10 +1997,10 @@ RE::BSFixedString TESModPlatform::SendHeardAnimation(IVM* vm, StackID stackId,
                                                      RE::StaticFunctionTag*,
                                                      RE::TESObjectREFR* refr,
                                                      RE::TESObjectREFR* source,
-                                                     RE::BSFixedString name)
+                                                     std::string_view name)
 {
   return RE::BSFixedString(
-    ScriptState::SendHeardAnimation(refr, source, name.c_str()));
+    ScriptState::SendHeardAnimation(refr, source, name));
 }
 
 // the one script channel's events (ScriptState.h)
@@ -2504,7 +2504,7 @@ bool TESModPlatform::Register(IVM* vm)
     new RE::BSScript::NativeFunction<true, decltype(SendHeardAnimation),
                                      RE::BSFixedString, RE::StaticFunctionTag*,
                                      RE::TESObjectREFR*, RE::TESObjectREFR*,
-                                     RE::BSFixedString>(
+                                     std::string_view>(
       "SendHeardAnimation", "TESModPlatform", SendHeardAnimation));
 
   vm->BindNativeMethod(

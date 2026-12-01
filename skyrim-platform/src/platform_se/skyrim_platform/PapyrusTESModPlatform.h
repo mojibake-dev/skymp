@@ -283,7 +283,7 @@ RE::BSFixedString SendHeardAnimation(IVM* vm, StackID stackId,
                                      RE::StaticFunctionTag*,
                                      RE::TESObjectREFR* refr,
                                      RE::TESObjectREFR* source,
-                                     RE::BSFixedString name);
+                                     std::string_view name);
 RE::BSFixedString SendObjectEvent(IVM* vm, StackID stackId,
                                   RE::StaticFunctionTag*,
                                   RE::TESObjectREFR* refr, std::int32_t event,

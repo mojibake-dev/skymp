@@ -3484,7 +3484,7 @@ void OnActingListen(std::size_t row, const RowInfo& info,
     return;
   }
   std::optional<QueuedCall> call =
-    CallFromFrame(row, info, stack, top, kNoPage, self->formID);
+    CallFromFrame(row, info, stack, top, page, self->formID);
   if (!call) {
     return;
   }

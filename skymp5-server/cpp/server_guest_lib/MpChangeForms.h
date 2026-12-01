@@ -458,6 +458,42 @@ public:
   // player; absent in older records, read as none
   std::optional<std::vector<PlayerGlobal>> worldGlobals;
 
+  // A script's writes to forms nobody owns (wire-rules world_forms: a
+  // faction's relation to another faction, an actor base's essential flag),
+  // the ones that still stand in the order they were made, each the call as
+  // its script made it, on the world's journal (PartOne::WorldJournal),
+  // never on a player; absent in older records, read as none
+  struct WorldFormWrite
+  {
+    // the call's self: a FACT or an NPC_
+    FormDesc form;
+    // 1 Faction.SetAlly, 2 Faction.SetEnemy, 3 Faction.SetReaction, 4
+    // ActorBase.SetEssential
+    uint8_t call = 0;
+    // the other faction; none for SetEssential
+    FormDesc other;
+    // SetAlly's and SetEnemy's two flags; SetEssential's flag is the first
+    bool first = false;
+    bool second = false;
+    // SetReaction's value, 0 to 3
+    int32_t value = 0;
+
+    auto ToTuple() const
+    {
+      return std::make_tuple(form, call, other, first, second, value);
+    }
+    friend bool operator==(const WorldFormWrite& lhs,
+                           const WorldFormWrite& rhs)
+    {
+      return lhs.ToTuple() == rhs.ToTuple();
+    }
+    friend bool operator<(const WorldFormWrite& lhs, const WorldFormWrite& rhs)
+    {
+      return lhs.ToTuple() < rhs.ToTuple();
+    }
+  };
+  std::optional<std::vector<WorldFormWrite>> worldForms;
+
   // ADR-068 rung 5 (QuestStage 57's word; its design's
   // rung5-quests section 1(b)): the world's quest runs, each
   // quest recorded running or stopped by its last start or stop word, with
@@ -551,7 +587,7 @@ public:
       playerGlobals, knownEnchantments, questStages, placedBySpell, lock,
       destruction, changeFormRecord, scriptState, refStateSeq, crimeFaction,
       relationships, placedByScript, aliasFills, worldGlobals, questRuns,
-      scriptVariables, unresolved, crimeRecord, aiVariables);
+      scriptVariables, unresolved, crimeRecord, aiVariables, worldForms);
   }
 
   // The record boundary (ADR-043; the map

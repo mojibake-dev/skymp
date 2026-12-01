@@ -288,6 +288,14 @@ public:
   std::vector<PlayerGlobal> GetWorldGlobals();
   bool SetWorldGlobals(std::vector<PlayerGlobal> globals);
 
+  // A script's writes to forms nobody owns (a faction's relation to
+  // another faction, an actor base's essential flag; wire-rules
+  // world_forms), the ones that still stand in their order, on the world's
+  // journal: kept across a restart and served to every login. A read makes
+  // no journal; a write returns false when nothing changed.
+  std::vector<MpChangeFormREFR::WorldFormWrite> GetWorldForms();
+  bool SetWorldForms(std::vector<MpChangeFormREFR::WorldFormWrite> writes);
+
   // ADR-073 step 4's S6: a world quest's map markers, the ones its
   // scripts revealed (ObjectReference.AddToMap's record), on the journal
   // beside its stages, so every player is shown them at its login beside its

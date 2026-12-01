@@ -89,3 +89,12 @@ test("a figure gone hands its id back to the engine once, but never an id anothe
     { kind: "give", player: OTHER_PLAYER, figure: FIGURE, perks: [SECOND], fresh: true, skills: undefined },
   ]);
 });
+
+test("a player is held once whether its perks, its values or both came", () => {
+  const h = new FigureHoldings();
+  h.setSkills(PLAYER, [["Sneak", 62]]);
+  assert.deepEqual(h.players(), [PLAYER]);
+  h.setPerks(PLAYER, [PERK]);
+  h.setPerks(OTHER_PLAYER, [SECOND]);
+  assert.deepEqual(h.players(), [PLAYER, OTHER_PLAYER]);
+});

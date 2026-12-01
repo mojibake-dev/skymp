@@ -1,3 +1,4 @@
+import { Actor } from "skyrimPlatform";
 import { logError, logTrace } from "../../logging";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { ActorValuesMessage } from "../messages/actorValuesMessage";
@@ -51,9 +52,13 @@ export class FigurePerksService extends ClientListener {
             return;
         }
         this.lastPass = now;
+        const actors = new Map<number, Actor>();
         const sightings = this.holdings.players().map((player) => {
             const figure = remoteIdToLocalId(player);
             const actor = figure ? this.sp.Actor.from(this.sp.Game.getFormEx(figure)) : null;
+            if (actor) {
+                actors.set(figure, actor);
+            }
             return { player, figure: actor ? figure : 0, loaded: !!actor && actor.is3DLoaded() };
         });
         const native = typeof this.sp.setFigurePerks === "function";
@@ -70,14 +75,12 @@ export class FigurePerksService extends ClientListener {
                     }
                     return;
                 }
-                const actor = this.sp.Actor.from(this.sp.Game.getFormEx(act.figure));
-                if (!actor) {
-                    return;
-                }
+                // a give names a figure this pass found (FigureHoldings.pass)
+                const actor = actors.get(act.figure);
                 if (act.perks && native) {
                     this.sp.setFigurePerks(act.figure, act.perks, act.fresh);
                 }
-                (act.skills ?? []).forEach(([name, base]) => actor.setActorValue(name, base));
+                (act.skills ?? []).forEach(([name, base]) => actor?.setActorValue(name, base));
                 this.holdings.given(act.player, act.figure);
                 logTrace(
                     this,

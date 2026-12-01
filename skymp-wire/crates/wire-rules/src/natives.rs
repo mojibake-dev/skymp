@@ -2727,6 +2727,27 @@ mod tests {
         assert!(matches!(forward(&mut s, &Facts { origin: Origin::default(), ..gate }, 700), Verdict::Accept(_)));
     }
 
+    // the wall's count of its shout's words is the walker's own: the write
+    // the host's script made for the guest goes to the guest's own game
+    #[test]
+    fn a_write_of_a_players_own_global_goes_to_the_acting_players_own_game() {
+        const COUNT: u32 = 0x7096d;
+        let set = row("GlobalVariable", "SetValue");
+        let mut s = ScriptCalls::default();
+        let acting = Facts { kind: SubjectKind::Unknown, acting: GUEST, acting_other: true, own_global: true, ..hosted(COUNT) };
+        let a = accepted(&forwarded(&mut s, set, &[Arg::Number], &acting));
+        assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.seq, a.keep), (Audience::Acting, COUNT, "GlobalVariable", "SetValue", 0, Keep::Nothing));
+        assert_eq!(a.relay_args, &[0]);
+        // a global that is no player's own is never another game's to write
+        assert_eq!(code(&forwarded(&mut s, set, &[Arg::Number], &Facts { own_global: false, ..acting })), Some(Code::Row));
+        // nobody else acts: nobody to send it to
+        assert_eq!(code(&forwarded(&mut s, set, &[Arg::Number], &Facts { acting_other: false, ..acting })), Some(Code::Owner));
+        // the row's own argument
+        assert_eq!(code(&forwarded(&mut s, set, &[], &acting)), Some(Code::Args));
+        // reported and not forwarded, the write stays its seat's own
+        assert_eq!(code(&s.judge(set, &[Arg::Number], &acting, 0)), Some(Code::Row));
+    }
+
     // the channel's OUT half: the host runs the word wall's script for the
     // guest, whose Game.TeachWord (a static on the player) and the wall's
     // image space modifier 0x6a8 go to the guest's own game; a quit never

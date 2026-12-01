@@ -4506,18 +4506,25 @@ Napi::Value PuppetApi::CellGridOf(const Napi::CallbackInfo& info)
 namespace {
 using CellSetDetachTimeFn = void (*)(RE::TESObjectCELL*, std::uint32_t, bool);
 using CellResetPassFn = bool (*)(RE::TESObjectCELL*);
+using CellHoursTestFn = bool (*)(std::uint32_t, std::uint32_t, bool);
+using ZoneMayResetFn = bool (*)(RE::BGSEncounterZone*);
+using CellBehindZoneFn = bool (*)(RE::BGSEncounterZone*, RE::TESObjectCELL*);
 
-// On the game's main thread: the hour to the cell, then the engine's own
-// pass. The pass resets every actor of the cell whether or not the cell is
-// due: each loses its 3D and is sent the reset event, the player among them,
-// which a cell's load from the files hides and an attached cell does not.
-// And a game that never left the cell's encounter zone holds no detach time
-// for the zone, so its zone answers due for any hour. So the pass is run
-// only for a cell left longer ago than the engine's own respawn hours: the
-// game setting iHoursToRespawnCell against the Calendar's hours passed
-// (CommonLibSSE-NG include/RE/C/Calendar.h:73,
-// include/RE/G/GameSettingCollection.h:26). The pass then decides by its own
-// rules, the zone's among them
+// On the game's main thread: the engine is asked whether the cell is due,
+// and only on its yes is the cell given the hour and passed. The pass
+// itself resets every actor of the cell whether or not the cell is due
+// (each loses its 3D and is sent the reset event, the player among them),
+// which a cell's load from the files hides and an attached cell does not,
+// so a cell that is not due is never passed. The answer is the engine's
+// own, by the two ways its pass takes: for a cell with no encounter zone
+// its hours test, with the cleared flag of the cell's location
+// (TESObjectCELL::GetLocation, BGSLocation::IsCleared); for a cell in a
+// zone the zone's two answers, after the zone is given the hour where its
+// own detach time is older (a game that never left the zone holds none, and
+// its zone then answers due for any hour). The zone is the attached cell's
+// loaded data's (CommonLibSSE-NG include/RE/T/TESObjectCELL.h:103 and
+// :237), its detach time the first of its game data's three times
+// (include/RE/B/BGSEncounterZone.h:34-36, :79)
 void ResetCellOnMainThread(uint32_t cellId, uint32_t hour)
 {
   auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(cellId);
@@ -4528,36 +4535,60 @@ void ResetCellOnMainThread(uint32_t cellId, uint32_t hour)
     return;
   }
   const auto* calendar = RE::Calendar::GetSingleton();
-  auto* settings = RE::GameSettingCollection::GetSingleton();
-  const auto* respawn =
-    settings ? settings->GetSetting("iHoursToRespawnCell") : nullptr;
-  if (!calendar || !respawn) {
-    logger::warn("[verb:cell-reset] cell {:x}: no Calendar or no "
-                 "iHoursToRespawnCell to judge its left hour {} by, not "
-                 "passed",
+  if (!calendar) {
+    logger::warn("[verb:cell-reset] cell {:x}: no Calendar to judge its left "
+                 "hour {} by, not passed",
                  cellId, hour);
     return;
   }
-  const auto now = static_cast<int64_t>(calendar->GetHoursPassed());
-  const int64_t since = now - static_cast<int64_t>(hour);
-  const int64_t respawnHours = respawn->GetSInt();
-  if (since <= respawnHours) {
-    logger::info("[verb:cell-reset] cell {:x} was left at hour {}, {} "
-                 "hour(s) ago, within the engine's {} to respawn: not passed",
-                 cellId, hour, since, respawnHours);
-    return;
-  }
+  const auto now = static_cast<uint32_t>(calendar->GetHoursPassed());
   REL::Relocation<CellSetDetachTimeFn> setDetachTime{
     Offsets::CellReset::SetDetachTime
   };
+  const auto* loaded = cell->GetRuntimeData().loadedData;
+  auto* zone = loaded ? loaded->encounterZone : nullptr;
+  const uint32_t zoneId = zone ? zone->GetFormID() : 0u;
+  bool due = false;
+  if (zone) {
+    if (zone->gameData.detachTime < hour) {
+      zone->gameData.detachTime = hour;
+    }
+    // the second answer reads the cell's own detach time
+    setDetachTime(cell, hour, false);
+    REL::Relocation<ZoneMayResetFn> zoneMayReset{
+      Offsets::CellReset::ZoneMayReset
+    };
+    REL::Relocation<CellBehindZoneFn> cellBehindZone{
+      Offsets::CellReset::CellBehindZone
+    };
+    due = zoneMayReset(zone) && cellBehindZone(zone, cell);
+    if (!due) {
+      setDetachTime(cell, 0, false);
+    }
+  } else {
+    const auto* location = cell->GetLocation();
+    REL::Relocation<CellHoursTestFn> hoursTest{
+      Offsets::CellReset::HoursTest
+    };
+    due = hoursTest(now, hour, location && location->IsCleared());
+    if (due) {
+      setDetachTime(cell, hour, false);
+    }
+  }
+  if (!due) {
+    logger::info("[verb:cell-reset] cell {:x} was left at hour {} and it is "
+                 "hour {}: not due by the engine's own answer (zone {:x}), "
+                 "not passed",
+                 cellId, hour, now, zoneId);
+    return;
+  }
   REL::Relocation<CellResetPassFn> resetPass{ Offsets::CellReset::ResetPass };
-  setDetachTime(cell, hour, false);
   const bool answered = resetPass(cell);
   const auto* main = RE::Main::GetSingleton();
-  logger::info("[verb:cell-reset] cell {:x} given the hour {} its last host "
-               "left it, {} hour(s) ago, and passed by the engine: answered "
-               "{}; thread {} main {}",
-               cellId, hour, since, answered,
+  logger::info("[verb:cell-reset] cell {:x} was left at hour {} and it is "
+               "hour {}: due by the engine's own answer (zone {:x}), given "
+               "the hour and passed: answered {}; thread {} main {}",
+               cellId, hour, now, zoneId, answered,
                static_cast<uint32_t>(::GetCurrentThreadId()),
                main ? main->threadID : 0u);
 }

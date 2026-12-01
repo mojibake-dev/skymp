@@ -406,10 +406,9 @@ declare module "skyrimPlatform" {
     // a cell this game hosts is handed the Calendar hour its last host left
     // it: on the game's main thread the platform gives the hour to the
     // engine as the cell's detach time and runs the engine's own reset pass
-    // on the attached cell, when the cell was left longer ago than the
-    // engine's own respawn hours; the engine decides whether the cell is
-    // due. Queued from any context; false for an hour the engine would
-    // misread
+    // on the attached cell, when the engine's own test answers that the
+    // cell is due (its hours test, or its zone's two answers). Queued from
+    // any context; false for an hour the engine would misread
     function resetCellIfDue(cellFormId: number, leftHour: number): boolean;
     // rung 5, the ownership rule for the per-player quests (the server's
     // player-class quests, QuestStage 57's login `player`): this seat runs its

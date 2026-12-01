@@ -420,13 +420,14 @@ Napi::Value CellGridOf(const Napi::CallbackInfo& info);
 // resetCellIfDue(cellFormId, leftHour): a cell's reset is its host's
 // engine's (ADR-063). The cell this game hosts is given the Calendar hour
 // its last host left it and passed by the engine's own reset pass, on the
-// game's main thread (one task per call): the hour becomes the cell's detach
-// time and the engine decides whether the cell is due. The pass is run only
-// for a cell left longer ago than the engine's own respawn hours
-// (iHoursToRespawnCell), since it resets the cell's actors whether or not
-// the cell is due; a cell that is not attached here is left alone. True when
-// queued; false for a cell of 0, an hour of 0 (no detach time to the engine)
-// or 0xFFFFFFFF (its forced mark), or with no task interface
+// game's main thread (one task per call). The engine is asked first whether
+// the cell is due (its own hours test for a cell with no encounter zone, its
+// zone's two answers for a cell in one), and only on its yes is the cell
+// given the hour as its detach time and passed, since the pass resets the
+// cell's actors whether or not the cell is due; a zone whose own detach time
+// is older is given the hour. A cell that is not attached here is left alone.
+// True when queued; false for a cell of 0, an hour of 0 (no detach time to the
+// engine) or 0xFFFFFFFF (its forced mark), or with no task interface
 Napi::Value ResetCellIfDue(const Napi::CallbackInfo& info);
 
 inline void Register(Napi::Env env, Napi::Object& exports)

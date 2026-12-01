@@ -236,6 +236,7 @@ server-build:
           - skyrim-platform/src/platform_se/skyrim_platform/PlayerContext.h
           - skyrim-platform/src/platform_se/skyrim_platform/BarkTarget.h
           - skyrim-platform/src/platform_se/skyrim_platform/ForceGreet.h
+          - skyrim-platform/src/platform_se/skyrim_platform/FigurePerks.h
         compare_to: refs/heads/canon
   script:
     - |

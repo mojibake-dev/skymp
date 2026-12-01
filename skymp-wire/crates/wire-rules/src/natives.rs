@@ -4197,6 +4197,90 @@ mod tests {
     // 0x383a3 (PNAM MS13 0x39645), whose SF_MS13CamillaStage10Scene_000383A3
     // names BleakFallsMapMarker 0x16232 (base 0x10), by Skyrim.esm's VMAD
     // and NAME fields
+    mod world_form {
+        use super::*;
+
+        // Winterhold's jail faction and the player's; Thonar's base
+        const JAIL: u32 = 0xea8;
+        const THONAR: u32 = 0x133ba;
+
+        // a call on a record of the row's own class by the master files:
+        // the server holds no reference of it
+        fn fits(self_id: u32) -> Facts {
+            Facts { kind: SubjectKind::Unknown, owner: 0, world_form: true, ..hosted(self_id) }
+        }
+
+        fn rows() -> [(&'static str, &'static str, Vec<Arg>); 4] {
+            [
+                ("Faction", "SetAlly", vec![Arg::Object(0xdb1), Arg::Bool, Arg::Bool]),
+                ("Faction", "SetEnemy", vec![Arg::Object(0xdb1), Arg::Bool, Arg::Bool]),
+                ("Faction", "SetReaction", vec![Arg::Object(0xdb1), Arg::Number]),
+                ("ActorBase", "SetEssential", vec![Arg::Bool]),
+            ]
+        }
+
+        #[test]
+        fn the_four_rows_are_live_everyone_rows_kept_as_the_worlds_record() {
+            for (cls, func, _) in rows() {
+                let r = row(cls, func);
+                assert_eq!(
+                    r.map(|r| (r.kind, r.subject, r.owner, r.audience, r.relay, r.keep, r.staged)),
+                    Some((Kind::Everyone, Subject::SelfRef, Owner::Nobody, Audience::Everyone, Relay::Never, Keep::Record(RecordKind::WorldForm), false)),
+                    "{cls}.{func}"
+                );
+                assert!(r.is_some_and(|r| matches!(channel_of(r), Ok(Channel::Record(RecordKind::WorldForm)))), "{cls}.{func}");
+            }
+            assert_eq!(RecordKind::WorldForm.code(), 7);
+            // a base's protected flag is no row of this record: it stays its seat's
+            assert!(row("ActorBase", "SetProtected").is_some_and(|r| r.staged && r.keep == Keep::Nothing));
+        }
+
+        #[test]
+        fn a_write_from_any_game_is_recorded_with_no_sequence() {
+            let mut s = ScriptCalls::default();
+            for (cls, func, args) in rows() {
+                let subject = if cls == "ActorBase" { THONAR } else { JAIL };
+                assert_eq!(s.judge(row(cls, func), &args, &fits(subject), 0), Verdict::Record { subject, seq: 0, kind: RecordKind::WorldForm }, "{cls}.{func}");
+                // a guest's game, at any epoch: the form is no game's
+                let guest = Facts { sender: GUEST, epoch: 9, ..fits(subject) };
+                assert_eq!(s.judge(row(cls, func), &args, &guest, 0), Verdict::Record { subject, seq: 0, kind: RecordKind::WorldForm }, "{cls}.{func}");
+            }
+            assert_eq!((s.seq_of(JAIL), s.seq_of(THONAR)), (0, 0));
+        }
+
+        #[test]
+        fn a_subject_that_is_no_record_of_the_rows_class_is_refused() {
+            let mut s = ScriptCalls::default();
+            let ally = row("Faction", "SetAlly");
+            let args = [Arg::Object(0xdb1), Arg::Bool, Arg::Bool];
+            match s.judge(ally, &args, &Facts { world_form: false, ..fits(THONAR) }, 0) {
+                Verdict::Refuse(r) => {
+                    assert_eq!(r.code, Code::Row);
+                    assert!(r.why.starts_with("133ba is no record of the native's class by the master files"), "{}", r.why);
+                }
+                other => panic!("not refused: {other:?}"),
+            }
+            // the reporter's own player is no faction; the shape is the row's
+            assert_eq!(code(&s.judge(ally, &args, &Facts { kind: SubjectKind::Actor, ..fits(0x14) }, 0)), Some(Code::Row));
+            assert_eq!(code(&s.judge(ally, &[Arg::Object(0xdb1)], &fits(JAIL), 0)), Some(Code::Args));
+            assert_eq!(code(&s.judge(row("ActorBase", "SetEssential"), &[Arg::Number], &fits(THONAR), 0)), Some(Code::Args));
+            // never forwarded: nobody owns the form to forward it to
+            assert_eq!(refused_by(s.shape_forward(ally, &args, GUEST, JAIL, 0)), Some(Code::Row));
+        }
+
+        #[test]
+        fn writes_spend_the_record_rows_budget() {
+            let mut s = ScriptCalls::default();
+            let essential = row("ActorBase", "SetEssential");
+            let f = fits(THONAR);
+            for _ in 0..BURST_RECORD {
+                assert!(matches!(s.judge(essential, &[Arg::Bool], &f, 0), Verdict::Record { .. }));
+            }
+            assert_eq!(code(&s.judge(essential, &[Arg::Bool], &f, 0)), Some(Code::Rate));
+            assert!(matches!(s.judge(essential, &[Arg::Bool], &f, 1000), Verdict::Record { .. }));
+        }
+    }
+
     mod quest_marker {
         use super::*;
         use proptest::prelude::*;

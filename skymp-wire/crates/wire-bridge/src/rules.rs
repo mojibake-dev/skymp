@@ -8740,6 +8740,23 @@ mod tests {
     }
 
     #[test]
+    fn the_bridge_records_a_write_to_a_form_nobody_owns_from_any_game() {
+        // the guest 0xff000001's game ran the guard's line: the jail's
+        // faction allied to the player's, a FACT by the master files
+        let other = ScriptArg { kind: 4, form_id: 0xdb1 };
+        let flag = ScriptArg { kind: 1, form_id: 0 };
+        let at = script_call_subject("Faction", "SetAlly", 0xea8, &[other, flag, flag]);
+        assert!(at.row >= 0);
+        assert_eq!((at.subject, at.record), (0xea8, 7));
+        let facts = |world_form: bool| ScriptCallFacts { sender: 0xff00_0001, self_id: 0xea8, epoch: 0, subject_kind: 0, owner: 0, owner_epoch: 0, world_form, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false } };
+        let mut s = new_script_calls();
+        let v = s.judge(at.row, &[other, flag, flag], &facts(true), 0);
+        assert_eq!((v.code, v.record, v.subject, v.seq), (ScriptCallCode::Accepted, 7, 0xea8, 0));
+        // a subject the master files hold as no faction is refused by its row
+        assert_eq!(s.judge(at.row, &[other, flag, flag], &facts(false), 0).code, ScriptCallCode::Row);
+    }
+
+    #[test]
     fn the_bridge_judges_a_write_to_a_form_nobody_owns() {
         // Winterhold's jail faction and the player's; the Chill's trigger
         // made them enemies, the next arrest's line allies them again
@@ -8751,8 +8768,8 @@ mod tests {
         let r = world_form_judge("Faction", "SetReaction", 0xea8, 0xdb1, 3, false, false, true, true, &[]);
         assert_eq!((r.code, r.write.call, r.write.value), (0, 3, 3));
         // a base's flag
-        let e = world_form_judge("ActorBase", "SetEssential", 0x1339b, 0, 0, false, false, true, false, &[]);
-        assert_eq!((e.code, e.write), (0, WorldFormWrite { form: 0x1339b, call: 4, other: 0, first: false, second: false, value: 0 }));
+        let e = world_form_judge("ActorBase", "SetEssential", 0x133ba, 0, 0, false, false, true, false, &[]);
+        assert_eq!((e.code, e.write), (0, WorldFormWrite { form: 0x133ba, call: 4, other: 0, first: false, second: false, value: 0 }));
         // the refusals by name, and a native that is none of the four
         let refused = |v: WorldFormVerdict| (v.code, v.name);
         assert_eq!(refused(world_form_judge("Faction", "SetAlly", 0xea8, 0xdb1, 0, false, false, false, true, &[])), (2, "E_WORLDFORM_FORM".to_owned()));

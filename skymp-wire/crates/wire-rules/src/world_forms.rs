@@ -199,7 +199,7 @@ mod tests {
     // Winterhold: the jail's faction and the player's, and Thonar's base
     const JAIL: u32 = 0xea8;
     const PLAYERS: u32 = 0xdb1;
-    const THONAR: u32 = 0x1339b;
+    const THONAR: u32 = 0x133ba;
     const FITS: Facts = Facts { form_fits: true, other_is_fact: true };
 
     fn ally(form: u32, other: u32) -> Write {

@@ -361,6 +361,9 @@ declare module "skyrimPlatform" {
     // presser's recorded inventory as [baseId, count, ...], which the scope
     // answers GetItemCount on the figure from
     function setActingPlayer(questId: number, stage: number, figureLocalId: number, serverId: number, ttlMs: number, items?: number[]): boolean;
+    // the turns owed to this game's graph on an object it owns, lowered by the ones
+    // settled with a jump (Definitions.txt); the turns still owed
+    function settleOwedTurns(formId: number, turns: number): number;
     // the relayed scope (Definitions.txt): a
     // relay's stage (0 to 65535), start (-1) or stop (-2) whose acting player
     // is this seat's own or unnamed, scoped at the relay with no swap; false,

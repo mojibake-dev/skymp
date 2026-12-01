@@ -1853,6 +1853,7 @@ Hooks::GetBoundNatives()
 namespace {
 std::mutex g_forceGreetMutex;
 std::vector<std::uint32_t> g_forceGreetStarts;
+ForceGreet::Deferred g_forceGreetDeferred;
 std::atomic<std::uint64_t> g_forceGreetsRefused{ 0 };
 
 struct CharacterSetDialogueWithPlayer
@@ -1869,6 +1870,8 @@ struct CharacterSetDialogueWithPlayer
                        "game does not simulate it ({} so far)",
                        id, n);
         }
+        std::lock_guard lock(g_forceGreetMutex);
+        g_forceGreetDeferred.Refused(id, Hosted::Is(id), Puppets::Is(id));
         return false;
       }
       std::lock_guard lock(g_forceGreetMutex);
@@ -1982,6 +1985,18 @@ std::vector<std::uint32_t> Hooks::TakeForceGreetStarts()
   std::lock_guard lock(g_forceGreetMutex);
   starts.swap(g_forceGreetStarts);
   return starts;
+}
+
+bool Hooks::TakeDeferredForceGreet(std::uint32_t formId)
+{
+  std::lock_guard lock(g_forceGreetMutex);
+  return g_forceGreetDeferred.Taken(formId);
+}
+
+void Hooks::DropDeferredForceGreet(std::uint32_t formId)
+{
+  std::lock_guard lock(g_forceGreetMutex);
+  g_forceGreetDeferred.Puppeted(formId);
 }
 
 void Hooks::Install()

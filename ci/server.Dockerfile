@@ -3,7 +3,7 @@
 # so the toolchain and the vcpkg cache are upstream's and nothing is rebuilt.
 # Everything happens inside the build: configure, build, T0 when the master
 # .esm files are present in skyrim_data_files/, and a runtime image carrying
-# build/dist/server that the lab server's compose runs.
+# build/dist/server that the server host's compose runs.
 #
 # From the fork root:  docker build -f ci/server.Dockerfile -t skymp-server:parity .
 

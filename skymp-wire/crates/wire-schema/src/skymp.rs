@@ -2182,6 +2182,19 @@ wire_struct! {
         /// so a theft in that actor's view finds a witness in the guest's own
         /// StealAlarm.
         pub detects: Option<Vec<PlayerDetection, { cap::PLAYERS_DETECTED }>>,
+        /// Since SCHEMA_VERSION 77.
+        /// The actor's sit state on the sender's engine (SIT_SLEEP_STATE,
+        /// CommonLibSSE-NG include/RE/A/ActorState.h:65; Papyrus
+        /// GetSitState), 0 to 8: 4 (kWantToStand) and 8 (kWantToWake) a
+        /// furniture exit under way. Present on every report of a sender
+        /// that reads it; a change sends a report, reliable, and an
+        /// ActionActivate on a hosted actor (a furniture exit's) has the
+        /// next update send one; absent from an older sender. Absolute, so
+        /// safe to receive twice. The server
+        /// takes the simulator's (R2): a claim that would move an actor
+        /// leaving its furniture waits for its stand (ADR-063, wire-rules
+        /// cells::EXIT_HOLD_MS). Not relayed.
+        pub sit_state: Option<u8>,
     }
 }
 

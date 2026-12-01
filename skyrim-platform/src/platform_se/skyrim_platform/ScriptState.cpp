@@ -1579,7 +1579,13 @@ std::string SendTriggerImpl(RE::TESObjectREFR* refr, std::string_view name,
   // (akActionRef == Game.GetPlayer() holds on the host for the guest;
   // an assumption), and a stage it sets names the guest. Any other
   // presser, a server NPC's local copy at 0xff000000 and up among them, arms
-  // nothing
+  // nothing. An arm on the trigger that ScopeArm::EndsAt ends at this
+  // presser's event ends first, so this event's stacks join none of it
+  if (ActingScope::EndArm(formId, actionRefId) && LogThis(g_triggerArmLines)) {
+    logger::info("[verb:quests] SendTriggerEvent {} to {:x} by {:x}: the arm "
+                 "an earlier event left on the trigger ended",
+                 event, formId, actionRefId);
+  }
   if (const auto taken = ActingScope::Take(formId, ActingScope::kEntry);
       taken && taken->player.figure == actionRefId) {
     // its joins capped at the trigger's own attached scripts, the handlers

@@ -1,4 +1,5 @@
 #include "ActingScope.h"
+#include "ScopeArm.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -241,6 +242,22 @@ bool ActingScope::Armed()
   return g_scope.armed.load(std::memory_order_relaxed) != 0;
 }
 
+bool ActingScope::EndArm(uint32_t subject, uint32_t presser)
+{
+  if (!Armed()) {
+    return false;
+  }
+  std::lock_guard l(g_scope.m);
+  const auto arm = g_scope.arms.find(subject);
+  if (arm == g_scope.arms.end() ||
+      !ScopeArm::EndsAt(arm->second.scope.player.figure, presser)) {
+    return false;
+  }
+  g_scope.arms.erase(arm);
+  StoreSizes();
+  return true;
+}
+
 bool ActingScope::Widen(uint32_t subject, int32_t stage)
 {
   if (!Armed()) {
@@ -278,6 +295,8 @@ std::optional<ActingScope::Scope> ActingScope::Of(RE::VMStackID stackId)
     StoreSizes();
     return std::nullopt;
   }
+  // the scope's lapse after this read (ScopeArm::LapsesAt)
+  it->second.untilMs = ScopeArm::LapsesAt(it->second.joinedMs, now, kJoinedMs);
   return it->second.scope;
 }
 

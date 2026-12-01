@@ -6,6 +6,9 @@
 namespace MagicApi {
 
 Napi::Value CastSpellImmediate(const Napi::CallbackInfo& info);
+// an enchanted weapon's hit applied by contact, as the engine's hit applies
+// it: the attacker's caster for the hand, the target, the weapon as source
+Napi::Value ApplyHitEnchantment(const Napi::CallbackInfo& info);
 Napi::Value InterruptCast(const Napi::CallbackInfo& info);
 
 Napi::Value GetAnimationVariablesFromActor(const Napi::CallbackInfo& info);

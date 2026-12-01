@@ -40,7 +40,8 @@ struct HostedActorStateMessage : public MessageBase<HostedActorStateMessage>
       .Serialize("emotionType", emotionType)
       .Serialize("emotionValue", emotionValue)
       .Serialize("effects", effects)
-      .Serialize("detects", detects);
+      .Serialize("detects", detects)
+      .Serialize("sitState", sitState);
   }
 
   // one player's detection by the actor: the player's actor as the server
@@ -92,4 +93,8 @@ struct HostedActorStateMessage : public MessageBase<HostedActorStateMessage>
   // moved by ten, absent otherwise (a receiver keeps the last); relayed
   // reliable to the actor's other listeners, not recorded
   std::optional<std::vector<PlayerDetection>> detects;
+  // the actor's sit state on the sender's engine (SIT_SLEEP_STATE, 0 to 8; 4
+  // and 8 a furniture exit under way), on every report of a sender that reads
+  // it; the simulator's is taken (R2), not relayed
+  std::optional<uint8_t> sitState;
 };

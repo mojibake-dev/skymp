@@ -61,6 +61,11 @@ Napi::Value IsHosted(const Napi::CallbackInfo& info);
 // figure's process table was just rebuilt from its base, so every perk is
 // applied again. False for 0 and for the player's own id
 Napi::Value SetFigurePerks(const Napi::CallbackInfo& info);
+// settleOwedTurns(formId, turns): the client's word that `turns` of the turns
+// owed to this game's graph on a world object it owns will not be played
+// there (ScriptNatives::SettleOwedTurns); the turns still owed. The JS thread
+// alone, no game call. 0 for an object owed none
+Napi::Value SettleOwedTurns(const Napi::CallbackInfo& info);
 // ADR-068 rung 5 (the acting scope, ActingScope.h):
 // setActingPlayer(questId, stage, figureLocalId, serverId, ttlMs), the acting
 // player of a relayed stage (0 to 65535), start (-1), stop (-2) or trigger
@@ -446,6 +451,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "setFigurePerks",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetFigurePerks)));
+  exports.Set(
+    "settleOwedTurns",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(SettleOwedTurns)));
   exports.Set(
     "setActingPlayer",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetActingPlayer)));

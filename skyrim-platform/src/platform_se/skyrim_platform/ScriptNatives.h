@@ -141,6 +141,12 @@ bool TriggerLook();
 // while nothing is owed; no game call; threadsafe
 void NotePlatformLatentEnd(const char* cls, const char* fn, std::uint32_t self,
                            bool ended);
+// the client's word that `turns` of the turns owed to this game's graph on
+// the object will not be played there (skymp5-client's ObjectAnimationService
+// puts the graph on their last side with one jump): the count after it is
+// OwnedObject::OwedAfter's, and an object owed none leaves the table. The
+// turns still owed, 0 for an object owed none. No game call; threadsafe
+std::uint32_t SettleOwedTurns(std::uint32_t object, std::uint32_t turns);
 // at a release of a cell this game hosted (TESModPlatform's SetCellHosted):
 // the turns owed to this game's graph on the cell's objects are dropped,
 // another game's script drives them from here on. No game call; threadsafe

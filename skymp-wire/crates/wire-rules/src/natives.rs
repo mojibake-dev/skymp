@@ -519,7 +519,8 @@ pub enum Hook {
     /// Quest.Stop: as [`Hook::QuestStage`], for the stop.
     QuestStop,
     /// GlobalVariable.SetValue: never written on a player's own global inside
-    /// another player's acting scope.
+    /// another player's acting scope; from a press or an entry the call is
+    /// forwarded for that player's own game to make ([`act`]).
     PlayerGlobal,
     /// ObjectReference.PlaceAtMe: a helper's placement inside this seat's own
     /// player's effect.
@@ -683,7 +684,7 @@ impl Hook {
             Hook::QuestStage => "Quest.SetCurrentStageID carries the acting scope to the stage it sets and marks its cause: a stopgap (ADR-073 decision 5 (c)), replaced by ADR-073 decision 2 (c)'s quest record (the server's record of the quest's stages and run words) carrying the stage's cause as decision 11's cause key; deletes when step 1's quest record and the forward take the cause from the record alone",
             Hook::QuestStart => "Quest.Start carries the acting scope to the start and marks its cause: as the quest-stage hook, a stopgap (ADR-073 decision 5 (c)) with the same replacing rule and deleting condition",
             Hook::QuestStop => "Quest.Stop carries the acting scope to the stop and marks its cause: as the quest-stage hook, a stopgap (ADR-073 decision 5 (c)) with the same replacing rule and deleting condition",
-            Hook::PlayerGlobal => "GlobalVariable.SetValue is skipped on a player's own global (playerGlobals) inside another player's acting scope: a stopgap (ADR-073 decision 5 (c)), replaced by the acting-seat rule keyed on a global ADR-073 makes derived (playerGlobals from every reader); deletes when playerGlobals is derived and the scoped column carries it",
+            Hook::PlayerGlobal => "GlobalVariable.SetValue is skipped on a player's own global (playerGlobals) inside another player's acting scope, and forwarded to that player's own game from a press or an entry: a stopgap (ADR-073 decision 5 (c)), replaced by the acting-seat rule keyed on a global ADR-073 makes derived (playerGlobals from every reader); deletes when playerGlobals is derived and the scoped column carries it",
             Hook::EffectHelper => "ObjectReference.PlaceAtMe of an activator, a static or a light inside this seat's own player's effect places a local helper: a declared R3 set (ADR-073 decision 5 (a): an effect's local helpers, ADR-073's R3 list), its natives named by this hook until decision 13's spell channel types a spell's placement; deletes with spellPlacedObjects when that channel lands",
             Hook::HelperDelete => "ObjectReference.Delete on a local helper lets it go: the effect-helper hook's declared R3 set (ADR-073 decision 5 (a)), deleting with it",
             Hook::LeveledLanding => "ObjectReference.AddItem of a leveled list on the seat's own player is parked until its AddItemFunctor lands the roll (the leveled roll's landing): a stopgap (ADR-073 decision 5 (c)), replaced by step 7's observe point (decision 10: the player's inventory change form carries what landed); deletes when the player's inventory travels by its change form",
@@ -1437,6 +1438,11 @@ fn forward_channel_of(row: &Row, names_player: bool) -> Result<Channel, Refusal>
     if row.hook == Hook::ActingListen {
         return Ok(Channel::Act);
     }
+    // a write of a player's own global the sender's script made for the
+    // acting player: that player's value, set on that player's own game
+    if row.hook == Hook::PlayerGlobal {
+        return Ok(Channel::Act);
+    }
     // an act on the player, run on the acting player's own game; a quit is
     // never another seat's to make
     if row.scoped == Scoped::ActingSeatAlone {
@@ -1933,8 +1939,18 @@ fn question_accept(row: Row, facts: &Facts) -> Verdict {
 /// subject for a method on a form (an image space modifier, a faction), on
 /// the acting player's actor for a method on the player (its game names it
 /// 0x14), and as a static otherwise, every argument, no sequence and
-/// nothing kept.
+/// nothing kept. A write of a player's own global
+/// ([`Hook::PlayerGlobal`], GlobalVariable.SetValue forwarded from a press or
+/// an entry the sender ran for the acting player) is such an act on the
+/// global: that player's own game sets it and reports it as its own
+/// (PlayerGlobals), which is how the record hears it.
 fn act(row: Row, subject: u32, facts: &Facts) -> Verdict {
+    // a global's write is another game's to make only for one of the
+    // players' own globals (the server's list): any other global is each
+    // game's own, or the world's
+    if row.hook == Hook::PlayerGlobal && !facts.own_global {
+        return refuse(Code::Row, format!("{subject:x} is no player's own global: its write stays on the game that made it"));
+    }
     if facts.acting == 0 || !facts.acting_other {
         return refuse(Code::Owner, format!("an act for {:x}: no other connected player acts", facts.acting));
     }

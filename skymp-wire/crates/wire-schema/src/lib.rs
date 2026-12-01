@@ -314,8 +314,12 @@ use bounded::{String, Vec};
 /// 67: CrimeGold's optional `paid_gold`, the gold the player's own engine
 /// paid as it set the bounty (a fine), so the record pays it too. A 66 peer
 /// would misread every CrimeGold.
+/// 81: UpdateMovement's optional `collisions_disabled`, set while the
+/// sender's engine has the actor's collisions disabled, so another seat's
+/// copy of it holds where its record puts it instead of falling. A 67 peer
+/// would misread every UpdateMovement.
 /// MsgTypes 84 to 87 (wire ids 92 to 95) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 67;
+pub const SCHEMA_VERSION: u16 = 81;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

@@ -174,6 +174,8 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("DropItem", "ownerId"),
     // a fine's gold (SCHEMA_VERSION 67)
     ("CrimeGold", "paidGold"),
+    // a movement sample's collisions-disabled flag (SCHEMA_VERSION 81)
+    ("MovementData", "collisionsDisabled"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,

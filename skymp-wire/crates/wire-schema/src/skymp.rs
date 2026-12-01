@@ -497,6 +497,11 @@ wire_struct! {
         pub is_dead: bool,
         /// Head look target.
         pub look_at: Option<Vec3>,
+        /// Set while the sender's engine has the actor's collisions disabled
+        /// (the reference's kCollisionsDisabled record flag, tcl's noclip),
+        /// whose movement step then skips the character controller and the
+        /// actor does not fall; absent otherwise.
+        pub collisions_disabled: Option<bool>,
     }
 }
 

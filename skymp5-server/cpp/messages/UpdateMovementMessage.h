@@ -33,7 +33,8 @@ struct UpdateMovementMessage : public MessageBase<UpdateMovementMessage>
         .Serialize("isBlocking", isBlocking)
         .Serialize("isWeapDrawn", isWeapDrawn)
         .Serialize("isDead", isDead)
-        .Serialize("lookAt", lookAt);
+        .Serialize("lookAt", lookAt)
+        .Serialize("collisionsDisabled", collisionsDisabled);
     }
 
     uint32_t worldOrCell = 0;
@@ -51,6 +52,9 @@ struct UpdateMovementMessage : public MessageBase<UpdateMovementMessage>
     bool isWeapDrawn = false;
     bool isDead = false;
     std::optional<std::array<float, 3>> lookAt = std::nullopt;
+    // set while the sender's engine has the actor's collisions disabled
+    // (skymp-wire MovementData::collisions_disabled); absent otherwise
+    std::optional<bool> collisionsDisabled = std::nullopt;
   };
 
   template <class Archive>

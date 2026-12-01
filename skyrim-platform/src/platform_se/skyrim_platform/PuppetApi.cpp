@@ -4507,11 +4507,17 @@ namespace {
 using CellSetDetachTimeFn = void (*)(RE::TESObjectCELL*, std::uint32_t, bool);
 using CellResetPassFn = bool (*)(RE::TESObjectCELL*);
 
-// On the game's main thread: the hour to the cell's zone and to the cell,
-// then the engine's own pass. The zone is the attached cell's loaded data's
-// (CommonLibSSE-NG include/RE/T/TESObjectCELL.h:103 and :237); its detach
-// time is the first of its game data's three times
-// (include/RE/B/BGSEncounterZone.h:34-36, :79)
+// On the game's main thread: the hour to the cell, then the engine's own
+// pass. The pass resets every actor of the cell whether or not the cell is
+// due: each loses its 3D and is sent the reset event, the player among them,
+// which a cell's load from the files hides and an attached cell does not.
+// And a game that never left the cell's encounter zone holds no detach time
+// for the zone, so its zone answers due for any hour. So the pass is run
+// only for a cell left longer ago than the engine's own respawn hours: the
+// game setting iHoursToRespawnCell against the Calendar's hours passed
+// (CommonLibSSE-NG include/RE/C/Calendar.h:73,
+// include/RE/G/GameSettingCollection.h:26). The pass then decides by its own
+// rules, the zone's among them
 void ResetCellOnMainThread(uint32_t cellId, uint32_t hour)
 {
   auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(cellId);
@@ -4521,17 +4527,25 @@ void ResetCellOnMainThread(uint32_t cellId, uint32_t hour)
                  cellId, hour);
     return;
   }
-  uint32_t zoneId = 0;
-  uint32_t zoneBefore = 0;
-  const auto* loaded = cell->GetRuntimeData().loadedData;
-  if (auto* zone = loaded ? loaded->encounterZone : nullptr) {
-    zoneId = zone->GetFormID();
-    zoneBefore = zone->gameData.detachTime;
-    // the later of the zone's own and the cell's: this game's own leave of
-    // the zone stands when it is the newer
-    if (zoneBefore < hour) {
-      zone->gameData.detachTime = hour;
-    }
+  const auto* calendar = RE::Calendar::GetSingleton();
+  auto* settings = RE::GameSettingCollection::GetSingleton();
+  const auto* respawn =
+    settings ? settings->GetSetting("iHoursToRespawnCell") : nullptr;
+  if (!calendar || !respawn) {
+    logger::warn("[verb:cell-reset] cell {:x}: no Calendar or no "
+                 "iHoursToRespawnCell to judge its left hour {} by, not "
+                 "passed",
+                 cellId, hour);
+    return;
+  }
+  const auto now = static_cast<int64_t>(calendar->GetHoursPassed());
+  const int64_t since = now - static_cast<int64_t>(hour);
+  const int64_t respawnHours = respawn->GetSInt();
+  if (since <= respawnHours) {
+    logger::info("[verb:cell-reset] cell {:x} was left at hour {}, {} "
+                 "hour(s) ago, within the engine's {} to respawn: not passed",
+                 cellId, hour, since, respawnHours);
+    return;
   }
   REL::Relocation<CellSetDetachTimeFn> setDetachTime{
     Offsets::CellReset::SetDetachTime
@@ -4541,9 +4555,9 @@ void ResetCellOnMainThread(uint32_t cellId, uint32_t hour)
   const bool answered = resetPass(cell);
   const auto* main = RE::Main::GetSingleton();
   logger::info("[verb:cell-reset] cell {:x} given the hour {} its last host "
-               "left it and passed by the engine: answered {}; zone {:x}, "
-               "its detach time {} before; thread {} main {}",
-               cellId, hour, answered, zoneId, zoneBefore,
+               "left it, {} hour(s) ago, and passed by the engine: answered "
+               "{}; thread {} main {}",
+               cellId, hour, since, answered,
                static_cast<uint32_t>(::GetCurrentThreadId()),
                main ? main->threadID : 0u);
 }

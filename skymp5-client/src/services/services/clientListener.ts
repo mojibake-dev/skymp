@@ -405,10 +405,11 @@ declare module "skyrimPlatform" {
     function setFigureGlobals(actorFormId: number, globalFormIds: number[], values: number[]): boolean;
     // a cell this game hosts is handed the Calendar hour its last host left
     // it: on the game's main thread the platform gives the hour to the
-    // engine as the cell's detach time, and as its encounter zone's, and
-    // runs the engine's own reset pass on the attached cell; the engine
-    // decides whether the cell is due. Queued from any context; false for an
-    // hour the engine would misread
+    // engine as the cell's detach time and runs the engine's own reset pass
+    // on the attached cell, when the cell was left longer ago than the
+    // engine's own respawn hours; the engine decides whether the cell is
+    // due. Queued from any context; false for an hour the engine would
+    // misread
     function resetCellIfDue(cellFormId: number, leftHour: number): boolean;
     // rung 5, the ownership rule for the per-player quests (the server's
     // player-class quests, QuestStage 57's login `player`): this seat runs its

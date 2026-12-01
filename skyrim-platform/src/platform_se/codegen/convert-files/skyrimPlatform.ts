@@ -2087,7 +2087,7 @@ export declare function linkedDoorOf(refrId: number): number | null;
 export declare function pollCellGrids(cellIds: number[]): void;
 // the last read of a cell's grid: {world, x, y} for an exterior cell, {world: 0} for an interior, null before any read of it
 export declare function cellGridOf(cellId: number): { world: number; x?: number; y?: number } | null;
-// ADR-063: a cell's reset is its host's engine's. The cell this game hosts is given the Calendar hour its last host left it (HostGrant's leftHour) and passed by the engine's own reset pass on the game's main thread: the hour becomes the cell's detach time, and its encounter zone's where the zone's own is older, and the engine decides whether the cell is due. A cell not attached here is left alone. True when queued; false for a cell of 0 or an hour of 0 or 0xFFFFFFFF.
+// ADR-063: a cell's reset is its host's engine's. The cell this game hosts is given the Calendar hour its last host left it (HostGrant's leftHour) and passed by the engine's own reset pass on the game's main thread: the hour becomes the cell's detach time and the engine decides whether the cell is due. The pass is run only for a cell left longer ago than the engine's own respawn hours (iHoursToRespawnCell), since it resets the cell's actors whether or not the cell is due; a cell not attached here is left alone. True when queued; false for a cell of 0 or an hour of 0 or 0xFFFFFFFF.
 export declare function resetCellIfDue(cellFormId: number, leftHour: number): boolean;
 // ADR-052: the player's own activation of its crosshair pick (PlayerCharacter::ActivatePickRef) on the game thread, the E a claim's word made meaningful; true when queued
 export declare function activatePickRef(): boolean;

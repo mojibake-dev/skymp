@@ -559,6 +559,9 @@ public:
   // `worldGlobals` is off
   void SendAliasFills(MpActor& actor);
   void SendWorldGlobals(MpActor& actor);
+  // the world's kept writes to forms nobody owns (a faction's relation, an
+  // actor base's essential flag), each as its native, after a login
+  void SendWorldForms(MpActor& actor);
   // the listed cure spells (PartOne::CureSpells) removed
   // from the player's game at its login and every minute after, by the
   // engine's own RemoveSpell; the minute chain stops when the actor has no

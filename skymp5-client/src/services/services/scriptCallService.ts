@@ -18,6 +18,7 @@ import { TrapResultService } from "./trapResultService";
 import { noteSpellAddedSinceLogin } from "../../sync/spell";
 import { callMessage } from "../../sync/scriptChannel";
 import { aiVariableSlot } from "../../sync/aiVariables";
+import { worldFormSlot } from "../../sync/worldForms";
 
 // ADR-068 (rung 2, the one seam): the platform's one hook on the
 // VM's native dispatch (NativeFunctionBase::Call, a replacement keyed by
@@ -290,12 +291,14 @@ export class ScriptCallService extends ClientListener {
     // deleted reference never comes back: ref_state.rs's rule); a faction's
     // SetFactionRank and RemoveFromFaction are one, the crime faction one, a
     // relationship one per other actor, RemoveFromAllFactions one;
-    // ModFactionRank is a step and every call of it goes. The player's own
+    // ModFactionRank is a step and every call of it goes. A write to a form
+    // nobody owns (a faction's relation, an actor base's essential flag) is
+    // one piece per native and other faction (sync/worldForms). The player's own
     // actor sends neither: its standing waits for rung 5 (the server refuses
     // it, E_SCRIPTCALL_ROW), and its ref state is its seat's own (ADR-068
     // decision 6; a recorded disable of a player's actor would end its next
     // login, PartOne::SetUserActor)
-    private noteRecord(call: ScriptCall, family: "ref" | "standing" | "own" | "marker" | "ai") {
+    private noteRecord(call: ScriptCall, family: "ref" | "standing" | "own" | "marker" | "ai" | "world") {
         // ADR-062's SetAV row as amended: SetActorValue is a record row for
         // an NPC's AI variables alone; any other actor value stays here
         if (family === "ai" && aiVariableSlot(call.args[0]) === undefined) {
@@ -438,7 +441,7 @@ export class ScriptCallService extends ClientListener {
     // two of its inventory), by the table's spelling: the generated table's
     // keep column (ADR-073 step 4's S4, nativeRows.generated.ts), never
     // a list of names here
-    private static recordFamily(call: ScriptCall): "ref" | "standing" | "own" | "marker" | "ai" | undefined {
+    private static recordFamily(call: ScriptCall): "ref" | "standing" | "own" | "marker" | "ai" | "world" | undefined {
         const native = `${call.cls}.${call.fn}`;
         return Object.prototype.hasOwnProperty.call(NATIVE_RECORD_FAMILIES, native) ? NATIVE_RECORD_FAMILIES[native] : undefined;
     }
@@ -446,12 +449,15 @@ export class ScriptCallService extends ClientListener {
     // the piece of state a record row's call sets (noteRecord's key with its
     // self); undefined for ModFactionRank, a step that is never folded. A
     // quest marker's is the marker itself (S6: the frame's last call wins)
-    private static recordSlot(call: ScriptCall, family: "ref" | "standing" | "own" | "marker" | "ai"): string | undefined {
+    private static recordSlot(call: ScriptCall, family: "ref" | "standing" | "own" | "marker" | "ai" | "world"): string | undefined {
         if (family === "ref" || family === "marker") {
             return family;
         }
         if (family === "ai") {
             return aiVariableSlot(call.args[0]);
+        }
+        if (family === "world") {
+            return worldFormSlot(call.fn, call.args[0]);
         }
         const first = call.args[0];
         const form = first !== null && typeof first === "object" ? first.formId.toString(16) : "none";

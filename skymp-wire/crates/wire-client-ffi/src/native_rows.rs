@@ -218,7 +218,8 @@ pub struct SkympNativeRow {
     /// What the server keeps (`SKYMP_NATIVE_KEEP_*`).
     pub keep: u8,
     /// For a record keep, its record kind's code (1 the ref state, 2 the
-    /// standing, 3 a placement, 4 a player's own, 5 a quest's map marker);
+    /// standing, 3 a placement, 4 a player's own, 5 a quest's map marker, 6
+    /// an NPC's AI variables, 7 a write to a form nobody owns);
     /// for a look keep, its look's code (1 a shader's Play, 2 its
     /// Stop, 3 a visual effect's Play, 4 its Stop, 5 an eye texture); 0 for
     /// any other keep.

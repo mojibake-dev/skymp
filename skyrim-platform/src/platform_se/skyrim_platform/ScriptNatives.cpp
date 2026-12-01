@@ -233,7 +233,11 @@ std::array<NativeRow, kRowCount> g_natives{};
 // (OnCall's everyone branch, as an alias row is) with its self the marker,
 // its argument and its caller, and run here as before; the server judges its
 // cause and its marker and records it for every player the quest is shown
-// to
+// to. Record kind 7 is the other everyone record: a script's write to a form
+// nobody owns (Faction.SetAlly, SetEnemy and SetReaction,
+// ActorBase.SetEssential), batched the same way from the game whose script
+// made it, its self the faction or the base, and run here as before; the
+// server keeps it as the world's and every other game applies it
 enum class RecordRow : std::uint8_t
 {
   None,
@@ -241,7 +245,8 @@ enum class RecordRow : std::uint8_t
   Standing,
   PlayerOwn,
   Marker,
-  AiVariables
+  AiVariables,
+  WorldForm
 };
 
 // ADR-068 (traps follow the interaction;
@@ -4176,8 +4181,11 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     // ADR-073 step 4's S6: a quest's map marker row is batched on
     // every seat that runs it, its self the marker (a reference's plain
     // handle, EveryoneSelfId's id), and run here as before; a self that
-    // names no form is counted " (unresolved)" and never crosses
-    if (info.record == RecordRow::Marker) {
+    // names no form is counted " (unresolved)" and never crosses. A write
+    // to a form nobody owns is batched the same way, its self the faction
+    // or the actor base
+    if (info.record == RecordRow::Marker ||
+        info.record == RecordRow::WorldForm) {
       if (selfId == 0) {
         Count(row, kCountUnresolved);
         return marks;
@@ -4721,6 +4729,11 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
       case 6:
         info.record = RecordRow::AiVariables;
         break;
+      // a script's write to a form nobody owns, batched from every seat
+      // that runs it as the quest marker's is
+      case 7:
+        info.record = RecordRow::WorldForm;
+        break;
       default:
         break;
     }
@@ -4827,7 +4840,7 @@ bool LoadRows()
         wire.kind > SKYMP_NATIVE_KIND_CREATE ||
         wire.subject > SKYMP_NATIVE_SUBJECT_ARG0_METHOD ||
         wire.keep > SKYMP_NATIVE_KEEP_LOOK ||
-        (coded ? wire.record < 1 || wire.record > 6 : wire.record != 0) ||
+        (coded ? wire.record < 1 || wire.record > 7 : wire.record != 0) ||
         wire.look > SKYMP_NATIVE_LOOK_ONLY ||
         wire.hook > SKYMP_NATIVE_HOOK_LAST ||
         wire.scoped > SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER) {
@@ -4880,6 +4893,8 @@ const char* CrossingNote(const RowInfo& info)
       return ", batched on every seat (a quest's map marker record)";
     case RecordRow::AiVariables:
       return ", batched (an NPC's AI variables record row)";
+    case RecordRow::WorldForm:
+      return ", batched on every seat (a write to a form nobody owns)";
     case RecordRow::None:
       break;
   }

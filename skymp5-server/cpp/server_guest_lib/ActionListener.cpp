@@ -608,6 +608,7 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
         actor->TakeMapMarkersPending()) {
       loginPass = true;
       SendMapMarkers(*actor);
+      SendWorldForms(*actor);
       SendIngredientEffects(*actor);
       SendFavorites(*actor);
       SendRaceMenuPreset(*actor);
@@ -7065,6 +7066,211 @@ MarkerCause MarkerCauseOf(PartOne& partOne, const std::string& caller)
 // script (ScriptCall's caller) and the travel flag the reporter's word
 // (the map markers' known limit). A stopgap until step 1's
 // quest record holds the quest's own markers
+// A write to a form nobody owns (wire-rules world_forms): whether `id` is a
+// record of the native's own class by the master files, a FACT for a
+// Faction row, an NPC_ for an ActorBase row
+bool WorldFormFits(PartOne& partOne, const std::string& cls, uint32_t id)
+{
+  if (!partOne.HasEspm() || id == 0) {
+    return false;
+  }
+  const char* type = NamesFunc(cls, "Faction") ? "FACT"
+    : NamesFunc(cls, "ActorBase")              ? "NPC_"
+                                               : nullptr;
+  const auto* rec = partOne.GetEspm().GetBrowser().LookupById(id).rec;
+  return type && rec && rec->GetType() == type;
+}
+
+// The arguments a kept write's native takes, as a receiver runs it
+std::vector<std::optional<
+  std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+WorldFormArgs(const skymp::rules::WorldFormWrite& write)
+{
+  std::vector<std::optional<
+    std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+    args;
+  SpSnippetObjectArgument other;
+  other.formId = write.other;
+  other.type = "Faction";
+  switch (write.call) {
+    case 1:
+    case 2:
+      args = { other, write.first, write.second };
+      break;
+    case 3:
+      args = { other, static_cast<double>(write.value) };
+      break;
+    default:
+      args = { write.first };
+      break;
+  }
+  return args;
+}
+
+// The class and the name of a kept write's native; null for a code no build
+// writes
+std::pair<const char*, const char*> WorldFormNative(uint8_t call)
+{
+  switch (call) {
+    case 1:
+      return { "Faction", "SetAlly" };
+    case 2:
+      return { "Faction", "SetEnemy" };
+    case 3:
+      return { "Faction", "SetReaction" };
+    case 4:
+      return { "ActorBase", "SetEssential" };
+    default:
+      return { nullptr, nullptr };
+  }
+}
+
+// The world's kept writes as the rules read them, each form by its id in
+// this load order; a write whose plugin this load order lacks keeps its
+// place with no form, which matches nothing
+std::vector<skymp::rules::WorldFormWrite> WorldFormsOf(PartOne& partOne)
+{
+  const auto& files = partOne.worldState.espmFiles;
+  std::vector<skymp::rules::WorldFormWrite> out;
+  for (const auto& kept : partOne.GetWorldForms()) {
+    skymp::rules::WorldFormWrite write{};
+    write.call = kept.call;
+    write.first = kept.first;
+    write.second = kept.second;
+    write.value = kept.value;
+    try {
+      write.form = kept.form.ToFormId(files);
+      write.other = kept.call != 4 ? kept.other.ToFormId(files) : 0;
+    } catch (const std::exception&) {
+      write = skymp::rules::WorldFormWrite{};
+    }
+    out.push_back(write);
+  }
+  return out;
+}
+
+// A script's write to a form nobody owns (wire-rules natives' record kind
+// 7: Faction.SetAlly, SetEnemy and SetReaction, ActorBase.SetEssential):
+// judged against the world's kept writes (wire-rules world_forms), kept on
+// the world's journal at the record's end with the writes it replaces
+// dropped, and relayed to every other connected player as the same native.
+// A write the record ends with already changes nothing and goes to nobody.
+// R2: recorded as the reporter's game made it
+void RecordWorldForm(
+  PartOne& partOne, MpActor& reporter, const ScriptCallMessage& msg,
+  const skymp::rules::ScriptCallVerdict& verdict,
+  std::map<std::pair<uint32_t, std::string>,
+           std::pair<std::chrono::steady_clock::time_point, uint32_t>>&
+    refusals)
+{
+  // the call's arguments by their kinds: the first object, the first
+  // number, the first two flags
+  uint32_t object = 0;
+  int64_t number = 0;
+  std::vector<bool> flags;
+  bool numbered = false;
+  for (const auto& arg : msg.args) {
+    if (!arg) {
+      continue;
+    }
+    if (const auto* form = std::get_if<SpSnippetObjectArgument>(&*arg)) {
+      if (object == 0) {
+        object = static_cast<uint32_t>(form->formId);
+      }
+    } else if (const auto* value = std::get_if<double>(&*arg)) {
+      if (!numbered) {
+        numbered = true;
+        number = static_cast<int64_t>(*value);
+      }
+    } else if (const auto* flag = std::get_if<bool>(&*arg)) {
+      flags.push_back(*flag);
+    }
+  }
+  const bool first = !flags.empty() && flags[0];
+  const bool second = flags.size() > 1 && flags[1];
+  const auto* otherRec = object && partOne.HasEspm()
+    ? partOne.GetEspm().GetBrowser().LookupById(object).rec
+    : nullptr;
+  const bool otherIsFact = otherRec && otherRec->GetType() == "FACT";
+  const auto kept = WorldFormsOf(partOne);
+  const auto rule = skymp::rules::world_form_judge(
+    msg.cls, msg.fn, verdict.subject, object, number, first, second,
+    WorldFormFits(partOne, msg.cls, verdict.subject), otherIsFact,
+    rust::Slice<const skymp::rules::WorldFormWrite>(kept.data(), kept.size()));
+  if (rule.code == 3) {
+    return;
+  }
+  if (rule.code == 2) {
+    return RefuseStateRow(
+      refusals, reporter.GetFormId(), std::string(rule.name),
+      fmt::format("[verb:scripts] {}: {:x}'s {}.{} on {:x} (from {}.{}): {}",
+                  std::string(rule.name), reporter.GetFormId(), msg.cls,
+                  msg.fn, verdict.subject, msg.caller, msg.handler,
+                  std::string(rule.why)));
+  }
+  if (rule.code == 1) {
+    return spdlog::debug("[verb:scripts] {:x} reports {}.{} on {:x} (from "
+                         "{}.{}): the world's record ends with it already",
+                         reporter.GetFormId(), msg.cls, msg.fn,
+                         verdict.subject, msg.caller, msg.handler);
+  }
+  const auto& files = partOne.worldState.espmFiles;
+  MpChangeFormREFR::WorldFormWrite write;
+  try {
+    write.form = FormDesc::FromFormId(rule.write.form, files);
+    if (rule.write.call != 4) {
+      write.other = FormDesc::FromFormId(rule.write.other, files);
+    }
+  } catch (const std::exception& e) {
+    return spdlog::warn("[verb:scripts] {:x}'s {}.{} on {:x} (from {}.{}): "
+                        "no form of the load order ({}); not recorded",
+                        reporter.GetFormId(), msg.cls, msg.fn, verdict.subject,
+                        msg.caller, msg.handler, e.what());
+  }
+  write.call = rule.write.call;
+  write.first = rule.write.first;
+  write.second = rule.write.second;
+  write.value = rule.write.value;
+  auto writes = partOne.GetWorldForms();
+  const std::set<uint32_t> drops(rule.drops.begin(), rule.drops.end());
+  std::vector<MpChangeFormREFR::WorldFormWrite> next;
+  for (size_t i = 0; i < writes.size(); ++i) {
+    if (drops.count(static_cast<uint32_t>(i)) == 0) {
+      next.push_back(std::move(writes[i]));
+    }
+  }
+  next.push_back(std::move(write));
+  const size_t held = next.size();
+  partOne.SetWorldForms(std::move(next));
+  // the snippet reads its arguments where they stand, so they are kept for
+  // as long as it is served
+  const auto relayArgs = WorldFormArgs(rule.write);
+  SpSnippet relay(msg.cls.c_str(), msg.fn.c_str(), relayArgs, verdict.subject);
+  // a write that replaces a kept one is run on its reporter's game too: the
+  // replaced write's relay may have reached that game after its script made
+  // this one, and this is delivered behind that relay
+  const bool replaced = !drops.empty();
+  size_t relayed = 0;
+  for (size_t i = 0, n = partOne.serverState.maxConnectedId; i <= n; ++i) {
+    MpActor* player =
+      partOne.serverState.ActorByUser(static_cast<Networking::UserId>(i));
+    if (!player || (player == &reporter && !replaced)) {
+      continue;
+    }
+    relay.Serve(player);
+    if (player != &reporter) {
+      ++relayed;
+    }
+  }
+  spdlog::info("[verb:scripts] {:x} reports {}.{} on {:x} (from {}.{}): a "
+               "write to a form nobody owns, recorded as the world's ({} "
+               "kept write(s) replaced, {} held) and relayed to {} other "
+               "player(s){}",
+               reporter.GetFormId(), msg.cls, msg.fn, verdict.subject,
+               msg.caller, msg.handler, drops.size(), held, relayed,
+               replaced ? " and to its reporter again" : "");
+}
+
 void RecordQuestMarker(PartOne& partOne, MpActor& reporter,
                        const ScriptCallMessage& msg,
                        const skymp::rules::ScriptCallVerdict& verdict,
@@ -7781,6 +7987,11 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
     facts.cause = markerCause.kind;
     facts.cause_live = markerCause.live;
   }
+  // a write to a form nobody owns, its record kind 7: the subject a record
+  // of the row's own class by the master files
+  if (at.record == 7) {
+    facts.world_form = WorldFormFits(partOne, msg.cls, shape.subject);
+  }
 
   // the one script channel's facts: the player who acted (a question's
   // audience), what started the call, the argument values a cause's call is
@@ -8039,6 +8250,10 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   // ADR-073 step 4's S6: a quest's map marker, from its live cause
   if (verdict.record == 5) {
     return RecordQuestMarker(partOne, *reporter, msg, verdict, markerCause);
+  }
+  // a script's write to a form nobody owns: the world's record
+  if (verdict.record == 7) {
+    return RecordWorldForm(partOne, *reporter, msg, verdict, stateRowRefusals);
   }
   if (verdict.record == 3) {
     uint32_t worldOrCell = 0;
@@ -10184,6 +10399,27 @@ void ActionListener::SendScriptVariables(MpActor& actor)
                "of its own, in {} message(s)",
                actor.GetFormId(), watch.size(), ownWatched, world.size(),
                own.size(), messages);
+}
+
+// The world's kept writes to forms nobody owns, each run on the player's
+// game as the native its script called, in the order they were made, once
+// its world is up (the first movement after a login, with its map markers)
+void ActionListener::SendWorldForms(MpActor& actor)
+{
+  size_t served = 0;
+  for (const auto& write : WorldFormsOf(partOne)) {
+    const auto [cls, fn] = WorldFormNative(write.call);
+    if (!cls || write.form == 0) {
+      continue;
+    }
+    SpSnippet(cls, fn, WorldFormArgs(write), write.form).Serve(&actor);
+    ++served;
+  }
+  if (served > 0) {
+    spdlog::info("[verb:scripts] {} write(s) to forms nobody owns served to "
+                 "{:x} after its login",
+                 served, actor.GetFormId());
+  }
 }
 
 void ActionListener::SendWorldGlobals(MpActor& actor)

@@ -2,7 +2,7 @@
 //! facts from its world model and asks; wire-rules decides. Plain values both
 //! ways; the movement budgets and the game clock (ADR-021) live here.
 
-use wire_rules::{activation, ai_variables, actor_looks, actor_values, alias_fills, appearance, ash, attributes, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, rest, perks, ref_state, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_globals, world_streamer};
+use wire_rules::{activation, ai_variables, actor_looks, actor_values, alias_fills, appearance, ash, attributes, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, rest, perks, ref_state, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_forms, world_globals, world_streamer};
 
 // the perk table's effect calls carry a CTDA's five parts flat, as add_condition does
 #[allow(clippy::too_many_arguments)]
@@ -1826,6 +1826,10 @@ mod ffi {
         /// The cause's quest is live for the reporter as the server holds
         /// it (PartOne::QuestCauseLive); false for every other row.
         cause_live: bool,
+        /// The subject is a record of the row's own class by the master
+        /// files: a FACT for a Faction row, an NPC_ for an ActorBase row
+        /// (gathered for a record 7 row alone; false for every other).
+        world_form: bool,
         /// The call's acting player (ScriptCall's `acting`), 0 for none.
         acting: u32,
         /// The acting player is a connected player other than the reporter.
@@ -2479,6 +2483,42 @@ mod ffi {
         name: String,
         /// Why, for a refusal's log; empty otherwise.
         why: String,
+    }
+
+    /// One write to a form nobody owns as the world's record keeps it
+    /// (wire-rules world_forms::Write): the call as its script made it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct WorldFormWrite {
+        /// The call's self: a FACT or an NPC_.
+        form: u32,
+        /// The native: 1 Faction.SetAlly, 2 Faction.SetEnemy, 3
+        /// Faction.SetReaction, 4 ActorBase.SetEssential.
+        call: u8,
+        /// The other faction; 0 for SetEssential.
+        other: u32,
+        /// SetAlly's and SetEnemy's first flag; SetEssential's flag.
+        first: bool,
+        /// SetAlly's and SetEnemy's second flag.
+        second: bool,
+        /// SetReaction's value, 0 to 3.
+        value: i32,
+    }
+
+    /// The world forms' rule on one write (wire-rules world_forms::judge).
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct WorldFormVerdict {
+        /// 0 recorded (`write` to keep at the record's end, `drops` the
+        /// places of the kept writes it replaces, ascending), 1 folded, 2
+        /// refused (`name`, `why`), 3 the native is none of the four.
+        code: u8,
+        /// The refusal's stable name, empty otherwise.
+        name: String,
+        /// Why, for the log; empty otherwise.
+        why: String,
+        /// The write, as the record keeps it and a receiver runs it.
+        write: WorldFormWrite,
+        /// The places of the kept writes a recorded write replaces.
+        drops: Vec<u32>,
     }
 
     /// The standing's rule on one call (wire-rules standing::judge).
@@ -4019,6 +4059,25 @@ mod ffi {
         /// EnableNoWait, Disable, DisableNoWait, Delete) against the record
         /// (wire-rules ref_state::apply).
         fn ref_state_apply(disabled: bool, deleted: bool, func: &str) -> RefStateVerdict;
+        /// A write to a form nobody owns (wire-rules world_forms::judge):
+        /// one call of `cls`.`func` on `form` with its object argument (0
+        /// for None), its number and its two flags, against the writes the
+        /// world's record keeps, in their order. `form_fits`: the form is a
+        /// record of the native's class by the master files;
+        /// `other_is_fact`: the object is a FACT.
+        #[allow(clippy::too_many_arguments)]
+        fn world_form_judge(
+            cls: &str,
+            func: &str,
+            form: u32,
+            object: u32,
+            number: i64,
+            first: bool,
+            second: bool,
+            form_fits: bool,
+            other_is_fact: bool,
+            kept: &[WorldFormWrite],
+        ) -> WorldFormVerdict;
         /// ADR-068 rung 4 (the standing, W3): one call of `func` with
         /// its object argument (0 for None) and its number against the
         /// NPC's record (wire-rules standing::judge); `crime_faction` the
@@ -4251,7 +4310,7 @@ mod ffi {
     }
 }
 
-pub use ffi::{CreatedVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, ScriptPropertyRow, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, RefStateVerdict, ScriptPlacementRow, ScriptRequestRow, ScriptSetOpen, StandingFaction, StandingRelation, StandingVerdict, AiVariableValue, AiVariableVerdict, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, QuestAliasRow, StreamerElection, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge, AvBase, CellHost, CellHostRow, CellFollowRow, AliasActorFill, CellMove, HostDecision, HostKind, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, GraphVariableKept, GraphVariableSlot, LookCallRow, ServedLookRow, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, PercentHold, AvChange, BondBreak, AvLegendary, AvMerge, AvSkill, AvSnapshot, BedFacts, BlockFacts, BlockSettings, CastCheck, CastClaim, CastFacts, CastHit, CastKind, ConeFacts, ConsoleDecision, DerivedParts, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, DeathBlast, HeadshotCheck, HeadshotFacts, HostilityFacts, JumpCheck, LookAppearance, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, DestructionRow, DestructionVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PropReturn, PropSampleFacts, PropSampleVerdict, QuestStageEntry, RaceFacts, Regen, RestFacts, RestRefusal, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, SummonDue, SummonFacts, SummonRow, SummonVerdict, PerkVerdict, TeleportLook, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, ThrallRecord, ScriptProperty, AshStep, AshCall, AshPlan};
+pub use ffi::{CreatedVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, ScriptPropertyRow, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, RefStateVerdict, ScriptPlacementRow, ScriptRequestRow, ScriptSetOpen, StandingFaction, StandingRelation, StandingVerdict, WorldFormVerdict, WorldFormWrite, AiVariableValue, AiVariableVerdict, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, QuestAliasRow, StreamerElection, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge, AvBase, CellHost, CellHostRow, CellFollowRow, AliasActorFill, CellMove, HostDecision, HostKind, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, GraphVariableKept, GraphVariableSlot, LookCallRow, ServedLookRow, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, PercentHold, AvChange, BondBreak, AvLegendary, AvMerge, AvSkill, AvSnapshot, BedFacts, BlockFacts, BlockSettings, CastCheck, CastClaim, CastFacts, CastHit, CastKind, ConeFacts, ConsoleDecision, DerivedParts, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, DeathBlast, HeadshotCheck, HeadshotFacts, HostilityFacts, JumpCheck, LookAppearance, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, DestructionRow, DestructionVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PropReturn, PropSampleFacts, PropSampleVerdict, QuestStageEntry, RaceFacts, Regen, RestFacts, RestRefusal, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, SummonDue, SummonFacts, SummonRow, SummonVerdict, PerkVerdict, TeleportLook, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, ThrallRecord, ScriptProperty, AshStep, AshCall, AshPlan};
 
 fn verdict(v: wire_rules::Verdict) -> Verdict {
     Verdict { allowed: v.allowed, bound: v.bound }
@@ -6710,6 +6769,7 @@ impl ScriptCalls {
                 _ => natives::Cause::None,
             },
             cause_live: f.cause_live,
+            world_form: f.world_form,
             acting: f.acting,
             acting_other: f.acting_other,
             origin: natives::Origin { kind: f.origin_kind, form: f.origin_form, n: f.origin_n },
@@ -7086,6 +7146,60 @@ fn ref_state_apply(disabled: bool, deleted: bool, func: &str) -> RefStateVerdict
     match ref_state::apply(ref_state::RefState { disabled, deleted }, call) {
         ref_state::Verdict::Recorded(after) => RefStateVerdict { code: 0, disabled: after.disabled, deleted: after.deleted },
         ref_state::Verdict::Folded(kept) => RefStateVerdict { code: 1, disabled: kept.disabled, deleted: kept.deleted },
+    }
+}
+
+/// A kept write as the rules read it. A code the bridge does not know (no
+/// build writes one) reads as a write on no form, which matches no call.
+fn world_form_of(w: &WorldFormWrite) -> world_forms::Write {
+    let call = match w.call {
+        1 => world_forms::Call::Ally { other: w.other, to_other: w.first, to_self: w.second },
+        2 => world_forms::Call::Enemy { other: w.other, to_other: w.first, to_self: w.second },
+        3 => world_forms::Call::Reaction { other: w.other, value: i64::from(w.value) },
+        4 => world_forms::Call::Essential { on: w.first },
+        _ => return world_forms::Write { form: 0, call: world_forms::Call::Essential { on: false } },
+    };
+    world_forms::Write { form: w.form, call }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn world_form_judge(
+    cls: &str,
+    func: &str,
+    form: u32,
+    object: u32,
+    number: i64,
+    first: bool,
+    second: bool,
+    form_fits: bool,
+    other_is_fact: bool,
+    kept: &[WorldFormWrite],
+) -> WorldFormVerdict {
+    let is = |c: &str, f: &str| cls.eq_ignore_ascii_case(c) && func.eq_ignore_ascii_case(f);
+    let none = WorldFormWrite { form: 0, call: 0, other: 0, first: false, second: false, value: 0 };
+    let write = if is("Faction", "SetAlly") {
+        WorldFormWrite { form, call: 1, other: object, first, second, value: 0 }
+    } else if is("Faction", "SetEnemy") {
+        WorldFormWrite { form, call: 2, other: object, first, second, value: 0 }
+    } else if is("Faction", "SetReaction") {
+        // a value the record's i32 cannot hold is outside 0 to 3 either way
+        WorldFormWrite { form, call: 3, other: object, first: false, second: false, value: i32::try_from(number).unwrap_or(i32::MIN) }
+    } else if is("ActorBase", "SetEssential") {
+        WorldFormWrite { form, call: 4, other: 0, first, second: false, value: 0 }
+    } else {
+        return WorldFormVerdict { code: 3, name: String::new(), why: String::new(), write: none, drops: Vec::new() };
+    };
+    let kept: Vec<world_forms::Write> = kept.iter().map(world_form_of).collect();
+    match world_forms::judge(&kept, world_form_of(&write), world_forms::Facts { form_fits, other_is_fact }) {
+        world_forms::Verdict::Recorded { drops } => WorldFormVerdict {
+            code: 0,
+            name: String::new(),
+            why: String::new(),
+            write,
+            drops: drops.iter().filter_map(|&i| u32::try_from(i).ok()).collect(),
+        },
+        world_forms::Verdict::Folded => WorldFormVerdict { code: 1, name: String::new(), why: String::new(), write, drops: Vec::new() },
+        world_forms::Verdict::Refuse(code, why) => WorldFormVerdict { code: 2, name: code.name().to_owned(), why, write: none, drops: Vec::new() },
     }
 }
 
@@ -8534,7 +8648,7 @@ mod tests {
         let flag = ScriptArg { kind: 1, form_id: 0 };
         let seat = script_call_subject("ObjectReference", "Activate", 0x10d4bf, &[figure, flag]);
         assert!(seat.row >= 0);
-        let facts = |acting_use: bool| ScriptCallFacts { self_id: 0x10d4bf, acting: 0xff00_0001, acting_other: true, acting_use, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX } };
+        let facts = |acting_use: bool| ScriptCallFacts { self_id: 0x10d4bf, acting: 0xff00_0001, acting_other: true, acting_use, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false } };
         let mut s = new_script_calls();
         assert_eq!(s.shape_forward(seat.row, &[figure, flag], 0xff00_0000, 0x10d4bf, 0).code, ScriptCallCode::Accepted);
         let v = s.owner(&facts(true));
@@ -8551,11 +8665,11 @@ mod tests {
         // guest's game sends its own copy's frame of the relayed turn
         let text = ScriptArg { kind: 3, form_id: 0 };
         let play = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = |sender: u32, pressed_ago_ms: u64| ScriptCallFacts { sender, epoch: 0, pressed_ago_ms, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX } };
+        let facts = |sender: u32, pressed_ago_ms: u64| ScriptCallFacts { sender, epoch: 0, pressed_ago_ms, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false } };
         let mut s = new_script_calls();
         // the host's own turn took the pillar's first sequence
         let turn = script_call_subject("ObjectReference", "PlayAnimationAndWait", 0xaa8cb, &[text, text]);
-        assert_eq!(s.judge(turn.row, &[text, text], &ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX }, 0).seq, 1);
+        assert_eq!(s.judge(turn.row, &[text, text], &ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false }, 0).seq, 1);
         assert_eq!(s.shape_shown(play.row, &[text], 0xff00_0001, 0xaa8cb, 0).code, ScriptCallCode::Accepted);
         let v = s.owner(&facts(0xff00_0001, 1700));
         assert_eq!((v.code, v.subject, v.seq, v.relay_self, v.audience), (ScriptCallCode::Accepted, 0xaa8cb, 1, 0xaa8cb, 3));
@@ -8589,7 +8703,7 @@ mod tests {
         let notification = script_call_subject("Debug", "Notification", 0, &[text]);
         assert!(notification.row >= 52);
         assert_eq!(at.record, 0, "an action row keeps no record");
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[text, text], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.relay_self), (ScriptCallCode::Accepted, 0xaa8cb, 1, 0xaa8cb));
@@ -8626,6 +8740,48 @@ mod tests {
     }
 
     #[test]
+    fn the_bridge_records_a_write_to_a_form_nobody_owns_from_any_game() {
+        // the guest 0xff000001's game ran the guard's line: the jail's
+        // faction allied to the player's, a FACT by the master files
+        let other = ScriptArg { kind: 4, form_id: 0xdb1 };
+        let flag = ScriptArg { kind: 1, form_id: 0 };
+        let at = script_call_subject("Faction", "SetAlly", 0xea8, &[other, flag, flag]);
+        assert!(at.row >= 0);
+        assert_eq!((at.subject, at.record), (0xea8, 7));
+        let facts = |world_form: bool| ScriptCallFacts { sender: 0xff00_0001, self_id: 0xea8, epoch: 0, subject_kind: 0, owner: 0, owner_epoch: 0, world_form, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false } };
+        let mut s = new_script_calls();
+        let v = s.judge(at.row, &[other, flag, flag], &facts(true), 0);
+        assert_eq!((v.code, v.record, v.subject, v.seq), (ScriptCallCode::Accepted, 7, 0xea8, 0));
+        // a subject the master files hold as no faction is refused by its row
+        assert_eq!(s.judge(at.row, &[other, flag, flag], &facts(false), 0).code, ScriptCallCode::Row);
+    }
+
+    #[test]
+    fn the_bridge_judges_a_write_to_a_form_nobody_owns() {
+        // Winterhold's jail faction and the player's; the Chill's trigger
+        // made them enemies, the next arrest's line allies them again
+        let enemy = WorldFormWrite { form: 0xea8, call: 2, other: 0xdb1, first: false, second: false, value: 0 };
+        let v = world_form_judge("Faction", "SetAlly", 0xea8, 0xdb1, 0, false, false, true, true, &[enemy]);
+        assert_eq!((v.code, v.write, v.drops.as_slice()), (0, WorldFormWrite { form: 0xea8, call: 1, other: 0xdb1, first: false, second: false, value: 0 }, &[0u32][..]));
+        // the same write again is folded; a reaction keeps its value
+        assert_eq!(world_form_judge("faction", "setally", 0xea8, 0xdb1, 0, false, false, true, true, &[v.write]).code, 1);
+        let r = world_form_judge("Faction", "SetReaction", 0xea8, 0xdb1, 3, false, false, true, true, &[]);
+        assert_eq!((r.code, r.write.call, r.write.value), (0, 3, 3));
+        // a base's flag
+        let e = world_form_judge("ActorBase", "SetEssential", 0x133ba, 0, 0, false, false, true, false, &[]);
+        assert_eq!((e.code, e.write), (0, WorldFormWrite { form: 0x133ba, call: 4, other: 0, first: false, second: false, value: 0 }));
+        // the refusals by name, and a native that is none of the four
+        let refused = |v: WorldFormVerdict| (v.code, v.name);
+        assert_eq!(refused(world_form_judge("Faction", "SetAlly", 0xea8, 0xdb1, 0, false, false, false, true, &[])), (2, "E_WORLDFORM_FORM".to_owned()));
+        assert_eq!(refused(world_form_judge("Faction", "SetEnemy", 0xea8, 0x14, 0, false, false, true, false, &[])), (2, "E_WORLDFORM_OTHER".to_owned()));
+        assert_eq!(refused(world_form_judge("Faction", "SetReaction", 0xea8, 0xdb1, i64::MAX, false, false, true, true, &[])), (2, "E_WORLDFORM_VALUE".to_owned()));
+        assert_eq!(world_form_judge("Faction", "SetCrimeGold", 0xea8, 0, 0, false, false, true, true, &[]).code, 3);
+        // a kept write of a code no build writes matches nothing
+        let odd = WorldFormWrite { form: 0xea8, call: 9, other: 0xdb1, first: false, second: false, value: 0 };
+        assert_eq!(world_form_judge("Faction", "SetAlly", 0xea8, 0xdb1, 0, false, false, true, true, &[odd]).drops, Vec::<u32>::new());
+    }
+
+    #[test]
     fn the_bridge_records_a_quest_marker_from_its_live_cause() {
         // ADR-073 step 4's S6: Riverwood's rumor INFO
         // 0x24528's fragment TIF__00024528 calls AddToMap(true) on the
@@ -8637,7 +8793,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "AddToMap", 0x92496, &[flag]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record, at.look), (0x92496, 5, 0));
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x92496, epoch: 0, subject_kind: 4, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: true, cause: 2, cause_live: true, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x92496, epoch: 0, subject_kind: 4, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: true, cause: 2, cause_live: true, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[flag], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.keep_evidence, v.relay_fn.as_str()), (ScriptCallCode::Accepted, 0x92496, 0, 5, false, ""));
@@ -8673,7 +8829,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "ProcessTrapHit", 0x800a6, &args);
         assert!(at.row >= 0);
         assert_eq!(at.subject, 0x800a6);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x800a6, epoch: 3, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x800a6, epoch: 3, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &args, &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.keep_evidence, v.keep_last, v.audience), (ScriptCallCode::Accepted, 0x800a6, 0, true, false, 2));
@@ -8705,7 +8861,7 @@ mod tests {
         let at = script_call_subject("EffectShader", "Play", 0xd22fb, &[draugr, number]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record, at.look), (0x800a6, 0, 0));
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xd22fb, epoch: 0, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xd22fb, epoch: 0, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[draugr, number], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.relay_self, v.audience), (ScriptCallCode::Accepted, 0x800a6, 1, 0xd22fb, 0));
@@ -8793,6 +8949,7 @@ mod tests {
             origin_relayed: false,
             acting_use: false,
             pressed_ago_ms: u64::MAX,
+            world_form: false,
         };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[none], &facts, 0);
@@ -9012,7 +9169,7 @@ mod tests {
         let at = script_call_subject("Actor", "SetRace", 0x14, &[race]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record), (0x14, 4));
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x14, epoch: 0, subject_kind: 3, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x14, epoch: 0, subject_kind: 3, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[race], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.audience), (ScriptCallCode::Accepted, 0x14, 0, 4, 2));
@@ -9197,7 +9354,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "Disable", 0x1fc43, &[flag]);
         assert!(at.row >= 0);
         assert_eq!(at.subject, 0x1fc43);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x1fc43, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x1fc43, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[flag], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.keep_evidence, v.keep_last, v.audience), (ScriptCallCode::Accepted, 0x1fc43, 1, 1, false, false, 2));
@@ -9352,7 +9509,7 @@ mod tests {
         // of malformed calls is cut off by the rate
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut s = new_script_calls();
         // a shape that holds names the subject whose facts the core gathers
         let shaped = s.shape(at.row, &[text], facts.sender, facts.self_id, 0);
@@ -9415,7 +9572,7 @@ mod tests {
         // the next relay runs on from there
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut calls = new_script_calls();
         assert_eq!(calls.seq_of(0xaa8cb), 0);
         calls.seed(0xaa8cb, 5);
@@ -9539,7 +9696,7 @@ mod tests {
         let float = ScriptArg { kind: 2, form_id: 0 };
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "SetAnimationVariableFloat", 0x3758c, &[text, float]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x3758c, epoch: 1, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 1, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x3758c, epoch: 1, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 1, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut calls = new_script_calls();
         let v = calls.judge(at.row, &[text, float], &facts, 0);
         assert_eq!((v.code, v.seq, v.keep_var, v.keep_last, v.relay_fn.as_str()), (ScriptCallCode::Accepted, 1, 4, false, "SetAnimationVariableFloat"));
@@ -9567,7 +9724,7 @@ mod tests {
         assert_eq!(script_call_subject("ObjectReference", "PlayAnimation", 0xb6d3f, &[text]).look, 1);
         assert_eq!(script_call_subject("ObjectReference", "SetOpen", 0xb6d3f, &[flag]).look, 0);
         let firing = TriggerFiringFacts { reporter: 0xff00_0001, cell: 0x371de, host: 0xff00_0000, loader: true, nearest: 40.0, trigger_size: 64.0 };
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0xb6d3f, epoch: 0, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0xb6d3f, epoch: 0, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false };
         let mut calls = new_script_calls();
         let v = calls.judge(motion.row, &[number, flag], &facts, 0);
         assert_eq!((v.code, v.look, v.seq, v.relay_self, v.relay_fn.as_str(), v.relay_args.as_slice()), (ScriptCallCode::Accepted, true, 1, 0xb6d3f, "SetMotionType", &[0u8, 1][..]));

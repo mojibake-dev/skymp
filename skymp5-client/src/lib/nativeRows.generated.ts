@@ -11,9 +11,10 @@
 // the record rows by their keep (Keep::Record): "ref" the ref state's, "standing"
 // the standing's, "own" a player's own, "marker" a quest's map marker (an
 // everyone row, ADR-073 step 4's S6), "ai" an NPC's AI variables (ADR-062's
-// SetAV row as amended); a placement's is none of them (W3: the platform never
-// batches it)
-export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "standing" | "own" | "marker" | "ai" } = {
+// SetAV row as amended), "world" a write to a form nobody owns (an everyone
+// row: a faction's relation, an actor base's essential flag); a placement's is
+// none of them (W3: the platform never batches it)
+export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "standing" | "own" | "marker" | "ai" | "world" } = {
   "ObjectReference.AddItem": "own",
   "ObjectReference.RemoveItem": "own",
   "ObjectReference.Enable": "ref",
@@ -36,6 +37,10 @@ export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "stand
   "Actor.ChangeHeadPart": "own",
   "ObjectReference.AddToMap": "marker",
   "Actor.SetActorValue": "ai",
+  "Faction.SetAlly": "world",
+  "Faction.SetEnemy": "world",
+  "Faction.SetReaction": "world",
+  "ActorBase.SetEssential": "world",
 };
 
 // the look rows as a relay names them (class.function in lower case): every

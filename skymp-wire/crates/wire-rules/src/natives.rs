@@ -427,12 +427,23 @@ pub enum RecordKind {
     /// value the call names runs on the simulator alone, as before. R2:
     /// recorded as the simulator's engine set it.
     AiVariables,
+    /// A script's write to a form nobody owns (ADR-068, ADR-063): a
+    /// faction's relation to another faction (Faction.SetAlly, SetEnemy and
+    /// SetReaction) and an actor base's essential flag
+    /// (ActorBase.SetEssential), everyone rows the game whose script made
+    /// the write reports, judged by [`world_form_owner`] (the subject a
+    /// record of the row's own class by the server's master-file facts) and
+    /// by wire-rules world_forms into the world's record, the writes that
+    /// still stand in their order, relayed to every other game as the same
+    /// native and served at every login. R2: recorded as reported, the
+    /// forms' classes and the record's size consistency bounds.
+    WorldForm,
 }
 
 impl RecordKind {
     /// The bridge's number for the kind: 1 the ref state, 2 the standing, 3
     /// a placement, 4 a player's own, 5 a quest's map marker, 6 an NPC's AI
-    /// variables; 0 is no record.
+    /// variables, 7 a write to a form nobody owns; 0 is no record.
     #[must_use]
     pub fn code(self) -> u8 {
         match self {
@@ -442,6 +453,7 @@ impl RecordKind {
             RecordKind::PlayerOwn => 4,
             RecordKind::Marker => 5,
             RecordKind::AiVariables => 6,
+            RecordKind::WorldForm => 7,
         }
     }
 }
@@ -1163,6 +1175,11 @@ pub struct Facts {
     /// Enabled one it records no stop of; a quest the scope classes the
     /// player's (a quest marker's facts; false otherwise).
     pub cause_live: bool,
+    /// The subject is a record of the row's own class by the server's
+    /// master-file facts: a FACT for a Faction row, an NPC_ for an ActorBase
+    /// row (gathered for a [`RecordKind::WorldForm`] row alone; false
+    /// otherwise).
+    pub world_form: bool,
     /// The call's acting player (ScriptCall's `acting`), 0 for none.
     pub acting: u32,
     /// The acting player is a connected player other than the reporter.
@@ -1607,6 +1624,8 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
     }
     let placed = if facts.kind == SubjectKind::Record { BY_RECORD } else { "" };
     match (kind, facts.kind) {
+        // a form nobody owns is no reference of the server's: its class is asked
+        (RecordKind::WorldForm, _) => world_form_owner(subject, facts),
         (_, SubjectKind::Unknown) => Err(refusal(Code::Owner, "the server holds no such reference".to_owned())),
         (RecordKind::Standing, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             Err(refusal(Code::Row, "the subject is no actor: a standing row is an NPC's".to_owned()))
@@ -1629,6 +1648,23 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         // judged above, its subject alone, and its cause alone
         (RecordKind::PlayerOwn | RecordKind::Marker, _) => Ok(()),
     }
+}
+
+/// The owner step on a write to a form nobody owns
+/// ([`RecordKind::WorldForm`]): the record's arm of [`record_owner`], which
+/// takes any reporter, since the form is no game's and the script that
+/// wrote it ran on the reporter's. The subject is a record of the row's own
+/// class by the server's master-file facts ([`Facts::world_form`]: a FACT
+/// for a Faction row, an NPC_ for an ActorBase row, else
+/// `E_SCRIPTCALL_ROW`). No epoch, host or cause is read. The write itself
+/// (its other faction, its value, the record's size) is wire-rules
+/// world_forms' to judge. R2: the class is a consistency bound, the write
+/// the reporter's word.
+fn world_form_owner(subject: u32, facts: &Facts) -> Result<(), Refusal> {
+    if !facts.world_form {
+        return Err(refusal(Code::Row, format!("{subject:x} is no record of the native's class by the master files: the write is a faction's or an actor base's")));
+    }
+    Ok(())
 }
 
 /// The owner step on a quest's map marker ([`RecordKind::Marker`], ADR-073
@@ -2166,7 +2202,7 @@ impl ScriptCalls {
                     // a player's own row and a quest's marker take no
                     // object's sequence: the one is each reporter's own
                     // player, the other a map's, which no receiver orders
-                    Ok(()) if matches!(kind, RecordKind::PlayerOwn | RecordKind::Marker) => Verdict::Record { subject, seq: 0, kind },
+                    Ok(()) if matches!(kind, RecordKind::PlayerOwn | RecordKind::Marker | RecordKind::WorldForm) => Verdict::Record { subject, seq: 0, kind },
                     Ok(()) => Verdict::Record { subject, seq: self.next_seq(subject), kind },
                     Err(refused) => Verdict::Refuse(refused),
                 };
@@ -2441,7 +2477,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -3166,8 +3202,10 @@ mod tests {
         // GetItemCount (its acting-inventory hook): "62 of
         // 62 table rows bound". The flip's AddItem and
         // RemoveItem stay in place as the player's own inventory, so nine rows are
-        // the player's own, in player_own's order
-        assert_eq!(live().count(), 63);
+        // the player's own, in player_own's order; then the four writes to a
+        // form nobody owns (a faction's relation, an actor base's essential
+        // flag), appended
+        assert_eq!(live().count(), 67);
         let own: Vec<(&str, &str)> = live().filter(|r| r.keep == Keep::Record(RecordKind::PlayerOwn)).map(|r| (r.cls, r.func)).collect();
         assert_eq!(own, crate::player_own::rows().collect::<Vec<_>>());
         assert_eq!(own.len(), 9);
@@ -3238,6 +3276,11 @@ mod tests {
                 // AddToMap), one Bool its travel flag
                 assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::Everyone, Subject::SelfRef, Audience::Everyone, Relay::Never), "{name}");
                 assert_eq!(r.params, &[Param::Bool], "{name}");
+            } else if r.keep == Keep::Record(RecordKind::WorldForm) {
+                // a write to a form nobody owns is an everyone row on its
+                // self, the faction or the actor base, never relayed as an
+                // action (the core relays the record's own write)
+                assert_eq!((r.kind, r.subject, r.owner, r.audience, r.relay), (Kind::Everyone, Subject::SelfRef, Owner::Nobody, Audience::Everyone, Relay::Never), "{name}");
             } else if let Keep::Record(kind) = r.keep {
                 // a row kept as its subject's record is a state row on its
                 // self, heard by nobody as an action, never relayed; whose
@@ -3273,7 +3316,22 @@ mod tests {
             }
         }
         let everyone: Vec<String> = live().filter(|r| r.kind == Kind::Everyone).map(|r| format!("{}.{}", r.cls, r.func)).collect();
-        assert_eq!(everyone, ["Quest.SetCurrentStageID", "Quest.Start", "Quest.Stop", "GlobalVariable.SetValue", "ReferenceAlias.ForceRefTo", "ReferenceAlias.Clear", "ObjectReference.AddToMap"]);
+        assert_eq!(
+            everyone,
+            [
+                "Quest.SetCurrentStageID",
+                "Quest.Start",
+                "Quest.Stop",
+                "GlobalVariable.SetValue",
+                "ReferenceAlias.ForceRefTo",
+                "ReferenceAlias.Clear",
+                "ObjectReference.AddToMap",
+                "Faction.SetAlly",
+                "Faction.SetEnemy",
+                "Faction.SetReaction",
+                "ActorBase.SetEssential"
+            ]
+        );
         // the flip's nineteen state rows, the traps' three, the standing's six,
         // rung 5's seven player's own and the AI variables' SetActorValue; the
         // two scene starts are creations, judged as state rows (channel_of)
@@ -3362,6 +3420,9 @@ mod tests {
         assert_eq!(records(RecordKind::AiVariables), ["SetActorValue"]);
         assert_eq!(row_index("Actor", "SetActorValue"), Some(62));
         assert_eq!(RecordKind::AiVariables.code(), 6);
+        // a script's writes to forms nobody owns, appended after it
+        assert_eq!(records(RecordKind::WorldForm), ["SetAlly", "SetEnemy", "SetReaction", "SetEssential"]);
+        assert_eq!((row_index("Faction", "SetAlly"), row_index("ActorBase", "SetEssential")), (Some(63), Some(66)));
         // rung 4's seven are appended: every earlier row keeps its place
         assert_eq!(row_index("ObjectReference", "ApplyHavokImpulse"), Some(33));
         assert_eq!(row_index("Actor", "SetFactionRank"), Some(34));
@@ -3397,8 +3458,8 @@ mod tests {
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
         assert_eq!(TABLE.len(), 1411);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1348);
-        assert_eq!(TABLE.iter().position(|r| r.staged), Some(63));
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1344);
+        assert_eq!(TABLE.iter().position(|r| r.staged), Some(67));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());
         let mut longest = 0usize;
@@ -3457,7 +3518,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false }
     }
 
     #[test]
@@ -3682,7 +3743,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false }
     }
 
     #[test]
@@ -4159,6 +4220,92 @@ mod tests {
     // 0x383a3 (PNAM MS13 0x39645), whose SF_MS13CamillaStage10Scene_000383A3
     // names BleakFallsMapMarker 0x16232 (base 0x10), by Skyrim.esm's VMAD
     // and NAME fields
+    mod world_form {
+        use super::*;
+
+        // Winterhold's jail faction and the player's; Thonar's base
+        const JAIL: u32 = 0xea8;
+        const THONAR: u32 = 0x133ba;
+
+        // a call on a record of the row's own class by the master files:
+        // the server holds no reference of it
+        fn fits(self_id: u32) -> Facts {
+            Facts { kind: SubjectKind::Unknown, owner: 0, world_form: true, ..hosted(self_id) }
+        }
+
+        fn rows() -> [(&'static str, &'static str, Vec<Arg>); 4] {
+            [
+                ("Faction", "SetAlly", vec![Arg::Object(0xdb1), Arg::Bool, Arg::Bool]),
+                ("Faction", "SetEnemy", vec![Arg::Object(0xdb1), Arg::Bool, Arg::Bool]),
+                ("Faction", "SetReaction", vec![Arg::Object(0xdb1), Arg::Number]),
+                ("ActorBase", "SetEssential", vec![Arg::Bool]),
+            ]
+        }
+
+        #[test]
+        fn the_four_rows_are_live_everyone_rows_kept_as_the_worlds_record() {
+            for (cls, func, _) in rows() {
+                let r = row(cls, func);
+                assert_eq!(
+                    r.map(|r| (r.kind, r.subject, r.owner, r.audience, r.relay, r.keep, r.staged)),
+                    Some((Kind::Everyone, Subject::SelfRef, Owner::Nobody, Audience::Everyone, Relay::Never, Keep::Record(RecordKind::WorldForm), false)),
+                    "{cls}.{func}"
+                );
+                assert!(r.is_some_and(|r| matches!(channel_of(r), Ok(Channel::Record(RecordKind::WorldForm)))), "{cls}.{func}");
+            }
+            assert_eq!(RecordKind::WorldForm.code(), 7);
+            // a base's protected flag is no row of this record: it stays its seat's
+            assert!(row("ActorBase", "SetProtected").is_some_and(|r| r.staged && r.keep == Keep::Nothing));
+        }
+
+        #[test]
+        fn a_write_from_any_game_is_recorded_with_no_sequence() {
+            let mut s = ScriptCalls::default();
+            for (cls, func, args) in rows() {
+                let subject = if cls == "ActorBase" { THONAR } else { JAIL };
+                assert_eq!(s.judge(row(cls, func), &args, &fits(subject), 0), Verdict::Record { subject, seq: 0, kind: RecordKind::WorldForm }, "{cls}.{func}");
+                // a guest's game, at any epoch: the form is no game's
+                let guest = Facts { sender: GUEST, epoch: 9, ..fits(subject) };
+                assert_eq!(s.judge(row(cls, func), &args, &guest, 0), Verdict::Record { subject, seq: 0, kind: RecordKind::WorldForm }, "{cls}.{func}");
+            }
+            assert_eq!((s.seq_of(JAIL), s.seq_of(THONAR)), (0, 0));
+        }
+
+        #[test]
+        fn a_subject_that_is_no_record_of_the_rows_class_is_refused() {
+            let mut s = ScriptCalls::default();
+            let ally = row("Faction", "SetAlly");
+            let args = [Arg::Object(0xdb1), Arg::Bool, Arg::Bool];
+            let why = |v: Verdict| match v {
+                Verdict::Refuse(r) => Some((r.code, r.why)),
+                _ => None,
+            };
+            assert_eq!(
+                why(s.judge(ally, &args, &Facts { world_form: false, ..fits(THONAR) }, 0)),
+                Some((Code::Row, "133ba is no record of the native's class by the master files: the write is a faction's or an actor base's".to_owned()))
+            );
+            assert_eq!(why(s.judge(ally, &args, &fits(JAIL), 0)), None);
+            // the reporter's own player is no faction; the shape is the row's
+            assert_eq!(code(&s.judge(ally, &args, &Facts { kind: SubjectKind::Actor, ..fits(0x14) }, 0)), Some(Code::Row));
+            assert_eq!(code(&s.judge(ally, &[Arg::Object(0xdb1)], &fits(JAIL), 0)), Some(Code::Args));
+            assert_eq!(code(&s.judge(row("ActorBase", "SetEssential"), &[Arg::Number], &fits(THONAR), 0)), Some(Code::Args));
+            // never forwarded: nobody owns the form to forward it to
+            assert_eq!(refused_by(s.shape_forward(ally, &args, GUEST, JAIL, 0)), Some(Code::Row));
+        }
+
+        #[test]
+        fn writes_spend_the_record_rows_budget() {
+            let mut s = ScriptCalls::default();
+            let essential = row("ActorBase", "SetEssential");
+            let f = fits(THONAR);
+            for _ in 0..BURST_RECORD {
+                assert!(matches!(s.judge(essential, &[Arg::Bool], &f, 0), Verdict::Record { .. }));
+            }
+            assert_eq!(code(&s.judge(essential, &[Arg::Bool], &f, 0)), Some(Code::Rate));
+            assert!(matches!(s.judge(essential, &[Arg::Bool], &f, 1000), Verdict::Record { .. }));
+        }
+    }
+
     mod quest_marker {
         use super::*;
         use proptest::prelude::*;

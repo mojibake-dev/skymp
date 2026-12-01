@@ -730,6 +730,22 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
     }
     res["worldGlobals"] = { { "entries", std::move(entries) } };
   }
+  if (changeForm.worldForms.has_value() && !changeForm.worldForms->empty()) {
+    auto entries = nlohmann::json::array();
+    for (const auto& write : *changeForm.worldForms) {
+      nlohmann::json j{ { "formDesc", write.form.ToString() },
+                        { "call", write.call },
+                        { "first", write.first },
+                        { "second", write.second },
+                        { "value", write.value } };
+      // SetEssential names no other faction
+      if (write.call != 4) {
+        j["other"] = write.other.ToString();
+      }
+      entries.push_back(std::move(j));
+    }
+    res["worldForms"] = { { "entries", std::move(entries) } };
+  }
 
   // ADR-068 rung 5: the world's quest runs and the condition-read
   // script variables (the journal's world keys, a player's own); absent in
@@ -981,6 +997,7 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
   static const JsonPointer placedByScript("placedByScript");
   static const JsonPointer aliasFills("aliasFills");
   static const JsonPointer worldGlobals("worldGlobals");
+  static const JsonPointer worldForms("worldForms");
   static const JsonPointer questRuns("questRuns");
   static const JsonPointer scriptVariables("scriptVariables");
   static const JsonPointer graphVariables("graphVariables");
@@ -1598,6 +1615,39 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
       ReadEx(parsedEntries[i], value, &globals[i].value);
     }
     res.worldGlobals = std::move(globals);
+  }
+
+  // read only where present: an older record reads as none
+  if (element.at_pointer(worldForms.GetData()).error() ==
+      simdjson::error_code::SUCCESS) {
+    ReadEx(element, worldForms, &jTmp);
+    static const JsonPointer entries("entries"), call("call"), other("other"),
+      first("first"), second("second"), value("value");
+    std::vector<simdjson::dom::element> parsedEntries;
+    ReadVector(jTmp, entries, &parsedEntries);
+    std::vector<MpChangeFormREFR::WorldFormWrite> writes;
+    for (auto& entry : parsedEntries) {
+      MpChangeFormREFR::WorldFormWrite write;
+      const char* formTmp = "";
+      ReadEx(entry, formDesc, &formTmp);
+      write.form = FormDesc::FromString(formTmp);
+      int64_t callTmp = 0;
+      ReadEx(entry, call, &callTmp);
+      write.call = static_cast<uint8_t>(callTmp);
+      if (entry.at_pointer(other.GetData()).error() ==
+          simdjson::error_code::SUCCESS) {
+        const char* otherTmp = "";
+        ReadEx(entry, other, &otherTmp);
+        write.other = FormDesc::FromString(otherTmp);
+      }
+      ReadEx(entry, first, &write.first);
+      ReadEx(entry, second, &write.second);
+      int64_t valueTmp = 0;
+      ReadEx(entry, value, &valueTmp);
+      write.value = static_cast<int32_t>(valueTmp);
+      writes.push_back(std::move(write));
+    }
+    res.worldForms = std::move(writes);
   }
 
   // ADR-068 rung 5: the keys as ToJson writes them, read only where

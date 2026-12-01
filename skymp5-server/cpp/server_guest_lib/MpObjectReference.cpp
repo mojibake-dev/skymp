@@ -2320,6 +2320,25 @@ bool MpObjectReference::SetWorldGlobals(std::vector<PlayerGlobal> globals)
   return true;
 }
 
+std::vector<MpChangeFormREFR::WorldFormWrite>
+MpObjectReference::GetWorldForms() const
+{
+  const auto& writes = ChangeForm().worldForms;
+  return writes ? *writes : std::vector<MpChangeFormREFR::WorldFormWrite>();
+}
+
+bool MpObjectReference::SetWorldForms(
+  std::vector<MpChangeFormREFR::WorldFormWrite> writes)
+{
+  if (writes == GetWorldForms()) {
+    return false;
+  }
+  EditChangeForm([&](MpChangeForm& changeForm) {
+    changeForm.worldForms = std::move(writes);
+  });
+  return true;
+}
+
 std::vector<MpChangeFormREFR::QuestRun> MpObjectReference::GetQuestRuns() const
 {
   const auto& runs = ChangeForm().questRuns;

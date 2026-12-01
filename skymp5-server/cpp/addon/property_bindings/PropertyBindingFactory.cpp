@@ -43,6 +43,7 @@
 #include "StreamCountersBinding.h"
 #include "TemplateChainBinding.h"
 #include "TypeBinding.h"
+#include "WorldFormsBinding.h"
 #include "WorldGlobalsBinding.h"
 #include "WorldOrCellDescBinding.h"
 
@@ -99,6 +100,8 @@ PropertyBindingFactory::CreateStandardPropertyBindings()
   result["questRuns"] = std::make_shared<QuestRunsBinding>();
   result["questStages"] = std::make_shared<QuestStagesBinding>();
   result["scriptVariables"] = std::make_shared<ScriptVariablesBinding>();
+  // the journal's kept writes to forms nobody owns
+  result["worldForms"] = std::make_shared<WorldFormsBinding>();
   return result;
 }
 

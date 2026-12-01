@@ -7624,6 +7624,25 @@ bool PartOne::SetWorldGlobals(std::vector<PlayerGlobal> globals)
   return WorldJournal().SetWorldGlobals(std::move(globals));
 }
 
+std::vector<MpChangeFormREFR::WorldFormWrite> PartOne::GetWorldForms()
+{
+  // a read makes no journal (GetAliasFills says why)
+  if (!worldState.LookupFormById(kWorldJournalRefId)) {
+    return {};
+  }
+  return WorldJournal().GetWorldForms();
+}
+
+bool PartOne::SetWorldForms(
+  std::vector<MpChangeFormREFR::WorldFormWrite> writes)
+{
+  // an empty write to a world with no journal makes none
+  if (writes.empty() && !worldState.LookupFormById(kWorldJournalRefId)) {
+    return false;
+  }
+  return WorldJournal().SetWorldForms(std::move(writes));
+}
+
 std::vector<MpChangeFormREFR::QuestRun> PartOne::GetQuestRuns()
 {
   if (!worldState.LookupFormById(kWorldJournalRefId)) {

@@ -37,6 +37,8 @@ const TRAP_HIT: &str = "ADR-068: a trap's hit, the hit actor's simulator's, kept
 const TRAP_MOTION: &str = "ADR-068: a trap body's motion, its toucher's, a firing's look alone";
 /// Cited by Actor.SetFactionRank, Actor.ModFactionRank, Actor.RemoveFromFaction, Actor.RemoveFromAllFactions, Actor.SetCrimeFaction, Actor.SetRelationshipRank.
 const STANDING: &str = "ADR-068 rung 4, amendment B: an NPC's standing, its simulator's, kept as its record";
+/// Cited by Faction.SetAlly, Faction.SetEnemy, Faction.SetReaction, ActorBase.SetEssential.
+const WORLD_FORMS: &str = "ADR-068's one script system and ADR-063: a form nobody owns is the world's, so a script's write to it is reported by the game that made it, kept as the world's record and run on every other game";
 /// Cited by Actor.SetActorValue.
 const AI_VARIABLES: &str = "ADR-062's SetAV row as amended: an NPC's AI variables, its simulator's, kept as its record so they follow the actor to the next game that simulates it (ADR-068 rung 4's state rows)";
 /// Cited by ReferenceAlias.Clear.
@@ -874,5 +876,57 @@ pub const OVERLAY: &[Entry] = &[
             "the simulator alone, as before. Appended so no earlier row's place moves",
         ],
         cells: &[Cell::Relay(Relay::Never), Cell::Keep(Keep::Record(RecordKind::AiVariables))],
+    },
+    // A faction's relation to another faction and an actor base's essential
+    // flag belong to no cell and no player, and each game's engine keeps its
+    // own value. A script writes them where it runs (a dialogue line's
+    // fragment on the talker's game, a world trigger's script on its cell's
+    // host), so two games came to hold two values of one fact: Winterhold's
+    // jail faction, allied to the player's by the guard's line on the arrested
+    // game and made its enemy by the Chill's trigger on the Chill's host. Kept
+    // as the world's record: the game whose script made the write reports it,
+    // the server keeps the writes that still stand (wire-rules world_forms)
+    // and every other game runs them, at once and after a login. Appended so
+    // no earlier row's place moves
+    Entry {
+        native: "Faction.SetAlly",
+        class: Class::Decided { cites: WORLD_FORMS },
+        live: true,
+        note: &[
+            "A write to a form nobody owns: a faction's relation to another faction,",
+            "both directions, reported by the game whose script made it and kept as",
+            "the world's record, which every other game runs. Appended so no earlier",
+            "row's place moves",
+        ],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::WorldForm))],
+    },
+    Entry {
+        native: "Faction.SetEnemy",
+        class: Class::Decided { cites: WORLD_FORMS },
+        live: true,
+        note: &[
+            "A faction's relation to another faction, both directions, as SetAlly's",
+        ],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::WorldForm))],
+    },
+    Entry {
+        native: "Faction.SetReaction",
+        class: Class::Decided { cites: WORLD_FORMS },
+        live: true,
+        note: &[
+            "A faction's reaction to another faction, one direction, as SetAlly's",
+        ],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::WorldForm))],
+    },
+    Entry {
+        native: "ActorBase.SetEssential",
+        class: Class::Decided { cites: WORLD_FORMS },
+        live: true,
+        note: &[
+            "An actor base's essential flag, nobody's as a faction's relation is: a",
+            "quest's stage fragment clears it on the games that run the fragment, and",
+            "the record carries it to a game that logs in after the stage",
+        ],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::WorldForm))],
     },
 ];

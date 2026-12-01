@@ -74,13 +74,16 @@ inline bool ForwardsListen(bool otherPlayerActs, bool pressRoot)
 }
 
 // Whether an OnAnimationEvent the Papyrus event gate blanks is reported to
-// the server as heard. No event is reported: a blanked one ends here.
+// the server as heard: one to a world object in a cell this game does not
+// host, whose source is this game's own player. The object's script runs on
+// the cell's host and registered for the event on this player (the host
+// forwarded that registration, ForwardsListen, and this game made it), and
+// this player's graph is the only one that raises it. An event this game's
+// own script takes, another actor's, and one to a quest's, an effect's or
+// an actor's script are not: their scripts' games hear their own.
 inline bool ReportsHeard(bool worldObject, bool hostedHere, bool fromOwnPlayer)
 {
-  (void)worldObject;
-  (void)hostedHere;
-  (void)fromOwnPlayer;
-  return false;
+  return worldObject && !hostedHere && fromOwnPlayer;
 }
 
 // The self a forwarded act names: the player (0x14, which the server reads

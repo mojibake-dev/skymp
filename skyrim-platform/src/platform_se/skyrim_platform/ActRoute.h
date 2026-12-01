@@ -59,6 +59,17 @@ inline Route Of(const Facts& f)
   return f.pressRoot ? Route::kForward : Route::kSkip;
 }
 
+// Whether a script's registration for an animation event on the acting
+// player's figure (Form.RegisterForAnimationEvent, and its unregistration)
+// is also sent for that player's own game to make. It runs here as the
+// script wrote it and goes nowhere else.
+inline bool ForwardsListen(bool otherPlayerActs, bool pressRoot)
+{
+  (void)otherPlayerActs;
+  (void)pressRoot;
+  return false;
+}
+
 // The self a forwarded act names: the player (0x14, which the server reads
 // as the acting player) for a static on no object or for a method on the
 // acting player's figure, where the script named the player; the frame's

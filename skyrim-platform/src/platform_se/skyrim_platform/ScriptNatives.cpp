@@ -404,6 +404,10 @@ struct RowInfo
   // the acting-activation hook (ObjectReference.Activate): the scope carried
   // to the activated reference (CarryScope)
   bool actingActivation = false;
+  // the acting-listen hook (Form.RegisterForAnimationEvent and its
+  // unregistration): a registration on the acting player's figure, sent for
+  // that player's own game to make too (OnActingListen)
+  bool actingListen = false;
   // the acting-inventory hook
   // (ObjectReference.GetItemCount)
   bool itemCount = false;
@@ -3437,6 +3441,67 @@ Marks OnAct(std::size_t row, const RowInfo& info,
   return marks;
 }
 
+// The acting-listen hook: a registration for an animation event (or its
+// unregistration) whose sender, the call's first argument, is the acting
+// player's figure, made by a script this game runs for that player. The
+// call runs here as written, on the figure's graph. The event itself is
+// raised by the player's own game's graph, so the call is queued as a
+// forward too when ActRoute::ForwardsListen says so, with its acting player
+// and cause and the registering reference as its self, for the server to
+// have that game make it on its own player. A frame that is not the
+// native's own, a sender that is not the figure and a registering form that
+// is no game-file reference forward nothing
+void OnActingListen(std::size_t row, const RowInfo& info,
+                    const RE::BSScript::IFunction* fn,
+                    const RE::BSScript::Stack* stack,
+                    const std::optional<ActingScope::Scope>& scope)
+{
+  if (!stack || !scope || scope->player.figure == 0 ||
+      !ActRoute::ForwardsListen(ActingScope::Swaps(*scope),
+                                scope->root ==
+                                  ActingScope::RootKind::kTrigger)) {
+    return;
+  }
+  const RE::BSScript::StackFrame* top = stack->top;
+  if (!top || top->owningFunction.get() != fn) {
+    return;
+  }
+  const std::uint32_t page =
+    info.params > 0 ? top->GetPageForFrame() : kNoPage;
+  if (page == kNoPage) {
+    return;
+  }
+  auto* vm = VM::GetSingleton();
+  auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+  const RE::TESObjectREFR* sender =
+    RefOfObject(policy, ObjectOf(top->GetStackFrameVariable(0, page)), false);
+  if (!sender || sender->formID != scope->player.figure) {
+    return;
+  }
+  const RE::TESObjectREFR* self =
+    RefOfObject(policy, ObjectOf(top->self), false);
+  if (!self || self->formID == 0 || self->formID >= 0xff000000) {
+    return;
+  }
+  std::optional<QueuedCall> call =
+    CallFromFrame(row, info, stack, top, kNoPage, self->formID);
+  if (!call) {
+    return;
+  }
+  call->forward = true;
+  call->cause = CauseOf(stack, scope, policy);
+  call->acting = scope->player.serverId;
+  QueueCall(std::move(*call));
+  CountStagedPlain(row, kStagedActForwarded);
+  if (SelfLineDue(g_skipLines[row], self->formID)) {
+    logger::info("[verb:scripts] {}.{} on {:x}: a registration on acting "
+                 "player {:x}'s figure, made here and forwarded for that "
+                 "player's own game to make on its own player",
+                 g_natives[row].cls, g_natives[row].fn, self->formID,
+                 scope->player.serverId);
+  }
+}
+
 Marks OnStaged(std::size_t row, const RowInfo& info,
                const RE::BSScript::IFunction* fn,
                const RE::BSScript::Stack* stack,
@@ -3460,6 +3525,9 @@ Marks OnStaged(std::size_t row, const RowInfo& info,
   if (info.actingLook && scope && ActingScope::Swaps(*scope) &&
       OnActingLook(row, info, fn, stack, *scope, marks)) {
     return marks;
+  }
+  if (info.actingListen) {
+    OnActingListen(row, info, fn, stack, scope);
   }
   if (native.kind == NativeKind::Local && !actingSeatAlone) {
     CountStagedPlain(row, kStagedLocal);
@@ -4599,6 +4667,7 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
   info.pushFigure = columns.hook == SKYMP_NATIVE_HOOK_PUSH_FIGURE;
   info.actingLook = columns.hook == SKYMP_NATIVE_HOOK_ACTING_LOOK;
   info.actingActivation = columns.hook == SKYMP_NATIVE_HOOK_ACTING_ACTIVATION;
+  info.actingListen = columns.hook == SKYMP_NATIVE_HOOK_ACTING_LISTEN;
   info.placeAtMe = columns.hook == SKYMP_NATIVE_HOOK_EFFECT_HELPER;
   info.deletes = columns.hook == SKYMP_NATIVE_HOOK_HELPER_DELETE;
   info.addItem = columns.hook == SKYMP_NATIVE_HOOK_LEVELED_LANDING;

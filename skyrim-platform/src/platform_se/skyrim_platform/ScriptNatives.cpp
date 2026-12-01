@@ -3,6 +3,7 @@
 #include "ActingScope.h"
 #include "CallNativeApi.h"
 #include "EventsApi.h"
+#include "FigureCombat.h"
 #include "FileUtils.h"
 #include "FridaHookHandler.h"
 #include "FridaHooks.h"
@@ -408,6 +409,9 @@ struct RowInfo
   // unregistration): a registration on the acting player's figure, sent for
   // that player's own game to make too (OnActingListen)
   bool actingListen = false;
+  // the figure-combat hook (Actor.IsInCombat): another player's figure
+  // answered from this game's combat groups (OnFigureCombat)
+  bool figureCombat = false;
   // the acting-inventory hook
   // (ObjectReference.GetItemCount)
   bool itemCount = false;
@@ -602,6 +606,7 @@ enum StagedPlain : std::size_t
   kStagedUnresolved,
   kStagedFigurePush,
   kStagedActingLook,
+  kStagedFigureCombat,
   kStagedActForwarded,
   kStagedActSkipped,
   kStagedPlains
@@ -614,6 +619,7 @@ constexpr const char* kStagedPlainName[kStagedPlains] = {
   "staged (unresolved)",
   "staged skipped (a push its pusher's own game throws)",
   "staged answered (a look its player's own game answers)",
+  "staged answered (a figure's combat this game's groups hold)",
   "staged forwarded (an act its acting player's own game runs)",
   "staged skipped (an act its acting player's own game made)"
 };
@@ -1653,7 +1659,8 @@ struct Marks
   std::uint32_t countItem = 0;
   // the acting look (OnActingLook): Actor.HasLOS on the acting player's
   // figure, its body skipped and its result the look that player's own game
-  // answered (ActingScope::Looks)
+  // answered (ActingScope::Looks); or Actor.IsInCombat on another player's
+  // figure, its result this game's combat groups' (OnFigureCombat)
   bool swapLook = false;
   bool lookAnswer = false;
   ActingScope::Scope scope{};
@@ -3441,6 +3448,88 @@ Marks OnAct(std::size_t row, const RowInfo& info,
   return marks;
 }
 
+// This game's combat groups as a figure's question reads them: each group's
+// member count and whether it holds the figure as a target
+// (CombatManager::combatGroups and ::lock, CommonLibSSE-NG
+// include/RE/C/CombatManager.h:33-34; CombatGroup::targets, ::members and
+// ::lock, include/RE/C/CombatGroup.h:75-76 and :108; CombatTarget's
+// targetHandle, CombatGroup.h:26). The manager is read under its read lock
+// and each group under its own, the order the engine's own count takes
+// them in. The array holds size() groups among its used slots, an emptied
+// slot null, so the walk ends at the last group and reads no slot past it
+std::vector<FigureCombat::Group> CombatGroupsFor(RE::Actor& figure)
+{
+  std::vector<FigureCombat::Group> out;
+  RE::CombatManager* manager = RE::CombatManager::GetSingleton();
+  if (!manager) {
+    return out;
+  }
+  const std::uint32_t handle = figure.GetHandle().native_handle();
+  RE::BSReadLockGuard all{ manager->lock };
+  const auto& groups = manager->combatGroups;
+  std::uint32_t seen = 0;
+  for (auto it = groups.begin(); it != groups.end() && seen < groups.size();
+       ++it) {
+    RE::CombatGroup* group = *it;
+    if (!group) {
+      continue;
+    }
+    ++seen;
+    RE::BSReadLockGuard one{ group->lock };
+    FigureCombat::Group read;
+    read.members = group->members.size();
+    for (const RE::CombatTarget& target : group->targets) {
+      if (target.targetHandle.native_handle() == handle) {
+        read.targetsFigure = true;
+        break;
+      }
+    }
+    out.push_back(read);
+  }
+  return out;
+}
+
+// The figure-combat hook: Actor.IsInCombat whose self is another player's
+// figure. The engine's own test reads the actor's combat controller
+// (Actor::IsInCombat, include/RE/A/Actor.h:425), which a figure never has.
+// When FigureCombat::Answers says so the body is skipped and the call
+// answered by the engine's rule for a player, asked of the figure here:
+// FigureCombat::Holding over this game's combat groups. A frame that is
+// not the native's own and any other self run the engine's own test
+bool OnFigureCombat(std::size_t row, const RowInfo& info,
+                    const RE::BSScript::IFunction* fn,
+                    const RE::BSScript::Stack* stack, Marks& marks)
+{
+  if (!stack) {
+    return false;
+  }
+  const RE::BSScript::StackFrame* top = stack->top;
+  if (!top || top->owningFunction.get() != fn) {
+    return false;
+  }
+  auto* vm = VM::GetSingleton();
+  auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+  RE::TESObjectREFR* self = RefOfObject(policy, ObjectOf(top->self), false);
+  RE::Actor* figure = self ? self->As<RE::Actor>() : nullptr;
+  if (!figure || !FigureCombat::Answers(IsPlayerFigure(*figure))) {
+    return false;
+  }
+  const std::uint32_t holding =
+    FigureCombat::Holding(CombatGroupsFor(*figure));
+  marks.skip = true;
+  marks.result = info.result;
+  marks.swapLook = true;
+  marks.lookAnswer = holding > 0;
+  CountStagedPlain(row, kStagedFigureCombat);
+  if (SelfLineDue(g_skipLines[row], figure->formID)) {
+    logger::info("[verb:scripts] Actor.IsInCombat on another player's "
+                 "figure {:x}: answered {} ({} of this game's combat "
+                 "group(s) with members hold it as a target)",
+                 figure->formID, holding > 0 ? "yes" : "no", holding);
+  }
+  return true;
+}
+
 // The acting-listen hook: a registration for an animation event (or its
 // unregistration) whose sender, the call's first argument, is the acting
 // player's figure, made by a script this game runs for that player. The
@@ -3528,6 +3617,9 @@ Marks OnStaged(std::size_t row, const RowInfo& info,
   }
   if (info.actingListen) {
     OnActingListen(row, info, fn, stack, scope);
+  }
+  if (info.figureCombat && OnFigureCombat(row, info, fn, stack, marks)) {
+    return marks;
   }
   if (native.kind == NativeKind::Local && !actingSeatAlone) {
     CountStagedPlain(row, kStagedLocal);
@@ -4668,6 +4760,7 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
   info.actingLook = columns.hook == SKYMP_NATIVE_HOOK_ACTING_LOOK;
   info.actingActivation = columns.hook == SKYMP_NATIVE_HOOK_ACTING_ACTIVATION;
   info.actingListen = columns.hook == SKYMP_NATIVE_HOOK_ACTING_LISTEN;
+  info.figureCombat = columns.hook == SKYMP_NATIVE_HOOK_FIGURE_COMBAT;
   info.placeAtMe = columns.hook == SKYMP_NATIVE_HOOK_EFFECT_HELPER;
   info.deletes = columns.hook == SKYMP_NATIVE_HOOK_HELPER_DELETE;
   info.addItem = columns.hook == SKYMP_NATIVE_HOOK_LEVELED_LANDING;

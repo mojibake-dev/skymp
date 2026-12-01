@@ -85,7 +85,8 @@ const seat = (opts: { native?: boolean; failOnce?: boolean } = {}) => {
   let failing = !!opts.failOnce;
   const natives: Record<string, unknown> =
     opts.native === false
-      ? {}
+      ? // named, so the stand-in's catch-all does not answer it
+        { setFigurePerks: undefined }
       : {
           setFigurePerks: (id: number, perks: number[], fresh: boolean) => {
             if (failing) {

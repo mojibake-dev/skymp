@@ -18,6 +18,7 @@
 #include "MpChangeForms.h"
 #include "MsgType.h"
 #include "PerkStateMessage.h"
+#include "PlayerGlobalsMessage.h"
 #include "ServerState.h"
 #include "SpSnippet.h"
 #include "SpSnippetFunctionGen.h"
@@ -2423,7 +2424,28 @@ void MpActor::SendFigureStateTo(MpActor& listener, bool perks, bool values)
 
 void MpActor::SendFigureGlobalsTo(MpActor& listener)
 {
-  (void)listener;
+  const auto globals = GetPlayerGlobals();
+  auto* worldState = GetParent();
+  if (globals.empty() || !worldState) {
+    return;
+  }
+  PlayerGlobalsMessage message;
+  message.actor = GetFormId();
+  for (const auto& global : globals) {
+    try {
+      message.values.push_back(
+        { global.global.ToFormId(worldState->espmFiles), global.value });
+    } catch (const std::exception&) {
+      // a recorded global whose plugin this load order lacks
+    }
+  }
+  if (message.values.empty()) {
+    return;
+  }
+  listener.SendToUser(message, true);
+  spdlog::info("[verb:player-globals] {:x}'s own globals sent to {:x}'s game "
+               "for its figure: {} value(s)",
+               GetFormId(), listener.GetFormId(), message.values.size());
 }
 
 bool MpActor::HasPerk(uint32_t perk) const

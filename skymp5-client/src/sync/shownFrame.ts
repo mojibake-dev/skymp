@@ -1,0 +1,65 @@
+// A shown frame (wire SCHEMA_VERSION 80), JS state alone. A world object's owner answers at once the wait of an
+// animation its script plays for another player's press, and its own graph never plays it (OwnedObject.h). The
+// presser's game does: its copy plays the relay. So that game reads its copy's graph state once the play is over
+// (TESModPlatform.SerializeGraphState, the engine's own saved frame) and sends it on ScriptCall's `graph`; the server
+// hands it to the owner on SpSnippet's `graph`, and the owner restores it in place of the plays it owes its graph
+// (ObjectAnimationService's settleOwed), so the object stands as the presser saw it with no animation shown late.
+import { MsgType } from "../messages";
+import { ScriptCallMessage } from "../services/messages/scriptCallMessage";
+
+// how long after this game's own player's press of an object a relayed animation of it is that press's answer (the
+// server's PRESS_FRAME_MS, wire-rules natives)
+export const PRESS_FRAME_MS = 10_000;
+// the copy's graph state is read this long after the relayed play: a turn's clip is about a second
+export const FRAME_AFTER_MS = 1500;
+// this game's own presses held, at most (past it the set starts over)
+const PRESSES_MAX = 64;
+
+const presses = new Map<number, number>();
+
+// this game's own player pressed a reference (ActivationService, at its Activate's send), by its local id
+export const notePress = (localId: number, now: number): void => {
+  if (presses.size >= PRESSES_MAX && !presses.has(localId)) {
+    presses.clear();
+  }
+  presses.set(localId, now);
+};
+
+// when this game's own player last pressed the reference, undefined for never
+export const pressedAt = (localId: number): number | undefined => presses.get(localId);
+
+export const forgetPresses = (): void => presses.clear();
+
+// whether a relayed animation of an object answers this game's own player's press of it. No relay is taken as one:
+// no frame is read or sent
+export const answersOwnPress = (_pressed: number | undefined, _now: number): boolean => false;
+
+// the frame's message: the relay this game's copy played, by its own pair and argument, with the copy's graph state
+export const frameMessage = (selfId: number, event: string, graph: string): ScriptCallMessage => ({
+  t: MsgType.ScriptCall,
+  epoch: 0,
+  selfId,
+  cls: "ObjectReference",
+  fn: "PlayAnimation",
+  args: [event],
+  caller: "",
+  handler: "",
+  latent: false,
+  graph,
+});
+
+// a frame the server sent this game, an object's owner: the graph state another game's copy held after it played
+// `event`, the relay of the object's sequence `seq`
+export interface ShownFrame {
+  event: string;
+  seq: number;
+  graph: string;
+}
+
+// the newer of two frames of one object, by the object's sequence
+export const newerFrame = (held: ShownFrame | undefined, got: ShownFrame): ShownFrame =>
+  held !== undefined && held.seq > got.seq ? held : got;
+
+// whether a held frame stands for every turn this game's graph is owed on the object. None does: the owed turns
+// are settled by the graph's own jump or played (owedTurns.ts)
+export const frameSettles = (_turns: { event: string }[], _frame: ShownFrame | undefined): boolean => false;

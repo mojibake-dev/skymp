@@ -15,6 +15,7 @@ import { HostService } from "./hostService";
 import { FIRED_MS, RelayedActivationService } from "./relayedActivationService";
 import { logError, logLab, logTrace } from "../../logging";
 import { notePickupAsked } from "../../sync/bookHold";
+import { notePress } from "../../sync/shownFrame";
 import { FormTypeEx } from "../../extensions/formTypeEx";
 
 // a reference as the lab's lines name it: its server id (a game-file
@@ -251,6 +252,13 @@ export class ActivationService extends ClientListener {
         const localTarget = e.target.getFormID();
         if (e.caster && e.caster.getFormID() === 0x14 && targetBase && FormTypeEx.isItem(targetBase.getType()) && localTarget < 0xff000000) {
             notePickupAsked(localTarget, targetBase.getFormID(), Date.now());
+        }
+        // the player's own press of a game-file reference is noted: an
+        // animation of it relayed back within a moment answers this press,
+        // and this game's copy's graph state after it is sent for the
+        // object's owner (shownFrame.ts)
+        if (e.caster && e.caster.getFormID() === 0x14 && localTarget < 0xff000000) {
+            notePress(localTarget, Date.now());
         }
 
         this.controller.emitter.emit("sendMessage", {

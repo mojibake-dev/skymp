@@ -213,6 +213,16 @@ export class SpSnippetService extends ClientListener {
     // player starts or renews its look watch, and another player's answer to
     // a question this seat asked is written for this seat's scripts. Neither
     // carries a seq, and neither is run
+    // a shown frame (shownFrame.ts): the graph state another game's copy
+    // held after an animation this game, the object's owner, answered at
+    // once. Kept for the turns its own graph is owed; nothing is run
+    if (typeof msg.graph === "string" && typeof msg.seq === "number") {
+      const event = msg.arguments[0];
+      if (typeof event === "string" && msg.selfId > 0 && msg.selfId < 0xff000000) {
+        this.controller.lookupListener(ObjectAnimationService).noteShown(remoteIdToLocalId(msg.selfId), event, msg.seq, msg.graph);
+      }
+      return;
+    }
     const role = snippetRole(msg);
     if (role === "question") {
       this.onLookQuestion(msg);

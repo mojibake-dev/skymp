@@ -1149,6 +1149,11 @@ fn check_sp_snippet(m: &skymp::SpSnippet) -> Result<(), Reject> {
     if !all_finite(m) {
         return Err(Reject::NonFinite);
     }
+    // since SCHEMA_VERSION 68: a question names the receiver's own player
+    // (0x14 in the low 32 bits) and carries no answer; an answer no question
+    if m.question == Some(false) || (m.question.is_some() && (m.self_id & 0xffff_ffff != u64::from(OWN_PLAYER) || m.answer.is_some())) {
+        return Err(Reject::Range);
+    }
     match m.keep {
         None => Ok(()),
         Some(k) if (1..=5).contains(&k) && m.seq.is_some() => Ok(()),
@@ -1515,9 +1520,45 @@ fn check_activate(m: &skymp::Activate) -> Result<(), Reject> {
 /// presser inventory: on an activation alone (an entry carries none), each
 /// stack naming an item (a base id) and holding one at least, as the
 /// server's own record keeps a stack.
+///
+/// Since SCHEMA_VERSION 69 a script event: never beside an entry; OnHit with
+/// at most its four flags and no count; an item event with its base item and
+/// a count above 0; an effect's apply with its effect; OnActivate alone with
+/// none of the event's fields. Every event field is absent without `event`.
 fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> {
     if m.target == 0 || m.caster == 0 || m.entry.is_some_and(|e| !is_entry_event(e)) {
         return Err(Reject::Range);
+    }
+    let fields = (m.source, m.projectile, m.count, m.flags);
+    match m.event {
+        None => {
+            if fields != (None, None, None, None) {
+                return Err(Reject::Range);
+            }
+        }
+        Some(_) if m.entry.is_some() => return Err(Reject::Range),
+        Some(skymp::SCRIPT_EVENT_ACTIVATE) => {
+            if fields != (None, None, None, None) {
+                return Err(Reject::Range);
+            }
+        }
+        Some(skymp::SCRIPT_EVENT_HIT) => {
+            let all = skymp::HIT_POWER | skymp::HIT_SNEAK | skymp::HIT_BASH | skymp::HIT_BLOCKED;
+            if m.count.is_some() || m.flags.is_some_and(|f| f & !all != 0) || m.source == Some(0) || m.projectile == Some(0) {
+                return Err(Reject::Range);
+            }
+        }
+        Some(skymp::SCRIPT_EVENT_ITEM_ADDED | skymp::SCRIPT_EVENT_ITEM_REMOVED) => {
+            if m.source.is_none_or(|s| s == 0) || m.count.is_none_or(|c| c <= 0) || m.projectile.is_some() || m.flags.is_some() {
+                return Err(Reject::Range);
+            }
+        }
+        Some(skymp::SCRIPT_EVENT_EFFECT_APPLY) => {
+            if m.source.is_none_or(|s| s == 0) || m.projectile.is_some() || m.count.is_some() || m.flags.is_some() {
+                return Err(Reject::Range);
+            }
+        }
+        Some(_) => return Err(Reject::Range),
     }
     if let Some(inventory) = &m.presser_inventory {
         if m.entry.is_some() || inventory.entries.iter().any(|e| e.base_id == 0 || e.count == 0) {
@@ -1989,7 +2030,8 @@ fn check_change_form_ack(m: &skymp::ChangeFormAck) -> Result<(), Reject> {
 /// row, the arguments its count and kinds, the subject the sender's at the
 /// epoch and the sender within its budget is the server's rule (wire-rules
 /// natives); a value is never judged. Since SCHEMA_VERSION 44 a call may
-/// carry `landed`, its leveled roll's landings ([`check_landed`]).
+/// carry `landed`, its leveled roll's landings ([`check_landed`]), and since
+/// SCHEMA_VERSION 68 `forward` ([`check_forward`]).
 fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
     if !all_finite(m) {
         return Err(Reject::NonFinite);
@@ -2013,6 +2055,35 @@ fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
         check_placed(m, placed)?;
     }
     check_local_args(m)?;
+    if let Some(forward) = m.forward {
+        check_forward(m, forward)?;
+    }
+    if let Some(cause) = &m.cause {
+        if !(1..=6).contains(&cause.kind) || cause.form == 0 || cause.form >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
+    }
+    if m.acting.is_some_and(|player| player < PLAYER_FORMS) {
+        return Err(Reject::Range);
+    }
+    if m.answer.is_some() && (m.self_id != OWN_PLAYER || m.forward.is_some() || m.acting.is_some() || m.landed.is_some() || m.placed.is_some()) {
+        return Err(Reject::Range);
+    }
+    Ok(())
+}
+
+/// A forward's mark (SCHEMA_VERSION 68, the one script channel), structural
+/// only: present only as true; on a load-order subject (another seat's
+/// object), or on 0x14 with `acting` another player (a question about that
+/// player); never on a reference the sender's own game created (0xff000000
+/// and up), and never beside a landing or a creation's result, which are the
+/// sender's own calls (`E_VAL_RANGE` otherwise). Whether the row may be
+/// forwarded and to whom is the server's rule (wire-rules natives).
+fn check_forward(m: &skymp::ScriptCall, forward: bool) -> Result<(), Reject> {
+    let question = m.self_id == OWN_PLAYER && m.acting.is_some();
+    if !forward || (m.self_id == OWN_PLAYER && !question) || m.self_id >= PLAYER_FORMS || m.landed.is_some() || m.placed.is_some() {
+        return Err(Reject::Range);
+    }
     Ok(())
 }
 
@@ -2917,6 +2988,30 @@ mod tests {
         assert!(validate(&at(0.0), &mut g, 0).is_ok());
         assert!(validate(&at(1.0), &mut g, 0).is_ok());
         assert!(validate(&at(0.5), &mut g, 0).is_ok());
+    }
+
+    // a sample's turn rate is the sender's engine's (recorded, not judged):
+    // any finite rate either way is taken, and a non-finite one refuses the
+    // whole sample as any other non-finite field does
+    #[test]
+    fn skymp_movement_turn_rate_is_taken_when_finite() {
+        let mut g = ClientGuard::default();
+        let at = |turn_rate: Option<f32>| {
+            Message::UpdateMovement(skymp::UpdateMovement {
+                t: skymp::MsgT,
+                idx: 1,
+                data: skymp::MovementData {
+                    pos: [0.0, 0.0, 0.0],
+                    turn_rate,
+                    ..Default::default()
+                },
+            })
+        };
+        assert!(validate(&at(None), &mut g, 0).is_ok());
+        assert!(validate(&at(Some(90.5)), &mut g, 0).is_ok());
+        assert!(validate(&at(Some(-412.0)), &mut g, 0).is_ok());
+        assert_eq!(validate(&at(Some(f32::NAN)), &mut g, 0), Err(Reject::NonFinite));
+        assert_eq!(validate(&at(Some(f32::INFINITY)), &mut g, 0), Err(Reject::NonFinite));
     }
 
     #[test]
@@ -4765,6 +4860,30 @@ mod tests {
         assert_eq!(validate_server(&pressed(vec![stack(0, 1)], None)), Err(Reject::Range));
         assert_eq!(validate_server(&pressed(vec![stack(0x39647, 0)], None)), Err(Reject::Range));
         assert_eq!(validate_server(&pressed(vec![stack(0x39647, 1)], Some(1))), Err(Reject::Range));
+        // the one script channel's events (SCHEMA_VERSION 69): the guest's
+        // arrow (Iron Arrow 0x1397d, its projectile 0x3be11) hitting a
+        // training dummy 0x7f817 the host owns, a sneak attack; a lockpick
+        // 0xa added to a chest 0x371e9, two of them; OnActivate alone
+        use wire_schema::skymp::{HIT_BLOCKED, HIT_SNEAK, SCRIPT_EVENT_ACTIVATE, SCRIPT_EVENT_EFFECT_APPLY, SCRIPT_EVENT_HIT, SCRIPT_EVENT_ITEM_ADDED};
+        let event = |target: u32, event, source, projectile, count, flags| {
+            Message::RelayedActivation(RelayedActivation { target, caster: 0xff00_0001, event, source, projectile, count, flags, ..Default::default() })
+        };
+        assert_eq!(validate_server(&event(0x7f817, Some(SCRIPT_EVENT_HIT), Some(0x1397d), Some(0x3be11), None, Some(HIT_SNEAK))), Ok(()));
+        assert_eq!(validate_server(&event(0x7f817, Some(SCRIPT_EVENT_HIT), None, None, None, None)), Ok(()));
+        assert_eq!(validate_server(&event(0x7f817, Some(SCRIPT_EVENT_HIT), Some(0x1397d), None, None, Some(HIT_BLOCKED << 1))), Err(Reject::Range));
+        assert_eq!(validate_server(&event(0x7f817, Some(SCRIPT_EVENT_HIT), Some(0x1397d), None, Some(1), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&event(0x371e9, Some(SCRIPT_EVENT_ITEM_ADDED), Some(0xa), None, Some(2), None)), Ok(()));
+        assert_eq!(validate_server(&event(0x371e9, Some(SCRIPT_EVENT_ITEM_ADDED), Some(0xa), None, Some(0), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&event(0x371e9, Some(SCRIPT_EVENT_ITEM_ADDED), None, None, Some(2), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&event(0x7f817, Some(SCRIPT_EVENT_EFFECT_APPLY), Some(0x3ae9f), None, None, None)), Ok(()));
+        assert_eq!(validate_server(&event(0x7f817, Some(SCRIPT_EVENT_EFFECT_APPLY), None, None, None, None)), Err(Reject::Range));
+        assert_eq!(validate_server(&event(0x1b1f1, Some(SCRIPT_EVENT_ACTIVATE), None, None, None, None)), Ok(()));
+        assert_eq!(validate_server(&event(0x1b1f1, Some(SCRIPT_EVENT_ACTIVATE), Some(0xa), None, None, None)), Err(Reject::Range));
+        assert_eq!(validate_server(&event(0x1b1f1, None, Some(0xa), None, None, None)), Err(Reject::Range));
+        assert_eq!(validate_server(&event(0x1b1f1, Some(6), None, None, None, None)), Err(Reject::Range));
+        // never beside an entry
+        let both = Message::RelayedActivation(RelayedActivation { target: 0x37281, caster: 0xff00_0001, entry: Some(1), event: Some(SCRIPT_EVENT_ACTIVATE), ..Default::default() });
+        assert_eq!(validate_server(&both), Err(Reject::Range));
     }
 
     #[test]
@@ -5826,6 +5945,56 @@ mod script_call_tests {
         assert_eq!(validate_server(&created(0xff00_08fa, "MoveTo", to_player.clone(), None, Some(1))), Err(Reject::Range));
         assert_eq!(validate_server(&created(0xff00_08fa, "MoveTo", to_player, None, Some(2))), Err(Reject::Range));
         assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { local_args: Some(4), ..play })), Err(Reject::Range));
+    }
+
+    // the forward (SCHEMA_VERSION 68): a guest's
+    // dialogue fragment unlocking Whiterun's gate (Skyrim.esm 0x1b1f1), which
+    // the host's game owns
+    #[test]
+    fn a_forward_is_true_on_a_load_order_subject_and_nothing_else() {
+        let Message::ScriptCall(lock) = call(0x1b1f1, "ObjectReference", "Lock", vec![Some(SnippetArg::Bool(false)), Some(SnippetArg::Bool(false))]) else {
+            return;
+        };
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { forward: Some(true), ..lock.clone() })), Ok(()));
+        assert_eq!(validate_server(&Message::ScriptCall(lock.clone())), Ok(()), "absent: no forward");
+        // present only as true
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { forward: Some(false), ..lock.clone() })), Err(Reject::Range));
+        // the sender's own player and its own created reference are its own
+        // seat's, never forwarded
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { forward: Some(true), self_id: 0x14, ..lock.clone() })), Err(Reject::Range));
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { forward: Some(true), self_id: 0xff00_08fa, ..lock.clone() })), Err(Reject::Range));
+        // never beside a landing or a creation's result
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { forward: Some(true), landed: Some(Default::default()), ..lock.clone() })), Err(Reject::Range));
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { forward: Some(true), placed: Some(0xff00_08fa), ..lock })), Err(Reject::Range));
+    }
+
+    // the one script channel (SCHEMA_VERSION 68): the host's wall script asks
+    // whether the guest (actor 0xff000001) sees the wall's look marker 0x709d4;
+    // the guest's game answers about its own player; each call names its
+    // cause and the player who acted
+    #[test]
+    fn a_question_an_answer_a_cause_and_an_acting_player_have_their_shapes() {
+        use wire_schema::skymp::ScriptCause;
+        let Message::ScriptCall(look) = call(0x14, "Actor", "HasLOS", vec![object(0x709d4, "ObjectReference")]) else {
+            return;
+        };
+        let ask = ScriptCall { forward: Some(true), acting: Some(0xff00_0001), ..look.clone() };
+        assert_eq!(validate_server(&Message::ScriptCall(ask.clone())), Ok(()));
+        // a question on 0x14 needs its acting player; one naming no player is out of range
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { acting: None, ..ask.clone() })), Err(Reject::Range));
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { acting: Some(0x14), ..ask.clone() })), Err(Reject::Range));
+        // the answer: on 0x14, no forward, no acting
+        let answer = ScriptCall { answer: Some(SnippetArg::Bool(true)), ..look.clone() };
+        assert_eq!(validate_server(&Message::ScriptCall(answer.clone())), Ok(()));
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { forward: Some(true), ..answer.clone() })), Err(Reject::Range));
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { acting: Some(0xff00_0001), ..answer.clone() })), Err(Reject::Range));
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { self_id: 0x709d4, ..answer })), Err(Reject::Range));
+        // a cause: kinds 1 to 6 on a load-order form (stage 10 of the gate quest 0xd1984)
+        let stage = Some(ScriptCause { kind: 1, form: 0xd1984, n: 10 });
+        assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { cause: stage.clone(), ..ask.clone() })), Ok(()));
+        for bad in [ScriptCause { kind: 0, form: 0xd1984, n: 10 }, ScriptCause { kind: 7, form: 0xd1984, n: 10 }, ScriptCause { kind: 1, form: 0, n: 10 }, ScriptCause { kind: 1, form: 0xff00_0001, n: 10 }] {
+            assert_eq!(validate_server(&Message::ScriptCall(ScriptCall { cause: Some(bad.clone()), ..ask.clone() })), Err(Reject::Range), "{bad:?}");
+        }
     }
 
     #[test]

@@ -422,6 +422,334 @@ TEST_CASE("A container's script call is dropped quietly", "[ScriptCall][espm]")
   Leave(p);
 }
 
+// the forward ("forward, never drop"): a
+// state call a guest's engine skipped because the host's game owns the
+// subject (a dialogue fragment unlocking a door the host's game owns),
+// forwarded to that owner to run
+void Forward(PartOne& p, Networking::UserId user, uint32_t selfId,
+             std::vector<Arg> args)
+{
+  ScriptCallMessage msg;
+  msg.epoch = 0;
+  msg.selfId = selfId;
+  msg.cls = "ObjectReference";
+  msg.fn = "Lock";
+  msg.args = std::move(args);
+  msg.caller = "TestTopicInfoFragment";
+  msg.handler = "Fragment_0";
+  msg.forward = true;
+  RawMessageData raw;
+  raw.userId = user;
+  p.GetActionListener().OnScriptCall(raw, msg);
+}
+
+TEST_CASE("A guest's forwarded state call on a container the host's game "
+          "owns is sent to the host alone, and the owner's own is refused",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p, kByTheChest);
+  {
+    LogCapture log;
+    Forward(p, 1, kBanditChest, { Arg(false), Arg(false) });
+    const auto toHost = SnippetsTo(p, 0);
+    REQUIRE(toHost.size() == 1);
+    REQUIRE(toHost[0]["class"] == "ObjectReference");
+    REQUIRE(toHost[0]["function"] == "Lock");
+    REQUIRE(toHost[0]["selfId"] == kBanditChest);
+    REQUIRE(toHost[0]["arguments"] == nlohmann::json::array({ false, false }));
+    REQUIRE(toHost[0]["seq"] == 1);
+    // never back to the guest that skipped it
+    REQUIRE(SnippetsTo(p, 1).empty());
+    REQUIRE(log.Count(fmt::format("{:x} forwards ObjectReference.Lock on "
+                                  "{:x}",
+                                  kGuestActor, kBanditChest)) == 1);
+  }
+  p.Messages().clear();
+  // the owner's own call ran on its own game: nothing to forward (the
+  // refusal's line is one a minute per reporter and code, so the outcome is
+  // what is read here)
+  Forward(p, 0, kBanditChest, { Arg(false), Arg(false) });
+  REQUIRE(SnippetsTo(p, 0).empty());
+  REQUIRE(SnippetsTo(p, 1).empty());
+  // and the same call unforwarded is a state row with no channel
+  Call(p, 1, epoch, kBanditChest, "ObjectReference", "Lock",
+       { Arg(false), Arg(false) });
+  REQUIRE(SnippetsTo(p, 0).empty());
+  REQUIRE(SnippetsTo(p, 1).empty());
+  Leave(p);
+}
+
+// the one script channel: a forward names its cause and the player who
+// acted; one cause's call reaches the owner once
+void ForwardCaused(PartOne& p, Networking::UserId user, uint32_t selfId,
+                   std::vector<Arg> args, uint32_t causeKind,
+                   uint32_t causeForm, uint32_t causeN,
+                   std::optional<uint32_t> acting = std::nullopt)
+{
+  ScriptCallMessage msg;
+  msg.epoch = 0;
+  msg.selfId = selfId;
+  msg.cls = "ObjectReference";
+  msg.fn = "Lock";
+  msg.args = std::move(args);
+  msg.caller = "TestTopicInfoFragment";
+  msg.handler = "Fragment_0";
+  msg.forward = true;
+  msg.cause = ScriptCallMessage::Cause{ causeKind, causeForm, causeN };
+  msg.acting = acting;
+  RawMessageData raw;
+  raw.userId = user;
+  p.GetActionListener().OnScriptCall(raw, msg);
+}
+
+TEST_CASE("A forward names its acting player to the owner and one cause's "
+          "call is delivered once",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p, kByTheChest);
+  // a conversation line's cause (an INFO the test names): the guest acted
+  constexpr uint32_t kInfo = 0x10d4c1;
+  ForwardCaused(p, 1, kBanditChest, { Arg(false), Arg(false) }, 2, kInfo, 0,
+                kGuestActor);
+  auto toHost = SnippetsTo(p, 0);
+  REQUIRE(toHost.size() == 1);
+  REQUIRE(toHost[0]["function"] == "Lock");
+  REQUIRE(toHost[0]["acting"] == kGuestActor);
+  // the same cause's same call again: folded, the owner hears it once
+  p.Messages().clear();
+  {
+    LogCapture log;
+    ForwardCaused(p, 1, kBanditChest, { Arg(false), Arg(false) }, 2, kInfo, 0,
+                  kGuestActor);
+    REQUIRE(SnippetsTo(p, 0).empty());
+    REQUIRE(log.Count("folded, not delivered") == 1);
+  }
+  // the same cause's call with other values is another call
+  ForwardCaused(p, 1, kBanditChest, { Arg(true), Arg(false) }, 2, kInfo, 0,
+                kGuestActor);
+  toHost = SnippetsTo(p, 0);
+  REQUIRE(toHost.size() == 1);
+  REQUIRE(toHost[0]["arguments"] == nlohmann::json::array({ true, false }));
+  // a forward naming no acting player names its reporter
+  p.Messages().clear();
+  ForwardCaused(p, 1, kBanditChest, { Arg(false), Arg(true) }, 2, kInfo, 0);
+  toHost = SnippetsTo(p, 0);
+  REQUIRE(toHost.size() == 1);
+  REQUIRE(toHost[0]["acting"] == kGuestActor);
+  Leave(p);
+}
+
+TEST_CASE("A forward whose cause is a quest stage the server relays to every "
+          "seat is never delivered: the owner's own run of the stage makes "
+          "the call",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  // every quest's stages are the world's but the gate quest's
+  // (DialogueWhiterunGuardGateStop 0xd1984), which stays each player's own
+  p.SetSharedQuestsSettings(
+    R"({"mode": "all", "denied": ["d1984:Skyrim.esm"]})");
+  Enter(p, kByTheChest);
+  // a stage of a relayed quest (Skyrim.esm QUST 0x39645 MS13,
+  // QuestStageTest's, stage 10)
+  ForwardCaused(p, 1, kBanditChest, { Arg(false), Arg(false) }, 1, 0x39645, 10,
+                kGuestActor);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  // the denied quest's stage ran on the guest's game alone: delivered
+  ForwardCaused(p, 1, kBanditChest, { Arg(false), Arg(false) }, 1, 0xd1984, 10,
+                kGuestActor);
+  const auto toHost = SnippetsTo(p, 0);
+  REQUIRE(toHost.size() == 1);
+  REQUIRE(toHost[0]["function"] == "Lock");
+  Leave(p);
+  p.SetSharedQuestsSettings("[]");
+}
+
+// a question: the host's script asks whether the guest's player sees the
+// wall's look marker (Actor.HasLOS, a read only the guest's game can
+// answer); the answer: the guest's game's read of its own player
+constexpr uint32_t kLookMarker = 0x709d4;
+
+void Ask(PartOne& p, Networking::UserId user, uint32_t acting,
+         uint32_t marker = kLookMarker)
+{
+  ScriptCallMessage msg;
+  msg.epoch = 0;
+  msg.selfId = 0x14;
+  msg.cls = "Actor";
+  msg.fn = "HasLOS";
+  msg.args = { Arg(SpSnippetObjectArgument{ marker, "ObjectReference" }) };
+  msg.caller = "WordWallTriggerScript";
+  msg.handler = "isLooking";
+  msg.forward = true;
+  msg.acting = acting;
+  RawMessageData raw;
+  raw.userId = user;
+  p.GetActionListener().OnScriptCall(raw, msg);
+}
+
+void Answer(PartOne& p, Networking::UserId user, bool sees,
+            uint32_t marker = kLookMarker)
+{
+  ScriptCallMessage msg;
+  msg.epoch = 0;
+  msg.selfId = 0x14;
+  msg.cls = "Actor";
+  msg.fn = "HasLOS";
+  msg.args = { Arg(SpSnippetObjectArgument{ marker, "ObjectReference" }) };
+  msg.answer = sees;
+  RawMessageData raw;
+  raw.userId = user;
+  p.GetActionListener().OnScriptCall(raw, msg);
+}
+
+TEST_CASE("A question about the guest's player goes to the guest's own game "
+          "alone, and its answer to the seat that asked",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  Ask(p, 0, kGuestActor);
+  const auto toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["class"] == "Actor");
+  REQUIRE(toGuest[0]["function"] == "HasLOS");
+  // the guest's own player, as its game names it
+  REQUIRE(toGuest[0]["selfId"] == 0x14);
+  REQUIRE(toGuest[0]["question"] == true);
+  REQUIRE(toGuest[0]["arguments"][0]["formId"] == kLookMarker);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  p.Messages().clear();
+  Answer(p, 1, true);
+  const auto toHost = SnippetsTo(p, 0);
+  REQUIRE(toHost.size() == 1);
+  REQUIRE(toHost[0]["function"] == "HasLOS");
+  // the guest's actor, as the host's game names it
+  REQUIRE(toHost[0]["selfId"] == kGuestActor);
+  REQUIRE(toHost[0]["answer"] == true);
+  REQUIRE(SnippetsTo(p, 1).empty());
+  // an answer to a question nobody asked (another marker) reaches nobody
+  p.Messages().clear();
+  Answer(p, 1, true, 0x709d5);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  // a question about the asker's own player asks nobody
+  Ask(p, 0, kHostActor);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  REQUIRE(SnippetsTo(p, 1).empty());
+  Leave(p);
+}
+
+// an act: what a script the host runs for the guest does to the guest's
+// player, skipped on the host and forwarded with the guest as its acting
+// player. The word wall's trigger 0x709d2 teaches WordFus (Skyrim.esm WOOP
+// 0x13e22) and fades the screen (IMAD 0x4e77b, LearnWordFadeLoop02); the cause
+// is the guest's relayed entry (kind 6, the trigger,
+// the scope's arm)
+constexpr uint32_t kWallTrigger = 0x709d2;
+constexpr uint32_t kWordFus = 0x13e22;
+constexpr uint32_t kLearnWordFade = 0x4e77b;
+
+void Act(PartOne& p, Networking::UserId user, uint32_t selfId, const char* cls,
+         const char* fn, std::vector<Arg> args, uint32_t acting,
+         uint32_t causeKind = 6, uint32_t causeForm = kWallTrigger,
+         uint32_t causeN = 1)
+{
+  ScriptCallMessage msg;
+  msg.epoch = 0;
+  msg.selfId = selfId;
+  msg.cls = cls;
+  msg.fn = fn;
+  msg.args = std::move(args);
+  msg.caller = "WordWallTriggerScript";
+  msg.handler = "OnTriggerEnter";
+  msg.forward = true;
+  msg.cause = ScriptCallMessage::Cause{ causeKind, causeForm, causeN };
+  msg.acting = acting;
+  RawMessageData raw;
+  raw.userId = user;
+  p.GetActionListener().OnScriptCall(raw, msg);
+}
+
+Arg WordFus()
+{
+  return Arg(SpSnippetObjectArgument{ kWordFus, "WordOfPower" });
+}
+
+TEST_CASE("An act on the guest's player a script the host runs for it goes "
+          "to the guest's own game alone, on that game's own player",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  // the teach, a static on no object: the guest's game runs it as its own
+  Act(p, 0, 0x14, "Game", "TeachWord", { WordFus() }, kGuestActor);
+  auto toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["class"] == "Game");
+  REQUIRE(toGuest[0]["function"] == "TeachWord");
+  REQUIRE(toGuest[0]["selfId"] == 0);
+  REQUIRE(toGuest[0]["arguments"][0]["formId"] == kWordFus);
+  REQUIRE(!toGuest[0].contains("question"));
+  REQUIRE(SnippetsTo(p, 0).empty());
+  // the fade, a method on a form: the form stays its self
+  p.Messages().clear();
+  Act(p, 0, kLearnWordFade, "ImageSpaceModifier", "Apply", { Arg(1.0) },
+      kGuestActor);
+  toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["function"] == "Apply");
+  REQUIRE(toGuest[0]["selfId"] == kLearnWordFade);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  // a method on the player (the host's script named it, the host's game
+  // reports it as 0x14): the guest's own player, as its game names it
+  p.Messages().clear();
+  Act(p, 0, 0x14, "Actor", "SetPlayerResistingArrest", {}, kGuestActor);
+  toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["function"] == "SetPlayerResistingArrest");
+  REQUIRE(toGuest[0]["selfId"] == 0x14);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  Leave(p);
+}
+
+TEST_CASE("An act reaches the acting player's game once: never when its cause "
+          "is a quest stage every game ran, nor with no other player acting, "
+          "nor a quit",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  // every quest's stages are the world's but the gate quest's
+  // (DialogueWhiterunGuardGateStop 0xd1984), which stays each player's own
+  p.SetSharedQuestsSettings(
+    R"({"mode": "all", "denied": ["d1984:Skyrim.esm"]})");
+  Enter(p);
+  // a stage of the denied quest ran on the host's game alone: delivered
+  Act(p, 0, 0x14, "Game", "TeachWord", { WordFus() }, kGuestActor, 1, 0xd1984,
+      10);
+  REQUIRE(SnippetsTo(p, 1).size() == 1);
+  // a stage of a relayed quest (Skyrim.esm QUST 0x39645 MS13,
+  // QuestStageTest's, stage 10): the guest's own game ran it and made the act
+  // itself
+  p.Messages().clear();
+  {
+    LogCapture log;
+    Act(p, 0, 0x14, "Game", "TeachWord", { WordFus() }, kGuestActor, 1,
+        0x39645, 10);
+    REQUIRE(SnippetsTo(p, 1).empty());
+    REQUIRE(log.Count("folded, not delivered") == 1);
+  }
+  // the reporter's own player acting: its own game ran it
+  Act(p, 0, 0x14, "Game", "TeachWord", { WordFus() }, kHostActor);
+  // a quit is the seat's own
+  Act(p, 0, 0x14, "Debug", "QuitGame", {}, kGuestActor);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  REQUIRE(SnippetsTo(p, 1).empty());
+  Leave(p);
+  p.SetSharedQuestsSettings("[]");
+}
+
 TEST_CASE("A reporter's script calls past its budget are refused and relayed "
           "to nobody",
           "[ScriptCall][espm]")

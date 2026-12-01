@@ -132,6 +132,11 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     // the client's 3D keep)
     ("CreateActorProps", "looks"),
     ("SpSnippet", "keep"),
+    // the one script channel's acting player, question and answer
+    // (SCHEMA_VERSION 68)
+    ("SpSnippet", "acting"),
+    ("SpSnippet", "question"),
+    ("SpSnippet", "answer"),
     // the summon's bind, its caster alone (SCHEMA_VERSION 57)
     ("CreateActorProps", "ownLocal"),
     // the summon's arrival art for its watchers (SCHEMA_VERSION 59)
@@ -174,6 +179,8 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("DropItem", "ownerId"),
     // a fine's gold (SCHEMA_VERSION 67)
     ("CrimeGold", "paidGold"),
+    // a movement sample's turn rate (SCHEMA_VERSION 70)
+    ("MovementData", "turnRate"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,

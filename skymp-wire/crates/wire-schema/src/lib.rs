@@ -314,8 +314,24 @@ use bounded::{String, Vec};
 /// 67: CrimeGold's optional `paid_gold`, the gold the player's own engine
 /// paid as it set the bounty (a fine), so the record pays it too. A 66 peer
 /// would misread every CrimeGold.
+/// 68: the one script channel: ScriptCall's optional `forward` (a call the
+/// sender skipped, for its owner: a state call on another seat's subject, or
+/// a question about the acting player for that player's own game), `cause`
+/// (what started it, delivered once), `acting` (the player who acted) and
+/// `answer` (a player's game's answer about itself); SpSnippet's `acting`,
+/// `question` and `answer`. A 67 peer would misread every ScriptCall and
+/// SpSnippet.
+/// 69: RelayedActivation's optional `event` (a script event the owner's
+/// engine sends to the object's scripts alone: OnActivate, OnHit,
+/// OnItemAdded, OnItemRemoved, OnMagicEffectApply) with its `source`,
+/// `projectile`, `count` and `flags`: an act another seat made on an object
+/// this seat owns. A 68 peer would misread every RelayedActivation.
+/// 70: UpdateMovement's optional `turn_rate`, the turn rate the sender's
+/// engine stepped the actor at, so another seat's copy of it turns at that
+/// rate and its graph plays the turn. A 69 peer would misread every
+/// UpdateMovement.
 /// MsgTypes 84 to 87 (wire ids 92 to 95) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 67;
+pub const SCHEMA_VERSION: u16 = 70;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1060,9 +1076,9 @@ const TABLE: [Row; 96] = [
     row("ChangeFormApply", 74, 136 * KIB, S2C),
     // eleven arguments at SNIPPET_STRING's 16 KiB each, the four names at
     // PAPYRUS_NAME and, since SCHEMA_VERSION 44, 255 landings at ten varint
-    // bytes each, with room (183,365 bytes at the fullest, pinned by the size
-    // test; ADR-068, the leveled roll's landings)
-    row("ScriptCall", 75, 180 * KIB, C2S),
+    // bytes each, and since SCHEMA_VERSION 68 an answer at SNIPPET_STRING,
+    // with room (199,784 bytes at the fullest, pinned by the size test)
+    row("ScriptCall", 75, 200 * KIB, C2S),
     // a reference's script record (ADR-068 rung 3): under the 256 KiB
     // the transport takes from a client, with room over the 160 KiB answer
     // the owner's native refuses past (its JSON, which postcard spells
@@ -1586,8 +1602,9 @@ mod tests {
     /// each a string at SNIPPET_STRING, every name at PAPYRUS_NAME, every
     /// number a five-byte varint, since SCHEMA_VERSION 44 (`landed`)
     /// 255 landings, each an item and a count at five varint bytes
-    /// apiece, and since SCHEMA_VERSION 55 (the spell channel) a creation's
-    /// result and every argument marked as a created reference.
+    /// apiece, since SCHEMA_VERSION 55 (the spell channel) a creation's
+    /// result and every argument marked as a created reference, and since
+    /// SCHEMA_VERSION 68 a forward's mark.
     fn script_call_at_its_caps() -> skymp::ScriptCall {
         let name = || -> String<{ cap::PAPYRUS_NAME }> { "x".repeat(cap::PAPYRUS_NAME).try_into().unwrap_or_default() };
         skymp::ScriptCall {
@@ -1606,6 +1623,10 @@ mod tests {
             landed: (0..cap::SCRIPT_CALL_LANDED).map(|_| ItemDelta { item: FormId(u32::MAX), count: i32::MIN }).collect::<alloc::vec::Vec<_>>().try_into().ok(),
             placed: Some(u32::MAX),
             local_args: Some(u16::MAX),
+            forward: Some(true),
+            cause: Some(skymp::ScriptCause { kind: u8::MAX, form: u32::MAX, n: u32::MAX }),
+            acting: Some(u32::MAX),
+            answer: Some(skymp::SnippetArg::String("x".repeat(cap::SNIPPET_STRING).try_into().unwrap_or_default())),
             ..Default::default()
         }
     }
@@ -1620,12 +1641,15 @@ mod tests {
         // 180,812 before SCHEMA_VERSION 44, then the landings' presence byte,
         // their two-byte length and 255 of ten bytes (the table's comment),
         // and since SCHEMA_VERSION 55 `placed` (a presence byte and five)
-        // and `local_args` (a presence byte and three)
-        assert_eq!(bytes.len(), 183_375);
+        // and `local_args` (a presence byte and three), and since
+        // SCHEMA_VERSION 68 `forward` (a presence byte and one), `cause` (a
+        // presence byte and eleven), `acting` (one and five) and `answer` (a
+        // presence byte, the string's tag and length, and SNIPPET_STRING)
+        assert_eq!(bytes.len(), 199_784);
         assert!(bytes.len() <= Message::max_len(m.wire_id()).unwrap_or(0));
         // an absent landing costs its presence byte alone
         let plain = Message::ScriptCall(skymp::ScriptCall { landed: None, ..script_call_at_its_caps() });
-        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(180_823));
+        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(197_232));
         // a 256th landing fails at the bound, before any check
         let over: Result<bounded::Vec<ItemDelta, { cap::SCRIPT_CALL_LANDED }>, _> = (0..=cap::SCRIPT_CALL_LANDED).map(|_| ItemDelta { item: FormId(0xf), count: 1 }).collect::<alloc::vec::Vec<_>>().try_into();
         assert!(over.is_err());
@@ -2276,10 +2300,12 @@ mod tests {
         // SCHEMA_VERSION 40: the relay's longest entry is its
         // wire id, two five-byte varints and the entry's presence and byte,
         // and since SCHEMA_VERSION 60 the absent inventory's presence
-        // byte; the report's two ten-byte varints, the flag and the same two.
-        // The relay's cap is SetInventory's, for the presser's inventory
+        // byte, and since SCHEMA_VERSION 69 the absent script event's five
+        // presence bytes; the report's two ten-byte varints, the flag and the
+        // same two. The relay's cap is SetInventory's, for the presser's
+        // inventory
         let relay = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, entry: Some(skymp::ENTRY_LEAVE), ..Default::default() });
-        assert_eq!(postcard::to_allocvec(&relay).map(|b| b.len()), Ok(14));
+        assert_eq!(postcard::to_allocvec(&relay).map(|b| b.len()), Ok(19));
         assert_eq!(Message::max_len(relay.wire_id()), Some(2 * MIB));
         let report = Message::Activate(skymp::Activate {
             data: skymp::ActivateData { caster: u64::MAX, target: u64::MAX, entry: Some(skymp::ENTRY_ENTER), ..Default::default() },
@@ -2287,10 +2313,10 @@ mod tests {
         });
         assert_eq!(postcard::to_allocvec(&report).map(|b| b.len()), Ok(24));
         assert_eq!(Message::max_len(report.wire_id()), Some(64));
-        // an absent entry and an absent inventory cost their presence bytes
-        // alone
+        // an absent entry, an absent inventory and an absent script event
+        // cost their presence bytes alone
         let plain = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, ..Default::default() });
-        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(13));
+        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(18));
     }
 
     #[test]

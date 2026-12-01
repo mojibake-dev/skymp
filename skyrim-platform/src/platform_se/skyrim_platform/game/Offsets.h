@@ -23,6 +23,14 @@ inline REL::Relocation<std::uintptr_t> FrameUpdate{
 // and offset are unread, and the hook installs on AE runtimes only.
 inline REL::Relocation<std::uintptr_t> QuitShutdownCall{ REL::ID(36544),
                                                          0x1ae };
+// CalculateDetection (Address Library 37774, 0x690870 on 1.6.1170) and the
+// Actor::GetHostileToActor (37537, 0x679f10; CommonLibSSE-NG
+// include/RE/Offsets.h:13's AE id) its noise gate calls; the hearing hooks'
+// sites in it are FigureNoise.h's, a static read.
+// AE only: the SE ids are unread, and the hooks install on AE
+// runtimes only.
+inline REL::Relocation<std::uintptr_t> CalculateDetection{ REL::ID(37774) };
+inline REL::Relocation<std::uintptr_t> GetHostileToActor{ REL::ID(37537) };
 inline REL::Relocation<std::uintptr_t> SendEvent{ RELOCATION_ID(98077,
                                                                 104800) };
 // ADR-062 decision 2 (the latent path):
@@ -36,6 +44,15 @@ inline REL::Relocation<std::uintptr_t> SendEvent{ RELOCATION_ID(98077,
 // are CommonLib's, as SendEvent's.
 inline REL::Relocation<std::uintptr_t> NativeFunctionCall{ RELOCATION_ID(
   97923, 104651) };
+// the VM's comparator of two values, `int32 (CodeTasklet*, const Variable*
+// lhs, const Variable* rhs)`: 0 for equal objects (the same Object, or two
+// with one handle), -1 for unequal ones; its callers are the interpreter's
+// kCMP_EQ to kCMP_GTE handlers (105196 to 105200; the four ordering ones
+// refuse objects before it) and the array finds (105211), and it recurses
+// for arrays with the same tasklet. Address Library 105220 on 1.6.1170
+// (0x1469f00). Not in
+// CommonLibSSE-NG, the SE id unread: AE only
+inline REL::Relocation<std::uintptr_t> ObjectCompare{ REL::ID(105220) };
 inline REL::Relocation<std::uintptr_t> DrawSheatheWeaponPC{ RELOCATION_ID(
   40232, 41235) };
 inline REL::Relocation<std::uintptr_t> DrawSheatheWeaponActor{ RELOCATION_ID(

@@ -420,8 +420,9 @@ Napi::Value PuppetApi::GetPackageDestinationCells(
   return res;
 }
 
-// setPuppetLocomotion(actorFormId, speed, directionDeg, turnRateDeg): the
-// relayed sample a puppet's graph is fed from, stored under the registry's
+// setPuppetLocomotion(actorFormId, speed, directionDeg, turnRateDeg,
+// headingDeg): the relayed sample a puppet's graph and heading are fed from
+// (headingDeg optional), stored under the registry's
 // lock on the JS thread (no game call); false when the actor is not a
 // puppet (the sample is kept anyway for the next demote)
 Napi::Value PuppetApi::SetPuppetLocomotion(const Napi::CallbackInfo& info)
@@ -431,6 +432,11 @@ Napi::Value PuppetApi::SetPuppetLocomotion(const Napi::CallbackInfo& info)
   sample.speed = NapiHelper::ExtractFloat(info[1], "speed");
   sample.directionDeg = NapiHelper::ExtractFloat(info[2], "directionDeg");
   sample.turnRateDeg = NapiHelper::ExtractFloat(info[3], "turnRateDeg");
+  sample.hasHeading =
+    info.Length() > 4 && !info[4].IsUndefined() && !info[4].IsNull();
+  if (sample.hasHeading) {
+    sample.headingDeg = NapiHelper::ExtractFloat(info[4], "headingDeg");
+  }
   Puppets::SetLocomotion(actorFormId, sample);
   return Napi::Boolean::New(info.Env(), Puppets::Is(actorFormId));
 }
@@ -505,6 +511,18 @@ Napi::Value PuppetApi::IsHosted(const Napi::CallbackInfo& info)
 // base id and count pairs, at most kMaxItemStacks of them, each base and
 // count above 0; the scope answers an item count on the figure from it. False,
 // nothing stored, for items on any other stage or items of another shape
+Napi::Value PuppetApi::SetPlayerLook(const Napi::CallbackInfo& info)
+{
+  const auto player = NapiHelper::ExtractUInt32(info[0], "player");
+  const auto target = NapiHelper::ExtractUInt32(info[1], "target");
+  const bool los = NapiHelper::ExtractBoolean(info[2], "los");
+  if (player < 0xff000000 || target == 0 || target >= 0xff000000) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  ActingScope::Looks::Set(player, target, los);
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 Napi::Value PuppetApi::SetActingPlayer(const Napi::CallbackInfo& info)
 {
   const auto questId = NapiHelper::ExtractUInt32(info[0], "questId");

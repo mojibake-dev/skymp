@@ -195,6 +195,7 @@ mod tests {
                 is_weap_drawn: false,
                 is_dead: false,
                 look_at: None,
+                turn_rate: None,
             },
         })
     }
@@ -454,11 +455,22 @@ mod tests {
     /// the PlaceAtMe of the wall 0x1a098529 on
     /// the player, its result the caster's 0xff0008fa (`placed`), and the
     /// wall's shader 0x1a0735e7 played on that reference, marked as the
-    /// sender's created one (`localArgs` bit 0).
+    /// sender's created one (`localArgs` bit 0). 9 (SCHEMA_VERSION 68, the
+    /// forward) is a guest's dialogue fragment's
+    /// unlock of Whiterun's gate, Skyrim.esm 0x1b1f1, which the host's game
+    /// owns: Lock(false, false) as the guest's engine skipped it, sent on to
+    /// the gate's owner (`forward`); the fragment's script is unread, so
+    /// `caller` and `handler` are empty. 10 to 12 (SCHEMA_VERSION 68, the one
+    /// script channel): the host's word wall script asking whether the guest
+    /// (actor 0xff000001) sees the wall's look marker 0x709d4 (a question: 0x14
+    /// with `acting`, its cause the guest's relayed entry of the wall's
+    /// trigger 0x709d2), the guest's game's answer about its own player, and
+    /// the gate's unlock with its cause, stage 10 of the gate quest 0xd1984,
+    /// and the guest as its acting player.
     #[test]
     fn script_call_fixtures_validate_as_named() {
         use wire_validate::{validate_server, Reject};
-        let verdicts: [(&str, Result<(), Reject>); 9] = [
+        let verdicts: [(&str, Result<(), Reject>); 13] = [
             ("75-ScriptCall-0.json", Ok(())),
             ("75-ScriptCall-1.json", Ok(())),
             ("75-ScriptCall-2.json", Ok(())),
@@ -468,6 +480,10 @@ mod tests {
             ("75-ScriptCall-6.json", Ok(())),
             ("75-ScriptCall-7.json", Ok(())),
             ("75-ScriptCall-8.json", Ok(())),
+            ("75-ScriptCall-9.json", Ok(())),
+            ("75-ScriptCall-10.json", Ok(())),
+            ("75-ScriptCall-11.json", Ok(())),
+            ("75-ScriptCall-12.json", Ok(())),
         ];
         for (name, want) in verdicts {
             let text = std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
@@ -1111,7 +1127,7 @@ mod tests {
         // the shape's verdict, and a client's (the relay is the server's,
         // which the transport refuses from a client by direction)
         type Verdict = (&'static str, Result<(), Reject>, Option<Result<(), Reject>>);
-        let verdicts: [Verdict; 6] = [
+        let verdicts: [Verdict; 9] = [
             ("06-Activate-2.json", Ok(()), Some(Ok(()))),
             ("06-Activate-3.json", Err(Reject::Range), Some(Err(Reject::Range))),
             ("70-RelayedActivation-2.json", Ok(()), None),
@@ -1121,6 +1137,14 @@ mod tests {
             // (the claw 0x39647, one stack), and the same record on an entry
             ("70-RelayedActivation-4.json", Ok(()), None),
             ("70-RelayedActivation-5.json", Err(Reject::Range), None),
+            // the one script channel's events (SCHEMA_VERSION 69): the
+            // guest's sneak arrow (Iron Arrow 0x1397d, projectile 0x3be11)
+            // hitting a training dummy 0x7f817 the host owns, sent to the
+            // host as OnHit; two lockpicks 0xa the guest put in the chest
+            // 0x371e9, OnItemAdded; and an OnHit carrying a count
+            ("70-RelayedActivation-6.json", Ok(()), None),
+            ("70-RelayedActivation-7.json", Ok(()), None),
+            ("70-RelayedActivation-8.json", Err(Reject::Range), None),
         ];
         for (name, shape, from_client) in verdicts {
             let m = recognize(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));

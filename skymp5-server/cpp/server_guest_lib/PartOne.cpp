@@ -3471,6 +3471,28 @@ void ApplyHostDecisions(PartOne& partOne,
         }
         break;
       }
+      case skymp::rules::HostKind::HoldEnded: {
+        // a hold in another host's cell (ADR-047's margin) ended with
+        // its holder's unload of the cell or its departure: the cell's rule
+        // names its host again and the word follows, as a claim's end has
+        // it, so the host's game runs the actor instead of keeping a puppet
+        // nobody simulates (which a dialogue's claim on it could never
+        // reach: the claim moves no simulator, so no word answers it)
+        auto& form = partOne.worldState.LookupFormByIdNoLoad(d.actor);
+        MpActor* actor = form ? form->AsActor() : nullptr;
+        const uint32_t simulator = actor ? partOne.SimulatorOf(*actor) : 0u;
+        spdlog::info("[verb:npc-handoff] the hold on {:x} in cell {:x} "
+                     "ended with its holder {:x}'s {}; {:x} simulates it",
+                     d.actor, d.cell, d.player,
+                     d.why == 1 ? "departure" : "unload", simulator);
+        if (actor && simulator != 0 && simulator != d.player) {
+          if (MpActor* sim = PlayerActor(partOne, simulator)) {
+            partOne.SendActorKeyframe(*actor, *sim);
+          }
+          actor->UpdateHoster(simulator);
+        }
+        break;
+      }
       case skymp::rules::HostKind::SummonGone: {
         // ADR-060 as amended:
         // a departure dispels what its player summoned: the
@@ -5410,21 +5432,26 @@ size_t PartOne::SendPropOwnerWord(uint32_t refr, uint32_t player,
   word.refr = refr;
   word.player = player;
   word.epoch = epoch;
+  const MpActor* except = nullptr;
+  if (exceptActor != 0) {
+    const auto& exceptForm = worldState.LookupFormByIdNoLoad(exceptActor);
+    except = exceptForm ? exceptForm->AsActor() : nullptr;
+  }
+  // the prop's owner, the cell's host whose engine simulates the props it
+  // hears no other owner for, wherever its player stands, and its other
+  // listeners
   size_t told = 0;
-  for (auto listener : prop->GetActorListeners()) {
-    if (exceptActor != 0 && listener->GetFormId() == exceptActor) {
-      continue;
-    }
-    const auto userId = serverState.UserByActor(listener);
+  prop->SendToOwnerAndActorListeners(except, true, [&](MpActor& to, bool) {
+    const auto userId = to.GetUserId();
     // a game mid-departure hears nothing (physics rung 5: a thrall the
     // departure kills is worded at its death, and its leaving commander is
-    // still its listener; the departure's own returns skip it by exceptActor)
-    if (userId != Networking::InvalidUserId &&
-        userId != serverState.disconnectingUserId) {
+    // still its listener; the departure's own returns skip it by
+    // exceptActor)
+    if (userId != serverState.disconnectingUserId) {
       GetSendTarget().Send(userId, word, true);
       ++told;
     }
-  }
+  });
   return told;
 }
 

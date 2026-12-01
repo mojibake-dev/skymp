@@ -3081,8 +3081,15 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
   if (!msg.data.isSecondActivation) {
     NoteActivation(*targetPtr, std::chrono::steady_clock::now());
   }
-  if (msg.data.caster == 0x14 && !msg.data.isSecondActivation) {
-    RelayActivationToHost(*ac, *targetPtr);
+  // the activation goes to the object's owner: a player's own, and an
+  // actor's the reporter simulates (its report, checked above)
+  if (!msg.data.isSecondActivation) {
+    if (msg.data.caster == 0x14) {
+      RelayActivationToHost(*ac, *targetPtr);
+    } else if (MpActor* casterActor = caster.AsActor()) {
+      constexpr bool kActorOfTheReporter = false;
+      RelayActivationToHost(*casterActor, *targetPtr, kActorOfTheReporter);
+    }
   }
 
   constexpr bool kDefaultProcessingOnlyFalse = false;
@@ -3159,7 +3166,17 @@ void ActionListener::OnPutItem(const RawMessageData& rawMsgData,
   if (!ContainerMoveWithinReach(*actor, ref, "put")) {
     return;
   }
+  const uint32_t before = ref.GetInventory().GetItemCount(entry.baseId);
   ref.PutItem(*actor, entry);
+  const uint32_t after = ref.GetInventory().GetItemCount(entry.baseId);
+  // a scripted container's owner runs its OnItemAdded for a move that landed
+  if (after > before) {
+    RelayedActivationMessage event;
+    event.event = RelayedActivationMessage::kEventItemAdded;
+    event.source = entry.baseId;
+    event.count = static_cast<int32_t>(after - before);
+    SendScriptEventToOwner(*actor, ref, event, "OnItemAdded");
+  }
 }
 
 void ActionListener::OnTakeItem(const RawMessageData& rawMsgData,
@@ -3204,7 +3221,17 @@ void ActionListener::OnTakeItem(const RawMessageData& rawMsgData,
   if (!ContainerMoveWithinReach(*actor, ref, "take")) {
     return;
   }
+  const uint32_t before = ref.GetInventory().GetItemCount(entry.baseId);
   ref.TakeItem(*actor, entry);
+  const uint32_t after = ref.GetInventory().GetItemCount(entry.baseId);
+  // and its OnItemRemoved for a take that landed
+  if (after < before) {
+    RelayedActivationMessage event;
+    event.event = RelayedActivationMessage::kEventItemRemoved;
+    event.source = entry.baseId;
+    event.count = static_cast<int32_t>(before - after);
+    SendScriptEventToOwner(*actor, ref, event, "OnItemRemoved");
+  }
 }
 
 namespace {
@@ -5496,16 +5523,13 @@ void ActionListener::OnObjectAnimation(const RawMessageData& rawMsgData,
   ObjectAnimationMessage relay;
   relay.refr = msg.refr;
   relay.event = msg.event;
-  size_t relayed = 0;
-  for (auto listener : refrPtr->GetActorListeners()) {
-    if (listener == reporter ||
-        partOne.serverState.UserByActor(listener) ==
-          Networking::InvalidUserId) {
-      continue;
-    }
-    listener->SendToUser(relay, true);
-    ++relayed;
-  }
+  // the reference's owner, wherever its player stands, and its other
+  // listeners
+  const size_t relayed =
+    refrPtr
+      ->SendToOwnerAndActorListeners(
+        reporter, true, [&](MpActor& to, bool) { to.SendToUser(relay, true); })
+      .sent;
   // every line keeps today's "<refr> animates <refr>" head, which
   // log readers count
   if (byUser && occupant && occupant != reporter) {
@@ -6997,6 +7021,44 @@ void ActionListener::OnCreatedCall(MpActor& reporter,
                msg.handler, verdict.seq, relayed);
 }
 
+namespace {
+// a digest of a script call's argument values (FNV-1a over each one's kind
+// and value), which the rule folds one cause's call by: the same native on
+// the same subject with other values is another call
+uint64_t ArgsDigest(
+  const std::vector<std::optional<
+    std::variant<bool, double, std::string, SpSnippetObjectArgument>>>& args)
+{
+  uint64_t h = 1469598103934665603ull;
+  const auto mix = [&h](const void* data, size_t n) {
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < n; ++i) {
+      h ^= bytes[i];
+      h *= 1099511628211ull;
+    }
+  };
+  for (const auto& arg : args) {
+    const unsigned char kind =
+      arg ? static_cast<unsigned char>(arg->index() + 1) : 0;
+    mix(&kind, 1);
+    if (!arg) {
+      continue;
+    }
+    if (const bool* b = std::get_if<bool>(&*arg)) {
+      const unsigned char v = *b ? 1 : 0;
+      mix(&v, 1);
+    } else if (const double* d = std::get_if<double>(&*arg)) {
+      mix(d, sizeof(*d));
+    } else if (const std::string* s = std::get_if<std::string>(&*arg)) {
+      mix(s->data(), s->size());
+    } else if (const auto* o = std::get_if<SpSnippetObjectArgument>(&*arg)) {
+      mix(&o->formId, sizeof(o->formId));
+    }
+  }
+  return h;
+}
+}
+
 void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
                                   const ScriptCallMessage& msg)
 {
@@ -7030,7 +7092,8 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   // a refusal's line, either step's: one a minute per reporter and code, the
   // rest counted (OnChangeForm's shape): a script repeats its call at every
   // turn
-  const auto refused = [&](const skymp::rules::ScriptCallVerdict& verdict) {
+  const auto refused = [&](const skymp::rules::ScriptCallVerdict& verdict,
+                           const char* outcome = "refused") {
     const auto now = std::chrono::steady_clock::now();
     auto& [since, count] = scriptCallRefusals[{
       reporter->GetFormId(), static_cast<uint8_t>(verdict.code) }];
@@ -7040,10 +7103,10 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
       return;
     }
     spdlog::info("[verb:scripts] {}: {:x} reports {}.{} on {:x} (epoch {}, "
-                 "from {}.{}): {}; refused, {} since the last line",
+                 "from {}.{}): {}; {}, {} since the last line",
                  std::string(verdict.name), reporter->GetFormId(), msg.cls,
                  msg.fn, msg.selfId, msg.epoch, msg.caller, msg.handler,
-                 std::string(verdict.why), count);
+                 std::string(verdict.why), outcome, count);
     since = now;
     count = 0;
   };
@@ -7052,8 +7115,20 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   // a row or arguments the table refuses, a subject the reporter may not
   // name; a refusal here costs no lookup
   auto& scriptCalls = partOne.GetScriptCalls();
-  const auto shape = scriptCalls.shape(at.row, argSlice, reporter->GetFormId(),
-                                       msg.selfId, MonotonicMs());
+  // the forward: a state call the reporter's engine skipped on
+  // a subject it does not own, for that subject's owner to run
+  const bool forward = msg.forward.value_or(false);
+  // the one script channel: a player's game's answer to a question about its
+  // own player, for the seats that asked
+  const bool answering = msg.answer.has_value();
+  const auto shape = answering
+    ? scriptCalls.shape_answer(at.row, argSlice, reporter->GetFormId(),
+                               msg.selfId, MonotonicMs())
+    : forward
+    ? scriptCalls.shape_forward(at.row, argSlice, reporter->GetFormId(),
+                                msg.selfId, MonotonicMs())
+    : scriptCalls.shape(at.row, argSlice, reporter->GetFormId(), msg.selfId,
+                        MonotonicMs());
   if (shape.code != skymp::rules::ScriptCallCode::Accepted) {
     refused(shape);
     return;
@@ -7168,7 +7243,9 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
     } else if (subject->GetBaseType() == "DOOR" ||
                subject->GetBaseType() == "CONT") {
       facts.subject_kind = 2;
-      if (recordRow) {
+      // a forward to a door's or a container's owner reads its cell's host
+      // as a record row does (a guest's unlock of a gate the host owns)
+      if (recordRow || forward) {
         place.emplace(
           subject->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
           subject->GetPos());
@@ -7247,11 +7324,38 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
     facts.cause_live = markerCause.live;
   }
 
+  // the one script channel's facts: the player who acted (a question's
+  // audience), what started the call, the argument values a cause's call is
+  // folded by, and whether a quest stage cause reached every seat
+  facts.acting = msg.acting.value_or(0);
+  if (facts.acting != 0) {
+    auto* actingActor = dynamic_cast<MpActor*>(
+      partOne.worldState.LookupFormById(facts.acting).get());
+    facts.acting_other = actingActor && actingActor != reporter &&
+      partOne.serverState.UserByActor(actingActor) !=
+        Networking::InvalidUserId;
+  }
+  if (msg.cause) {
+    facts.origin_kind = static_cast<uint8_t>(msg.cause->kind);
+    facts.origin_form = msg.cause->form;
+    facts.origin_n = msg.cause->n;
+    if (msg.cause->kind == 1) {
+      facts.origin_relayed =
+        partOne.CheckSharedQuest(FormDesc::FromFormId(
+          msg.cause->form, partOne.worldState.espmFiles)) == 0;
+    }
+  }
+  facts.args_digest = ArgsDigest(msg.args);
+
   // the owner step on the shaped call, over its subject's facts
   const auto verdict = scriptCalls.owner(facts);
   if (verdict.code == skymp::rules::ScriptCallCode::Skipped) {
     // a door's open is isOpen's (Activate's path), not an animation; so is a
-    // container's lid (OnObjectAnimation's rule)
+    // container's lid (OnObjectAnimation's rule). A
+    // forward folded by its cause says why, one line a minute
+    if (!std::string(verdict.why).empty()) {
+      refused(verdict, "folded, not delivered");
+    }
     return;
   }
   if (verdict.code != skymp::rules::ScriptCallCode::Accepted) {
@@ -7264,6 +7368,69 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   // `akTarget.ProcessTrapHit(self, ...)`) hit an actor it simulates, noted
   // as that actor's death evidence (NoteTrapHit; R2, recorded, the numbers
   // never judged)
+  // the one script channel's question, answer and act: a read only a
+  // player's own game can answer (its camera's look), asked by a script
+  // another seat runs for that player, goes to that player's game alone as
+  // the same native on its own player (audience 4); that game's answer goes
+  // to the seats that asked (audience 5); what such a script does to that
+  // player (a word taught, a screen effect, a message) runs on that player's
+  // game alone as the same native, a method on the player on that game's own
+  // (audience 6), never on the game that ran the script. None names a
+  // reference of the server's
+  if (verdict.audience == 4 || verdict.audience == 5 ||
+      verdict.audience == 6) {
+    std::vector<std::optional<
+      std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+      askArgs;
+    for (uint8_t i : verdict.relay_args) {
+      if (i < msg.args.size()) {
+        askArgs.push_back(msg.args[i]);
+      }
+    }
+    const std::string askCls(verdict.relay_cls);
+    const std::string askFn(verdict.relay_fn);
+    SpSnippet ask(askCls.c_str(), askFn.c_str(), askArgs, verdict.relay_self);
+    if (verdict.audience == 6) {
+      const auto& form = partOne.worldState.LookupFormByIdNoLoad(facts.acting);
+      MpActor* player = form ? form->AsActor() : nullptr;
+      if (player) {
+        ask.Serve(player);
+      }
+      spdlog::info("[verb:scripts] {:x} acts {}.{} for {:x} (from {}.{}): {}",
+                   reporter->GetFormId(), msg.cls, msg.fn, facts.acting,
+                   msg.caller, msg.handler,
+                   player ? "sent to that player's own game alone"
+                          : "no such player, sent nowhere");
+      return;
+    }
+    if (verdict.audience == 4) {
+      const auto& form = partOne.worldState.LookupFormByIdNoLoad(facts.acting);
+      if (MpActor* player = form ? form->AsActor() : nullptr) {
+        ask.Ask(player);
+        spdlog::info("[verb:scripts] {:x} asks {:x}'s own game {}.{} (from "
+                     "{}.{}): sent",
+                     reporter->GetFormId(), facts.acting, msg.cls, msg.fn,
+                     msg.caller, msg.handler);
+      }
+      return;
+    }
+    size_t answered = 0;
+    if (msg.answer) {
+      const auto askers = scriptCalls.askers(reporter->GetFormId(), at.row,
+                                             facts.args_digest, MonotonicMs());
+      for (const uint32_t asker : askers) {
+        const auto& form = partOne.worldState.LookupFormByIdNoLoad(asker);
+        if (MpActor* seat = form ? form->AsActor() : nullptr) {
+          ask.Answer(seat, *msg.answer);
+          ++answered;
+        }
+      }
+    }
+    spdlog::info("[verb:scripts] {:x}'s own game answers {}.{}: sent to {} "
+                 "seat(s) that asked",
+                 reporter->GetFormId(), msg.cls, msg.fn, answered);
+    return;
+  }
   if (verdict.keep_evidence) {
     MpActor* hit = subject ? subject->AsActor() : nullptr;
     if (!hit) {
@@ -7409,7 +7576,8 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
     if (verdict.look && verdict.seq == 0) {
       relay.Serve(listener);
     } else {
-      relay.Relay(listener, verdict.seq, verdict.keep_look);
+      relay.Relay(listener, verdict.seq, verdict.keep_look,
+                  forward ? msg.acting.value_or(reporter->GetFormId()) : 0);
     }
     ++relayed;
   };
@@ -7445,6 +7613,15 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
                  reporter->GetFormId(), msg.cls, msg.fn, verdict.subject,
                  facts.cell, msg.epoch, msg.caller, msg.handler, seqWord,
                  relayed, whose, relayCls, relayFn);
+    return;
+  }
+  if (forward) {
+    spdlog::info("[verb:scripts] {:x} forwards {}.{} on {:x} in cell {:x} "
+                 "(from {}.{}): the call its own engine skipped, sent to the "
+                 "owner {:x}, seq {}, relayed to {} game(s)",
+                 reporter->GetFormId(), msg.cls, msg.fn, verdict.subject,
+                 facts.cell, msg.caller, msg.handler, facts.owner, verdict.seq,
+                 relayed);
     return;
   }
   if (verdict.event_arg >= 0) {
@@ -7778,6 +7955,25 @@ bool ActionListener::IsScriptedWorldObject(const MpObjectReference& target)
   return target.IsEspmForm() && scripted(target.GetFormId());
 }
 
+void ActionListener::SendScriptEventToOwner(MpActor& actor,
+                                            MpObjectReference& target,
+                                            RelayedActivationMessage event,
+                                            const char* what)
+{
+  if (!IsScriptedWorldObject(target)) {
+    return;
+  }
+  event.target = target.GetFormId();
+  event.caster = actor.GetFormId();
+  const auto out = target.SendToOwnerAndActorListeners(
+    &actor, false, [&](MpActor& to, bool) { to.SendToUser(event, true); });
+  if (out.toOwner) {
+    spdlog::info("[verb:owner] {:x}'s {} on {:x}: sent to its owner {:x} as "
+                 "the script event",
+                 actor.GetFormId(), what, target.GetFormId(), out.owner);
+  }
+}
+
 // a trigger volume's entry counts once, on its presser's owner, and a
 // world trigger's script runs on the cell's host, so a seat that does not
 // host the trigger's cell reports its own presser's entry (an Activate
@@ -8063,11 +8259,26 @@ void ActionListener::SweepHeldTriggerEntries(uint64_t nowMs)
   }
 }
 
-void ActionListener::RelayActivationToHost(MpActor& player,
-                                           MpObjectReference& target)
+void ActionListener::RelayActivationToHost(MpActor& caster,
+                                           MpObjectReference& target,
+                                           bool player)
 {
   const auto& baseType = target.GetBaseType();
   if (baseType != "ACTI" && baseType != "FURN") {
+    // a player's press of a scripted door, container, book, flora or item:
+    // the server ran its own consequence (a door's crossing, a container's
+    // menu, a pickup), and the owner's engine runs the object's OnActivate
+    // as a script event, with no default processing
+    static const std::set<std::string> kPressed = {
+      "DOOR", "CONT", "BOOK", "FLOR", "MISC", "WEAP", "ARMO",
+      "AMMO", "ALCH", "INGR", "KEYM", "SCRL", "SLGM", "LIGH"
+    };
+    if (player && kPressed.count(baseType)) {
+      RelayedActivationMessage event;
+      event.event = RelayedActivationMessage::kEventActivate;
+      event.presserInventory = caster.GetInventory();
+      SendScriptEventToOwner(caster, target, event, "OnActivate");
+    }
     return;
   }
   if (!IsScriptedWorldObject(target)) {
@@ -8083,14 +8294,15 @@ void ActionListener::RelayActivationToHost(MpActor& player,
   if (!host.hosted) {
     return;
   }
-  // every other game in the cell gets it: the host's, so the cell's
-  // simulation counts the press, and the guests', whose engines run the same
-  // script while the layer admits it everywhere (the hosted-cell gate's
-  // train replaces the guests' share with the host's animations, ADR-059
-  // decision 3); the sender's own engine ran it already
+  // the press goes to the object's owner, the cell's host whose engine runs
+  // the object's script, wherever the host's player stands in the cell, and
+  // to the object's other listeners, whose engines run the same script while
+  // the layer admits it everywhere (the hosted-cell gate's train replaces
+  // the guests' share with the host's animations, ADR-059 decision 3); the
+  // sender's own engine ran it already
   RelayedActivationMessage relay;
   relay.target = target.GetFormId();
-  relay.caster = player.GetFormId();
+  relay.caster = caster.GetFormId();
   // "go with b for 117": the host's
   // engine runs a guest's press for the guest inside its acting scope (the
   // client's ArmActivation), and a script there that counts an item on
@@ -8102,28 +8314,21 @@ void ActionListener::RelayActivationToHost(MpActor& player,
   // travels with the press it serves; no other game gets it, and a host's own
   // press sends it nowhere (the host's engine counts its own player)
   RelayedActivationMessage hostRelay = relay;
-  hostRelay.presserInventory = player.GetInventory();
-  size_t sent = 0;
-  bool toHost = false;
-  for (auto listener : target.GetActorListeners()) {
-    if (listener == &player) {
-      continue;
-    }
-    if (partOne.serverState.UserByActor(listener) !=
-        Networking::InvalidUserId) {
-      if (listener->GetFormId() == host.player) {
-        listener->SendToUser(hostRelay, true);
-        toHost = true;
-      } else {
-        listener->SendToUser(relay, true);
-      }
-      ++sent;
-    }
-  }
+  hostRelay.presserInventory = caster.GetInventory();
+  // a player's press goes to the owner and the object's other listeners, its
+  // own engine having run it; an actor's press its simulator reports goes to
+  // the owner alone, and is the owner's run already when the owner reports it
+  const MpActor* ranIt = player ? &caster : partOne.worldState.HostOf(caster);
+  const auto out = target.SendToOwnerAndActorListeners(
+    ranIt, player, [&](MpActor& to, bool owner) {
+      to.SendToUser(owner ? hostRelay : relay, true);
+    });
+  const size_t sent = out.sent;
+  const bool toHost = out.toOwner;
   spdlog::info(
     "[verb:traps] {:x} activates {:x} in cell {:x} (its host {:x}): "
     "relayed to {} other game(s){}",
-    player.GetFormId(), target.GetFormId(), *cell, host.player, sent,
+    caster.GetFormId(), target.GetFormId(), *cell, host.player, sent,
     toHost ? fmt::format(", the presser's record ({} stack(s)) to its host",
                          hostRelay.presserInventory->entries.size())
            : std::string());
@@ -8360,17 +8565,14 @@ void ActionListener::OnLinkedActivation(const RawMessageData& rawMsgData,
   RelayedActivationMessage relay;
   relay.target = targetPtr->GetFormId();
   relay.caster = casterId;
-  size_t sent = 0;
-  for (auto listener : targetPtr->GetActorListeners()) {
-    if (listener == &reporter) {
-      continue;
-    }
-    if (partOne.serverState.UserByActor(listener) !=
-        Networking::InvalidUserId) {
-      listener->SendToUser(relay, true);
-      ++sent;
-    }
-  }
+  // the target's owner, whose engine runs its scripts, wherever its player
+  // stands, and its other listeners
+  const size_t sent =
+    targetPtr
+      ->SendToOwnerAndActorListeners(
+        &reporter, true,
+        [&](MpActor& to, bool) { to.SendToUser(relay, true); })
+      .sent;
   if (firing.code == skymp::rules::TriggerFiringCode::Loader) {
     spdlog::info("[verb:traps] {:x} activates {:x} in cell {:x} ({:x} reports "
                  "with the cell loaded, its firing): relayed to {} game(s)",
@@ -8733,16 +8935,14 @@ void ActionListener::OnDestructionStage(const RawMessageData& rawMsgData,
   relay.stage = after.stage;
   relay.destroyed = after.destroyed;
   relay.served = false;
-  size_t relayed = 0;
-  for (auto listener : refrPtr->GetActorListeners()) {
-    if (listener == reporter ||
-        partOne.serverState.UserByActor(listener) ==
-          Networking::InvalidUserId) {
-      continue;
-    }
-    listener->SendToUser(relay, true);
-    ++relayed;
-  }
+  // the reference's owner, whose engine runs its scripts (a destructible's
+  // OnDestructionStageChanged), wherever its player stands, and its other
+  // listeners
+  const size_t relayed =
+    refrPtr
+      ->SendToOwnerAndActorListeners(
+        reporter, true, [&](MpActor& to, bool) { to.SendToUser(relay, true); })
+      .sent;
   spdlog::info("[verb:traps] {:x} reports {:x} at stage {}, destroyed {}: "
                "recorded (the first report), relayed to {} game(s)",
                reporter->GetFormId(), msg.refr, msg.stage, msg.destroyed,
@@ -9567,18 +9767,17 @@ void ActionListener::OnPropTransform(const RawMessageData& rawMsgData,
       msg.asleep ? SetPosMode::Other : SetPosMode::CalledByUpdateMovement;
     prop->SetPos(pos, mode);
     prop->SetAngle(rot, mode);
-    size_t sent = 0;
-    for (auto listener : prop->GetActorListeners()) {
-      if (listener == myActor) {
-        continue;
-      }
-      const auto targetUserId = partOne.serverState.UserByActor(listener);
-      if (targetUserId != Networking::InvalidUserId) {
-        partOne.GetSendTarget().Send(targetUserId, rawMsgData.unparsed,
-                                     rawMsgData.unparsedLength, msg.asleep);
-        ++sent;
-      }
-    }
+    // the prop's owner, whose engine runs what it lands on (a pressure
+    // plate's trigger), wherever its player stands, and its other listeners
+    const size_t sent = prop
+                          ->SendToOwnerAndActorListeners(
+                            myActor, true,
+                            [&](MpActor& to, bool) {
+                              partOne.GetSendTarget().Send(
+                                to.GetUserId(), rawMsgData.unparsed,
+                                rawMsgData.unparsedLength, msg.asleep);
+                            })
+                          .sent;
     partOne.serverState.CountStream(
       rawMsgData.userId, static_cast<uint8_t>(MsgType::PropTransform), true);
     return sent;
@@ -9649,15 +9848,12 @@ void ActionListener::OnPropTransform(const RawMessageData& rawMsgData,
         bone.pos = { bone.pos[0] + shift.x, bone.pos[1] + shift.y,
                      bone.pos[2] + shift.z };
       }
-      size_t sent = 0;
-      for (auto listener : prop->GetActorListeners()) {
-        if (listener == myActor ||
-            listener->GetUserId() == Networking::InvalidUserId) {
-          continue;
-        }
-        listener->SendToUser(relay, true);
-        ++sent;
-      }
+      const size_t sent =
+        prop
+          ->SendToOwnerAndActorListeners(
+            myActor, true,
+            [&](MpActor& to, bool) { to.SendToUser(relay, true); })
+          .sent;
       partOne.serverState.CountStream(
         rawMsgData.userId, static_cast<uint8_t>(MsgType::PropTransform), true);
       const auto told =
@@ -10112,8 +10308,18 @@ ActionListener::ActivationSeenNear(
 }
 
 void ActionListener::OnActorDeath(const RawMessageData& rawMsgData,
-                                  const ActorDeathMessage& msg)
+                                  const ActorDeathMessage& reported)
 {
+  // A dying actor named as its own killer is no killer: such a report is read
+  // as naming none (its cause, a hit, read as unnamed), so the evidence for an
+  // unnamed cause (a trap beside the body, a fall, an activation) decides it.
+  ActorDeathMessage msg = reported;
+  if (msg.killer != 0 && msg.killer == msg.refrId) {
+    msg.killer = 0;
+    if (msg.cause == 4) {
+      msg.cause = 0;
+    }
+  }
   MpActor* reporter = partOne.serverState.ActorByUser(rawMsgData.userId);
   if (!reporter) {
     spdlog::warn("ActionListener::OnActorDeath - user {} has no actor; its "
@@ -13625,6 +13831,18 @@ void ActionListener::SendPapyrusOnHitEvent(MpActor* aggressor,
                                            MpObjectReference* target,
                                            const HitData& hitData)
 {
+  // a hit on a scripted world object: its owner's engine runs the object's
+  // OnHit (a web's, a destructible's) as a script event
+  if (aggressor && target && !target->AsActor()) {
+    RelayedActivationMessage event;
+    event.event = RelayedActivationMessage::kEventHit;
+    event.source = hitData.source;
+    event.projectile = hitData.projectile;
+    event.flags = (hitData.isPowerAttack ? 1u : 0u) |
+      (hitData.isSneakAttack ? 2u : 0u) | (hitData.isBashAttack ? 4u : 0u) |
+      (hitData.isHitBlocked ? 8u : 0u);
+    SendScriptEventToOwner(*aggressor, *target, event, "OnHit");
+  }
   auto& browser = partOne.worldState.GetEspm().GetBrowser();
   std::array<VarValue, 7> args;
   args[0] = VarValue(aggressor->ToGameObject()); // akAggressor

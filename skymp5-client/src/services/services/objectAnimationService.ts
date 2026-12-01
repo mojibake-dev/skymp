@@ -13,6 +13,8 @@ import { LOOK_KEEP_CODES, SpSnippetService } from './spSnippetService';
 import { ObjectReferenceEx } from '../../extensions/objectReferenceEx';
 import { localIdToRemoteId, remoteIdToLocalId, snippetIdToLocalId } from '../../view/worldViewMisc';
 import { logError, logLab, logTrace } from '../../logging';
+import { HELD_PLAY_MS, HeldPlays } from '../../sync/heldPlays';
+import { reapplyNow } from '../../sync/reapplyGate';
 
 // ADR-059 decision 3: the cell's host runs the
 // world scripts, so guests see what the host's engine SHOWS. On every seat
@@ -239,6 +241,7 @@ type LastAnimation = {
   looksShown: boolean;           // all of them played on the 3D now loaded
   actor: boolean;   // an actor's entry: its looks are its simulator's, not its cell's
   flips: number;    // HostService.ownerFlips at the looks' last owner test (pollOne)
+  answered?: boolean;  // this seat's own script's play the seam answered at once, shown once on this seat's graph (answeredAtOnce)
 };
 // the wire's cap on a record's graph variables (cap::GRAPH_VARS, UNMEASURED):
 // past it the longest unset name goes
@@ -355,6 +358,7 @@ export class ObjectAnimationService extends ClientListener {
     }
     this.controller.on('update', () => this.onUpdate());
     this.controller.on('update', () => this.pollLastAnimations());
+    this.controller.on('update', () => this.retryHeldPlays());
   }
 
   // a recorded lastAnimation arriving with a game-file reference's CreateActor
@@ -625,10 +629,59 @@ export class ObjectAnimationService extends ClientListener {
       // a later relay of the pillar supersedes a refused turn still queued
       this.pillarRelays.set(localId, (this.pillarRelays.get(localId) ?? 0) + 1);
     }
+    // a later relay of the reference supersedes a play held for it
+    this.heldPlays.drop(localId);
     const played = this.playRelayed(refr, event, "relayed", remoteRefr, true, keepSeq);
     const side = pillar && /^Trigger0[1-3]$/i.test(event) ? sideOfRecord(event) : undefined;
     if (!played && side !== undefined && this.controller.lookupListener(HostService).epochForActor(refr) === 0) {
       void this.settleRefusedTurn(localId, remoteRefr, event, side);
+    }
+    // a play the copy refused waits until its graph takes it (heldPlays.ts):
+    // a pillar's refused turn has its own settle above, and a play kept for a
+    // 3D not loaded yet is played at that load by the keep's poll
+    const keptForLoad = keepSeq !== undefined && this.keepEnabled && !refr.is3DLoaded() && this.keepsFor(refr, localId);
+    if (!played && !pillar && !keptForLoad) {
+      this.heldPlays.hold(localId, remoteRefr, event, Date.now());
+    }
+  }
+
+  // a graph state restored for the reference stands for every relay at or
+  // below its seq, so a play held for the copy's graph goes; true when one did
+  dropHeldPlay(localId: number): boolean {
+    const had = this.heldPlays.has(localId);
+    this.heldPlays.drop(localId);
+    return had;
+  }
+
+  // the held plays, each update: one whose copy's 3D is loaded is played
+  // again, and said once when its graph takes it or at the bound. A play
+  // taken here is no record of its own: its relay's keep already holds it.
+  // The update's context
+  private retryHeldPlays(): void {
+    if (this.heldPlays.size === 0) {
+      return;
+    }
+    const now = Date.now();
+    const { retry, expired } = this.heldPlays.due(now);
+    for (const play of expired) {
+      logLab('verb:scripts', `object animation ${play.remote.toString(16)} ${play.event} dropped: its copy's graph refused it for ${HELD_PLAY_MS} ms (relayed)`);
+    }
+    for (const play of retry) {
+      const refr = ObjectReference.from(this.sp.Game.getFormEx(play.id));
+      if (!refr) {
+        this.heldPlays.drop(play.id);
+        logLab('verb:scripts', `object animation ${play.remote.toString(16)} ${play.event} dropped: its reference is gone (relayed)`);
+        continue;
+      }
+      if (!refr.is3DLoaded()) {
+        continue;
+      }
+      const { played, jump } = this.playOn(refr, play.id, play.event, true);
+      if (!played) {
+        continue;
+      }
+      const taken = this.heldPlays.taken(play.id, now);
+      logLab('verb:scripts', `object animation ${play.remote.toString(16)} ${play.event} taken after ${taken ? taken.heldMs : 0} ms held: its copy's graph refused it first (relayed${jump})`);
     }
   }
 
@@ -797,6 +850,12 @@ export class ObjectAnimationService extends ClientListener {
   // alone: safe in the scriptCalls event's context, where no native runs
   noteScriptSide(localId: number, event: string) {
     this.scriptActs.set(localId, (this.scriptActs.get(localId) ?? 0) + 1);
+    // the script's newer act stands on the graph now: an earlier one answered
+    // with no 3D is no longer the one to show
+    const kept = this.lastAnimations.get(localId);
+    if (kept !== undefined) {
+      kept.answered = false;
+    }
     this.notePillar(localId, event);
     const side = sideOfRecord(event);
     if (side !== undefined) {
@@ -998,6 +1057,31 @@ export class ObjectAnimationService extends ClientListener {
     } finally {
       this.resyncing.delete(id);
     }
+  }
+
+  // an owned latent action this seat's own script ran that the seam answered
+  // at once (the platform's `answered`): the reference's 3D was not loaded
+  // here, or another player's press started the script, and this seat's
+  // engine advances that graph only near its own player. The script stands
+  // past the play while the graph never took it, and the pillar's own
+  // OnCellLoad turns the graph only once, from its first side. The play is
+  // kept as a relay's is and shown once by the 3D poll though this seat hosts
+  // the cell (reapplyGate), the side's jump first, so the graph stands where
+  // the script does: at once while the 3D is here (the graph takes it as it
+  // advances), else at the next 3D load. Called after noteScriptSide for the
+  // same call. JS state alone: the scriptCalls event's context
+  answeredAtOnce(localId: number, event: string): void {
+    const refr = ObjectReference.from(this.sp.Game.getFormEx(localId));
+    if (!refr) {
+      return;
+    }
+    this.keep(refr, localId, event, this.newestSeq(localId), false);
+    const kept = this.lastAnimations.get(localId);
+    if (kept === undefined || kept.event !== event) {
+      return;
+    }
+    kept.answered = true;
+    logLab('verb:scripts', `object animation ${localId.toString(16)} ${event}: this seat's script played it, answered at once, to be shown on this seat's graph`);
   }
 
   // rung 3: the object's last animation kept, the record's view (keepView, at
@@ -1605,8 +1689,11 @@ export class ObjectAnimationService extends ClientListener {
     if (!varsDue && !eventDue) {
       return;
     }
-    if (this.controller.lookupListener(HostService).epochForActor(refr) !== 0
-      || this.controller.lookupListener(ScriptStateService).viewOf(id) === 'pending') {
+    if (!reapplyNow({
+      hostedHere: this.controller.lookupListener(HostService).epochForActor(refr) !== 0,
+      viewPending: this.controller.lookupListener(ScriptStateService).viewOf(id) === 'pending',
+      answered: kept.answered === true,
+    })) {
       kept.lookAt = now + REAPPLY_WAIT_MS;
       return;
     }
@@ -1635,6 +1722,7 @@ export class ObjectAnimationService extends ClientListener {
       return;
     }
     kept.shown = true;
+    kept.answered = false;
     if (this.sayReapplied(id, now)) {
       logLab('verb:scripts', `object animation ${id.toString(16)} ${kept.event} re-applied at a 3D load (seq ${kept.seq}); ${played ? 'taken' : 'refused'}${kept.tries > 1 ? ` at try ${kept.tries}` : ''}${jump}`);
     }
@@ -1661,6 +1749,8 @@ export class ObjectAnimationService extends ClientListener {
   private pillars = new Set<number>();
   // R-C4: the relays each pillar took here, the queued turn's supersede test
   private pillarRelays = new Map<number, number>();
+  // relayed plays the copy's graph refused, tried again until taken
+  private heldPlays = new HeldPlays();
   private resyncing = new Set<number>();
   // this seat's script's animation acts per pillar (noteScriptSide), read by
   // placeOnSide's guard

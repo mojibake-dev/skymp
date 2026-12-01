@@ -5766,18 +5766,11 @@ void ActionListener::OnObjectAnimation(const RawMessageData& rawMsgData,
       served->second.count(LowerAscii(msg.event)) > 0;
   }
   const auto verdict = skymp::rules::object_animation_owner(facts);
-  // the script's owner raises OnAnimationEvent on its copy for the player's
-  // figure (RelayedActivation's kEventAnimation); no copy plays the event
-  // and nothing keeps it
-  if (verdict.code == skymp::rules::ObjectAnimationCode::Script) {
-    RelayedActivationMessage heard;
-    heard.event = RelayedActivationMessage::kEventAnimation;
-    heard.name = msg.event;
-    SendScriptEventToOwner(*reporter, *refrPtr, heard, "OnAnimationEvent");
-    return;
-  }
+  const bool toScript =
+    verdict.code == skymp::rules::ObjectAnimationCode::Script;
   const bool byUser = verdict.code == skymp::rules::ObjectAnimationCode::User;
-  if (!byUser && verdict.code != skymp::rules::ObjectAnimationCode::Host) {
+  if (!toScript && !byUser &&
+      verdict.code != skymp::rules::ObjectAnimationCode::Host) {
     spdlog::info("[verb:traps] {}: {:x} reports '{}' on {:x} in cell {:x}, {}",
                  std::string(verdict.name), reporter->GetFormId(), msg.event,
                  msg.refr, *cell, std::string(verdict.why));
@@ -5796,6 +5789,16 @@ void ActionListener::OnObjectAnimation(const RawMessageData& rawMsgData,
     return;
   }
   ++window.count;
+  // a heard event: the script's owner raises OnAnimationEvent on its copy
+  // for the player's figure (RelayedActivation's kEventAnimation); no copy
+  // plays the event and nothing keeps it
+  if (toScript) {
+    RelayedActivationMessage heard;
+    heard.event = RelayedActivationMessage::kEventAnimation;
+    heard.name = msg.event;
+    SendScriptEventToOwner(*reporter, *refrPtr, heard, "OnAnimationEvent");
+    return;
+  }
   if (verdict.keep) {
     refrPtr->SetLastAnimation(msg.event);
   }

@@ -7744,6 +7744,16 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
     facts.acting_other = actingActor && actingActor != reporter &&
       partOne.serverState.UserByActor(actingActor) !=
         Networking::InvalidUserId;
+    // the acting player's own use of the subject (wire-rules natives'
+    // use_by): ObjectReference.Activate forwarded with that player as its
+    // activator and default processing only, the engine's seat of a
+    // furniture's user, which the reporter's platform skipped on the figure
+    const bool* defaultOnly = msg.args.size() > 1 && msg.args[1]
+      ? std::get_if<bool>(&*msg.args[1])
+      : nullptr;
+    facts.acting_use = forward && NamesFunc(msg.cls, "ObjectReference") &&
+      NamesFunc(msg.fn, "Activate") && ObjectArgAt(msg, 0) == facts.acting &&
+      defaultOnly && *defaultOnly;
   }
   if (msg.cause) {
     facts.origin_kind = static_cast<uint8_t>(msg.cause->kind);
@@ -7812,6 +7822,28 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
                      "served to no game",
                      reporter->GetFormId(), msg.cls, msg.fn, OwnRowForm(msg),
                      facts.acting, msg.caller, msg.handler);
+        return;
+      }
+      // the acting player's own use of a reference is the server's own
+      // activation of it by that player, default processing only: the path
+      // the player's own press of a furniture takes (MpObjectReference's
+      // FURN branch: the occupant, and the player's game told to sit), so no
+      // game is handed the native. A refusal there (out of reach, occupied)
+      // is logged, and nothing sits
+      if (player && subject && facts.acting_use) {
+        std::string outcome = "run by the server as that player's own use";
+        try {
+          constexpr bool kDefaultProcessingOnly = true;
+          subject->Activate(*player, kDefaultProcessingOnly);
+        } catch (std::exception& e) {
+          outcome =
+            fmt::format("refused as that player's own use: {}", e.what());
+        }
+        spdlog::info("[verb:scripts] {:x} acts {}.{} on {:x} for {:x} (from "
+                     "{}.{}): {}, served to no game",
+                     reporter->GetFormId(), msg.cls, msg.fn,
+                     subject->GetFormId(), facts.acting, msg.caller,
+                     msg.handler, outcome);
         return;
       }
       if (player) {

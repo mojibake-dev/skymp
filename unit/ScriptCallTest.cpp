@@ -505,6 +505,124 @@ TEST_CASE("A host-run script's seat of the acting player at a mining "
   Leave(p);
 }
 
+TEST_CASE("A registration for an animation event on the acting player is "
+          "served to that player's own game, and the event that game then "
+          "hears reaches the furniture's owner as OnAnimationEvent, from "
+          "that player alone and for that event alone",
+          "[ScriptCall][espm]")
+{
+  constexpr uint32_t kMiningFurniture = 0x10d4bf;
+  PartOne& p = GetPartOne();
+  auto& furniture =
+    p.worldState.GetFormAt<MpObjectReference>(kMiningFurniture);
+  Enter(p, furniture.GetPos() + NiPoint3{ 60.f, 0.f, 0.f });
+  // a game's report of an event its own player's graph raised
+  const auto hear = [&](Networking::UserId user, const char* event) {
+    ObjectAnimationMessage msg;
+    msg.refr = kMiningFurniture;
+    msg.event = event;
+    msg.heard = true;
+    RawMessageData raw;
+    raw.userId = user;
+    p.GetActionListener().OnObjectAnimation(raw, msg);
+  };
+  // the script events and the plain animations sent to a user so far
+  const auto events = [&](Networking::UserId user) {
+    std::vector<RelayedActivationMessage> out;
+    for (auto& m : p.Messages()) {
+      const auto* relayed =
+        dynamic_cast<RelayedActivationMessage*>(m.message.get());
+      if (m.userId == user && relayed && relayed->event) {
+        out.push_back(*relayed);
+      }
+    }
+    return out;
+  };
+  const auto animations = [&] {
+    size_t n = 0;
+    for (auto& m : p.Messages()) {
+      n += dynamic_cast<ObjectAnimationMessage*>(m.message.get()) ? 1 : 0;
+    }
+    return n;
+  };
+
+  // before the script registered anything, the event is nobody's to report
+  {
+    LogCapture log;
+    hear(1, "AddToInventory");
+    REQUIRE(log.Count("E_OBJANIM_NOT_REGISTERED") == 1);
+  }
+  REQUIRE(events(0).empty());
+
+  // the furniture's script, run on the host for the guest, registers for
+  // the event on Game.GetPlayer(), the guest; the host's platform forwards
+  // it, and the guest's own game alone is told to register on its player
+  ScriptCallMessage listen;
+  listen.epoch = 0;
+  listen.selfId = kMiningFurniture;
+  listen.cls = "Form";
+  listen.fn = "RegisterForAnimationEvent";
+  listen.args = { FormArg(kGuestActor, "Actor"), Text("AddToInventory") };
+  listen.caller = "MineOreFurnitureScript";
+  listen.handler = "RegisterForEvents";
+  listen.forward = true;
+  listen.acting = kGuestActor;
+  RawMessageData host;
+  host.userId = 0;
+  {
+    LogCapture log;
+    p.GetActionListener().OnScriptCall(host, listen);
+    REQUIRE(log.Count("E_SCRIPTCALL") == 0);
+  }
+  const auto served = SnippetsTo(p, 1);
+  REQUIRE(served.size() == 1);
+  REQUIRE(served[0]["class"] == "Form");
+  REQUIRE(served[0]["function"] == "RegisterForAnimationEvent");
+  REQUIRE(served[0]["selfId"] == kMiningFurniture);
+  REQUIRE(served[0]["arguments"][0]["formId"] == 0x14);
+  REQUIRE(served[0]["arguments"][1] == "AddToInventory");
+  REQUIRE(SnippetsTo(p, 0).empty());
+  p.Messages().clear();
+
+  // the guest mines and its game hears the event: the host alone gets it,
+  // as OnAnimationEvent with the guest as its source; no copy plays it
+  hear(1, "addtoinventory");
+  const auto toHost = events(0);
+  REQUIRE(toHost.size() == 1);
+  REQUIRE(toHost[0].event ==
+          std::optional<uint32_t>(RelayedActivationMessage::kEventAnimation));
+  REQUIRE(toHost[0].target == kMiningFurniture);
+  REQUIRE(toHost[0].caster == kGuestActor);
+  REQUIRE(toHost[0].name == std::optional<std::string>("addtoinventory"));
+  REQUIRE(events(1).empty());
+  REQUIRE(animations() == 0);
+  p.Messages().clear();
+
+  // an event the script did not register for, and the same event from the
+  // host's game, are refused
+  {
+    LogCapture log;
+    hear(1, "IdleFurnitureExit");
+    hear(0, "AddToInventory");
+    REQUIRE(log.Count("E_OBJANIM_NOT_REGISTERED") == 2);
+  }
+  REQUIRE(events(0).empty());
+
+  // the script unregisters: the guest's game is told, and the event is
+  // nobody's again
+  listen.fn = "UnregisterForAnimationEvent";
+  p.GetActionListener().OnScriptCall(host, listen);
+  REQUIRE(SnippetsTo(p, 1).size() == 1);
+  p.Messages().clear();
+  {
+    LogCapture log;
+    hear(1, "AddToInventory");
+    REQUIRE(log.Count("E_OBJANIM_NOT_REGISTERED") == 1);
+  }
+  REQUIRE(events(0).empty());
+  Leave(p);
+}
+
 TEST_CASE("A guest's forwarded state call on a container the host's game "
           "owns is sent to the host alone, and the owner's own is refused",
           "[ScriptCall][espm]")

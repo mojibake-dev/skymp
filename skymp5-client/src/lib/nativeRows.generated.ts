@@ -37,6 +37,10 @@ export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "stand
   "Actor.ChangeHeadPart": "own",
   "ObjectReference.AddToMap": "marker",
   "Actor.SetActorValue": "ai",
+  "Faction.SetAlly": "world",
+  "Faction.SetEnemy": "world",
+  "Faction.SetReaction": "world",
+  "ActorBase.SetEssential": "world",
 };
 
 // the look rows as a relay names them (class.function in lower case): every

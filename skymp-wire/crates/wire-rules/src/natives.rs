@@ -3204,8 +3204,10 @@ mod tests {
         // GetItemCount (its acting-inventory hook): "62 of
         // 62 table rows bound". The flip's AddItem and
         // RemoveItem stay in place as the player's own inventory, so nine rows are
-        // the player's own, in player_own's order
-        assert_eq!(live().count(), 63);
+        // the player's own, in player_own's order; then the four writes to a
+        // form nobody owns (a faction's relation, an actor base's essential
+        // flag), appended
+        assert_eq!(live().count(), 67);
         let own: Vec<(&str, &str)> = live().filter(|r| r.keep == Keep::Record(RecordKind::PlayerOwn)).map(|r| (r.cls, r.func)).collect();
         assert_eq!(own, crate::player_own::rows().collect::<Vec<_>>());
         assert_eq!(own.len(), 9);
@@ -3276,6 +3278,11 @@ mod tests {
                 // AddToMap), one Bool its travel flag
                 assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::Everyone, Subject::SelfRef, Audience::Everyone, Relay::Never), "{name}");
                 assert_eq!(r.params, &[Param::Bool], "{name}");
+            } else if r.keep == Keep::Record(RecordKind::WorldForm) {
+                // a write to a form nobody owns is an everyone row on its
+                // self, the faction or the actor base, never relayed as an
+                // action (the core relays the record's own write)
+                assert_eq!((r.kind, r.subject, r.owner, r.audience, r.relay), (Kind::Everyone, Subject::SelfRef, Owner::Nobody, Audience::Everyone, Relay::Never), "{name}");
             } else if let Keep::Record(kind) = r.keep {
                 // a row kept as its subject's record is a state row on its
                 // self, heard by nobody as an action, never relayed; whose
@@ -3311,7 +3318,22 @@ mod tests {
             }
         }
         let everyone: Vec<String> = live().filter(|r| r.kind == Kind::Everyone).map(|r| format!("{}.{}", r.cls, r.func)).collect();
-        assert_eq!(everyone, ["Quest.SetCurrentStageID", "Quest.Start", "Quest.Stop", "GlobalVariable.SetValue", "ReferenceAlias.ForceRefTo", "ReferenceAlias.Clear", "ObjectReference.AddToMap"]);
+        assert_eq!(
+            everyone,
+            [
+                "Quest.SetCurrentStageID",
+                "Quest.Start",
+                "Quest.Stop",
+                "GlobalVariable.SetValue",
+                "ReferenceAlias.ForceRefTo",
+                "ReferenceAlias.Clear",
+                "ObjectReference.AddToMap",
+                "Faction.SetAlly",
+                "Faction.SetEnemy",
+                "Faction.SetReaction",
+                "ActorBase.SetEssential"
+            ]
+        );
         // the flip's nineteen state rows, the traps' three, the standing's six,
         // rung 5's seven player's own and the AI variables' SetActorValue; the
         // two scene starts are creations, judged as state rows (channel_of)
@@ -3400,6 +3422,9 @@ mod tests {
         assert_eq!(records(RecordKind::AiVariables), ["SetActorValue"]);
         assert_eq!(row_index("Actor", "SetActorValue"), Some(62));
         assert_eq!(RecordKind::AiVariables.code(), 6);
+        // a script's writes to forms nobody owns, appended after it
+        assert_eq!(records(RecordKind::WorldForm), ["SetAlly", "SetEnemy", "SetReaction", "SetEssential"]);
+        assert_eq!((row_index("Faction", "SetAlly"), row_index("ActorBase", "SetEssential")), (Some(63), Some(66)));
         // rung 4's seven are appended: every earlier row keeps its place
         assert_eq!(row_index("ObjectReference", "ApplyHavokImpulse"), Some(33));
         assert_eq!(row_index("Actor", "SetFactionRank"), Some(34));
@@ -3435,8 +3460,8 @@ mod tests {
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
         assert_eq!(TABLE.len(), 1411);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1348);
-        assert_eq!(TABLE.iter().position(|r| r.staged), Some(63));
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1344);
+        assert_eq!(TABLE.iter().position(|r| r.staged), Some(67));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());
         let mut longest = 0usize;

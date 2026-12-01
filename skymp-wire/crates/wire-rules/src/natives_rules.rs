@@ -1743,11 +1743,12 @@ mod tests {
             assert_eq!(generated, committed);
             assert_eq!(generated.line(), committed.line());
         }
-        // the sixty-three live rows first (SetActorValue's AI variables the
-        // last), every other native after them staged (S5), the dump's whole
+        // the sixty-seven live rows first (the four writes to a form nobody
+        // owns the last), every other native after them staged (S5), the
+        // dump's whole
         assert_eq!(table.len(), 1411);
-        assert_eq!(table.iter().position(|r| r.staged), Some(63));
-        assert!(table.iter().skip(63).all(|r| r.staged));
+        assert_eq!(table.iter().position(|r| r.staged), Some(67));
+        assert!(table.iter().skip(67).all(|r| r.staged));
         assert_eq!(index_of(&rows), natives::INDEX.to_vec());
         // every live row is a decided entry's, or a stopgap's whose only cell
         // is a hook naming its own deleting condition (the scene starts,
@@ -1815,6 +1816,8 @@ mod tests {
             ("Actor", &["SetRace", "AddSpell", "RemoveSpell", "AddShout", "RemoveShout", "EquipItem", "ChangeHeadPart"][..], "own"),
             ("ObjectReference", &["AddToMap"][..], "marker"),
             ("Actor", &["SetActorValue"][..], "ai"),
+            ("Faction", &["SetAlly", "SetEnemy", "SetReaction"][..], "world"),
+            ("ActorBase", &["SetEssential"][..], "world"),
         ] {
             families.extend(funcs.iter().map(|f| format!("\"{cls}.{f}\": \"{family}\"")));
         }

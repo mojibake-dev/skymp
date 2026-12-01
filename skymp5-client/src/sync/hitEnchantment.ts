@@ -19,5 +19,7 @@ export type ToldCastRoute = "contact" | "cast";
 export const contactHand = (enchantment: number, right: number | undefined, left: number | undefined): "right" | "left" | undefined =>
     right === enchantment ? "right" : left === enchantment ? "left" : undefined;
 
-// how a relayed cast is shown here
-export const toldCastRoute = (_t: { castingSource: number; isEnchantment: boolean; atPlayer: boolean }): ToldCastRoute => "cast";
+// how a relayed cast is shown here: an enchanted hit at this game's own player
+// by contact, as the engine applies it; every other cast as a cast
+export const toldCastRoute = (t: { castingSource: number; isEnchantment: boolean; atPlayer: boolean }): ToldCastRoute =>
+    t.castingSource === INSTANT && t.isEnchantment && t.atPlayer ? "contact" : "cast";

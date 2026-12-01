@@ -182,9 +182,12 @@ pub const SKYMP_NATIVE_HOOK_PUSH_FIGURE: u8 = 16;
 /// acting scope, answered from that player's own game's look (a question on
 /// the script channel).
 pub const SKYMP_NATIVE_HOOK_ACTING_LOOK: u8 = 17;
+/// Hook: ObjectReference.Activate with its script events inside an acting
+/// scope, the scope carried to the activated reference's OnActivate.
+pub const SKYMP_NATIVE_HOOK_ACTING_ACTIVATION: u8 = 18;
 /// The largest hook code: a row with a larger one is a table this build does
 /// not read.
-pub const SKYMP_NATIVE_HOOK_LAST: u8 = 17;
+pub const SKYMP_NATIVE_HOOK_LAST: u8 = 18;
 
 /// One row of the table, every string NUL-terminated and valid for the
 /// process's life.
@@ -480,6 +483,7 @@ mod tests {
             SKYMP_NATIVE_HOOK_ACTING_INVENTORY,
             SKYMP_NATIVE_HOOK_PUSH_FIGURE,
             SKYMP_NATIVE_HOOK_ACTING_LOOK,
+            SKYMP_NATIVE_HOOK_ACTING_ACTIVATION,
         ];
         assert_eq!(codes.map(usize::from), std::array::from_fn(|i| i));
         assert_eq!(Hook::ALL.map(Hook::code), codes);

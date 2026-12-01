@@ -16,6 +16,8 @@
 #include "Puppets.h"
 #include "PushRoute.h"
 #include "QuestCause.h"
+#include "ScopeArm.h"
+#include "ScriptState.h"
 #include "Settings.h"
 #include "SkyrimPlatform.h"
 #include "TrapFamily.h"
@@ -399,6 +401,9 @@ struct RowInfo
   // hook, None for every other row
   bool getPlayer = false;
   QuestRow quest = QuestRow::None;
+  // the acting-activation hook (ObjectReference.Activate): the scope carried
+  // to the activated reference (CarryScope)
+  bool actingActivation = false;
   // the acting-inventory hook
   // (ObjectReference.GetItemCount)
   bool itemCount = false;
@@ -2659,6 +2664,43 @@ void PropagateScope(std::size_t row, const RowInfo& info,
   }
 }
 
+// the scope's carry onto an activation (ScopeArm::Carries): an
+// ObjectReference.Activate a scoped stack calls on a reference this game
+// owns arms that reference for the scope's player, its joins capped at the
+// reference's own attached scripts, as a relayed press arms its target
+// (ScriptState.cpp, ArmActivationImpl), so the OnActivate the call raises,
+// rooted at the activated reference, reads the scope's player as the calling
+// script did. The scope's root is inherited unchanged. abDefaultProcessingOnly
+// is the call's second argument, read as PropagateScope reads a stage; a
+// frame in no page carries nothing
+void CarryScope(std::size_t row, const RowInfo& info,
+                const RE::BSScript::Stack* stack,
+                const RE::BSScript::StackFrame* top, RE::TESObjectREFR* ref,
+                bool actor, const ActingScope::Scope& scope)
+{
+  const std::uint32_t page =
+    info.params > 1 ? top->GetPageForFrame() : kNoPage;
+  if (page == kNoPage) {
+    return;
+  }
+  const RE::BSScript::Variable& only = top->GetStackFrameVariable(1, page);
+  if (!only.IsBool()) {
+    return;
+  }
+  const std::uint32_t scripts = actor ? 0 : ScriptState::ScriptsOn(ref);
+  if (!ScopeArm::Carries(only.GetBool(), actor, scripts)) {
+    return;
+  }
+  ActingScope::Arm(ref->formID, scope.player, ActingScope::kArmMs, scope.root,
+                   scripts);
+  if (ActingScope::LineDue(scope.seq, ActingScope::Line::kChain)) {
+    logger::info("[verb:quests] {}.{} on {:x} inside {}, stack {}: the scope "
+                 "armed over its {} script(s) (carried)",
+                 g_natives[row].cls, g_natives[row].fn, ref->formID,
+                 ScopeText(scope), stack->stackID, scripts);
+  }
+}
+
 // QuestCause.h: a Fragment_ root's self by its form type, the
 // fragment script's attachment: a quest's own fragment, a topic info's, a
 // scene's, a package's, a perk's (CommonLibSSE-NG include/RE/F/FormTypes.h:
@@ -4329,6 +4371,9 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   // Since rung 3 (ADR-068, the script record) every other
   // state row's call also crosses as a touch (QueueTouch): the owner's mark
   // that the self's or the calling script's state may have changed
+  if (scope && info.actingActivation) {
+    CarryScope(row, info, stack, top, ref, isActor, *scope);
+  }
   const bool batched = info.batchedState &&
     (info.record != RecordRow::PlayerOwn || ref->formID == 0x14);
   if (native.kind == NativeKind::State && !batched) {
@@ -4511,6 +4556,7 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
   info.globalSet = columns.hook == SKYMP_NATIVE_HOOK_PLAYER_GLOBAL;
   info.pushFigure = columns.hook == SKYMP_NATIVE_HOOK_PUSH_FIGURE;
   info.actingLook = columns.hook == SKYMP_NATIVE_HOOK_ACTING_LOOK;
+  info.actingActivation = columns.hook == SKYMP_NATIVE_HOOK_ACTING_ACTIVATION;
   info.placeAtMe = columns.hook == SKYMP_NATIVE_HOOK_EFFECT_HELPER;
   info.deletes = columns.hook == SKYMP_NATIVE_HOOK_HELPER_DELETE;
   info.addItem = columns.hook == SKYMP_NATIVE_HOOK_LEVELED_LANDING;

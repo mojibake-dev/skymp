@@ -135,6 +135,11 @@ std::string SendTrigger(RE::TESObjectREFR* refr, std::string_view name,
 std::string ArmActivation(RE::TESObjectREFR* refr,
                           RE::TESObjectREFR* actionRef);
 
+// the scripts attached to a reference, counted under the VM's
+// attachedScriptsLock as ArmActivation counts them; 0 for none, a None
+// reference or no VM. The cap of an arm on the reference
+std::uint32_t ScriptsOn(RE::TESObjectREFR* refr);
+
 // SendObjectEvent(refr, event, actionRef, source, projectile, count, flags):
 // the one script channel's events. An act another seat made on a reference
 // this seat owns, sent to the reference's scripts alone and relayed to its

@@ -522,11 +522,16 @@ pub enum Hook {
     /// it through the server as a question on ScriptCall and answered on
     /// the same message; a staged row's, read by the platform's OnStaged.
     ActingLook,
+    /// ObjectReference.Activate called inside an acting scope with its
+    /// script events (abDefaultProcessingOnly false): the scope is carried
+    /// to the activated reference, whose OnActivate handlers run for the
+    /// scope's player as a relayed press's do.
+    ActingActivation,
 }
 
 impl Hook {
     /// Every code, in the order of its number.
-    pub const ALL: [Hook; 18] = [
+    pub const ALL: [Hook; 19] = [
         Hook::None,
         Hook::DeathReport,
         Hook::TrapDestroyed,
@@ -545,6 +550,7 @@ impl Hook {
         Hook::ActingInventory,
         Hook::PushFigure,
         Hook::ActingLook,
+        Hook::ActingActivation,
     ];
 
     /// The code's number, skymp_wire.h's `SKYMP_NATIVE_HOOK_*`.
@@ -569,6 +575,7 @@ impl Hook {
             Hook::ActingInventory => 15,
             Hook::PushFigure => 16,
             Hook::ActingLook => 17,
+            Hook::ActingActivation => 18,
         }
     }
 
@@ -594,6 +601,7 @@ impl Hook {
             Hook::ActingInventory => "acting-inventory",
             Hook::PushFigure => "push-figure",
             Hook::ActingLook => "acting-look",
+            Hook::ActingActivation => "acting-activation",
         }
     }
 
@@ -611,6 +619,7 @@ impl Hook {
             Hook::LeveledLanding => "papyrus-events",
             Hook::PushFigure => "push",
             Hook::ActingLook => "player-look",
+            Hook::ActingActivation => "forward",
         }
     }
 
@@ -638,6 +647,7 @@ impl Hook {
             Hook::ActingInventory => "ObjectReference.GetItemCount on the acting player's figure inside another player's acting scope answers the server's record of that player's inventory, carried in by the relayed press (ADR-063: one owner per inventory, no figure inventory): a stopgap (ADR-073 decision 5 (c)), replaced by step 7's observe point (decision 10: the player's inventory travels by its change form, every seat reading the one record); deletes when a figure's inventory reads take the player's record from that change form",
             Hook::PushFigure => "ObjectReference.PushActorAway onto another player's figure (an actor with a dynamic form id on base 0x7, the server's IsCreatedAsPlayer) runs on the seat whose own player pushes and is skipped on every other, and a push onto a seat's own player by another player's figure is skipped there, so the pusher's own game throws its copy and claims the body for the flight while every other screen follows that throw's live-body stream until its rest hands the body back (a player's body is its pusher's for the throw, as its gripper's for a grip): a stopgap (ADR-073 decision 5 (c)), replaced by the row's subject the pushed actor (Subject::Arg0Method) with its owner asked (decision 6), a player's figure answered by its pusher's seat for the throw and a knocked NPC by the seat whose cause moved it; deletes when owner_of answers a knock's cause seat and the row is unstaged with its target the subject",
             Hook::ActingLook => "Actor.HasLOS on the acting player's figure inside another player's acting scope answers that player's own game's look at the target (the engine's test refuses a subject that is not its own player when the target is no actor): the seam asks that game through the server (a question on ScriptCall) and keeps its answers (ScriptCall's answer, setPlayerLook), and answers false while none stands; ADR-073 decision 5 (a), a player's own camera (R3), its own game's",
+            Hook::ActingActivation => "ObjectReference.Activate called with its script events (abDefaultProcessingOnly false) inside an acting scope arms the activated reference for the scope's player, so the OnActivate it raises there runs for that player as a relayed press's does (ADR-086: the one script channel): a stopgap (ADR-073 decision 5 (c)), replaced by the singleton sink evidence the acting-return hook waits for (a script's read of the player, by its sink, wherever the script's stack is rooted); deletes with the acting-return hook",
         }
     }
 }
@@ -3057,6 +3067,7 @@ mod tests {
         assert_eq!(hooked(Hook::EffectHelper), ["ObjectReference.PlaceAtMe"]);
         assert_eq!(hooked(Hook::HelperDelete), ["ObjectReference.Delete"]);
         assert_eq!(hooked(Hook::LeveledLanding), ["ObjectReference.AddItem"]);
+        assert_eq!(hooked(Hook::ActingActivation), ["ObjectReference.Activate"]);
         // the look hook rides a staged row, as the push figure's does
         let staged_hooked = |hook: Hook| -> Vec<String> { TABLE.iter().filter(|r| r.hook == hook).map(|r| format!("{}.{}", r.cls, r.func)).collect() };
         assert_eq!(staged_hooked(Hook::ActingLook), ["Actor.HasLOS"]);

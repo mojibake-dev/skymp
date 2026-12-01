@@ -345,10 +345,16 @@
 #define SKYMP_NATIVE_HOOK_ACTING_LOOK 17
 
 /**
+ * Hook: ObjectReference.Activate with its script events inside an acting
+ * scope, the scope carried to the activated reference's OnActivate.
+ */
+#define SKYMP_NATIVE_HOOK_ACTING_ACTIVATION 18
+
+/**
  * The largest hook code: a row with a larger one is a table this build does
  * not read.
  */
-#define SKYMP_NATIVE_HOOK_LAST 17
+#define SKYMP_NATIVE_HOOK_LAST 18
 
 /**
  * The callback `Tick` calls once per event: packet type, content and its

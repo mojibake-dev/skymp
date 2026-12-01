@@ -2325,6 +2325,16 @@ std::string ScriptState::SendTrigger(RE::TESObjectREFR* refr,
   return ExceptionAnswer(formId, "sent", what.c_str());
 }
 
+std::uint32_t ScriptState::ScriptsOn(RE::TESObjectREFR* refr)
+{
+  if (!refr) {
+    return 0;
+  }
+  EventTarget target;
+  std::string why;
+  return TargetOf(refr, target, why) ? target.scripts : 0;
+}
+
 std::string ScriptState::ArmActivation(RE::TESObjectREFR* refr,
                                        RE::TESObjectREFR* actionRef)
 {

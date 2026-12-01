@@ -235,7 +235,7 @@ pub const OVERLAY: &[Entry] = &[
         class: Class::Decided { cites: FLIP_OBJECT },
         live: true,
         note: &[],
-        cells: &[Cell::Relay(Relay::Never)],
+        cells: &[Cell::Relay(Relay::Never), Cell::Hook(Hook::ActingActivation)],
     },
     Entry {
         native: "ObjectReference.SetDestroyed",

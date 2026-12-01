@@ -351,10 +351,18 @@
 #define SKYMP_NATIVE_HOOK_ACTING_ACTIVATION 18
 
 /**
+ * Hook: a registration for an animation event on the acting player's figure
+ * inside another player's acting scope, forwarded for that player's own
+ * game to make on its own player (Form.RegisterForAnimationEvent,
+ * UnregisterForAnimationEvent).
+ */
+#define SKYMP_NATIVE_HOOK_ACTING_LISTEN 19
+
+/**
  * The largest hook code: a row with a larger one is a table this build does
  * not read.
  */
-#define SKYMP_NATIVE_HOOK_LAST 18
+#define SKYMP_NATIVE_HOOK_LAST 19
 
 /**
  * The callback `Tick` calls once per event: packet type, content and its

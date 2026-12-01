@@ -527,11 +527,17 @@ pub enum Hook {
     /// to the activated reference, whose OnActivate handlers run for the
     /// scope's player as a relayed press's do.
     ActingActivation,
+    /// Form.RegisterForAnimationEvent and UnregisterForAnimationEvent on the
+    /// acting player's figure inside another player's acting scope: run
+    /// where the script runs, and forwarded too, for that player's own game
+    /// to make on its own player, whose graph is the one that raises the
+    /// event; a staged row's, read by the platform's OnStaged.
+    ActingListen,
 }
 
 impl Hook {
     /// Every code, in the order of its number.
-    pub const ALL: [Hook; 19] = [
+    pub const ALL: [Hook; 20] = [
         Hook::None,
         Hook::DeathReport,
         Hook::TrapDestroyed,
@@ -551,6 +557,7 @@ impl Hook {
         Hook::PushFigure,
         Hook::ActingLook,
         Hook::ActingActivation,
+        Hook::ActingListen,
     ];
 
     /// The code's number, skymp_wire.h's `SKYMP_NATIVE_HOOK_*`.
@@ -576,6 +583,7 @@ impl Hook {
             Hook::PushFigure => 16,
             Hook::ActingLook => 17,
             Hook::ActingActivation => 18,
+            Hook::ActingListen => 19,
         }
     }
 
@@ -602,6 +610,7 @@ impl Hook {
             Hook::PushFigure => "push-figure",
             Hook::ActingLook => "acting-look",
             Hook::ActingActivation => "acting-activation",
+            Hook::ActingListen => "acting-listen",
         }
     }
 
@@ -619,7 +628,7 @@ impl Hook {
             Hook::LeveledLanding => "papyrus-events",
             Hook::PushFigure => "push",
             Hook::ActingLook => "player-look",
-            Hook::ActingActivation => "forward",
+            Hook::ActingActivation | Hook::ActingListen => "forward",
         }
     }
 
@@ -648,6 +657,7 @@ impl Hook {
             Hook::PushFigure => "ObjectReference.PushActorAway onto another player's figure (an actor with a dynamic form id on base 0x7, the server's IsCreatedAsPlayer) runs on the seat whose own player pushes and is skipped on every other, and a push onto a seat's own player by another player's figure is skipped there, so the pusher's own game throws its copy and claims the body for the flight while every other screen follows that throw's live-body stream until its rest hands the body back (a player's body is its pusher's for the throw, as its gripper's for a grip): a stopgap (ADR-073 decision 5 (c)), replaced by the row's subject the pushed actor (Subject::Arg0Method) with its owner asked (decision 6), a player's figure answered by its pusher's seat for the throw and a knocked NPC by the seat whose cause moved it; deletes when owner_of answers a knock's cause seat and the row is unstaged with its target the subject",
             Hook::ActingLook => "Actor.HasLOS on the acting player's figure inside another player's acting scope answers that player's own game's look at the target (the engine's test refuses a subject that is not its own player when the target is no actor): the seam asks that game through the server (a question on ScriptCall) and keeps its answers (ScriptCall's answer, setPlayerLook), and answers false while none stands; ADR-073 decision 5 (a), a player's own camera (R3), its own game's",
             Hook::ActingActivation => "ObjectReference.Activate called with its script events (abDefaultProcessingOnly false) inside an acting scope arms the activated reference for the scope's player, so the OnActivate it raises there runs for that player as a relayed press's does (ADR-086: the one script channel): a stopgap (ADR-073 decision 5 (c)), replaced by the singleton sink evidence the acting-return hook waits for (a script's read of the player, by its sink, wherever the script's stack is rooted); deletes with the acting-return hook",
+            Hook::ActingListen => "Form.RegisterForAnimationEvent and UnregisterForAnimationEvent on the acting player's figure inside another player's acting scope run where the script runs and are forwarded too, so that player's own game registers the same reference on its own player, whose graph raises the event (ADR-086: the one script channel; ADR-063: a player's body is its own game's): a stopgap (ADR-073 decision 5 (c)), replaced by the singleton sink evidence the acting-return hook waits for (a script's registration on the player, by its sink); deletes with the acting-return hook",
         }
     }
 }
@@ -1367,6 +1377,11 @@ fn forward_channel_of(row: &Row, names_player: bool) -> Result<Channel, Refusal>
     }
     // a call on the acting player, run on that player's own game
     if row.scoped == Scoped::OnActingPlayer && names_player {
+        return Ok(Channel::Act);
+    }
+    // a registration on the acting player's figure, made on that player's
+    // own game too
+    if row.hook == Hook::ActingListen {
         return Ok(Channel::Act);
     }
     // an act on the player, run on the acting player's own game; a quit is
@@ -2455,6 +2470,29 @@ mod tests {
     // the one script channel: the host's word wall script asks whether the
     // guest sees the wall's look marker, a read only the guest's own game can
     // answer; the guest's game answers about its own player
+    // the mining furniture's script, run on the host for the guest who
+    // pressed its vein, registers for "AddToInventory" on Game.GetPlayer(),
+    // the guest's figure there. The registration is the guest's own game's
+    // to make too: its player's graph is the one that raises the event
+    #[test]
+    fn a_registration_on_the_acting_players_figure_goes_to_that_players_own_game() {
+        const FURNITURE: u32 = 0x10d4bf;
+        let args = [Arg::Object(u64::from(GUEST)), Arg::String];
+        let listens = Facts { acting: GUEST, acting_other: true, ..hosted(FURNITURE) };
+        let mut s = ScriptCalls::default();
+        for name in ["RegisterForAnimationEvent", "UnregisterForAnimationEvent"] {
+            let a = accepted(&forwarded(&mut s, row("Form", name), &args, &listens));
+            assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.relay_args), (Audience::Acting, FURNITURE, "Form", name, &[0u8, 1][..]), "{name}");
+            assert_eq!((a.seq, a.keep, a.figure_args), (0, Keep::Nothing, false), "{name}");
+        }
+        // no other connected player acting: nobody's game to make it on
+        assert_eq!(code(&forwarded(&mut s, row("Form", "RegisterForAnimationEvent"), &args, &Facts { acting_other: false, ..listens })), Some(Code::Owner));
+        // never as the script's own report: the row stays local where it runs
+        assert_eq!(code(&s.judge(row("Form", "RegisterForAnimationEvent"), &args, &listens, 0)), Some(Code::Row));
+        // a registration on another class of script stays its seat's own
+        assert_eq!(refused_by(s.shape_forward(row("Alias", "RegisterForAnimationEvent"), &args, HOST, FURNITURE, 0)), Some(Code::Row));
+    }
+
     #[test]
     fn a_question_goes_to_the_acting_players_own_game_and_its_answer_to_the_askers() {
         const MARKER: u64 = 0x709d4;
@@ -3142,7 +3180,7 @@ mod tests {
         // the two hooks on staged rows, both read by the platform's OnStaged:
         // the acting look and the push figure
         let staged_hooked: Vec<String> = TABLE.iter().filter(|r| r.staged && r.hook != Hook::None).map(|r| format!("{}.{}", r.cls, r.func)).collect();
-        assert_eq!(staged_hooked, ["Actor.HasLOS", "ObjectReference.PushActorAway"]);
+        assert_eq!(staged_hooked, ["Actor.HasLOS", "Form.RegisterForAnimationEvent", "Form.UnregisterForAnimationEvent", "ObjectReference.PushActorAway"]);
         for (i, hook) in Hook::ALL.iter().enumerate() {
             assert_eq!(usize::from(hook.code()), i, "{hook:?}");
             assert_eq!((hook.name().is_empty(), hook.verb().is_empty(), hook.line().is_empty()), (*hook == Hook::None, *hook == Hook::None, *hook == Hook::None), "{hook:?}");

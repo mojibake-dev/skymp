@@ -76,6 +76,8 @@ const ACTOR_LOOK_KEPT: &str = "ADR-060 as amended: an actor's own look, its simu
 const PUSH_FIGURE: &str = "ADR-073 decision 6's owner asked of the pushed actor (the row's subject its target, Subject::Arg0Method): a player's figure answered by its pusher's seat for the throw, a knocked NPC by the seat whose cause moved it (the live-body kind's claim)";
 /// Its deleting condition.
 const PUSH_FIGURE_DELETES: &str = "when owner_of answers a knock's cause seat and the row is unstaged with its target the subject";
+/// Cited by Form.RegisterForAnimationEvent, Form.UnregisterForAnimationEvent.
+const PLAYER_GRAPH: &str = "ADR-086's one script channel and ADR-063: a player's body, and so its animation graph, is its own game's, so a script another seat runs for that player has its registration on the player made on that game too";
 /// Cited by Actor.HasLOS.
 const PLAYER_LOOK: &str = "ADR-086's look: a player's look is its own game's camera (R3), so a script another seat runs for that player asks that game through the server and answers from its reply";
 
@@ -800,6 +802,26 @@ pub const OVERLAY: &[Entry] = &[
         live: false,
         note: &[],
         cells: &[Cell::Hook(Hook::ActingLook)],
+    },
+    // a mining furniture's script (MineOreFurnitureScript) run by the host for
+    // a guest who pressed its vein registers for the mining animation's
+    // events on Game.GetPlayer(), the guest's figure there, whose graph does
+    // not mine; the guest's own player's does. The hook has the registration
+    // made on the guest's own game too. Derived rows' hooks, so no live
+    // row's place moves
+    Entry {
+        native: "Form.RegisterForAnimationEvent",
+        class: Class::Decided { cites: PLAYER_GRAPH },
+        live: false,
+        note: &[],
+        cells: &[Cell::Hook(Hook::ActingListen)],
+    },
+    Entry {
+        native: "Form.UnregisterForAnimationEvent",
+        class: Class::Decided { cites: PLAYER_GRAPH },
+        live: false,
+        note: &[],
+        cells: &[Cell::Hook(Hook::ActingListen)],
     },
     // a sound instance's stop and volume, statics on no object the scoped
     // column would send to the acting player's game as an act on the player:

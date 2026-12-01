@@ -19,6 +19,12 @@ const SCRIPT_EVENTS: { readonly [code: number]: string } = {
   5: "OnMagicEffectApply",
 };
 
+// the platform native that sends a script event to the object's scripts
+export const eventNative = (ev: ScriptEvent): "SendObjectEvent" | "SendHeardAnimation" => {
+  void ev;
+  return "SendObjectEvent";
+};
+
 export interface ScriptEvent {
   code: number;
   name: string;
@@ -26,9 +32,10 @@ export interface ScriptEvent {
   projectile: number; // OnHit's projectile, 0 for none
   count: number;      // an item event's count, 0 for none
   flags: number;      // OnHit's: 1 power, 2 sneak, 4 bash, 8 blocked
+  heard?: string;     // OnAnimationEvent's graph event name; absent on every other event
 }
 
-type EventFields = { event?: number | null; source?: number | null; projectile?: number | null; count?: number | null; flags?: number | null };
+type EventFields = { event?: number | null; source?: number | null; projectile?: number | null; count?: number | null; flags?: number | null; name?: string | null };
 
 const whole = (n: number | null | undefined): number => (typeof n === "number" && Number.isInteger(n) && n > 0 ? n : 0);
 

@@ -1,4 +1,4 @@
-import { EffectShader, FormType, FurnitureAnimationEvent, ObjectReference, TextureSet, Utility, VisualEffect } from 'skyrimPlatform';
+import { EffectShader, FormType, FurnitureAnimationEvent, HeardAnimationEvent, ObjectReference, TextureSet, Utility, VisualEffect } from 'skyrimPlatform';
 import { ClientListener, CombinedController, Sp } from './clientListener';
 import { ConnectionMessage } from '../events/connectionMessage';
 import { ObjectAnimationMessage } from '../messages/objectAnimationMessage';
@@ -17,6 +17,7 @@ import { HELD_PLAY_MS, HeldPlays } from '../../sync/heldPlays';
 import { reapplyNow } from '../../sync/reapplyGate';
 import { PILLAR_CYCLE, turnsToFeed } from '../../sync/pillarFeed';
 import { JUMP_SETTLE_MS, settleUnwatched, slept } from '../../sync/owedTurns';
+import { HEARD_MAX, Heard, heardReport } from '../../sync/heardAnimation';
 
 // ADR-059 decision 3: the cell's host runs the
 // world scripts, so guests see what the host's engine SHOWS. On every seat
@@ -403,6 +404,14 @@ export class ObjectAnimationService extends ClientListener {
       this.sp.hooks.sendAnimationEvent.add(handler, 1, PLAYER_ID - 1, pattern);
       this.sp.hooks.sendAnimationEvent.add(handler, PLAYER_ID + 1, LAST_GAME_FILE_ID, pattern);
     }
+    // an animation event this game's own player raised for a script another
+    // game runs (sync/heardAnimation); an older platform never raises it
+    try {
+      this.controller.on('heardAnimation', (e) => this.onHeardAnimation(e));
+      this.controller.on('update', () => this.sendHeard());
+    } catch (e) {
+      logLab('verb:scripts', `heardAnimation unavailable on this platform (${e}); a script another game runs hears no event of this game's player`);
+    }
     this.controller.on('update', () => this.onUpdate());
     this.controller.on('update', () => this.pollLastAnimations());
     this.controller.on('update', () => this.retryHeldPlays());
@@ -600,6 +609,36 @@ export class ObjectAnimationService extends ClientListener {
     this.controller.emitter.on('openContainerMessage', (e) => this.noteUse(e.message.target));
     this.controller.emitter.on('sendMessage', (e) => this.noteClose(e.message));
     return true;
+  }
+
+  // the platform's heardAnimation (a tick task at the gate's blank; no game
+  // call in its handler, JS state alone): held for the update
+  private onHeardAnimation(e: HeardAnimationEvent) {
+    if (this.heard.length < HEARD_MAX) {
+      this.heard.push({ refrId: e.refrId, event: e.event });
+    }
+  }
+
+  // each held event told to the server as this game's own player's
+  // (ObjectAnimation's `heard`): the server hands it to the game that runs
+  // the reference's script
+  private sendHeard() {
+    if (this.heard.length === 0) {
+      return;
+    }
+    const heard = this.heard;
+    this.heard = [];
+    for (const h of heard) {
+      const report = heardReport(h, localIdToRemoteId);
+      if (!report) {
+        continue;
+      }
+      this.controller.emitter.emit('sendMessage', {
+        message: { t: MsgType.ObjectAnimation, ...report },
+        reliability: 'reliable',
+      });
+      logLab('verb:scripts', `animation event ${report.event} heard for ${report.refr.toString(16)}: told to the server for the game that runs its script`);
+    }
   }
 
   // the platform's furnitureAnimation (a tick task at the hook's leave; no
@@ -2038,6 +2077,7 @@ export class ObjectAnimationService extends ClientListener {
   }
 
   private noted: { selfId: number; event: string; took: boolean; furniture: boolean }[] = [];
+  private heard: Heard[] = [];
   private selfPlayed = new Map<string, number>();
   private scriptSide = new Map<number, number>();
   // the side each pillar's graph stands on here as far as this game knows:

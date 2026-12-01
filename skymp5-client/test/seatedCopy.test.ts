@@ -15,6 +15,11 @@ const ARVEL = 0x39655;
 const WEB = 0x46e90;
 const RESIDENT = 0x1a69e;
 const WEB_AT = { x: 3917.94, y: -3313.38, z: -1778.89 };
+// an ambush draugr (base LvlDraugrAmbushMelee1HHelmetMale 0x567cb) lying asleep in its linked coffin
+// (DragonPriestCoffinMarker 0x46ede), 12 units off the coffin's origin
+const DRAUGR = 0x9bcb9;
+const COFFIN = 0x9bcbb;
+const COFFIN_AT = { x: 1000, y: 2000, z: -500 };
 
 test("a copy is seated at sit state 3, or held in its linked furniture within a few units of it (a ceiling spider reads sit state 0 there)", () => {
   // seated: Arvel at sit state 3, the spider in its ceiling furniture 0.3 units off it
@@ -23,6 +28,13 @@ test("a copy is seated at sit state 3, or held in its linked furniture within a 
   // not seated: Arvel 13 units under his seat with no furniture yet, the spider 7 units off its ceiling
   assert.equal(seated({ sitState: 0, furnitureIsLinked: false, unitsFromFurniture: 13 }), false);
   assert.equal(seated({ sitState: 0, furnitureIsLinked: true, unitsFromFurniture: 7 }), false);
+});
+
+test("a copy asleep in a furniture (sleep state 3), off the furniture's origin as a lying user is, is seated; awake there it is not", () => {
+  const asleep = { sitState: 0, sleepState: 3, furnitureIsLinked: false, unitsFromFurniture: 12 };
+  assert.equal(seated(asleep), true);
+  const awake = { ...asleep, sleepState: 0 };
+  assert.equal(seated(awake), false);
 });
 
 test('a copy near its linked furniture and not seated waits SEAT_WAIT_MS for its seat; a seated one, one far from it, or one tied to none is frozen at once', () => {
@@ -68,6 +80,13 @@ const { PuppetService } = require('../src/services/services/puppetService') as {
 const service = () => {
   // Arvel's engine state at a load whose freeze came before his seat: 13 units under it, no furniture yet
   const arvel = { z: -1792, sit: 0, furniture: 0 };
+  const coffin = {
+    getFormID: () => COFFIN,
+    getBaseObject: () => ({ getFormID: () => 0x46ede }),
+    getPositionX: () => COFFIN_AT.x,
+    getPositionY: () => COFFIN_AT.y,
+    getPositionZ: () => COFFIN_AT.z,
+  };
   const web = {
     getFormID: () => WEB,
     getBaseObject: () => ({ getFormID: () => 0x45d99 }),
@@ -77,16 +96,16 @@ const service = () => {
   };
   const actor = (id: number) => ({
     getFormID: () => id,
-    getBaseObject: () => ({ getFormID: () => (id === ARVEL ? 0x39646 : 0x1a69d) }),
+    getBaseObject: () => ({ getFormID: () => (id === ARVEL ? 0x39646 : id === DRAUGR ? 0x567cb : 0x1a69d) }),
     is3DLoaded: () => true,
     isDead: () => false,
-    getPositionX: () => (id === ARVEL ? 3918 : 5000),
-    getPositionY: () => (id === ARVEL ? -3313 : 5000),
-    getPositionZ: () => (id === ARVEL ? arvel.z : 0),
+    getPositionX: () => (id === ARVEL ? 3918 : id === DRAUGR ? COFFIN_AT.x + 12 : 5000),
+    getPositionY: () => (id === ARVEL ? -3313 : id === DRAUGR ? COFFIN_AT.y : 5000),
+    getPositionZ: () => (id === ARVEL ? arvel.z : id === DRAUGR ? COFFIN_AT.z : 0),
     getSitState: () => (id === ARVEL ? arvel.sit : 0),
-    getSleepState: () => 0,
+    getSleepState: () => (id === DRAUGR ? 3 : 0),
     getFurnitureReference: () => (id === ARVEL && arvel.furniture === WEB ? web : null),
-    getLinkedRef: () => (id === ARVEL ? web : null),
+    getLinkedRef: () => (id === ARVEL ? web : id === DRAUGR ? coffin : null),
     getCurrentScene: () => null,
     isInCombat: () => false,
     getCombatTarget: () => null,
@@ -98,16 +117,17 @@ const service = () => {
   const actors = new Map([
     [ARVEL, withRest(actor(ARVEL))],
     [RESIDENT, withRest(actor(RESIDENT))],
+    [DRAUGR, withRest(actor(DRAUGR))],
   ]);
   const puppetCalls: Array<[number, boolean]> = [];
   const sp: any = new Proxy(
     {
       settings: { 'skymp5-client': {} },
       storage: {},
-      Game: { getFormEx: (id: number) => actors.get(id) ?? (id === WEB ? web : null), getPlayer: () => null },
+      Game: { getFormEx: (id: number) => actors.get(id) ?? (id === WEB ? web : id === COFFIN ? coffin : null), getPlayer: () => null },
       ObjectReference: { from: (f: unknown) => f ?? null },
       Actor: { from: (f: any) => (f && f.getSitState ? f : null) },
-      Furniture: { from: (f: any) => (f && f.getFormID && f.getFormID() === 0x45d99 ? f : null) },
+      Furniture: { from: (f: any) => (f && f.getFormID && (f.getFormID() === 0x45d99 || f.getFormID() === 0x46ede) ? f : null) },
       isPuppet: (id: number) => puppetCalls.some(([p, on]) => p === id && on),
       setPuppet: (id: number, on: boolean) => {
         puppetCalls.push([id, on]);
@@ -174,4 +194,10 @@ test("a copy waiting for its seat is frozen at the bound by the update, though n
   s.seatWaitSince.set(ARVEL, Date.now() - SEAT_WAIT_MS);
   handlers.update();
   assert.deepEqual(puppetCalls, [[ARVEL, true]]);
+});
+
+test("the ambush draugr asleep in its coffin, 12 units off it at sit state 0 and sleep state 3, is frozen seated at its first 3D, not waited for", () => {
+  const { s, puppetCalls } = service();
+  s.reconcile(DRAUGR, false);
+  assert.deepEqual(puppetCalls, [[DRAUGR, true]]);
 });

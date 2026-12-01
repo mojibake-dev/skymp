@@ -8,6 +8,7 @@ import { PlayerBowShotMessage } from "../messages/playerBowShotMessage";
 import { MessageWithRefrId } from "../events/sendMessageWithRefrIdEvent";
 import { HostService } from "./hostService";
 import { localIdToRemoteId } from "../../view/worldViewMisc";
+import { OriginSource, Point, shotOriginLine } from "../../sync/shotOrigin";
 
 // Skyrim Platform's shot event with the aim the fork adds to it
 // (skyrim-platform EventHandler.cpp, TESPlayerBowShotEvent); the published
@@ -211,11 +212,23 @@ export class PlayerBowShotService extends ClientListener {
             launchAngleZ: withLaunch && launch ? launch.angleZ : 0,
         };
         this.controller.emitter.emit("sendMessageWithRefrId", { message, reliability: "reliable" });
+        // each shot's origin and the player's place, read on the next update:
+        // a shot can flush inside the shot event's handler, where a native is
+        // not relied on
+        const source: OriginSource = !withLaunch || !launch ? "none" : launchFresh ? "launch" : "flight";
+        const sentOrigin = source === "none" || !launch ? null : { x: launch.originX, y: launch.originY, z: launch.originZ };
+        this.controller.once("update", () => this.sayOrigin(shot.ammoId, source, sentOrigin));
         if (!withLaunch) {
             logTrace(this, "bow shot sent without its launch:", launchFresh ? "launch seen" : "no launch", flightFresh ? "flight seen" : "no flight");
         } else if (!flightFresh) {
             logTrace(this, "bow shot sent with its launch's angles (no flight seen)");
         }
+    }
+
+    private sayOrigin(ammo: number, source: OriginSource, origin: Point | null) {
+        const player = this.sp.Game.getPlayer();
+        const at = player ? { x: player.getPositionX(), y: player.getPositionY(), z: player.getPositionZ() } : null;
+        logLab("verb:marksman", shotOriginLine(ammo, source, origin, at));
     }
 
     private pendingShot: { weaponId: number; ammoId: number; power: number; isSunGazing: boolean; aimAngle: number; aimHeading: number; waited: number } | null = null;

@@ -18,10 +18,12 @@
 // any state or action row whose owner is asked) takes the same route when
 // its subject, its self or its first argument, is the acting player's
 // figure here: a player's own game owns that player, so the call never runs
-// on the figure. On any other subject such a row runs here, whatever its
-// arguments name: a script's Activate of a furniture with the acting
-// player's figure as the activator and default processing only seats the
-// figure here.
+// on the figure. On any other subject such a row runs here, with one
+// exception: a script's Activate of a reference with the acting player's
+// figure as the activator and default processing only is the engine's own
+// use of that reference by the player's body (a furniture's seat), which is
+// that player's own game's too. It takes the same route, its self the
+// reference, and the server runs it as that player's own use.
 namespace ActRoute {
 
 enum class Route
@@ -50,7 +52,8 @@ struct Facts
 
 inline Route Of(const Facts& f)
 {
-  if ((!f.actingSeatAlone && !f.onActingPlayer) || !f.otherPlayerActs) {
+  if ((!f.actingSeatAlone && !f.onActingPlayer && !f.usesAsActingPlayer) ||
+      !f.otherPlayerActs) {
     return Route::kRun;
   }
   return f.pressRoot ? Route::kForward : Route::kSkip;

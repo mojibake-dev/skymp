@@ -27,12 +27,13 @@ inline bool AnswersAtOnce(bool latentAction, bool actor, bool loaded3D,
 }
 
 // The turns this game's graph is owed on an object (`owed`) after the client
-// said it settled `settled` of them without a play. The count goes down only
-// when a play of the platform's own on the object ends, so it stays as it is.
+// said it settled `settled` of them without a play: it put the graph on
+// those turns' last side with one jump, so they are owed no more, and with
+// none left the object's next latent action waits on the graph again
+// (AnswersAtOnce's `owedTurns`). Never fewer than none.
 inline std::uint32_t OwedAfter(std::uint32_t owed, std::uint32_t settled)
 {
-  (void)settled;
-  return owed;
+  return settled >= owed ? 0 : owed - settled;
 }
 
 // Whether a look-only row's call (a sound, a noise) on a world object this

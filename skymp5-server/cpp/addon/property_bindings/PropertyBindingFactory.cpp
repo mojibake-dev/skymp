@@ -103,6 +103,7 @@ PropertyBindingFactory::CreateStandardPropertyBindings()
   result["scriptVariables"] = std::make_shared<ScriptVariablesBinding>();
   // the journal's kept writes to forms nobody owns
   result["worldForms"] = std::make_shared<WorldFormsBinding>();
+  // the journal's kept hours at which unhosted cells were left
   result["cellLeftHours"] = std::make_shared<CellLeftHoursBinding>();
   return result;
 }

@@ -7532,6 +7532,34 @@ mod tests {
     }
 
     #[test]
+    fn a_claim_through_a_furniture_exit_crosses_as_its_wait_and_its_judgment() {
+        // ADR-063: Arvel 0x39655 in Bleak Falls Temple 0x371de, hosted by c2;
+        // its engine reports his fall (sit state 4), c1's run scene 0x3a1e4
+        // of MS13 0x39645 waits (7), and the stand's report crosses as the
+        // judgment, granted (0), with his owner epoch
+        let (c1, c2, temple, arvel, ms13, runs) = (0xff00_0000, 0xff00_0001, 0x371de, 0x39655, 0x39645, 0x3a1e4);
+        let mut c = new_cells();
+        assert!(c.reach(c1, &[temple], 0).is_empty());
+        assert!(c.reach(c2, &[temple], 0).is_empty());
+        assert_eq!(c.loaded(c2, temple, 1_000).len(), 1);
+        assert!(c.loaded(c1, temple, 1_100).is_empty());
+        assert!(c.sit_state(arvel, c2, temple, 4, 2_000).is_empty());
+        assert_eq!(c.claim_actor(arvel, c1, temple, 2, ms13, 0, runs, 2_200), 7);
+        assert_eq!(
+            c.sit_state(arvel, c2, temple, 0, 4_500),
+            vec![HostDecision { actor: arvel, kind: HostKind::ClaimWaited, player: c1, cell: temple, epoch: 1, why: 0 }]
+        );
+        assert_eq!(c.claim_actor(arvel, c1, temple, 2, ms13, 0, runs, 4_600), 3);
+        // a claimant that has not loaded the cell, and a fifth quest's lead
+        const C3: u32 = 0xff00_0002;
+        assert_eq!(c.claim_actor(arvel, C3, temple, 0, 0, 0, 0, 5_000), 2);
+        for (i, quest) in [0x1001, 0x1002, 0x1003, 0x1004].iter().enumerate() {
+            assert_eq!(c.claim_actor(arvel, c1, temple, 1, *quest, 1, 0, 5_100 + i as u64), 0);
+        }
+        assert_eq!(c.claim_actor(arvel, c1, temple, 1, 0x1005, 1, 0, 5_200), 5);
+    }
+
+    #[test]
     fn the_claims_cross_as_codes_and_their_ends_as_decisions() {
         // ADR-073 decision 6 (step 5a): Camilla 0x13488's lead of MS13
         // 0x39645 through its alias 9, held by the trader 0x133c9's host

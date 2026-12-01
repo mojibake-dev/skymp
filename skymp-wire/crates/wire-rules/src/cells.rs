@@ -2786,9 +2786,14 @@ mod tests {
             }]
         );
         assert_eq!(c.simulator_of(ARVEL, TEMPLE), C1);
-        // a bed's wake (8) holds as a stand does; the simulator's own claim never waits
-        assert_eq!(c.sit_state(ARVEL, C1, TEMPLE, 8, 10_000), vec![]);
-        assert_eq!(c.claim(ARVEL, C1, TEMPLE, Purpose::Talk, 10_100), ClaimVerdict::Granted);
+        // a bed's wake (8) holds as a stand does
+        let mut c = temple_hosted_by_c2();
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 8, 2_000), vec![]);
+        assert_eq!(c.claim(ARVEL, C1, TEMPLE, Purpose::Talk, 2_100), ClaimVerdict::Waiting);
+        // the simulator's own claim never waits
+        let mut c = temple_hosted_by_c2();
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 4, 2_000), vec![]);
+        assert_eq!(c.claim(ARVEL, C2, TEMPLE, Purpose::Talk, 2_100), ClaimVerdict::Granted);
     }
 
     #[test]

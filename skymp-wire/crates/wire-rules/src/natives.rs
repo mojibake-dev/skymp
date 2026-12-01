@@ -242,7 +242,9 @@ pub enum Relay {
     Same,
     /// A non-latent twin (6.11 item 2: a receiver never runs a latent native,
     /// so no guest stack waits) with the call's arguments at `args`, in that
-    /// order.
+    /// order: the twin's own, then any the latent call has beyond them, which
+    /// name what its wait ends on (PlayAnimationAndWait's end event). The
+    /// receiver runs the twin with its own and may wait for that end itself.
     Twin {
         /// The twin's class.
         cls: &'static str,
@@ -2649,10 +2651,13 @@ mod tests {
 
     #[test]
     fn a_latent_row_is_relayed_as_its_twin() {
-        // PlayAnimationAndWait("Trigger02", "Turned02") as PlayAnimation("Trigger02")
+        // PlayAnimationAndWait("Trigger02", "Turned02") as PlayAnimation
+        // with "Trigger02", the twin's own argument, and then "Turned02", the
+        // event the wait ends on, for a receiver that waits for the end
+        // itself
         let mut s = ScriptCalls::default();
         let a = accepted(&s.judge(row("ObjectReference", "PlayAnimationAndWait"), &[Arg::String, Arg::String], &hosted(PILLAR), 0));
-        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "PlayAnimation", &[0u8][..]));
+        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "PlayAnimation", &[0u8, 1][..]));
         assert_eq!((a.keep, a.graph_event_arg, a.seq), (Keep::Last, Some(0), 1));
         // the names compare without case, as Papyrus's do
         assert!(matches!(s.judge(row("objectreference", "playanimationandwait"), &[Arg::String, Arg::String], &hosted(PILLAR), 0), Verdict::Accept(_)));
@@ -3817,7 +3822,7 @@ mod tests {
             // the twin's relay and its arguments, as the action's own channel
             let wait = row("ObjectReference", "PlayAnimationAndWait");
             let w = accepted(&s.judge(wait, &[Arg::String, Arg::String], &guest_by(PLATE), 0));
-            assert_eq!((w.look, w.relay_fn, w.relay_args, w.seq), (true, "PlayAnimation", &[0u8][..], 2));
+            assert_eq!((w.look, w.relay_fn, w.relay_args, w.seq), (true, "PlayAnimation", &[0u8, 1][..], 2));
             // a variable row's look keeps no variable either
             let blend = row("ObjectReference", "SetAnimationVariableFloat");
             let v = accepted(&s.judge(blend, &[Arg::String, Arg::Number], &guest_by(PLATE), 0));

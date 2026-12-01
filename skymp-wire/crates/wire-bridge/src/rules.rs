@@ -8527,7 +8527,7 @@ mod tests {
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[text, text], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.relay_self), (ScriptCallCode::Accepted, 0xaa8cb, 1, 0xaa8cb));
-        assert_eq!((v.relay_cls.as_str(), v.relay_fn.as_str(), v.relay_args.as_slice()), ("ObjectReference", "PlayAnimation", &[0u8][..]));
+        assert_eq!((v.relay_cls.as_str(), v.relay_fn.as_str(), v.relay_args.as_slice()), ("ObjectReference", "PlayAnimation", &[0u8, 1][..]));
         assert_eq!((v.audience, v.keep_last, v.event_arg, v.name.as_str()), (0, true, 0, ""));
         let static_call = s.judge(send.row, &[pillar, text], &facts, 0);
         assert_eq!((static_call.code, static_call.relay_self, static_call.seq, static_call.event_arg), (ScriptCallCode::Accepted, 0, 2, 1));

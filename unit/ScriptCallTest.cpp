@@ -323,7 +323,10 @@ TEST_CASE("PlayAnimationAndWait is relayed as its twin PlayAnimation",
   REQUIRE(relayed[0]["class"] == "ObjectReference");
   REQUIRE(relayed[0]["function"] == "PlayAnimation");
   REQUIRE(relayed[0]["selfId"] == kPortcullis);
-  REQUIRE(relayed[0]["arguments"] == nlohmann::json::array({ "Trigger02" }));
+  // the twin's own argument, then the event the latent call's wait ends on,
+  // for a receiver that waits for that end with its own engine
+  REQUIRE(relayed[0]["arguments"] ==
+          nlohmann::json::array({ "Trigger02", "Turned02" }));
   REQUIRE(relayed[0]["seq"] == 1);
   REQUIRE(LastAnimation(p, kPortcullis) ==
           std::optional<std::string>("Trigger02"));

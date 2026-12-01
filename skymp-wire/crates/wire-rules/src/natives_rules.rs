@@ -670,7 +670,11 @@ fn twin(dump: &Dump, native: &Native) -> Option<Relay> {
                 .iter()
                 .zip(&t.args)
                 .all(|(a, b)| a.name.eq_ignore_ascii_case(b.name));
-        let args = LEADING.get(..t.args.len())?;
+        // every argument of the latent call: the twin's own first, then the
+        // rest, which say what its wait ends on (an animation's end event),
+        // so a receiver that shows the call can wait for that end with its
+        // own engine and never guess its length
+        let args = LEADING.get(..native.args.len())?;
         if leading {
             return Some(Relay::Twin {
                 cls: t.cls,

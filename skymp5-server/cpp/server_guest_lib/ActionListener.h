@@ -667,6 +667,12 @@ private:
                             MsgType msgType = MsgType::Invalid);
 
   std::deque<RecentActivation> recentActivations;
+  // a player's press of a scripted world object the server relayed to the
+  // object's owner, by the object and the presser, to when (MonotonicMs): a
+  // shown frame is taken from that presser alone for a while after
+  // (wire-rules natives PRESS_FRAME_MS; OnScriptCall). Runtime only, bounded
+  // (kPressesHeld, the oldest dropped)
+  std::unordered_map<uint64_t, uint64_t> relayedPresses;
   // a trap's setter by its reference: the player whose report took it from
   // rest, until a report takes it from rest again
   std::unordered_map<uint32_t, uint32_t> trapSetters;

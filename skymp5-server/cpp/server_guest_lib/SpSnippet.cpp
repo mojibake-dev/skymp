@@ -66,6 +66,18 @@ void SpSnippet::Relay(MpActor* listener, uint32_t seq, uint8_t keep,
   listener->SendToUser(message, true);
 }
 
+void SpSnippet::Show(MpActor* owner, uint32_t seq, const std::string& graph)
+{
+  if (!owner->IsCreatedAsPlayer()) {
+    return;
+  }
+  SpSnippetMessage message =
+    MakeMessage(owner, std::numeric_limits<uint32_t>::max());
+  message.seq = seq;
+  message.graph = graph;
+  owner->SendToUser(message, true);
+}
+
 void SpSnippet::Ask(MpActor* player)
 {
   if (!player->IsCreatedAsPlayer()) {

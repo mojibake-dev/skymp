@@ -7523,9 +7523,15 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   // the one script channel: a player's game's answer to a question about its
   // own player, for the seats that asked
   const bool answering = msg.answer.has_value();
+  // a shown frame: the graph state the reporter's own copy held after a
+  // relayed animation, for the object's owner
+  const bool showing = msg.graph.has_value();
   const auto shape = answering
     ? scriptCalls.shape_answer(at.row, argSlice, reporter->GetFormId(),
                                msg.selfId, MonotonicMs())
+    : showing
+    ? scriptCalls.shape_shown(at.row, argSlice, reporter->GetFormId(),
+                              msg.selfId, MonotonicMs())
     : forward
     ? scriptCalls.shape_forward(at.row, argSlice, reporter->GetFormId(),
                                 msg.selfId, MonotonicMs())
@@ -7571,6 +7577,17 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   facts.epoch = msg.epoch;
   // no death recorded unless an actor's below
   facts.died_ago_ms = std::numeric_limits<uint64_t>::max();
+  // no press of the subject by the reporter's player unless one is held
+  facts.pressed_ago_ms = std::numeric_limits<uint64_t>::max();
+  if (showing) {
+    const auto pressed = relayedPresses.find(
+      (static_cast<uint64_t>(msg.selfId) << 32) | reporter->GetFormId());
+    if (pressed != relayedPresses.end()) {
+      const uint64_t now = MonotonicMs();
+      facts.pressed_ago_ms =
+        now >= pressed->second ? now - pressed->second : 0;
+    }
+  }
   MpObjectReference* subject = nullptr;
   // a world object's world or cell and position, the reference's or its
   // record's
@@ -7762,6 +7779,53 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   }
   if (verdict.code != skymp::rules::ScriptCallCode::Accepted) {
     refused(verdict);
+    return;
+  }
+  // a shown frame (wire-rules natives' shown): the reporter's own copy's
+  // graph state after the relayed animation its player's press started,
+  // sent to the object's owner alone as that animation at the object's
+  // sequence as it stands, which the owner restores in place of a play. The
+  // object's script record, when it has one, takes the frame too: the
+  // owner's own graph never played the animation, so the frame it recorded
+  // is the one before it, and a game that loads the object next is served
+  // this one. Kept nowhere else and relayed to no other game
+  if (showing) {
+    std::vector<std::optional<
+      std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+      shownArgs;
+    for (uint8_t i : verdict.relay_args) {
+      if (i < msg.args.size()) {
+        shownArgs.push_back(msg.args[i]);
+      }
+    }
+    const std::string shownCls(verdict.relay_cls);
+    const std::string shownFn(verdict.relay_fn);
+    SpSnippet shown(shownCls.c_str(), shownFn.c_str(), shownArgs,
+                    verdict.relay_self);
+    const auto& ownerForm =
+      partOne.worldState.LookupFormByIdNoLoad(facts.owner);
+    MpActor* owner = ownerForm ? ownerForm->AsActor() : nullptr;
+    const bool sent = owner && owner != reporter &&
+      partOne.serverState.UserByActor(owner) != Networking::InvalidUserId;
+    if (sent) {
+      shown.Show(owner, verdict.seq, *msg.graph);
+    }
+    bool recorded = false;
+    if (subject) {
+      if (auto record = subject->GetScriptState()) {
+        record->graph = *msg.graph;
+        subject->SetScriptState(std::move(record));
+        recorded = true;
+      }
+    }
+    spdlog::info("[verb:scripts] {:x} shows {}.{} on {:x} in cell {:x}: its "
+                 "own copy's graph state after it ({} bytes), seq {}, {} to "
+                 "the owner {:x}, {}",
+                 reporter->GetFormId(), msg.cls, msg.fn, verdict.subject,
+                 facts.cell, msg.graph->size() / 2, verdict.seq,
+                 sent ? "sent" : "not sent", facts.owner,
+                 recorded ? "kept as the record's graph state"
+                          : "no script record to keep it");
     return;
   }
   // a call the table keeps as
@@ -8743,6 +8807,19 @@ void ActionListener::RelayActivationToHost(MpActor& caster,
     });
   const size_t sent = out.sent;
   const bool toHost = out.toOwner;
+  // the press is noted for the frame its presser's game may send back once
+  // its own copy has played the animation the owner's script answers with
+  if (player && toHost) {
+    constexpr size_t kPressesHeld = 256;
+    if (relayedPresses.size() >= kPressesHeld) {
+      const auto oldest = std::min_element(
+        relayedPresses.begin(), relayedPresses.end(),
+        [](const auto& a, const auto& b) { return a.second < b.second; });
+      relayedPresses.erase(oldest);
+    }
+    relayedPresses[(static_cast<uint64_t>(target.GetFormId()) << 32) |
+                   caster.GetFormId()] = MonotonicMs();
+  }
   spdlog::info(
     "[verb:traps] {:x} activates {:x} in cell {:x} (its host {:x}): "
     "relayed to {} other game(s){}",

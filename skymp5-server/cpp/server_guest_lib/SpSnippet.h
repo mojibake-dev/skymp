@@ -41,6 +41,10 @@ public:
   // that player's game alone (the snippet's self its own 0x14 there), which
   // watches the read and answers; and an answer, another player's game's
   // read of its own player, sent to a seat that asked
+  // a shown frame (SCHEMA_VERSION 80): the snippet as a relay at the
+  // subject's sequence, with the graph state another game's copy held after
+  // playing it, for the subject's owner to restore
+  void Show(MpActor* owner, uint32_t seq, const std::string& graph);
   void Ask(MpActor* player);
   void Answer(MpActor* asker,
               const std::variant<bool, double, std::string,

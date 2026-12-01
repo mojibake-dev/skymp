@@ -62,6 +62,32 @@ pub fn report(record: Destruction, stage: u8, destroyed: bool) -> ReportVerdict 
     }
 }
 
+/// A write its owner's script made to a reference's destruction: the calls
+/// that move the record back as well as forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Write {
+    /// `ObjectReference.SetDestroyed(on)`: the destroyed flag set or lifted.
+    Destroyed(bool),
+    /// `ObjectReference.ClearDestruction()`: the stage back to none.
+    Clear,
+}
+
+/// The answer to one write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteVerdict {
+    /// The write changed the record: the record after, to keep and to relay.
+    Recorded(Destruction),
+    /// The record says so already: it stands, and nothing is relayed.
+    Folded(Destruction),
+}
+
+/// An owner's `write` against `record`. No write changes the record: it only
+/// moves forward, by [`report`].
+#[must_use]
+pub fn write(record: Destruction, _write: Write) -> WriteVerdict {
+    WriteVerdict::Folded(record)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

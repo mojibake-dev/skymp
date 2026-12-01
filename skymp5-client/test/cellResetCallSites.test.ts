@@ -42,8 +42,8 @@ const { HostService } = require('../src/services/services/hostService') as {
 };
 
 // one seat: what the service told the platform, in order, and the gates the script record's service was handed.
-// `native` false is a platform without resetCellIfDue
-const seat = (opts: { native?: boolean } = {}) => {
+// `native` false is a platform without resetCellIfDue; `answer` is what its resetCellIfDue does (true by default)
+const seat = (opts: { native?: boolean; answer?: boolean | 'throw' } = {}) => {
   const calls: unknown[][] = [];
   const handlers: Record<string, (e: unknown) => void> = {};
   const gates: Array<() => void> = [];
@@ -63,7 +63,10 @@ const seat = (opts: { native?: boolean } = {}) => {
           ? undefined
           : (cell: number, hour: number) => {
               calls.push(['reset', cell, hour]);
-              return true;
+              if (opts.answer === 'throw') {
+                throw new Error('no task interface');
+              }
+              return opts.answer ?? true;
             },
     },
     { get: (t, k) => (k in t ? (t as any)[k] : anything) },
@@ -168,4 +171,18 @@ test('a platform without resetCellIfDue leaves hosting working', () => {
   grant({ epoch: 3, leftHour: 300 });
   openGates();
   assert.equal(service.hostsCell(TEMPLE), true);
+});
+
+test('a platform that takes no hour, or throws, is asked once and hosting stands', () => {
+  for (const answer of [false, 'throw'] as const) {
+    const { service, grant, openGates, resets } = seat({ answer });
+    grant({ epoch: 2, leftHour: 255 });
+    openGates();
+    assert.deepEqual(resets(), [['reset', TEMPLE, 255]]);
+    assert.equal(service.hostsCell(TEMPLE), true);
+    // the hour is spent either way: a later gate asks nothing
+    grant({ epoch: 3 });
+    openGates();
+    assert.equal(resets().length, 1);
+  }
 });

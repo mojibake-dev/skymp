@@ -4503,6 +4503,82 @@ Napi::Value PuppetApi::CellGridOf(const Napi::CallbackInfo& info)
   return obj;
 }
 
+namespace {
+using CellSetDetachTimeFn = void (*)(RE::TESObjectCELL*, std::uint32_t, bool);
+using CellResetPassFn = bool (*)(RE::TESObjectCELL*);
+
+// On the game's main thread: the hour to the cell's zone and to the cell,
+// then the engine's own pass. The zone is the attached cell's loaded data's
+// (CommonLibSSE-NG include/RE/T/TESObjectCELL.h:103 and :237); its detach
+// time is the first of its game data's three times
+// (include/RE/B/BGSEncounterZone.h:34-36, :79)
+void ResetCellOnMainThread(uint32_t cellId, uint32_t hour)
+{
+  auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(cellId);
+  if (!cell || !cell->IsAttached()) {
+    logger::info("[verb:cell-reset] cell {:x} is not attached here: its left "
+                 "hour {} is given to nobody",
+                 cellId, hour);
+    return;
+  }
+  uint32_t zoneId = 0;
+  uint32_t zoneBefore = 0;
+  const auto* loaded = cell->GetRuntimeData().loadedData;
+  if (auto* zone = loaded ? loaded->encounterZone : nullptr) {
+    zoneId = zone->GetFormID();
+    zoneBefore = zone->gameData.detachTime;
+    // the later of the zone's own and the cell's: this game's own leave of
+    // the zone stands when it is the newer
+    if (zoneBefore < hour) {
+      zone->gameData.detachTime = hour;
+    }
+  }
+  REL::Relocation<CellSetDetachTimeFn> setDetachTime{
+    Offsets::CellReset::SetDetachTime
+  };
+  REL::Relocation<CellResetPassFn> resetPass{ Offsets::CellReset::ResetPass };
+  setDetachTime(cell, hour, false);
+  const bool answered = resetPass(cell);
+  const auto* main = RE::Main::GetSingleton();
+  logger::info("[verb:cell-reset] cell {:x} given the hour {} its last host "
+               "left it and passed by the engine: answered {}; zone {:x}, "
+               "its detach time {} before; thread {} main {}",
+               cellId, hour, answered, zoneId, zoneBefore,
+               static_cast<uint32_t>(::GetCurrentThreadId()),
+               main ? main->threadID : 0u);
+}
+}
+
+Napi::Value PuppetApi::ResetCellIfDue(const Napi::CallbackInfo& info)
+{
+  const auto cellId = NapiHelper::ExtractUInt32(info[0], "cellFormId");
+  const auto hour = NapiHelper::ExtractUInt32(info[1], "leftHour");
+  if (cellId == 0 || hour == 0 || hour == 0xFFFFFFFFu) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  auto* tasks = SKSE::GetTaskInterface();
+  if (!tasks) {
+    static bool said = false;
+    if (!said) {
+      said = true;
+      logger::warn("[verb:cell-reset] resetCellIfDue({:x}, {}): no SKSE task "
+                   "interface, no cell is passed",
+                   cellId, hour);
+    }
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  tasks->AddUITask([cellId, hour]() {
+    try {
+      ResetCellOnMainThread(cellId, hour);
+    } catch (const std::exception& e) {
+      logger::error("[verb:cell-reset] resetCellIfDue({:x}, {}) threw on the "
+                    "main thread: {}",
+                    cellId, hour, e.what());
+    }
+  });
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 Napi::Value PuppetApi::LinkedDoorOf(const Napi::CallbackInfo& info)
 {
   const auto id = NapiHelper::ExtractUInt32(info[0], "refrId");

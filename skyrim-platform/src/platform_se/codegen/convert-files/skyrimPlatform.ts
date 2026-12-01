@@ -2087,6 +2087,8 @@ export declare function linkedDoorOf(refrId: number): number | null;
 export declare function pollCellGrids(cellIds: number[]): void;
 // the last read of a cell's grid: {world, x, y} for an exterior cell, {world: 0} for an interior, null before any read of it
 export declare function cellGridOf(cellId: number): { world: number; x?: number; y?: number } | null;
+// ADR-063: a cell's reset is its host's engine's. The cell this game hosts is given the Calendar hour its last host left it (HostGrant's leftHour) and passed by the engine's own reset pass on the game's main thread: the hour becomes the cell's detach time, and its encounter zone's where the zone's own is older, and the engine decides whether the cell is due. A cell not attached here is left alone. True when queued; false for a cell of 0 or an hour of 0 or 0xFFFFFFFF.
+export declare function resetCellIfDue(cellFormId: number, leftHour: number): boolean;
 // ADR-052: the player's own activation of its crosshair pick (PlayerCharacter::ActivatePickRef) on the game thread, the E a claim's word made meaningful; true when queued
 export declare function activatePickRef(): boolean;
 // ADR-046 decision 1, ADR-049: the server's one roll for a leveled placement, held by this game ahead of the engine's own roll: baseId is the NPC_ the server named (0: no actor there, the engine deletes the placement), worn the items it rolled, each added as an inventory entry tagged for the actor's default outfit by the outfit detour (an empty list dresses nothing). Stored on the JS thread, no game call; false for an invalid reference id

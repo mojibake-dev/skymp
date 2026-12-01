@@ -417,6 +417,17 @@ Napi::Value LinkedDoorOf(const Napi::CallbackInfo& info);
 // door stands in by its position against these squares
 Napi::Value PollCellGrids(const Napi::CallbackInfo& info);
 Napi::Value CellGridOf(const Napi::CallbackInfo& info);
+// resetCellIfDue(cellFormId, leftHour): a cell's reset is its host's
+// engine's (ADR-063). The cell this game hosts is given the Calendar hour
+// its last host left it and passed by the engine's own reset pass, on the
+// game's main thread (one task per call): the hour becomes the cell's detach
+// time and, where the cell has an encounter zone whose own detach time is
+// older, the zone's, since a game that never left the zone holds none and
+// its zone would answer due for any hour. The engine decides whether the
+// cell is due; a cell that is not attached here is left alone. True when
+// queued; false for a cell of 0, an hour of 0 (no detach time to the engine)
+// or 0xFFFFFFFF (its forced mark), or with no task interface
+Napi::Value ResetCellIfDue(const Napi::CallbackInfo& info);
 
 inline void Register(Napi::Env env, Napi::Object& exports)
 {
@@ -617,5 +628,8 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "cellGridOf",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(CellGridOf)));
+  exports.Set(
+    "resetCellIfDue",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(ResetCellIfDue)));
 }
 }

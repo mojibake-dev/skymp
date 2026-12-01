@@ -623,6 +623,51 @@ TEST_CASE("A registration for an animation event on the acting player is "
   Leave(p);
 }
 
+TEST_CASE("A heard animation event counts in its reference's window: the "
+          "ninth in a second is dropped",
+          "[ScriptCall][espm]")
+{
+  constexpr uint32_t kMiningFurniture = 0x10d4bf;
+  PartOne& p = GetPartOne();
+  auto& furniture =
+    p.worldState.GetFormAt<MpObjectReference>(kMiningFurniture);
+  Enter(p, furniture.GetPos() + NiPoint3{ 60.f, 0.f, 0.f });
+  ScriptCallMessage listen;
+  listen.epoch = 0;
+  listen.selfId = kMiningFurniture;
+  listen.cls = "Form";
+  listen.fn = "RegisterForAnimationEvent";
+  listen.args = { FormArg(kGuestActor, "Actor"), Text("AddToInventory") };
+  listen.caller = "MineOreFurnitureScript";
+  listen.handler = "RegisterForEvents";
+  listen.forward = true;
+  listen.acting = kGuestActor;
+  RawMessageData host;
+  host.userId = 0;
+  p.GetActionListener().OnScriptCall(host, listen);
+  p.Messages().clear();
+
+  ObjectAnimationMessage msg;
+  msg.refr = kMiningFurniture;
+  msg.event = "AddToInventory";
+  msg.heard = true;
+  RawMessageData guest;
+  guest.userId = 1;
+  LogCapture log;
+  for (int i = 0; i < 9; ++i) {
+    p.GetActionListener().OnObjectAnimation(guest, msg);
+  }
+  size_t raised = 0;
+  for (auto& m : p.Messages()) {
+    const auto* relayed =
+      dynamic_cast<RelayedActivationMessage*>(m.message.get());
+    raised += m.userId == 0 && relayed && relayed->event ? 1 : 0;
+  }
+  REQUIRE(raised == 8);
+  REQUIRE(log.Count("E_OBJANIM_RATE") == 1);
+  Leave(p);
+}
+
 TEST_CASE("A guest's forwarded state call on a container the host's game "
           "owns is sent to the host alone, and the owner's own is refused",
           "[ScriptCall][espm]")

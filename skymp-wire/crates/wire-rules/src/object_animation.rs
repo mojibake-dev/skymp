@@ -21,6 +21,15 @@
 //! world object's last event is kept as before. The core keeps the shape's
 //! checks (an actor, a door, a container, the ranges) and the reference's
 //! budget; this rule is the owner and the keep.
+//!
+//! A heard event (ObjectAnimation's `heard`, SCHEMA_VERSION 79) is no graph
+//! event of the reference: the reporter's own player's graph raised it, and
+//! the reference's script registered for it on that player. The script runs
+//! on its owner's game alone, which registered on the player's figure there
+//! and forwarded the registration; the server served it to the player's own
+//! game and noted it. A heard event is taken from the player it noted that
+//! registration for and from nobody else, and goes to the script's owner as
+//! a script event: no copy plays it and nothing keeps it.
 
 /// What the core knows of a reported graph event's reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +48,12 @@ pub struct Facts {
     pub cell: u32,
     /// That cell's host, 0 while nobody hosts it.
     pub host: u32,
+    /// The report is marked heard: an event of the reporter's own player's
+    /// graph that the reference's script registered for.
+    pub heard: bool,
+    /// The server served the reporter's player a registration of this event
+    /// on this reference and no unregistration of it since.
+    pub registered: bool,
 }
 
 /// Whose word a taken event is.
@@ -57,6 +72,9 @@ pub enum Code {
     NotHost,
     /// A furniture in use, and the reporter is not its user's owner.
     NotUser,
+    /// A heard event the server served the reporter's player no registration
+    /// of.
+    NotRegistered,
 }
 
 impl Code {
@@ -66,6 +84,7 @@ impl Code {
         match self {
             Code::NotHost => "E_OBJANIM_NOT_HOST",
             Code::NotUser => "E_OBJANIM_NOT_USER",
+            Code::NotRegistered => "E_OBJANIM_NOT_REGISTERED",
         }
     }
 }
@@ -89,15 +108,25 @@ pub enum Verdict {
         /// Kept as the reference's lastAnimation: false for a furniture.
         keep: bool,
     },
+    /// A heard event: sent to the reference's owner as the script event
+    /// OnAnimationEvent, played by no copy and kept nowhere.
+    Script,
     /// Refused, logged by the code's name.
     Refuse(Refusal),
 }
 
 /// The rule on one reported event over the `facts` the core gathered: a
-/// furniture in use is its user's owner's, anything else the cell's host's.
+/// heard event is its registered player's; a furniture in use is its user's
+/// owner's, anything else the cell's host's.
 #[must_use]
 pub fn judge(facts: &Facts) -> Verdict {
     let refuse = |code, why: String| Verdict::Refuse(Refusal { code, why });
+    if facts.heard {
+        if facts.registered {
+            return Verdict::Script;
+        }
+        return refuse(Code::NotRegistered, "whose script registered for no such event of the reporter's player".to_owned());
+    }
     if facts.furniture && facts.occupant != 0 {
         if facts.occupant_owner != 0 && facts.occupant_owner == facts.reporter {
             return Verdict::Relay { owner: Owner::User, keep: false };
@@ -126,11 +155,11 @@ mod tests {
     const BANDIT: u32 = 0x39fe1;
 
     fn guest_pull() -> Facts {
-        Facts { reporter: GUEST, furniture: true, occupant: GUEST, occupant_owner: GUEST, cell: TEMPLE, host: HOST }
+        Facts { reporter: GUEST, furniture: true, occupant: GUEST, occupant_owner: GUEST, cell: TEMPLE, host: HOST, heard: false, registered: false }
     }
 
     fn portcullis(reporter: u32) -> Facts {
-        Facts { reporter, furniture: false, occupant: 0, occupant_owner: 0, cell: TEMPLE, host: HOST }
+        Facts { reporter, furniture: false, occupant: 0, occupant_owner: 0, cell: TEMPLE, host: HOST, heard: false, registered: false }
     }
 
     fn refusal(code: Code, why: &str) -> Verdict {
@@ -180,6 +209,27 @@ mod tests {
         assert_eq!(Code::NotUser.name(), "E_OBJANIM_NOT_USER");
     }
 
+    // SCHEMA_VERSION 79: the guest mines at the Temple's vein; the mining
+    // furniture's script, on the host, registered for "AddToInventory" on the
+    // guest's player, and the guest's own game hears it from its own graph
+    #[test]
+    fn a_heard_event_is_its_registered_players_and_goes_to_the_script() {
+        let heard = Facts { heard: true, registered: true, ..guest_pull() };
+        assert_eq!(judge(&heard), Verdict::Script);
+        // whoever uses the furniture and whoever hosts the cell: the
+        // registration alone names the player
+        assert_eq!(judge(&Facts { occupant: 0, occupant_owner: 0, host: 0, ..heard }), Verdict::Script);
+        assert_eq!(judge(&Facts { furniture: false, ..heard }), Verdict::Script);
+        // with no registration served it is nobody's to report, the user's
+        // and the host's included
+        let unasked = refusal(Code::NotRegistered, "whose script registered for no such event of the reporter's player");
+        assert_eq!(judge(&Facts { registered: false, ..heard }), unasked);
+        assert_eq!(judge(&Facts { reporter: HOST, registered: false, ..heard }), unasked);
+        // a registration is read for a heard event alone
+        assert_eq!(judge(&Facts { registered: true, ..portcullis(GUEST) }), refusal(Code::NotHost, "which it does not host"));
+        assert_eq!(Code::NotRegistered.name(), "E_OBJANIM_NOT_REGISTERED");
+    }
+
     proptest! {
         #[test]
         fn an_event_is_its_owners_and_a_furnitures_is_never_kept(
@@ -190,7 +240,7 @@ mod tests {
             cell in prop_oneof![Just(TEMPLE), any::<u32>()],
             host in prop_oneof![Just(0u32), Just(HOST), Just(GUEST), any::<u32>()],
         ) {
-            let facts = Facts { reporter, furniture, occupant, occupant_owner, cell, host };
+            let facts = Facts { reporter, furniture, occupant, occupant_owner, cell, host, heard: false, registered: false };
             let in_use = furniture && occupant != 0;
             match judge(&facts) {
                 Verdict::Relay { owner: Owner::User, keep } => {
@@ -201,10 +251,12 @@ mod tests {
                     prop_assert!(!in_use && host != 0 && host == reporter);
                     prop_assert_eq!(keep, !furniture);
                 }
+                Verdict::Script => prop_assert!(false, "no event is heard here"),
                 Verdict::Refuse(r) => {
                     match r.code {
                         Code::NotUser => prop_assert!(in_use && (occupant_owner == 0 || occupant_owner != reporter)),
                         Code::NotHost => prop_assert!(!in_use && (host == 0 || host != reporter)),
+                        Code::NotRegistered => prop_assert!(false, "no event is heard here"),
                     }
                     prop_assert!(!r.why.is_empty());
                 }

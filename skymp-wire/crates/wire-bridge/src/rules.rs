@@ -2254,6 +2254,13 @@ mod ffi {
         cell: u32,
         /// That cell's host, 0 while nobody hosts it.
         host: u32,
+        /// The report carries ObjectAnimation's `heard`: an event of the
+        /// reporter's own player's graph that the reference's script
+        /// registered for.
+        heard: bool,
+        /// The core served the reporter's player a registration of this
+        /// event on this reference and no unregistration of it since.
+        registered: bool,
     }
 
     /// The rule's word on a reported graph event.
@@ -2269,6 +2276,12 @@ mod ffi {
         /// E_OBJANIM_NOT_USER: a furniture in use, and the reporter is not
         /// its user's owner.
         NotUser,
+        /// A heard event: sent to the reference's owner as the script event
+        /// OnAnimationEvent, played by no copy and kept nowhere.
+        Script,
+        /// E_OBJANIM_NOT_REGISTERED: a heard event the core served the
+        /// reporter's player no registration of.
+        NotRegistered,
     }
 
     /// The verdict on one reported graph event.
@@ -6936,7 +6949,7 @@ fn graph_variable_slot(kept: &[GraphVariableKept], seq: u32) -> GraphVariableSlo
 }
 
 fn object_animation_owner(f: &ObjectAnimationFacts) -> ObjectAnimationVerdict {
-    let facts = object_animation::Facts { reporter: f.reporter, furniture: f.furniture, occupant: f.occupant, occupant_owner: f.occupant_owner, cell: f.cell, host: f.host };
+    let facts = object_animation::Facts { reporter: f.reporter, furniture: f.furniture, occupant: f.occupant, occupant_owner: f.occupant_owner, cell: f.cell, host: f.host, heard: f.heard, registered: f.registered };
     match object_animation::judge(&facts) {
         object_animation::Verdict::Relay { owner, keep } => ObjectAnimationVerdict {
             code: match owner {
@@ -6947,10 +6960,12 @@ fn object_animation_owner(f: &ObjectAnimationFacts) -> ObjectAnimationVerdict {
             why: String::new(),
             keep,
         },
+        object_animation::Verdict::Script => ObjectAnimationVerdict { code: ObjectAnimationCode::Script, name: String::new(), why: String::new(), keep: false },
         object_animation::Verdict::Refuse(r) => ObjectAnimationVerdict {
             code: match r.code {
                 object_animation::Code::NotHost => ObjectAnimationCode::NotHost,
                 object_animation::Code::NotUser => ObjectAnimationCode::NotUser,
+                object_animation::Code::NotRegistered => ObjectAnimationCode::NotRegistered,
             },
             name: r.code.name().to_owned(),
             why: r.why,
@@ -9441,13 +9456,19 @@ mod tests {
     fn the_bridge_judges_a_world_objects_graph_event_by_its_owner() {
         // the fifty fixes' furniture rule: Bleak Falls Temple 0x371de hosted
         // by 0xff000000; the guest 0xff000001 pulls the puzzle lever 0xaa8c3
-        let pull = ObjectAnimationFacts { reporter: 0xff00_0001, furniture: true, occupant: 0xff00_0001, occupant_owner: 0xff00_0001, cell: 0x371de, host: 0xff00_0000 };
+        let pull = ObjectAnimationFacts { reporter: 0xff00_0001, furniture: true, occupant: 0xff00_0001, occupant_owner: 0xff00_0001, cell: 0x371de, host: 0xff00_0000, heard: false, registered: false };
         let v = object_animation_owner(&pull);
         assert_eq!((v.code, v.name.as_str(), v.why.as_str(), v.keep), (ObjectAnimationCode::User, "", "", false));
         let echo = object_animation_owner(&ObjectAnimationFacts { reporter: 0xff00_0000, ..pull });
         assert_eq!((echo.code, echo.name.as_str(), echo.why.as_str(), echo.keep), (ObjectAnimationCode::NotUser, "E_OBJANIM_NOT_USER", "used by ff000001, whose owner is ff000001", false));
         // the portcullis 0x3b9f1: the host's, kept; a guest's, refused
-        let portcullis = ObjectAnimationFacts { reporter: 0xff00_0000, furniture: false, occupant: 0, occupant_owner: 0, cell: 0x371de, host: 0xff00_0000 };
+        let portcullis = ObjectAnimationFacts { reporter: 0xff00_0000, furniture: false, occupant: 0, occupant_owner: 0, cell: 0x371de, host: 0xff00_0000, heard: false, registered: false };
+        // SCHEMA_VERSION 79: the guest's game hears an event the mining
+        // furniture's script registered for on the guest's player
+        let heard = object_animation_owner(&ObjectAnimationFacts { heard: true, registered: true, ..pull });
+        assert_eq!((heard.code, heard.name.as_str(), heard.keep), (ObjectAnimationCode::Script, "", false));
+        let unasked = object_animation_owner(&ObjectAnimationFacts { heard: true, ..pull });
+        assert_eq!((unasked.code, unasked.name.as_str()), (ObjectAnimationCode::NotRegistered, "E_OBJANIM_NOT_REGISTERED"));
         let kept = object_animation_owner(&portcullis);
         assert_eq!((kept.code, kept.keep), (ObjectAnimationCode::Host, true));
         let guest = object_animation_owner(&ObjectAnimationFacts { reporter: 0xff00_0001, ..portcullis });

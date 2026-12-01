@@ -2,6 +2,7 @@
 #include "MessageBase.h"
 #include "MsgType.h"
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -79,7 +80,8 @@ struct ActorValuesMessage : public MessageBase<ActorValuesMessage>
       .Serialize("xp", xp)
       .Serialize("threshold", threshold)
       .Serialize("level", level)
-      .Serialize("legendary", legendary);
+      .Serialize("legendary", legendary)
+      .Serialize("actor", actor);
   }
 
   std::vector<Base> bases;
@@ -88,4 +90,8 @@ struct ActorValuesMessage : public MessageBase<ActorValuesMessage>
   float threshold = 0.f;
   uint16_t level = 1;
   std::vector<Legendary> legendary;
+  // the player whose values these are (its server id), when the server sends
+  // another player's: its figure on the receiving game takes its skills'
+  // bases (ADR-094); absent from a client and for the receiver's own player
+  std::optional<uint32_t> actor;
 };

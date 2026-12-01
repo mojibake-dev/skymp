@@ -1878,6 +1878,12 @@ wire_struct! {
         pub level: u16,
         /// Skills made legendary.
         pub legendary: Vec<LegendarySkill, { cap::SKILLS }>,
+        /// Since SCHEMA_VERSION 78.
+        /// The player whose values these are, by server id (0xff000000 and
+        /// up), when the server sends another player's: that player's figure
+        /// on the receiving game takes its skills' bases (ADR-094). Absent
+        /// from a client and for the receiver's own player.
+        pub actor: Option<u32>,
     }
 }
 
@@ -2681,6 +2687,13 @@ wire_struct! {
         pub perks: Vec<u32, { cap::PERKS }>,
         /// The points left to spend.
         pub points: u16,
+        /// Since SCHEMA_VERSION 78.
+        /// The player whose perks these are, by server id (0xff000000 and
+        /// up), when they are another player's: that player's figure on the
+        /// receiving game holds them (ADR-094); `points` is then 0 and not
+        /// read. Absent for the receiver's own player. The whole set, so safe
+        /// to receive twice.
+        pub actor: Option<u32>,
     }
 }
 

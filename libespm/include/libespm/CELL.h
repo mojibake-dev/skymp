@@ -25,6 +25,8 @@ public:
   struct Data
   {
     uint16_t flags = 0;
+    // the cell's encounter zone (XEZN, an ECZN), 0 for none
+    uint32_t encounterZoneId = 0;
   };
 
   Data GetData(CompressedFieldsCache& cache) const noexcept;

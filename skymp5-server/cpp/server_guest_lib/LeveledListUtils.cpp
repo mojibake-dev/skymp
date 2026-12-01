@@ -9,6 +9,31 @@
 #include <stdexcept>
 
 namespace {
+// The entries a single pick chooses among, from those at or under the
+// level: every one when the list has "all levels" (LVLF AllLevels, 0x01) or
+// the roll has no level (0); otherwise only those at the highest level among
+// them, as the engine's pick (fn 14750) takes them
+std::vector<const espm::LeveledListBase::Entry*> PickableAt(
+  std::vector<const espm::LeveledListBase::Entry*> allowed, uint8_t flags,
+  uint32_t level)
+{
+  if (level == 0 || (flags & espm::LeveledListBase::AllLevels) ||
+      allowed.empty()) {
+    return allowed;
+  }
+  uint32_t highest = 0;
+  for (const auto* entry : allowed) {
+    highest = std::max(highest, entry->level);
+  }
+  std::vector<const espm::LeveledListBase::Entry*> out;
+  for (const auto* entry : allowed) {
+    if (entry->level == highest) {
+      out.push_back(entry);
+    }
+  }
+  return out;
+}
+
 bool IsLeveledType(const espm::LookupResult& lookupRes) noexcept
 {
   espm::Type type = lookupRes.rec->GetType();
@@ -56,8 +81,10 @@ std::vector<LeveledListUtils::Entry> LeveledListUtils::EvaluateList(
     bool useRandomEntry =
       !(data.leveledItemFlags & espm::LeveledListBase::UseAll);
     if (useRandomEntry && !entriesAllowed.empty()) {
-      std::uniform_int_distribution<int> dist(0, entriesAllowed.size() - 1);
-      auto entry = entriesAllowed[dist(mt)];
+      const auto pickable =
+        PickableAt(entriesAllowed, data.leveledItemFlags, pcLevel);
+      std::uniform_int_distribution<int> dist(0, pickable.size() - 1);
+      auto entry = pickable[dist(mt)];
 
       uint32_t formId = lookupRes.ToGlobalId(entry->formId);
       res.push_back({ formId, entry->count });

@@ -120,6 +120,8 @@ public:
     uint32_t linkedRefKeywordId = 0;
     uint32_t linkedRefId = 0;
     uint32_t ownerFaction = 0;
+    // the placement's own encounter zone (XEZN, an ECZN), 0 for none
+    uint32_t encounterZoneId = 0;
     // XLIB: the leveled list a leveled item placement rolls its item from
     // (its NAME a placeholder base); zero when the record has none. UESP,
     // Skyrim mod file format, REFR XLIB.

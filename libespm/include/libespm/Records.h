@@ -12,6 +12,7 @@
 #include "CONT.h"
 #include "DIAL.h"
 #include "DOOR.h"
+#include "ECZN.h"
 #include "ENCH.h"
 #include "FACT.h"
 #include "FLOR.h"

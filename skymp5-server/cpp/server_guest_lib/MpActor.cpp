@@ -2998,7 +2998,16 @@ void MpActor::EnsureTemplateChainEvaluated(espm::Loader& loader,
   // player whose arrival loads the actor, set around the fate pass's chunk
   // loads; none, the old rule's roll (0: every entry allowed)
   const std::optional<uint16_t> fateLevel = worldState->fateLoaderLevel;
-  const uint32_t kPcLevel = fateLevel.value_or(0);
+  // a game-file placement rolls at its encounter zone's level for that
+  // level, as the engine's GetCalcLevel (20205) does through the zone
+  // (fn 18198)
+  const auto zone = fateLevel && GetFormId() < 0xff000000
+    ? worldState->EncounterZoneOf(
+        GetFormId(), GetCellOrWorld().ToFormId(worldState->espmFiles),
+        GetPos())
+    : std::nullopt;
+  const uint32_t kPcLevel =
+    fateLevel ? (zone ? ZoneRollLevel(*fateLevel, *zone) : *fateLevel) : 0;
 
   auto baseId = GetBaseId();
   if (baseId == 0x7 || baseId == 0) {

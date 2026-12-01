@@ -353,8 +353,11 @@ use bounded::{String, Vec};
 /// 76: ActorClaim's purpose CLAIM_FORCE_GREET (3) with its `package`: the
 /// claimant's game runs the actor's ForceGreet package for its own player. A
 /// 75 peer refuses the purpose.
+/// 77: HostedActorState's optional `sit_state`, the actor's sit state on the
+/// simulator's engine, so a claim waits through a furniture exit (ADR-063). A
+/// 76 peer would misread every HostedActorState.
 /// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 76;
+pub const SCHEMA_VERSION: u16 = 77;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1741,8 +1744,9 @@ mod tests {
     }
 
     // a host's state with its running effects and its
-    // detection of each player at their caps fits the row's 512 bytes; an
-    // absent list costs its presence byte alone
+    // detection of each player at their caps, and its sit state, fits the
+    // row's 512 bytes; an absent list or sit state costs its presence byte
+    // alone
     #[test]
     fn a_hosted_state_with_its_effects_at_the_cap_fits_its_byte_cap() {
         let widest = skymp::HostedActorState {
@@ -1762,16 +1766,17 @@ mod tests {
                 .collect::<alloc::vec::Vec<_>>()
                 .try_into()
                 .ok(),
+            sit_state: Some(u8::MAX),
             ..Default::default()
         };
         assert_eq!(widest.effects.as_ref().map(|e| e.len()), Some(cap::MAGIC_EFFECTS));
         assert_eq!(widest.detects.as_ref().map(|d| d.len()), Some(cap::PLAYERS_DETECTED));
         let m = Message::HostedActorState(widest.clone());
         let bytes = postcard::to_allocvec(&m).unwrap_or_default();
-        assert_eq!(bytes.len(), 360);
+        assert_eq!(bytes.len(), 362);
         assert!(bytes.len() <= Message::max_len(m.wire_id()).unwrap_or(0));
-        let plain = Message::HostedActorState(skymp::HostedActorState { effects: None, detects: None, ..widest });
-        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(38));
+        let plain = Message::HostedActorState(skymp::HostedActorState { effects: None, detects: None, sit_state: None, ..widest });
+        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(39));
     }
 
     #[test]

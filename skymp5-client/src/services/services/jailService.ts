@@ -52,6 +52,12 @@ interface JailTerm {
 
 const TERM_KEY = "jailService.term";
 const SPAWN_SETTLED_KEY = "jailService.spawnSettled";
+// a move of this many units between two updates is the engine's own placing
+// of the player, never a walk, a run or a fall
+const kFarMove = 2000;
+// how long a Dialogue Menu may stay open after such a move before it is
+// closed, and how long its close is watched
+const kHideGraceMs = 1500;
 
 export class JailService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {
@@ -75,6 +81,71 @@ export class JailService extends ClientListener {
         });
         this.controller.emitter.on("ownSpawnSettled", () => { this.spawnSettled = true; });
         this.controller.on("update", () => this.releaseIfServed());
+        this.controller.on("update", () => this.closeStrandedDialogue());
+    }
+
+    // A Dialogue Menu this player's own far move left open is closed. A
+    // guard's "go to jail" line and an alarmed guard's "pay the fine" lines
+    // carry no Goodbye flag and call the engine at their end
+    // (Faction.SendPlayerToJail, and Faction.PlayerPayCrimeGold with its
+    // go-to-jail argument), so the engine places the player elsewhere with
+    // the menu open and that move has to end the dialogue. A menu still open
+    // kHideGraceMs after a move of kFarMove units or more between two updates
+    // gets the engine's plain hide through the platform's CloseMenu, which
+    // DialogueMenu::ProcessMessage (51506) answers with its real close (the
+    // hide the move itself sends carries a flag that only starts the menu's
+    // own fade). Asked once per move; each step says what the engine reads of
+    // the player's controls. The player's spot is read only while the menu is
+    // open
+    private closeStrandedDialogue(): void {
+        const open = this.sp.Ui.isMenuOpen("Dialogue Menu");
+        const strand = this.strand;
+        if (!open) {
+            if (strand) {
+                const ms = Date.now() - (strand.askedAt ?? strand.movedAt);
+                logLab(TAG, strand.askedAt === undefined
+                    ? `the Dialogue Menu closed by itself ${ms} ms after this player's far move (${this.controls()})`
+                    : `the Dialogue Menu closed ${ms} ms after the platform's close (${this.controls()})`);
+            }
+            this.strand = undefined;
+            this.lastAt = undefined;
+            return;
+        }
+        const now = Date.now();
+        if (strand) {
+            if (strand.askedAt === undefined) {
+                if (now - strand.movedAt >= kHideGraceMs) {
+                    strand.askedAt = now;
+                    this.sp.callNative("TESModPlatform", "CloseMenu", undefined, "Dialogue Menu");
+                    logLab(TAG, `the Dialogue Menu is still open ${now - strand.movedAt} ms after this player's far move: closed through the platform (${this.controls()})`);
+                }
+            } else if (!strand.said && now - strand.askedAt >= kHideGraceMs) {
+                strand.said = true;
+                logLab(TAG, `the Dialogue Menu is still open ${now - strand.askedAt} ms after the platform's close: not asked again (${this.controls()})`);
+            }
+            return;
+        }
+        const player = this.sp.Game.getPlayer();
+        if (!player) {
+            return;
+        }
+        const at: [number, number, number] = [player.getPositionX(), player.getPositionY(), player.getPositionZ()];
+        const last = this.lastAt;
+        this.lastAt = at;
+        if (!last) {
+            return;
+        }
+        const moved = Math.hypot(at[0] - last[0], at[1] - last[1], at[2] - last[2]);
+        if (moved >= kFarMove) {
+            this.strand = { movedAt: now };
+            logLab(TAG, `this player's own game moved it ${moved.toFixed(0)} units with the Dialogue Menu open (${this.controls()})`);
+        }
+    }
+
+    // the engine's own word on the player's movement and activation controls
+    private controls(): string {
+        const game = this.sp.Game;
+        return `movement ${game.isMovementControlsEnabled() ? "on" : "off"}, activate ${game.isActivateControlsEnabled() ? "on" : "off"}`;
     }
 
     private onJailTermMessage(e: ConnectionMessage<JailTermMessage>): void {
@@ -198,6 +269,11 @@ export class JailService extends ClientListener {
         return minutes >= 120 ? ` (about ${Math.round(minutes / 60)} real hours)` : ` (about ${minutes} real minute(s))`;
     }
 
+    // the player's spot at the last update with a Dialogue Menu open, and the
+    // far move made under one: when it was seen, when the menu's close was
+    // asked, and whether a menu still open after that was said
+    private lastAt: [number, number, number] | undefined = undefined;
+    private strand: { movedAt: number; askedAt?: number; said?: boolean } | undefined = undefined;
     // the last held reason releaseIfServed said (sayOnce)
     private said: string | undefined = undefined;
     // the bounty per faction last sent, so each change goes once

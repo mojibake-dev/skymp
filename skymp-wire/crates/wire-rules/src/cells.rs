@@ -56,6 +56,14 @@ pub const PASS_MARGIN_UNITS: u32 = 256;
 /// a timer (ADR-063). UNMEASURED.
 pub const CLAIM_LEASE_MS: u64 = 120_000;
 
+/// How long a claim waits for a furniture exit (ADR-063: an NPC leaving its
+/// furniture is its simulator's until it stands), from the exit's report: the
+/// stand's report ends the wait first, and past this bound the claim is
+/// granted on the record as before. Over a web's or a bed's exit clip, under
+/// the claimant's own wait for its claim's word (skymp5-client claimRules.ts
+/// CLAIM_PENDING_MS). UNMEASURED: the clips' lengths are unread.
+pub const EXIT_HOLD_MS: u64 = 4_000;
+
 /// How many quests' leads one actor's claim row holds at once (ADR-073
 /// decision 6 as amended: a quest's own package on an actor that
 /// fills one of its aliases is that quest's lead). An actor fills a few
@@ -196,6 +204,22 @@ pub enum Decision {
         cell: u32,
         /// The commander that left.
         player: u32,
+    },
+    /// A claim on `actor` in `cell` that waited for the actor's furniture
+    /// exit (`ClaimVerdict::Waiting`) was judged again at the stand or at
+    /// EXIT_HOLD_MS: `verdict` is that judgment, and a grant moves the
+    /// simulator to `player` as a claim's grant does, the word following.
+    ClaimWaited {
+        /// The actor.
+        actor: u32,
+        /// The cell the claim named.
+        cell: u32,
+        /// The claimant.
+        player: u32,
+        /// How long the claim waited.
+        waited_ms: u64,
+        /// The claim's judgment now.
+        verdict: ClaimVerdict,
     },
     /// A summon's caster left the server (ADR-052
     /// decision 3, ADR-060: a
@@ -478,6 +502,10 @@ pub enum ClaimVerdict {
     NotSimulator,
     /// A lead past the row's MAX_LEADS quests.
     Full,
+    /// The actor is leaving its furniture on its simulator's engine
+    /// (ADR-063): the claim waits for the stand, or for EXIT_HOLD_MS, and
+    /// is judged again then (`Decision::ClaimWaited`).
+    Waiting,
 }
 
 /// What a release did (ADR-052, ADR-073 decision 6).
@@ -570,6 +598,33 @@ pub struct Cells {
     /// claim row's grant and at its end; ADR-073 step 5b carries it on the
     /// word and stamps the other changes of simulator.
     owner_epochs: HashMap<u32, u32>,
+    /// The actors leaving their furniture, each with the simulator that
+    /// reported it and the report's time (`sit_state`).
+    exits: HashMap<u32, Exit>,
+    /// The claims waiting for an exit, one per actor: the first claimant's.
+    waiting: HashMap<u32, Waiting>,
+}
+
+/// An actor its simulator reported leaving its furniture (ADR-063).
+#[derive(Debug, Clone, Copy)]
+struct Exit {
+    simulator: u32,
+    since_ms: u64,
+}
+
+/// A claim held for an exit, judged again at the stand.
+#[derive(Debug, Clone, Copy)]
+struct Waiting {
+    player: u32,
+    cell: u32,
+    purpose: Purpose,
+    since_ms: u64,
+}
+
+/// The engine's sit states that leave a furniture (SIT_SLEEP_STATE,
+/// CommonLibSSE-NG include/RE/A/ActorState.h:65): kWantToStand and kWantToWake.
+const fn is_exit(sit: u8) -> bool {
+    sit == 4 || sit == 8
 }
 
 impl Cells {
@@ -669,6 +724,7 @@ impl Cells {
     /// summoned), the core deleting the actor.
     pub fn gone(&mut self, player: u32, now_ms: u64) -> Vec<Decision> {
         self.players.remove(&player);
+        self.waiting.retain(|_, w| w.player != player);
         let mut commands: Vec<(u32, u32)> = self
             .follows
             .iter()
@@ -1009,6 +1065,18 @@ impl Cells {
         if lead && self.simulator_of(actor, cell) != player {
             return ClaimVerdict::NotSimulator;
         }
+        // ADR-063: an actor leaving its furniture is its simulator's until it
+        // stands, so a claim that would move it waits for the stand (the
+        // first claimant's; a second is held as another's claim is)
+        if let Some(exit) = self.exits.get(&actor) {
+            if exit.simulator != player && now_ms.saturating_sub(exit.since_ms) < EXIT_HOLD_MS {
+                if self.waiting.get(&actor).is_some_and(|w| w.player != player) {
+                    return ClaimVerdict::Held;
+                }
+                self.waiting.insert(actor, Waiting { player, cell, purpose, since_ms: now_ms });
+                return ClaimVerdict::Waiting;
+            }
+        }
         let mut row = Follow::moved(player, cell, now_ms, FollowKind::Claim);
         row.epoch = self.bump(actor);
         let verdict = row.join(purpose, now_ms);
@@ -1099,6 +1167,10 @@ impl Cells {
     /// not read). The row stands while another purpose holds it; its last
     /// one's release ends it.
     pub fn release_claim(&mut self, actor: u32, player: u32, purpose: Purpose) -> Release {
+        // a claim still waiting on an exit is dropped with its claimant's release
+        if self.waiting.get(&actor).is_some_and(|w| w.player == player) {
+            self.waiting.remove(&actor);
+        }
         self.release_for(actor, player, purpose, ClaimEnd::Release)
     }
 
@@ -1169,8 +1241,43 @@ impl Cells {
         })
     }
 
-    /// `actor` died: its claim row ends whole (ADR-052 decision 2).
+    /// `player`'s engine reports `actor`'s sit state `sit` (SIT_SLEEP_STATE)
+    /// at `now_ms`, R2: from the actor's simulator in `cell`, 4 or 8 opens a
+    /// furniture exit (ADR-063) and any other state ends it, a claim that
+    /// waited for it judged again now. A report from any other game changes
+    /// nothing.
+    pub fn sit_state(&mut self, actor: u32, player: u32, cell: u32, sit: u8, now_ms: u64) -> Vec<Decision> {
+        if self.simulator_of(actor, cell) != player {
+            return Vec::new();
+        }
+        if is_exit(sit) {
+            self.exits.entry(actor).or_insert(Exit { simulator: player, since_ms: now_ms });
+            return Vec::new();
+        }
+        self.exits.remove(&actor);
+        self.judge_waiting(actor, now_ms)
+    }
+
+    /// The claim that waited on `actor`'s exit, judged as a claim now.
+    fn judge_waiting(&mut self, actor: u32, now_ms: u64) -> Vec<Decision> {
+        let Some(w) = self.waiting.remove(&actor) else {
+            return Vec::new();
+        };
+        let verdict = self.claim(actor, w.player, w.cell, w.purpose, now_ms);
+        vec![Decision::ClaimWaited {
+            actor,
+            cell: w.cell,
+            player: w.player,
+            waited_ms: now_ms.saturating_sub(w.since_ms),
+            verdict,
+        }]
+    }
+
+    /// `actor` died: its claim row ends whole (ADR-052 decision 2), and a
+    /// claim waiting on its exit is dropped.
     pub fn actor_died(&mut self, actor: u32) -> Vec<Decision> {
+        self.exits.remove(&actor);
+        self.waiting.remove(&actor);
         self.end_purposes(ClaimEnd::Death, |a, f| {
             if a == actor {
                 f.lease_until_ms = None;
@@ -1347,6 +1454,23 @@ impl Cells {
                     f.scene = None;
                 }
             }));
+        }
+        // an exit past EXIT_HOLD_MS with no stand reported holds nothing more:
+        // the claim waiting on it is judged now
+        let lapsed: Vec<u32> = self
+            .exits
+            .iter()
+            .filter(|(_, e)| now_ms.saturating_sub(e.since_ms) >= EXIT_HOLD_MS)
+            .map(|(&actor, _)| actor)
+            .collect();
+        let mut waited: Vec<u32> =
+            self.waiting.keys().filter(|a| lapsed.contains(a) || !self.exits.contains_key(a)).copied().collect();
+        waited.sort_unstable();
+        for actor in &lapsed {
+            self.exits.remove(actor);
+        }
+        for actor in waited {
+            out.extend(self.judge_waiting(actor, now_ms));
         }
         let mut due: Vec<(u32, Host)> = Vec::new();
         for (&cell, state) in &self.cells {
@@ -2599,6 +2723,91 @@ mod tests {
             Release::Ended(Decision::ClaimEnded { actor: LUCAN, cell: TRADER, player: C1, epoch: 4, why: ClaimEnd::Release })
         );
         assert_eq!(c.simulator_of(LUCAN, TRADER), C2);
+    }
+
+    // Arvel 0x39655 in his web in Bleak Falls Temple 0x371de, and MS13's run
+    // scene MS13ArvelRunsScene 0x3a1e4 (Skyrim.esm)
+    const ARVEL: u32 = 0x39655;
+    const TEMPLE: u32 = 0x371de;
+    const RUNS: Purpose = Purpose::Scene { scene: 0x3a1e4, quest: MS13 };
+
+    fn temple_hosted_by_c2() -> Cells {
+        let mut c = both_in_reach();
+        c.reach(C1, &[TEMPLE], 0);
+        c.reach(C2, &[TEMPLE], 0);
+        assert_eq!(c.loaded(C2, TEMPLE, 1_000), vec![Decision::Grant { player: C2, cell: TEMPLE, epoch: 1 }]);
+        assert_eq!(c.loaded(C1, TEMPLE, 1_100), vec![]);
+        c
+    }
+
+    #[test]
+    fn a_claim_on_an_actor_leaving_its_furniture_waits_for_its_stand() {
+        // ADR-063: the host's engine started Arvel's fall out of his web (sit
+        // state 4, kWantToStand); the guest's scene claims him 0.2 s later and
+        // waits, and the host's report that he stands grants it
+        let mut c = temple_hosted_by_c2();
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 3, 2_000), vec![]);
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 4, 2_100), vec![]);
+        assert_eq!(c.claim(ARVEL, C1, TEMPLE, RUNS, 2_300), ClaimVerdict::Waiting);
+        assert_eq!(c.simulator_of(ARVEL, TEMPLE), C2);
+        assert_eq!(c.claims(), vec![]);
+        // a third player's claim meanwhile is held, the first claimant's kept
+        const C3: u32 = 0xff00_0002;
+        c.reach(C3, &[TEMPLE], 0);
+        assert_eq!(c.loaded(C3, TEMPLE, 1_200), vec![]);
+        assert_eq!(c.claim(ARVEL, C3, TEMPLE, Purpose::Talk, 2_400), ClaimVerdict::Held);
+        // only the simulator's report counts
+        assert_eq!(c.sit_state(ARVEL, C1, TEMPLE, 0, 2_500), vec![]);
+        assert_eq!(c.tick(2_600), vec![]);
+        assert_eq!(c.simulator_of(ARVEL, TEMPLE), C2);
+        assert_eq!(
+            c.sit_state(ARVEL, C2, TEMPLE, 0, 4_900),
+            vec![Decision::ClaimWaited { actor: ARVEL, cell: TEMPLE, player: C1, waited_ms: 2_600, verdict: ClaimVerdict::Granted }]
+        );
+        assert_eq!(c.simulator_of(ARVEL, TEMPLE), C1);
+        // standing, a claim is judged at once
+        assert_eq!(c.claim(ARVEL, C1, TEMPLE, RUNS, 5_000), ClaimVerdict::Reclaimed);
+    }
+
+    #[test]
+    fn a_claim_waits_for_an_exit_no_longer_than_the_bound() {
+        let mut c = temple_hosted_by_c2();
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 4, 2_000), vec![]);
+        assert_eq!(c.claim(ARVEL, C1, TEMPLE, RUNS, 2_200), ClaimVerdict::Waiting);
+        assert_eq!(c.tick(2_000 + EXIT_HOLD_MS - 1), vec![]);
+        assert_eq!(
+            c.tick(2_000 + EXIT_HOLD_MS),
+            vec![Decision::ClaimWaited {
+                actor: ARVEL,
+                cell: TEMPLE,
+                player: C1,
+                waited_ms: EXIT_HOLD_MS - 200,
+                verdict: ClaimVerdict::Granted
+            }]
+        );
+        assert_eq!(c.simulator_of(ARVEL, TEMPLE), C1);
+        // a bed's wake (8) holds as a stand does
+        let mut c = temple_hosted_by_c2();
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 8, 2_000), vec![]);
+        assert_eq!(c.claim(ARVEL, C1, TEMPLE, Purpose::Talk, 2_100), ClaimVerdict::Waiting);
+        // the simulator's own claim never waits
+        let mut c = temple_hosted_by_c2();
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 4, 2_000), vec![]);
+        assert_eq!(c.claim(ARVEL, C2, TEMPLE, Purpose::Talk, 2_100), ClaimVerdict::Granted);
+    }
+
+    #[test]
+    fn a_waiting_claim_ends_with_its_claimants_release_departure_or_the_actors_death() {
+        let mut c = temple_hosted_by_c2();
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 4, 2_000), vec![]);
+        assert_eq!(c.claim(ARVEL, C1, TEMPLE, RUNS, 2_100), ClaimVerdict::Waiting);
+        assert_eq!(c.release_claim(ARVEL, C1, RUNS), Release::NotHeld);
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 0, 3_000), vec![]);
+        assert_eq!(c.sit_state(ARVEL, C2, TEMPLE, 4, 4_000), vec![]);
+        assert_eq!(c.claim(ARVEL, C1, TEMPLE, RUNS, 4_100), ClaimVerdict::Waiting);
+        assert_eq!(c.actor_died(ARVEL), vec![]);
+        assert_eq!(c.tick(4_000 + EXIT_HOLD_MS), vec![]);
+        assert_eq!(c.simulator_of(ARVEL, TEMPLE), C2);
     }
 
     // the Reanimate effects' durations in Skyrim.esm, seconds (the probe's

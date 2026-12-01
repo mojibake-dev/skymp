@@ -16,6 +16,7 @@ import { logError, logLab, logTrace } from '../../logging';
 import { HELD_PLAY_MS, HeldPlays } from '../../sync/heldPlays';
 import { reapplyNow } from '../../sync/reapplyGate';
 import { PILLAR_CYCLE, turnsToFeed } from '../../sync/pillarFeed';
+import { JUMP_SETTLE_MS, settleUnwatched, slept } from '../../sync/owedTurns';
 
 // ADR-059 decision 3: the cell's host runs the
 // world scripts, so guests see what the host's engine SHOWS. On every seat
@@ -166,6 +167,12 @@ const REAPPLY_LINE_MS = 10_000;
 // called on the object ends true, and answers the object's later waits at
 // once while any is owed (OwnedObject.h), so a press of this game's own
 // player never runs the script's event on a graph that stands behind it.
+// Turns this game did not show (a play found the object's 3D away, or the
+// play before them slept on a graph far from this game's player:
+// owedTurns.ts's slept) go to settleUnwatched first (owedTurns.ts): the jump
+// it names is played with no wait in place of the turns it stands for, the
+// platform's count is lowered by them (settleOwedTurns), and the turns it
+// leaves are played as above (settleOwed).
 // Lines: "[verb:scripts] object animation <refr> <event>: this game's graph
 // played the turn ..." at each end; "... not ended ..." and "... still in
 // flight ..." at most once in REAPPLY_LINE_MS per reference.
@@ -279,6 +286,7 @@ type OwedTurns = {
   since: number;    // when the play in flight began
   tries: number;    // the first turn's plays that did not end
   nextAt: number;   // the next play, at the earliest
+  unseen: boolean;  // this game did not show the turns: a play found no 3D, or the play before them slept
 };
 // the wire's cap on a record's graph variables (cap::GRAPH_VARS, UNMEASURED):
 // past it the longest unset name goes
@@ -1174,7 +1182,7 @@ export class ObjectAnimationService extends ClientListener {
     }
     let owed = this.owed.get(localId);
     if (owed === undefined) {
-      owed = { turns: [], cell: 0, flight: 0, since: 0, tries: 0, nextAt: 0 };
+      owed = { turns: [], cell: 0, flight: 0, since: 0, tries: 0, nextAt: 0, unseen: false };
       this.owed.set(localId, owed);
     }
     owed.turns.push({ event, until });
@@ -1227,8 +1235,15 @@ export class ObjectAnimationService extends ClientListener {
       owed.cell = parent ? parent.getFormID() : 0;
     }
     if (!refr.is3DLoaded()) {
+      owed.unseen = true;
       owed.nextAt = now + REAPPLY_WAIT_MS;
       return;
+    }
+    if (owed.unseen) {
+      owed.unseen = false;
+      if (this.settleOwed(id, refr, owed, now)) {
+        return;
+      }
     }
     const turn = owed.turns[0];
     const flight = ++this.flights;
@@ -1242,11 +1257,57 @@ export class ObjectAnimationService extends ClientListener {
     );
   }
 
+  // the turns owed to a pillar's graph that this game did not show, before
+  // any is played: the jump settleUnwatched names for them (owedTurns.ts) is
+  // played with no wait, marked self-played as a turn's play is, the
+  // platform's count goes down by the turns the jump stands for, and a turn
+  // it leaves is played JUMP_SETTLE_MS on. A graph takes no jump to the state
+  // it is in, so a jump refused on a graph this service has on that side
+  // already (graphSide) settles the turns as a jump taken does. No jump
+  // named, any other refusal, an object that is no pillar or a platform
+  // without the count's export (said once) settles nothing: each turn is
+  // played as it was. True when the turns were settled. An update's context
+  private settleOwed(id: number, refr: ObjectReference, owed: OwedTurns, now: number): boolean {
+    const plan = settleUnwatched(owed.turns);
+    if (plan.jump === undefined || !this.isPillar(refr)) {
+      return false;
+    }
+    if (typeof this.sp.settleOwedTurns !== 'function') {
+      if (!this.settleMissing) {
+        this.settleMissing = true;
+        logLab('verb:scripts', 'settleOwedTurns unavailable on this platform; turns this game did not show are each played');
+      }
+      return false;
+    }
+    const side = sideOfRecord(plan.jump);
+    const stands = side !== undefined && this.graphSide.get(id) === side;
+    this.markSelfPlayed(id, plan.jump);
+    const taken = refr.playAnimation(plan.jump);
+    if (!taken && !stands) {
+      logLab('verb:scripts', `object animation ${id.toString(16)}: ${plan.jump} refused, the ${owed.turns.length} turn(s) owed to this game's graph are each played`);
+      return false;
+    }
+    const left = this.sp.settleOwedTurns(id, plan.settled);
+    if (side !== undefined) {
+      this.graphSide.set(id, side);
+    }
+    logLab('verb:scripts', `object animation ${id.toString(16)}: ${plan.settled} turn(s) this game did not show settled with ${plan.jump} (${taken ? 'taken' : 'refused, the graph on that side already'}) and no play, ${plan.turns.length} left to play; the platform counts ${left} owed`);
+    owed.turns = plan.turns;
+    owed.tries = 0;
+    if (owed.turns.length === 0) {
+      this.owed.delete(id);
+    } else {
+      owed.nextAt = now + JUMP_SETTLE_MS;
+    }
+    return true;
+  }
+
   // a play's end, by its number: one the object's turns no longer wait for (a
   // release, the reference gone, the script's own act on the graph since) is
   // nothing; a turn that ended leaves the object's turns, and a pillar's
   // graph stands on the side it turned to; one that did not is played again.
-  // JS state alone
+  // A play that slept (owedTurns.ts) ended at this game's player's arrival:
+  // the turns behind it were not shown here either. JS state alone
   private owedEnded(id: number, flight: number, ended: boolean, why: string): void {
     const owed = this.owed.get(id);
     if (owed === undefined || owed.flight !== flight) {
@@ -1269,6 +1330,8 @@ export class ObjectAnimationService extends ClientListener {
     owed.nextAt = 0;
     if (owed.turns.length === 0) {
       this.owed.delete(id);
+    } else if (slept(now - owed.since)) {
+      owed.unseen = true;
     }
   }
 
@@ -1985,6 +2048,7 @@ export class ObjectAnimationService extends ClientListener {
   // and the plays' numbers
   private owed = new Map<number, OwedTurns>();
   private flights = 0;
+  private settleMissing = false;
   private recordEvent = new Map<number, string>();
   private pillars = new Set<number>();
   // the pillars a script record was applied to on this game (noteRecordApplied)

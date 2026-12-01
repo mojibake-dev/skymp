@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <unordered_set>
 #include <vector>
 
 // An NPC's force-greet (the force-greet hook, Hooks.cpp; ADR-063): its
@@ -51,4 +52,34 @@ inline std::uint32_t Reach(bool forceGreets,
   }
   return reach;
 }
+
+// The force-greets refused while no game's word named the actor's simulation
+// (neither hosted here nor a puppet here): the cell's host can load the
+// actor, and its engine start his force-greet, before the server's word that
+// this game simulates him arrives, and the refusal ends his ForceGreet
+// procedure. A refusal kept here is taken once, when this game takes the
+// actor (setHosted true), so the engine picks his package again; one whose
+// actor becomes a puppet here is dropped. Not thread-safe: its user holds a
+// lock
+class Deferred
+{
+public:
+  // the hook refused `formId`'s force-greet, this game hosting it or not and
+  // it being a puppet here or not: kept when neither
+  void Refused(std::uint32_t formId, bool hosted, bool puppet)
+  {
+    if (!hosted && !puppet) {
+      ids_.insert(formId);
+    }
+  }
+
+  // this game takes the actor: true once when a refusal was kept for it
+  bool Taken(std::uint32_t formId) { return ids_.erase(formId) != 0; }
+
+  // the actor became a puppet here: a kept refusal is dropped
+  void Puppeted(std::uint32_t formId) { ids_.erase(formId); }
+
+private:
+  std::unordered_set<std::uint32_t> ids_;
+};
 }

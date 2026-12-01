@@ -402,6 +402,66 @@ TEST_CASE("The first loader in reach hosts the cell and alone moves its "
   p.DestroyActor(kC2);
 }
 
+// A game draws every actor of every cell it reports loaded (its engine's 5x5
+// exterior cells) where the grid serves 3x3 squares: an actor another game
+// runs two squares off stays served to it while it holds the actor's cell
+// loaded, and is dropped once the actor leaves the cells it holds
+TEST_CASE("A game keeps an actor another game runs past the grid's 3x3 "
+          "squares while it reports the actor's cell loaded",
+          "[CellHost]")
+{
+  auto& p = GetPartOne();
+  // c2 at square 4 hosts squares 3, 4 and 5; c1 at square 2 hosts its own
+  // and has 3 and 4 loaded, not 5
+  const NiPoint3 kTwo{ kHere.x + 2 * 4096.f, kHere.y, kHere.z };
+  const NiPoint3 kThree{ kHere.x + 3 * 4096.f, kHere.y, kHere.z };
+  const auto here = p.worldState.CellOf(kTamriel, kHere);
+  const auto east1 = p.worldState.CellOf(kTamriel, kEast);
+  const auto east2 = p.worldState.CellOf(kTamriel, kTwo);
+  const auto east3 = p.worldState.CellOf(kTamriel, kThree);
+  REQUIRE(here.has_value());
+  REQUIRE(east1.has_value());
+  REQUIRE(east2.has_value());
+  REQUIRE(east3.has_value());
+  auto& c2 = Player(p, 1, kC2, kTwo);
+  CellLoaded(p, 1, *east1);
+  CellLoaded(p, 1, *east2);
+  CellLoaded(p, 1, *east3);
+  auto& c1 = Player(p, 0, kC1, kHere);
+  CellLoaded(p, 0, *here);
+  CellLoaded(p, 0, *east1);
+  CellLoaded(p, 0, *east2);
+  REQUIRE(p.GetCellHost(*east1).player == kC2);
+  REQUIRE(p.GetCellHost(*east2).player == kC2);
+  REQUIRE(p.GetCellHost(*here).player == kC1);
+  p.CreateActor(kWolf, kEast, 0, kTamriel);
+  auto& wolf = p.worldState.GetFormAt<MpActor>(kWolf);
+  wolf.SetPos(kEast);
+  REQUIRE(p.SimulatorOf(wolf) == kC2);
+  REQUIRE(wolf.GetListeners().count(&c1) == 1);
+  REQUIRE(wolf.GetListeners().count(&c2) == 1);
+
+  // its host walks it two squares from c1, into a cell c1's game has
+  // loaded: c1 stays its listener, with no teleport ahead of a drop
+  p.Messages().clear();
+  Move(p, 1, kWolf, kTwo);
+  REQUIRE(p.worldState.CellOf(wolf) == east2);
+  REQUIRE(wolf.GetListeners().count(&c1) == 1);
+  REQUIRE(SentTo<TeleportMessage>(p, 0).empty());
+
+  // on into square 5, which c1's game does not hold: dropped
+  Move(p, 1, kWolf, kThree);
+  REQUIRE(p.worldState.CellOf(wolf) == east3);
+  REQUIRE(wolf.GetListeners().count(&c1) == 0);
+  REQUIRE(wolf.GetListeners().count(&c2) == 1);
+
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kWolf);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}
+
 TEST_CASE("A cell loaded before the grid reaches it is granted when the "
           "player walks in, and the grid leaving arms the grace",
           "[CellHost]")
@@ -3051,6 +3111,100 @@ TEST_CASE("A guest's claim on a hosted NPC names the guest as the simulator "
   p.DestroyActor(kC2);
 }
 
+// ADR-063: an NPC leaving its furniture is its simulator's until it stands
+TEST_CASE("A claim on an NPC its simulator reports leaving its furniture "
+          "waits for the stand, which grants it, or for the exit's bound",
+          "[CellHost][Talk][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
+  REQUIRE(actor);
+  const NiPoint3 kAt = actor->GetPos();
+  const auto cell = p.worldState.CellOf(*actor);
+  REQUIRE(cell.has_value());
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 80.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  auto& c1 = p.worldState.GetFormAt<MpActor>(kC1);
+  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+  p.TickCellHosts(NowMs());
+  REQUIRE(p.worldState.HostOf(*actor) == &c1);
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  const auto claim = [&](Networking::UserId user, bool want) {
+    RawMessageData raw;
+    raw.userId = user;
+    raw.unparsed = unparsed;
+    raw.unparsedLength = sizeof(unparsed);
+    ActorClaimMessage msg;
+    msg.idx = actor->GetIdx();
+    msg.claim = want;
+    p.GetActionListener().OnActorClaim(raw, msg);
+  };
+  // a seat's report of the actor's sit state, the JSON its game sends
+  const auto sit = [&](Networking::UserId user, int state) {
+    DoMessage(p, user,
+              nlohmann::json{ { "t", MsgType::HostedActorState },
+                              { "idx", actor->GetIdx() },
+                              { "health", 1.0 },
+                              { "magicka", 1.0 },
+                              { "stamina", 1.0 },
+                              { "combatTarget", 0 },
+                              { "package", 0 },
+                              { "gazeTarget", 0 },
+                              { "gazeSlot", 0 },
+                              { "emotionType", 0 },
+                              { "emotionValue", 0 },
+                              { "sitState", state } });
+  };
+
+  // the host's engine seats the actor, then starts its exit (4, kWantToStand)
+  sit(0, 3);
+  sit(0, 4);
+  // the guest's claim waits: no word, the host still simulates
+  p.Messages().clear();
+  claim(1, true);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  REQUIRE(p.worldState.HostOf(*actor) == &c1);
+  REQUIRE(LastHostedWord(p, 0, *actor).empty());
+  REQUIRE(LastHostedWord(p, 1, *actor).empty());
+  // a report from a game that does not simulate the actor ends nothing
+  sit(1, 0);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  // the host's engine reports the stand: the claim is granted, the word
+  // names the guest on both seats
+  sit(0, 0);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(p.worldState.HostOf(*actor) == &c2);
+  REQUIRE(LastHostedWord(p, 1, *actor) == "false");
+  REQUIRE(LastHostedWord(p, 0, *actor) == "true");
+
+  // the release; another exit with no stand reported: the claim waits for
+  // the bound, then is granted
+  claim(1, false);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  sit(0, 4);
+  p.Messages().clear();
+  claim(1, true);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  p.TickCellHosts(NowMs() + 1000);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  p.TickCellHosts(NowMs() + 5000);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(LastHostedWord(p, 1, *actor) == "false");
+
+  claim(1, false);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}
+
 // a force-greet's claim, the actor's ForceGreet package to run on the
 // claimant's game for its own player
 TEST_CASE("A guest's force-greet claim on a hosted NPC, beyond activation "
@@ -4517,4 +4671,85 @@ TEST_CASE("A guest's theft in full view of an NPC the host's game runs "
     REQUIRE_FALSE(toC2.front().second);
     REQUIRE_FALSE(toC2.front().first.detects.has_value());
   }
+}
+
+// A spell's damage holds as a weapon's does: the server lowers a hosted
+// actor's Health by the spell's own number at the hit it accepted, and the
+// host's higher report inside the hold (wire-rules hosted_state.rs,
+// LOWERED_HOLD_MS) is its engine before the hit, or its regeneration since,
+// and is dropped; its lower one is taken. Skyrim.esm's Firebolt 0x12FD0
+// (fire-and-forget, FireDamageFFAimed 25) on a recorded base health of 250
+// leaves 0.9
+TEST_CASE("A host's report raising a spell-hit actor's health inside the "
+          "hold is dropped, as after a weapon hit",
+          "[CellHost][HostedState][espm]")
+{
+  auto& p = GetPartOne();
+  constexpr uint32_t kActor = 0xff000c1e;
+  constexpr uint32_t kFirebolt = 0x00012fd0;
+  const NiPoint3 kAt{ 117786.f, -81400.f, 10997.f };
+  Player(p, 0, kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f });
+  auto& c2 = Player(p, 1, kC2, kAt + NiPoint3{ 60.f, 0.f, 0.f });
+  p.CreateActor(kActor, kAt + NiPoint3{ 30.f, 0.f, 0.f }, 0, kTamriel);
+  auto& actor = p.worldState.GetFormAt<MpActor>(kActor);
+  actor.SetPos(actor.GetPos());
+  ActorValueRecord record;
+  record.bases = { { 24, 250.f } };
+  REQUIRE(actor.SetActorValueRecord(record));
+  const auto cell = p.worldState.CellOf(actor);
+  REQUIRE(cell.has_value());
+  CellLoaded(p, 0, *cell);
+  REQUIRE(p.worldState.HostOf(actor) == &p.worldState.GetFormAt<MpActor>(kC1));
+  const auto health = [&]() {
+    return actor.GetActorValues().healthPercentage;
+  };
+
+  // c2's Firebolt at the actor: the cast its game reports, then the hit
+  Equipment eq;
+  eq.rightSpell = kFirebolt;
+  c2.SetEquipment(eq);
+  DoMessage(
+    p, 1,
+    nlohmann::json{ { "t", static_cast<int>(MsgType::SpellCast) },
+                    { "data",
+                      { { "caster", 0x14 },
+                        { "target", kActor },
+                        { "spell", kFirebolt },
+                        { "isDualCasting", false },
+                        { "interruptCast", false },
+                        { "castingSource", 1 },
+                        { "aimAngle", 0.f },
+                        { "aimHeading", 0.f },
+                        { "hasLaunch", false },
+                        { "originX", 0.f },
+                        { "originY", 0.f },
+                        { "originZ", 0.f },
+                        { "launchAngleX", 0.f },
+                        { "launchAngleZ", 0.f },
+                        { "actorAnimationVariables",
+                          { { "booleans", nlohmann::json::array() },
+                            { "floats", nlohmann::json::array() },
+                            { "integers", nlohmann::json::array() } } } } } });
+  RawMessageData raw;
+  raw.userId = 1;
+  HitMessage hit;
+  hit.data.aggressor = 0x14;
+  hit.data.target = kActor;
+  hit.data.source = kFirebolt;
+  p.GetActionListener().OnHit(raw, hit);
+  REQUIRE(health() == Catch::Approx(0.9f));
+
+  // the host's report from before the hit, or its regeneration since:
+  // dropped
+  State(p, 0, kActor, 1.f, 1.f, 1.f, kC2, 0);
+  REQUIRE(health() == Catch::Approx(0.9f));
+  // its lower one is taken
+  State(p, 0, kActor, 0.85f, 1.f, 1.f, kC2, 0);
+  REQUIRE(health() == Catch::Approx(0.85f));
+
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kActor);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
 }

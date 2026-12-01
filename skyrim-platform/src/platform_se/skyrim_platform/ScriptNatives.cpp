@@ -1992,7 +1992,9 @@ void ClearParked()
 // later, in the script's order, through a PlayAnimationAndWait of its own
 // (skymp5-client's ObjectAnimationService); one fewer when a call of that
 // native the platform made on the object ends true
-// (ScriptNatives::NotePlatformLatentEnd). While any is owed the object's
+// (ScriptNatives::NotePlatformLatentEnd), and as many fewer as
+// OwnedObject::OwedAfter says when the client settles turns with no play
+// (ScriptNatives::SettleOwedTurns). While any is owed the object's
 // graph stands behind its script, and OnCall answers the object's next
 // latent action at once too. An object's turns go with this game's hosting
 // of its cell (ScriptNatives::ForgetOwedTurns) and at a game load
@@ -5458,6 +5460,34 @@ void ScriptNatives::NotePlatformLatentEnd(const char* cls, const char* fn,
   logger::info("[verb:scripts] {}.{} on {:x}: a turn owed to this seat's "
                "graph played to its end, {} more owed",
                cls, fn, self, left);
+}
+
+std::uint32_t ScriptNatives::SettleOwedTurns(std::uint32_t object,
+                                             std::uint32_t turns)
+{
+  if (object == 0 || g_owed.size.load(std::memory_order_relaxed) == 0) {
+    return 0;
+  }
+  std::uint32_t before = 0;
+  std::uint32_t left = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_owed.m);
+    const auto it = g_owed.objects.find(object);
+    if (it == g_owed.objects.end()) {
+      return 0;
+    }
+    before = it->second.turns;
+    left = OwnedObject::OwedAfter(before, turns);
+    it->second.turns = left;
+    if (left == 0) {
+      g_owed.objects.erase(it);
+      g_owed.size.store(g_owed.objects.size());
+    }
+  }
+  logger::info("[verb:scripts] {:x}: {} of the {} turn(s) owed to this "
+               "seat's graph settled with no play, {} more owed",
+               object, before - left, before, left);
+  return left;
 }
 
 void ScriptNatives::ForgetOwedTurns(std::uint32_t cell)

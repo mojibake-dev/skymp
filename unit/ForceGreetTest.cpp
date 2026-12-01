@@ -44,3 +44,27 @@ TEST_CASE("A package that holds no ForceGreet, or no place near the player, "
   REQUIRE(ForceGreet::Reach(true, { { false, 2000 } }) == 0);
   REQUIRE(ForceGreet::Reach(true, {}) == 0);
 }
+
+TEST_CASE("A force-greet refused before any game's word on the guard is kept "
+          "for the game that takes him, and dropped for one that makes him a "
+          "puppet",
+          "[ForceGreet]")
+{
+  ForceGreet::Deferred kept;
+  // the cell's load: the host's engine starts it before the server's word
+  kept.Refused(0xdc9e4, false, false);
+  REQUIRE(kept.Taken(0xdc9e4));
+  REQUIRE_FALSE(kept.Taken(0xdc9e4));
+
+  // the other game's copy: refused at its load, then made a puppet
+  kept.Refused(0xdc9e4, false, false);
+  kept.Puppeted(0xdc9e4);
+  REQUIRE_FALSE(kept.Taken(0xdc9e4));
+
+  // a start refused on a puppet, or on an actor already hosted here, is not
+  // kept
+  kept.Refused(0xdc9e4, false, true);
+  kept.Refused(0xdc9e5, true, false);
+  REQUIRE_FALSE(kept.Taken(0xdc9e4));
+  REQUIRE_FALSE(kept.Taken(0xdc9e5));
+}

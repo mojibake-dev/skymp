@@ -401,6 +401,9 @@ Napi::Value PuppetApi::SetPuppet(const Napi::CallbackInfo& info)
   // thread waits for this tick, and a cell load holding that lock would
   // hold both (the gate's hang at a landing, under reading)
   Puppets::Set(actorFormId, puppet);
+  if (puppet) {
+    Hooks::DropDeferredForceGreet(actorFormId);
+  }
   g_nativeCallRequirements.gameThrQ->AddTask(
     [actorFormId, puppet](Viet::Void) {
       auto* pActor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
@@ -612,6 +615,21 @@ Napi::Value PuppetApi::SetHosted(const Napi::CallbackInfo& info)
   Hosted::Set(actorFormId, hosted);
   logger::info("[verb:npc-stream] setHosted({:x}, {}): hosted set {}",
                actorFormId, hosted, Hosted::Count());
+  // a force-greet the hook refused before this word (ForceGreet::Deferred):
+  // the engine picks the actor's package again on the game thread, as a
+  // promote does, so its force-greet starts on the game that now runs it
+  if (hosted && Hooks::TakeDeferredForceGreet(actorFormId)) {
+    g_nativeCallRequirements.gameThrQ->AddTask([actorFormId](Viet::Void) {
+      auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+      if (!actor || actor->IsDead() || !Hosted::SimulatedHere(actorFormId)) {
+        return;
+      }
+      actor->EvaluatePackage(false, false);
+      logger::info("[verb:npc-talk] a force-greet by {:x} refused before "
+                   "this game took it: its package evaluated at the take",
+                   actorFormId);
+    });
+  }
   return Napi::Boolean::New(info.Env(), true);
 }
 
@@ -619,6 +637,19 @@ Napi::Value PuppetApi::IsHosted(const Napi::CallbackInfo& info)
 {
   const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
   return Napi::Boolean::New(info.Env(), Hosted::Is(actorFormId));
+}
+
+// the turns owed to this game's graph on an object it owns
+// (ScriptNatives.cpp's count), lowered by the ones skymp5-client's
+// ObjectAnimationService settled with a jump of the graph to their last side
+// in place of their plays; setHosted's shape, the JS thread alone, no game
+// call
+Napi::Value PuppetApi::SettleOwedTurns(const Napi::CallbackInfo& info)
+{
+  const auto formId = NapiHelper::ExtractUInt32(info[0], "formId");
+  const auto turns = NapiHelper::ExtractUInt32(info[1], "turns");
+  return Napi::Number::New(info.Env(),
+                           ScriptNatives::SettleOwedTurns(formId, turns));
 }
 
 // ADR-068 rung 5 (the acting scope, ActingScope.h, read 12: an export, not a

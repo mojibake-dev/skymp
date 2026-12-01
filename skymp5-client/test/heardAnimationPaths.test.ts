@@ -50,7 +50,8 @@ require.cache["skyrimPlatform"] = { id: "skyrimPlatform", filename: "skyrimPlatf
 const { ObjectAnimationService } = require("../src/services/services/objectAnimationService") as { ObjectAnimationService: typeof ObjectAnimationServiceClass };
 const { RelayedActivationService } = require("../src/services/services/relayedActivationService") as { RelayedActivationService: typeof RelayedActivationServiceClass };
 
-const seat = () => {
+// `older`: a platform from before the heard event, with neither its event nor its native
+const seat = (older = false) => {
   // the natives called, each with what it was given, and the messages sent
   const natives: unknown[][] = [];
   const sent: any[] = [];
@@ -63,6 +64,9 @@ const seat = () => {
     callNative: (cls: string, fn: string, _self: unknown, ...args: unknown[]) => {
       if (cls !== "TESModPlatform") {
         return anything;
+      }
+      if (older && fn === "SendHeardAnimation") {
+        throw new Error("Native function not found 'TESModPlatform.SendHeardAnimation'");
       }
       natives.push([fn, ...args]);
       return JSON.stringify({ formId: FURNITURE, event: 6, sent: true, scripts: 1, armed: true, reason: "" });
@@ -80,7 +84,12 @@ const seat = () => {
     RemoteServer: { getMyActorRemoteId: () => 0xff000000, getMyRemoteRefrId: () => 0xff000000, localIdToRemoteId: () => 0 },
   };
   const controller: any = {
-    on: (name: string, fn: (e?: unknown) => void) => { (handlers[name] ??= []).push(fn); },
+    on: (name: string, fn: (e?: unknown) => void) => {
+      if (older && name === "heardAnimation") {
+        throw new Error("'heardAnimation' is not a valid argument for 'eventName'");
+      }
+      (handlers[name] ??= []).push(fn);
+    },
     once: (name: string, fn: () => void) => {
       if (name === "update") {
         onces.push(fn);
@@ -151,6 +160,20 @@ test("the host's game raises the relayed OnAnimationEvent on the furniture with 
 
 test("every other relayed script event still goes by SendObjectEvent", () => {
   const s = seat();
+  s.relay({ message: { t: 70, target: FURNITURE, caster: GUEST, event: 1 } });
+  s.update();
+  assert.deepEqual(s.natives, [["SendObjectEvent", furniture, 1, figure, null, null, 0, 0]]);
+});
+
+test("on a platform from before the heard event the services start, the other five events are still raised, and no heard one is", () => {
+  const s = seat(true);
+  s.raise("heardAnimation", { refrId: FURNITURE, event: "AddToInventory" });
+  s.update();
+  assert.strictEqual(s.sent.length, 0);
+  s.relay({ message: { t: 70, target: FURNITURE, caster: GUEST, event: 6, name: "AddToInventory" } });
+  s.update();
+  s.relay({ message: { t: 70, target: FURNITURE, caster: GUEST, event: 6, name: "IdleFurnitureExit" } });
+  s.update();
   s.relay({ message: { t: 70, target: FURNITURE, caster: GUEST, event: 1 } });
   s.update();
   assert.deepEqual(s.natives, [["SendObjectEvent", furniture, 1, figure, null, null, 0, 0]]);

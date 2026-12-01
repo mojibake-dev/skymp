@@ -1121,12 +1121,13 @@ mod tests {
     fn heard_animation_event_fixtures_validate_as_named() {
         use wire_validate::{validate, validate_server, ClientGuard, Reject};
         let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
-        let verdicts: [(&str, Result<(), Reject>); 5] = [
+        let verdicts: [(&str, Result<(), Reject>); 6] = [
             ("71-ObjectAnimation-2.json", Ok(())),
             ("71-ObjectAnimation-3.json", Err(Reject::Range)),
             ("70-RelayedActivation-9.json", Ok(())),
             ("70-RelayedActivation-10.json", Err(Reject::Range)),
             ("70-RelayedActivation-11.json", Err(Reject::Range)),
+            ("70-RelayedActivation-12.json", Err(Reject::Range)),
         ];
         for (name, want) in verdicts {
             let m = recognize(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));

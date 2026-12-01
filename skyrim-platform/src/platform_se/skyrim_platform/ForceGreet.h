@@ -68,13 +68,16 @@ public:
   // it being a puppet here or not: kept when neither
   void Refused(std::uint32_t formId, bool hosted, bool puppet)
   {
+    if (!hosted && !puppet) {
+      ids_.insert(formId);
+    }
   }
 
   // this game takes the actor: true once when a refusal was kept for it
-  bool Taken(std::uint32_t formId) { return false; }
+  bool Taken(std::uint32_t formId) { return ids_.erase(formId) != 0; }
 
   // the actor became a puppet here: a kept refusal is dropped
-  void Puppeted(std::uint32_t formId) {}
+  void Puppeted(std::uint32_t formId) { ids_.erase(formId); }
 
 private:
   std::unordered_set<std::uint32_t> ids_;

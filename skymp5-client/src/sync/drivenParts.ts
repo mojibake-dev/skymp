@@ -22,9 +22,12 @@ const isDynamic = (motion: number) => motion === 2 || motion === 3;
 export const skeletonKey = (parts: readonly WalkPart[]): string => parts.map((p) => p.node).join("|");
 
 // the undriven parts' indices from a read, or undefined when the read says
-// nothing (the actor not ragdolled now, or no part dynamic)
+// nothing: the actor not ragdolled now, or its root part (part 0, the walk's
+// first) not dynamic. Until the death's hand-off (Actor::KillImpl, 37896)
+// every bone is keyframed and only a loose piece, a dropped weapon, reads
+// dynamic; such a read shows the animation's driver, not the ragdoll's
 export const undrivenIn = (parts: readonly WalkPart[], ragdoll: boolean): number[] | undefined => {
-    if (!ragdoll || !parts.some((p) => isDynamic(p.motion))) {
+    if (!ragdoll || parts.length === 0 || !isDynamic(parts[0].motion)) {
         return undefined;
     }
     const out: number[] = [];

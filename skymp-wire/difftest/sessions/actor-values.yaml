@@ -4,10 +4,13 @@
 # (One-Handed 16, Health 110, level 2), which the fixed server records and
 # answers nothing to; at 2.5 s one naming actor value 164, which the wire
 # stack's validator refuses (E_VAL_RANGE); at 3 s one listing a skill twice,
-# refused again. A snapshot goes to no other player, and the legacy server
-# has no ActorValues, so the stacks must agree on everything (the ctest
-# ActorValuesTest and the T3 scenario cover the record and the login). c2
-# steps aside at 4 s so it outlives c1, as in every session.
+# refused again. The recorded snapshot goes to c2 for its figure of c1,
+# named by c1's actor, with c1's perk set beside it (ActorValues and
+# PerkState with `actor`, ADR-094); the refused ones go to nobody. The legacy
+# server has no ActorValues and no perks, so the stacks differ only there and
+# in figure-values' maxima (the ctest ActorValuesTest and the T3 scenario
+# cover the record and the login). c2 steps aside at 4 s so it outlives c1,
+# as in every session.
 id: actor-values
 clients:
   c1: {profile_id: 9}
@@ -48,6 +51,16 @@ divergences:
     legacy: 0
     wire: 1
     reason: figure-values, as above
+  - client: c2
+    msg: {t: 40, actor: 4278190082, bases: [{av: 6, base: 16}, {av: 24, base: 110}], skills: [{skill: 0, level: 16, xp: 1, threshold: 10}], xp: 5, threshold: 75, level: 2}
+    legacy: 0
+    wire: 1
+    reason: c1's recorded snapshot told to c2 for its figure of c1, named by c1's actor (ActorValues actor, ADR-094), once, the refused ones never; the legacy server has no ActorValues record
+  - client: c2
+    msg: {t: 68, actor: 4278190082}
+    legacy: 0
+    wire: 1
+    reason: c1's perk set told to c2 for its figure of c1 with the snapshot's record, named by c1's actor (PerkState actor, ADR-094); set aside before divergences.yaml's own perk set at login, which c2 still hears once; the legacy server has no perks
   - client: c2
     msg: {t: 25, idx: "refr:ff000002"}
     legacy: 0

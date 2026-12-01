@@ -427,12 +427,23 @@ pub enum RecordKind {
     /// value the call names runs on the simulator alone, as before. R2:
     /// recorded as the simulator's engine set it.
     AiVariables,
+    /// A script's write to a form nobody owns (ADR-068, ADR-063): a
+    /// faction's relation to another faction (Faction.SetAlly, SetEnemy and
+    /// SetReaction) and an actor base's essential flag
+    /// (ActorBase.SetEssential), everyone rows the game whose script made
+    /// the write reports, judged by [`world_form_owner`] (the subject a
+    /// record of the row's own class by the server's master-file facts) and
+    /// by wire-rules world_forms into the world's record, the writes that
+    /// still stand in their order, relayed to every other game as the same
+    /// native and served at every login. R2: recorded as reported, the
+    /// forms' classes and the record's size consistency bounds.
+    WorldForm,
 }
 
 impl RecordKind {
     /// The bridge's number for the kind: 1 the ref state, 2 the standing, 3
     /// a placement, 4 a player's own, 5 a quest's map marker, 6 an NPC's AI
-    /// variables; 0 is no record.
+    /// variables, 7 a write to a form nobody owns; 0 is no record.
     #[must_use]
     pub fn code(self) -> u8 {
         match self {
@@ -442,6 +453,7 @@ impl RecordKind {
             RecordKind::PlayerOwn => 4,
             RecordKind::Marker => 5,
             RecordKind::AiVariables => 6,
+            RecordKind::WorldForm => 7,
         }
     }
 }
@@ -1163,6 +1175,11 @@ pub struct Facts {
     /// Enabled one it records no stop of; a quest the scope classes the
     /// player's (a quest marker's facts; false otherwise).
     pub cause_live: bool,
+    /// The subject is a record of the row's own class by the server's
+    /// master-file facts: a FACT for a Faction row, an NPC_ for an ActorBase
+    /// row (gathered for a [`RecordKind::WorldForm`] row alone; false
+    /// otherwise).
+    pub world_form: bool,
     /// The call's acting player (ScriptCall's `acting`), 0 for none.
     pub acting: u32,
     /// The acting player is a connected player other than the reporter.
@@ -1605,6 +1622,10 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
     if kind == RecordKind::Marker {
         return marker_owner(subject, facts);
     }
+    // a form nobody owns is no reference of the server's: its class is asked
+    if kind == RecordKind::WorldForm {
+        return world_form_owner(subject, facts);
+    }
     let placed = if facts.kind == SubjectKind::Record { BY_RECORD } else { "" };
     match (kind, facts.kind) {
         (_, SubjectKind::Unknown) => Err(refusal(Code::Owner, "the server holds no such reference".to_owned())),
@@ -1627,8 +1648,25 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
             hosts_at_epoch(facts, facts.owner, facts.owner_epoch, placed)
         }
         // judged above, its subject alone, and its cause alone
-        (RecordKind::PlayerOwn | RecordKind::Marker, _) => Ok(()),
+        (RecordKind::PlayerOwn | RecordKind::Marker | RecordKind::WorldForm, _) => Ok(()),
     }
+}
+
+/// The owner step on a write to a form nobody owns
+/// ([`RecordKind::WorldForm`]): the record's arm of [`record_owner`], which
+/// takes any reporter, since the form is no game's and the script that
+/// wrote it ran on the reporter's. The subject is a record of the row's own
+/// class by the server's master-file facts ([`Facts::world_form`]: a FACT
+/// for a Faction row, an NPC_ for an ActorBase row, else
+/// `E_SCRIPTCALL_ROW`). No epoch, host or cause is read. The write itself
+/// (its other faction, its value, the record's size) is wire-rules
+/// world_forms' to judge. R2: the class is a consistency bound, the write
+/// the reporter's word.
+fn world_form_owner(subject: u32, facts: &Facts) -> Result<(), Refusal> {
+    if !facts.world_form {
+        return Err(refusal(Code::Row, format!("{subject:x} is no record of the native's class by the master files: the write is a faction's or an actor base's")));
+    }
+    Ok(())
 }
 
 /// The owner step on a quest's map marker ([`RecordKind::Marker`], ADR-073
@@ -2166,7 +2204,7 @@ impl ScriptCalls {
                     // a player's own row and a quest's marker take no
                     // object's sequence: the one is each reporter's own
                     // player, the other a map's, which no receiver orders
-                    Ok(()) if matches!(kind, RecordKind::PlayerOwn | RecordKind::Marker) => Verdict::Record { subject, seq: 0, kind },
+                    Ok(()) if matches!(kind, RecordKind::PlayerOwn | RecordKind::Marker | RecordKind::WorldForm) => Verdict::Record { subject, seq: 0, kind },
                     Ok(()) => Verdict::Record { subject, seq: self.next_seq(subject), kind },
                     Err(refused) => Verdict::Refuse(refused),
                 };
@@ -2441,7 +2479,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -3457,7 +3495,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false }
     }
 
     #[test]
@@ -3682,7 +3720,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false }
     }
 
     #[test]

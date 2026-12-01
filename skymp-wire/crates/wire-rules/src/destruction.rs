@@ -9,14 +9,20 @@
 //! seat's engine computed it) and tells the reference's other listeners, and
 //! a seat that subscribes later, or after a restart, is served the record.
 //!
-//! The record only moves forward, the engine's own shape: a destruction
-//! stage only rises (DamageObject never repairs) and the destroyed flag only
-//! goes true for a spent trap. So the first report of each step wins; a
-//! report equal to the record, or behind it, changes nothing, which is how
-//! the second seat's copy of the same firing is dropped. The core gathers
-//! the record (the game files' state when the reference has none: stage 0,
-//! not destroyed) and asks here; the reference, its kind and the reporter's
-//! loaded cell are the core's checks.
+//! A report only moves the record forward, the engine's own shape: a
+//! destruction stage only rises (DamageObject never repairs) and the
+//! destroyed flag only goes true for a spent trap. So the first report of
+//! each step wins; a report equal to the record, or behind it, changes
+//! nothing, which is how the second seat's copy of the same firing is
+//! dropped. The core gathers the record (the game files' state when the
+//! reference has none: stage 0, not destroyed) and asks here; the reference,
+//! its kind and the reporter's loaded cell are the core's checks.
+//!
+//! The record moves back by its owner's word alone ([`write`]): a script on
+//! the game that owns the reference lifts the destroyed flag
+//! (SetDestroyed(false)) or clears the destruction (ClearDestruction), as an
+//! ore vein's does when it resets. The owner step is the core's and the
+//! natives table's; here the write is applied to the record.
 
 /// The highest stage a report may name: wire-validate's bound (a stage past
 /// it is refused at the edge, `E_VAL_RANGE`), kept here for a report that
@@ -81,11 +87,22 @@ pub enum WriteVerdict {
     Folded(Destruction),
 }
 
-/// An owner's `write` against `record`. No write changes the record: it only
-/// moves forward, by [`report`].
+/// An owner's `write` against `record`: each call changes its own half and
+/// leaves the other, as the script made it. SetDestroyed sets or lifts the
+/// flag and keeps the stage; ClearDestruction takes the stage to none and
+/// keeps the flag (a script that means both calls both, as the ore vein's
+/// reset does). A write the record holds already is folded.
 #[must_use]
-pub fn write(record: Destruction, _write: Write) -> WriteVerdict {
-    WriteVerdict::Folded(record)
+pub fn write(record: Destruction, write: Write) -> WriteVerdict {
+    let after = match write {
+        Write::Destroyed(on) => Destruction { destroyed: on, ..record },
+        Write::Clear => Destruction { stage: 0, ..record },
+    };
+    if after == record {
+        WriteVerdict::Folded(record)
+    } else {
+        WriteVerdict::Recorded(after)
+    }
 }
 
 #[cfg(test)]

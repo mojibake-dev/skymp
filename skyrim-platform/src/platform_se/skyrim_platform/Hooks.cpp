@@ -1884,6 +1884,36 @@ struct CharacterSetDialogueWithPlayer
   static inline REL::Relocation<decltype(thunk)> func;
 };
 
+void InstallForceGreetHook()
+{
+  REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_Character[0] };
+  CharacterSetDialogueWithPlayer::func =
+    vtbl.write_vfunc(0x41, CharacterSetDialogueWithPlayer::thunk);
+  logger::info("[verb:npc-talk] force-greet hook installed on Character's "
+               "SetDialogueWithPlayer (37200)");
+}
+}
+
+std::vector<std::uint32_t> Hooks::TakeForceGreetStarts()
+{
+  std::vector<std::uint32_t> starts;
+  std::lock_guard lock(g_forceGreetMutex);
+  starts.swap(g_forceGreetStarts);
+  return starts;
+}
+
+bool Hooks::TakeDeferredForceGreet(std::uint32_t formId)
+{
+  std::lock_guard lock(g_forceGreetMutex);
+  return g_forceGreetDeferred.Taken(formId);
+}
+
+void Hooks::DropDeferredForceGreet(std::uint32_t formId)
+{
+  std::lock_guard lock(g_forceGreetMutex);
+  g_forceGreetDeferred.Puppeted(formId);
+}
+
 /**
  * Another player's figure holds its player's perks (FigurePerks.h; ADR-094).
  * HasPerk asks an actor's ForEachPerk (Actor's slot 0xFA, CommonLibSSE-NG
@@ -1967,36 +1997,6 @@ void Hooks::HoldFigurePerks(std::uint32_t formId,
   auto& held = g_figurePerks.held[formId];
   g_figurePerks.retired[formId] = held;
   held = std::move(list);
-}
-
-void InstallForceGreetHook()
-{
-  REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_Character[0] };
-  CharacterSetDialogueWithPlayer::func =
-    vtbl.write_vfunc(0x41, CharacterSetDialogueWithPlayer::thunk);
-  logger::info("[verb:npc-talk] force-greet hook installed on Character's "
-               "SetDialogueWithPlayer (37200)");
-}
-}
-
-std::vector<std::uint32_t> Hooks::TakeForceGreetStarts()
-{
-  std::vector<std::uint32_t> starts;
-  std::lock_guard lock(g_forceGreetMutex);
-  starts.swap(g_forceGreetStarts);
-  return starts;
-}
-
-bool Hooks::TakeDeferredForceGreet(std::uint32_t formId)
-{
-  std::lock_guard lock(g_forceGreetMutex);
-  return g_forceGreetDeferred.Taken(formId);
-}
-
-void Hooks::DropDeferredForceGreet(std::uint32_t formId)
-{
-  std::lock_guard lock(g_forceGreetMutex);
-  g_forceGreetDeferred.Puppeted(formId);
 }
 
 void Hooks::Install()

@@ -137,3 +137,21 @@ TEST_CASE("A script's registration for an animation event on the acting "
   REQUIRE(!ActRoute::ForwardsListen(false, true));
   REQUIRE(!ActRoute::ForwardsListen(false, false));
 }
+
+TEST_CASE("An animation event this game's own player's graph raised for a "
+          "script another game runs is reported as heard; one this game "
+          "runs itself, another actor's, and one to no world object are "
+          "not",
+          "[ActRoute]")
+{
+  // the mining furniture in a cell this game does not host hears
+  // "AddToInventory" from this game's own player: the host's script is the
+  // one that gives the ore
+  REQUIRE(ActRoute::ReportsHeard(true, false, true));
+  // this game hosts the cell: its own script takes the event
+  REQUIRE(!ActRoute::ReportsHeard(true, true, true));
+  // another actor's graph (a figure, an NPC): its own game reports it
+  REQUIRE(!ActRoute::ReportsHeard(true, false, false));
+  // a quest's, an effect's or an actor's script: no world object's
+  REQUIRE(!ActRoute::ReportsHeard(false, false, true));
+}

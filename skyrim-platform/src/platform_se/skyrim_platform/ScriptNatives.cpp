@@ -237,7 +237,10 @@ std::array<NativeRow, kRowCount> g_natives{};
 // nobody owns (Faction.SetAlly, SetEnemy and SetReaction,
 // ActorBase.SetEssential), batched the same way from the game whose script
 // made it, its self the faction or the base, and run here as before; the
-// server keeps it as the world's and every other game applies it
+// server keeps it as the world's and every other game applies it. Record
+// kind 8 is an owner's write to its reference's destruction (SetDestroyed,
+// ClearDestruction): a state row batched from the game that owns the
+// reference, as a ref state row is, and run here as before
 enum class RecordRow : std::uint8_t
 {
   None,
@@ -246,7 +249,8 @@ enum class RecordRow : std::uint8_t
   PlayerOwn,
   Marker,
   AiVariables,
-  WorldForm
+  WorldForm,
+  Destruction
 };
 
 // ADR-068 (traps follow the interaction;
@@ -4734,6 +4738,11 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
       case 7:
         info.record = RecordRow::WorldForm;
         break;
+      // an owner's write to its reference's destruction, batched from the
+      // game that owns the reference
+      case 8:
+        info.record = RecordRow::Destruction;
+        break;
       default:
         break;
     }
@@ -4840,7 +4849,7 @@ bool LoadRows()
         wire.kind > SKYMP_NATIVE_KIND_CREATE ||
         wire.subject > SKYMP_NATIVE_SUBJECT_ARG0_METHOD ||
         wire.keep > SKYMP_NATIVE_KEEP_LOOK ||
-        (coded ? wire.record < 1 || wire.record > 7 : wire.record != 0) ||
+        (coded ? wire.record < 1 || wire.record > 8 : wire.record != 0) ||
         wire.look > SKYMP_NATIVE_LOOK_ONLY ||
         wire.hook > SKYMP_NATIVE_HOOK_LAST ||
         wire.scoped > SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER) {
@@ -4895,6 +4904,8 @@ const char* CrossingNote(const RowInfo& info)
       return ", batched (an NPC's AI variables record row)";
     case RecordRow::WorldForm:
       return ", batched on every seat (a write to a form nobody owns)";
+    case RecordRow::Destruction:
+      return ", batched (an owner's destruction write row)";
     case RecordRow::None:
       break;
   }

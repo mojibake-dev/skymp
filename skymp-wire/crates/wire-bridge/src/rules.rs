@@ -3384,6 +3384,14 @@ mod ffi {
         /// The highest stage a report may name (wire-rules
         /// destruction::MAX_STAGE, wire-validate's bound).
         fn destruction_max_stage() -> u8;
+        /// An owner's script call `func` on a reference against its
+        /// `record` (wire-rules destruction's `write`): SetDestroyed with
+        /// its flag `on` sets or lifts the destroyed flag, ClearDestruction
+        /// takes the stage to none. `verdict` 0 recorded (`record` is the
+        /// state after, to write and relay), 1 folded (the record says so
+        /// already), 2 a native that writes no destruction (`record`
+        /// unchanged).
+        fn destruction_write(record: &DestructionRow, func: &str, on: bool) -> DestructionVerdict;
         /// Sets standing in the world.
         fn live_sets(self: &Placements) -> usize;
 
@@ -5066,6 +5074,20 @@ fn destruction_report(record: &DestructionRow, stage: u8, destroyed: bool) -> De
         destruction::ReportVerdict::Recorded(after) => DestructionVerdict { verdict: 0, record: destruction_row_of(after) },
         destruction::ReportVerdict::Stands(kept) => DestructionVerdict { verdict: 1, record: destruction_row_of(kept) },
         destruction::ReportVerdict::Range => DestructionVerdict { verdict: 2, record: record.clone() },
+    }
+}
+
+fn destruction_write(record: &DestructionRow, func: &str, on: bool) -> DestructionVerdict {
+    let write = if func.eq_ignore_ascii_case("SetDestroyed") {
+        destruction::Write::Destroyed(on)
+    } else if func.eq_ignore_ascii_case("ClearDestruction") {
+        destruction::Write::Clear
+    } else {
+        return DestructionVerdict { verdict: 2, record: record.clone() };
+    };
+    match destruction::write(destruction_of(record), write) {
+        destruction::WriteVerdict::Recorded(after) => DestructionVerdict { verdict: 0, record: destruction_row_of(after) },
+        destruction::WriteVerdict::Folded(kept) => DestructionVerdict { verdict: 1, record: destruction_row_of(kept) },
     }
 }
 
@@ -8370,6 +8392,24 @@ mod tests {
         let made = lock_owner_write(&none, false, true, 25, true);
         assert!(made.accepted && made.change == 3 && made.state == LockStateRow { level: 25, key: 0, locked: true, broken: 0 }, "{made:?}");
         assert_eq!(lock_owner_write(&none, false, false, 0, false).change, 0);
+    }
+
+    #[test]
+    fn the_bridge_judges_an_owners_destruction_write() {
+        // a spent ore vein: its depleted stage and its destroyed flag
+        let spent = DestructionRow { stage: 1, destroyed: true };
+        // its reset: the destruction cleared, then the flag lifted
+        let cleared = destruction_write(&spent, "ClearDestruction", false);
+        assert_eq!(cleared, DestructionVerdict { verdict: 0, record: DestructionRow { stage: 0, destroyed: true } });
+        let whole = destruction_write(&cleared.record, "setdestroyed", false);
+        assert_eq!(whole, DestructionVerdict { verdict: 0, record: DestructionRow { stage: 0, destroyed: false } });
+        // the record says so already
+        assert_eq!(destruction_write(&whole.record, "SetDestroyed", false).verdict, 1);
+        assert_eq!(destruction_write(&whole.record, "ClearDestruction", true), DestructionVerdict { verdict: 1, record: whole.record.clone() });
+        // the flag set by its owner's word
+        assert_eq!(destruction_write(&whole.record, "SetDestroyed", true), DestructionVerdict { verdict: 0, record: DestructionRow { stage: 0, destroyed: true } });
+        // a native that writes no destruction
+        assert_eq!(destruction_write(&spent, "DamageObject", true), DestructionVerdict { verdict: 2, record: spent.clone() });
     }
 
     #[test]

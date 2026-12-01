@@ -438,12 +438,22 @@ pub enum RecordKind {
     /// native and served at every login. R2: recorded as reported, the
     /// forms' classes and the record's size consistency bounds.
     WorldForm,
+    /// An owner's write to its reference's destruction (ADR-068, ADR-063):
+    /// SetDestroyed sets or lifts the destroyed flag and ClearDestruction
+    /// takes the stage to none (wire-rules destruction's `write`), the
+    /// record DestructionStage 78's reports only move forward. A world
+    /// object's, its cell's host's at the epoch as the ref state's is;
+    /// relayed to the reference's other listeners as the same native with
+    /// the object's sequence, and served with the record. R2: recorded as
+    /// the owner's script made it.
+    Destruction,
 }
 
 impl RecordKind {
     /// The bridge's number for the kind: 1 the ref state, 2 the standing, 3
     /// a placement, 4 a player's own, 5 a quest's map marker, 6 an NPC's AI
-    /// variables, 7 a write to a form nobody owns; 0 is no record.
+    /// variables, 7 a write to a form nobody owns, 8 an owner's write to a
+    /// reference's destruction; 0 is no record.
     #[must_use]
     pub fn code(self) -> u8 {
         match self {
@@ -454,6 +464,7 @@ impl RecordKind {
             RecordKind::Marker => 5,
             RecordKind::AiVariables => 6,
             RecordKind::WorldForm => 7,
+            RecordKind::Destruction => 8,
         }
     }
 }
@@ -1633,6 +1644,7 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         (RecordKind::AiVariables, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             Err(refusal(Code::Row, "the subject is no actor: an AI variable row is an NPC's".to_owned()))
         }
+        (RecordKind::Destruction, SubjectKind::Actor) => Err(refusal(Code::Row, "the subject is an actor: a destruction row is a world object's".to_owned())),
         (_, SubjectKind::Actor) if facts.owner != 0 => {
             if facts.owner == facts.sender {
                 Ok(())
@@ -1642,7 +1654,7 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         }
         (RecordKind::Standing | RecordKind::AiVariables, SubjectKind::Actor) => Err(refusal(Code::Owner, format!("nobody simulates {subject:x}"))),
         (RecordKind::RefState | RecordKind::Placement, SubjectKind::Actor) => hosts_at_epoch(facts, facts.host, facts.host_epoch, UNSIMULATED),
-        (RecordKind::RefState | RecordKind::Placement, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
+        (RecordKind::RefState | RecordKind::Placement | RecordKind::Destruction, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             hosts_at_epoch(facts, facts.owner, facts.owner_epoch, placed)
         }
         // judged above, its subject alone, and its cause alone

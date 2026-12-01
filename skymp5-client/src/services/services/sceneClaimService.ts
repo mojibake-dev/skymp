@@ -47,7 +47,7 @@ const hex = (n: number) => n.toString(16);
 //
 // PuppetService asks holdsScene before it stops a scene its engine plays on a
 // puppet: an owner never stops its own scene while its claim of the actor is
-// unsent or unanswered (3 s); the word then promotes the actor here, or the
+// unsent or unanswered (5 s); the word then promotes the actor here, or the
 // claim did not take and the copy is stopped as before. A claim of an actor
 // this seat simulated when it was sent holds nothing once she is a puppet
 // here: another seat's claim won her. A puppet seat keeps rendering and stops

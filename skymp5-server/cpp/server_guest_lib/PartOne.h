@@ -1257,7 +1257,11 @@ public:
     // a lead past the row's MAX_LEADS quests
     Full,
     // a purpose code the rules do not know
-    NoPurpose
+    NoPurpose,
+    // the actor is leaving its furniture on its simulator's engine
+    // (ADR-063): the claim waits for the stand, judged again then
+    // (HostKind::ClaimWaited)
+    Waiting
   };
   // what a claim or a release is for: `kind` 0 a talk, 1 the lead of `quest`
   // through its alias `alias` (the server's read), 2 the scene `scene` of
@@ -1283,6 +1287,11 @@ public:
     Kept,
     Ended
   };
+  // ADR-063: `reporter`'s engine reports `actor`'s sit state `sit`
+  // (SIT_SLEEP_STATE, R2): from its simulator, a furniture exit (4 or 8)
+  // holds a claim that would move it until the stand or
+  // wire-rules cells::EXIT_HOLD_MS, and the stand judges a waiting claim
+  void NoteSitState(MpActor& actor, MpActor& reporter, uint8_t sit);
   ClaimRelease ReleaseClaim(MpActor& claimant, MpActor& actor,
                             const ClaimPurpose& purpose, uint8_t why = 0);
   // ADR-073 decision 6: the world's record took `quest`'s stop, so its

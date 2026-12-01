@@ -443,6 +443,68 @@ void Forward(PartOne& p, Networking::UserId user, uint32_t selfId,
   p.GetActionListener().OnScriptCall(raw, msg);
 }
 
+TEST_CASE("A host-run script's seat of the acting player at a mining "
+          "furniture is run by the server as that player's own use: the "
+          "player occupies it and its own game alone is told to sit",
+          "[ScriptCall][espm]")
+{
+  constexpr uint32_t kMiningFurniture = 0x10d4bf;
+  PartOne& p = GetPartOne();
+  auto& furniture =
+    p.worldState.GetFormAt<MpObjectReference>(kMiningFurniture);
+  Enter(p, furniture.GetPos() + NiPoint3{ 60.f, 0.f, 0.f });
+  const auto told = [&](Networking::UserId user) {
+    size_t n = 0;
+    for (auto& m : p.Messages()) {
+      const auto* open = dynamic_cast<OpenContainerMessage*>(m.message.get());
+      if (m.userId == user && open && open->target == kMiningFurniture) {
+        ++n;
+      }
+    }
+    return n;
+  };
+  // the host's game runs the furniture's script for the guest who pressed
+  // the vein; its self.Activate(akActionRef, True) is skipped on the guest's
+  // figure there and forwarded with the guest as the acting player
+  ScriptCallMessage msg;
+  msg.epoch = 0;
+  msg.selfId = kMiningFurniture;
+  msg.cls = "ObjectReference";
+  msg.fn = "Activate";
+  msg.args = { FormArg(kGuestActor, "Actor"), Arg(true) };
+  msg.caller = "MineOreFurnitureScript";
+  msg.handler = "OnActivate";
+  msg.forward = true;
+  msg.acting = kGuestActor;
+  RawMessageData raw;
+  raw.userId = 0;
+  {
+    LogCapture log;
+    p.GetActionListener().OnScriptCall(raw, msg);
+    REQUIRE(log.Count("E_SCRIPTCALL") == 0);
+    REQUIRE(log.Count("run by the server as that player's own use") == 1);
+  }
+  REQUIRE(furniture.GetOccupant() ==
+          &p.worldState.GetFormAt<MpActor>(kGuestActor));
+  REQUIRE(told(1) == 1);
+  REQUIRE(told(0) == 0);
+  // no game is handed the native to run
+  REQUIRE(SnippetsTo(p, 0).empty());
+  REQUIRE(SnippetsTo(p, 1).empty());
+  p.Messages().clear();
+
+  // the same call with its script events is the owner's own, refused as any
+  // call of its own object is, and seats nobody
+  msg.args = { FormArg(kGuestActor, "Actor"), Arg(false) };
+  {
+    LogCapture log;
+    p.GetActionListener().OnScriptCall(raw, msg);
+    REQUIRE(log.Count("E_SCRIPTCALL_OWNER") == 1);
+  }
+  REQUIRE(told(1) == 0);
+  Leave(p);
+}
+
 TEST_CASE("A guest's forwarded state call on a container the host's game "
           "owns is sent to the host alone, and the owner's own is refused",
           "[ScriptCall][espm]")

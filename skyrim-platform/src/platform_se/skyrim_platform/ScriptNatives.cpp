@@ -2666,6 +2666,29 @@ void PropagateScope(std::size_t row, const RowInfo& info,
   }
 }
 
+// whether an ObjectReference.Activate's frame makes `figure` use the call's
+// subject: its first argument, the activator, is that figure, and its
+// second, abDefaultProcessingOnly, is true (the engine's own use with no
+// script event). A frame in no page, or arguments of another kind, is no
+// such call
+bool UsesAsFigure(const RowInfo& info, const RE::BSScript::StackFrame* top,
+                  RE::BSScript::IObjectHandlePolicy* policy,
+                  std::uint32_t figure)
+{
+  const std::uint32_t page =
+    info.params > 1 ? top->GetPageForFrame() : kNoPage;
+  if (page == kNoPage) {
+    return false;
+  }
+  const RE::BSScript::Variable& only = top->GetStackFrameVariable(1, page);
+  if (!only.IsBool() || !only.GetBool()) {
+    return false;
+  }
+  const RE::TESObjectREFR* activator =
+    RefOfObject(policy, ObjectOf(top->GetStackFrameVariable(0, page)), false);
+  return activator && activator->formID == figure;
+}
+
 // the scope's carry onto an activation (ScopeArm::Carries): an
 // ObjectReference.Activate a scoped stack calls on a reference this game
 // owns arms that reference for the scope's player, its joins capped at the
@@ -4079,6 +4102,23 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
         route != ActRoute::Route::kRun) {
       return OnAct(row, info, stack, top, scope, route, 0x14, ref->formID,
                    marks);
+    }
+  }
+  // the acting player's own use of a reference (ActRoute.h's
+  // usesAsActingPlayer): ObjectReference.Activate with default processing
+  // only whose activator is the scope's figure. The engine's use of the
+  // subject by that player's body is that player's own game's (ADR-063), so
+  // the route is an act's, the call's self the subject it names
+  if (info.actingActivation && scope && scope->player.figure != 0 &&
+      UsesAsFigure(info, top, policy, scope->player.figure)) {
+    ActRoute::Facts use;
+    use.usesAsActingPlayer = true;
+    use.otherPlayerActs = ActingScope::Swaps(*scope);
+    use.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+    if (const ActRoute::Route route = ActRoute::Of(use);
+        route != ActRoute::Route::kRun) {
+      return OnAct(row, info, stack, top, scope, route, ref->formID,
+                   ref->formID, marks);
     }
   }
   const bool isActor = ref->GetFormType() == RE::FormType::ActorCharacter;

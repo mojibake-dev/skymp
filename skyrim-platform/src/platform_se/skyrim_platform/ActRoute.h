@@ -18,7 +18,10 @@
 // any state or action row whose owner is asked) takes the same route when
 // its subject, its self or its first argument, is the acting player's
 // figure here: a player's own game owns that player, so the call never runs
-// on the figure. On any other subject such a row runs here.
+// on the figure. On any other subject such a row runs here, whatever its
+// arguments name: a script's Activate of a furniture with the acting
+// player's figure as the activator and default processing only seats the
+// figure here.
 namespace ActRoute {
 
 enum class Route
@@ -39,6 +42,10 @@ struct Facts
   bool otherPlayerActs = false;
   // the scope's root is a press or an entry this game runs for its presser
   bool pressRoot = false;
+  // the call is ObjectReference.Activate with default processing only, and
+  // its activator is the acting player's figure here: the engine's own use
+  // of the subject (a furniture's seat) by that player
+  bool usesAsActingPlayer = false;
 };
 
 inline Route Of(const Facts& f)

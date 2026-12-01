@@ -320,11 +320,13 @@ TEST_CASE("A write on a form that is no record of the native's class, toward "
   Both(p);
   {
     LogCapture log;
-    // a faction's native on an actor base, and a base's on a faction
+    // a faction's native on an actor base, and a base's on a faction: one
+    // from each game, since a game's refusals of one name are logged once
+    // in their window
     Report(p, 0, "Faction", "SetAlly", kThonar,
            { FactionArg(kPlayers), Arg(false), Arg(false) }, "TIF__00020F99",
            "Fragment_0");
-    Report(p, 0, "ActorBase", "SetEssential", kJail, { Arg(false) },
+    Report(p, 1, "ActorBase", "SetEssential", kJail, { Arg(false) },
            "QF_MS02_00040A5E", "Fragment_47");
     REQUIRE(log.Count("is no record of the native's class by the master "
                       "files") == 2);

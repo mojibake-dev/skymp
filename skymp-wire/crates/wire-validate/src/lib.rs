@@ -697,6 +697,9 @@ fn check_actor_values(m: &skymp::ActorValues) -> Result<(), Reject> {
     if !all_finite(m) {
         return Err(Reject::NonFinite);
     }
+    if m.actor.is_some_and(|a| a < PLAYER_IDS) {
+        return Err(Reject::Range);
+    }
     let mut avs = [false; wire_schema::cap::ACTOR_VALUES];
     for b in m.bases.iter() {
         let slot = avs.get_mut(usize::from(b.av)).ok_or(Reject::Range)?;
@@ -1486,14 +1489,19 @@ fn check_perk_pick(m: &skymp::PerkPick) -> Result<(), Reject> {
     Ok(())
 }
 
-/// The server's perk state: no perk of 0 in the set;
-/// the transport refuses it from a client by direction.
+/// The server's perk state: no perk of 0 in the set, and another player's
+/// named by a player's server id (0xff000000 and up); the transport refuses it
+/// from a client by direction.
 fn check_perk_state(m: &skymp::PerkState) -> Result<(), Reject> {
-    if m.perks.contains(&0) {
+    if m.perks.contains(&0) || m.actor.is_some_and(|a| a < PLAYER_IDS) {
         return Err(Reject::Range);
     }
     Ok(())
 }
+
+/// The first server id of a player (ADR-094's figures): a message that names
+/// another player's state names it from here up.
+const PLAYER_IDS: u32 = 0xff00_0000;
 
 /// A player's word wall report: a wall reference,
 /// never 0. The word, the reach and the record are the server's.
@@ -2491,7 +2499,13 @@ pub fn validate(msg: &Message, guard: &mut ClientGuard, now_ms: u64) -> Result<(
             }
             take(&mut guard.preset_budget, now_ms)
         }
-        Message::ActorValues(_) => take(&mut guard.actor_values_budget, now_ms),
+        Message::ActorValues(m) => {
+            // a client sends its own values; the server names another's
+            if m.actor.is_some() {
+                return Err(Reject::Range);
+            }
+            take(&mut guard.actor_values_budget, now_ms)
+        }
         Message::PlayerGlobals(m) => {
             // a client reports values; which globals to watch is the server's
             if !m.watch.is_empty() {
@@ -4546,6 +4560,23 @@ mod tests {
         assert_eq!(validate_server(&state(&[], 0)), Ok(()));
         assert_eq!(validate_server(&state(&[0xbabe4, 0x79343], 1)), Ok(()));
         assert_eq!(validate_server(&state(&[0xbabe4, 0], 1)), Err(Reject::Range));
+    }
+
+    // another player's perks and values name that player by server id; a
+    // client sends its own values and names nobody
+    #[test]
+    fn another_players_perks_and_values_name_a_player_and_a_client_names_none() {
+        use wire_schema::skymp::{ActorValues, PerkState};
+        let perks = |actor| Message::PerkState(PerkState { perks: [0xbe126].to_vec().try_into().unwrap_or_default(), actor, ..Default::default() });
+        assert_eq!(validate_server(&perks(None)), Ok(()));
+        assert_eq!(validate_server(&perks(Some(0xff00_0001))), Ok(()));
+        assert_eq!(validate_server(&perks(Some(0x14))), Err(Reject::Range));
+        let values = |actor| Message::ActorValues(ActorValues { actor, ..Default::default() });
+        assert_eq!(validate_server(&values(Some(0xff00_0001))), Ok(()));
+        assert_eq!(validate_server(&values(Some(0x14))), Err(Reject::Range));
+        let mut guard = ClientGuard::default();
+        assert_eq!(validate(&values(None), &mut guard, 1_000), Ok(()));
+        assert_eq!(validate(&values(Some(0xff00_0001)), &mut guard, 2_000), Err(Reject::Range));
     }
 
     /// A crafting report and the created forms. Illustrative ids, none read

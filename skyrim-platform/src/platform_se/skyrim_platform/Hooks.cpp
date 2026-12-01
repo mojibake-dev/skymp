@@ -4,6 +4,7 @@
 #include "EventHandler.h"
 #include "EventsApi.h"
 #include "FigureNoise.h"
+#include "FigurePerks.h"
 #include "ForceGreet.h"
 #include "FridaHookHandler.h"
 #include "FridaHooks.h"
@@ -16,12 +17,17 @@
 #include "Puppets.h"
 #include "ScriptNatives.h"
 #include "SkyrimPlatform.h"
+#include <RE/B/BGSPerkRankArray.h>
+#include <RE/B/BSContainer.h>
 #include <RE/D/DelayFunctor.h>
+#include <RE/P/PerkEntryVisitor.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace hook::internal {
@@ -1908,6 +1914,101 @@ void Hooks::DropDeferredForceGreet(std::uint32_t formId)
   g_forceGreetDeferred.Puppeted(formId);
 }
 
+/**
+ * Another player's figure holds its player's perks (FigurePerks.h; ADR-094).
+ * HasPerk asks an actor's ForEachPerk (Actor's slot 0xFA, CommonLibSSE-NG
+ * include/RE/A/Actor.h:448), which for an actor other than the player visits
+ * its base record's perk list; a figure is on base 0x7. Character's slot is
+ * replaced: a figure holding its player's perks has them visited, each as a
+ * PerkRankData the visitor reads as the base's (a perk and its rank), every
+ * other actor the engine's own. A held list stays whole while a later one
+ * replaces it (the retired one), since HasPerk reads the entry it found after
+ * the visit returns
+ */
+namespace {
+using PerkRanks = std::vector<RE::PerkRankData>;
+struct
+{
+  std::mutex m;
+  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> noted;
+  std::unordered_map<std::uint32_t, std::shared_ptr<const PerkRanks>> held;
+  std::unordered_map<std::uint32_t, std::shared_ptr<const PerkRanks>> retired;
+} g_figurePerks;
+
+struct CharacterForEachPerk
+{
+  static void thunk(const RE::Character* a_this,
+                    RE::PerkEntryVisitor& a_visitor)
+  {
+    std::shared_ptr<const PerkRanks> held;
+    if (a_this) {
+      std::lock_guard lock(g_figurePerks.m);
+      const auto it = g_figurePerks.held.find(a_this->formID);
+      if (it != g_figurePerks.held.end()) {
+        held = it->second;
+      }
+    }
+    if (!held) {
+      return func(a_this, a_visitor);
+    }
+    for (const auto& rank : *held) {
+      auto* entry = reinterpret_cast<RE::BGSPerkEntry*>(
+        const_cast<RE::PerkRankData*>(&rank));
+      if (a_visitor.Visit(entry) !=
+          RE::BSContainer::ForEachResult::kContinue) {
+        break;
+      }
+    }
+  }
+  static inline REL::Relocation<decltype(thunk)> func;
+};
+
+void InstallFigurePerksHook()
+{
+  REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_Character[0] };
+  CharacterForEachPerk::func =
+    vtbl.write_vfunc(0xFA, CharacterForEachPerk::thunk);
+  logger::info("[verb:the-player] figure perk hook installed on Character's "
+               "ForEachPerk (slot 0xFA)");
+}
+}
+
+FigurePerks::Change Hooks::NoteFigurePerks(
+  std::uint32_t formId, const std::vector<std::uint32_t>& perks, bool fresh)
+{
+  std::lock_guard lock(g_figurePerks.m);
+  auto& noted = g_figurePerks.noted[formId];
+  auto change =
+    fresh ? FigurePerks::Fresh(noted, perks) : FigurePerks::Diff(noted, perks);
+  noted = perks;
+  return change;
+}
+
+void Hooks::HoldFigurePerks(std::uint32_t formId,
+                            const std::vector<std::uint32_t>& perks)
+{
+  auto list = std::make_shared<PerkRanks>();
+  for (std::uint32_t id : perks) {
+    if (auto* perk = RE::TESForm::LookupByID<RE::BGSPerk>(id)) {
+      list->emplace_back(perk, static_cast<std::int8_t>(1));
+    }
+  }
+  std::lock_guard lock(g_figurePerks.m);
+  const auto it = g_figurePerks.held.find(formId);
+  if (it != g_figurePerks.held.end()) {
+    g_figurePerks.retired[formId] = it->second;
+  }
+  if (list->empty()) {
+    // the id back to the engine's own ForEachPerk: a figure gone or made
+    // anew elsewhere, its id free for another actor
+    if (it != g_figurePerks.held.end()) {
+      g_figurePerks.held.erase(it);
+    }
+    return;
+  }
+  g_figurePerks.held[formId] = std::move(list);
+}
+
 void Hooks::Install()
 {
   // InstallOnFrameUpdateHook();
@@ -1928,6 +2029,7 @@ void Hooks::Install()
   InstallBarkHook();
   InstallGreetingHook();
   InstallForceGreetHook();
+  InstallFigurePerksHook();
 
   logger::info("CommonLib hooks installed.");
 }

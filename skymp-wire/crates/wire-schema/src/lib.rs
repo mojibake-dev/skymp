@@ -356,8 +356,12 @@ use bounded::{String, Vec};
 /// 77: HostedActorState's optional `sit_state`, the actor's sit state on the
 /// simulator's engine, so a claim waits through a furniture exit (ADR-063). A
 /// 76 peer would misread every HostedActorState.
+/// 78: PerkState's and ActorValues' optional `actor`, the player whose perks
+/// and values a server message carries when they are another player's, so
+/// that player's figure on the receiving game holds them (ADR-094). A 77 peer
+/// would misread every PerkState and ActorValues.
 /// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 77;
+pub const SCHEMA_VERSION: u16 = 78;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

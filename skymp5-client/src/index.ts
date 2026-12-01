@@ -31,6 +31,7 @@ import { ScriptStateService } from "./services/services/scriptStateService";
 import { LockService } from "./services/services/lockService";
 import { WeatherService } from "./services/services/weatherService";
 import { PerkService } from "./services/services/perkService";
+import { FigurePerksService } from "./services/services/figurePerksService";
 import { WordWallService } from "./services/services/wordWallService";
 import { RelayedActivationService } from "./services/services/relayedActivationService";
 import { ObjectAnimationService } from "./services/services/objectAnimationService";
@@ -141,6 +142,7 @@ const main = () => {
       new LockService(sp, controller),
       new WeatherService(sp, controller),
       new PerkService(sp, controller),
+      new FigurePerksService(sp, controller),
       new WordWallService(sp, controller),
       new RelayedActivationService(sp, controller),
       new ObjectAnimationService(sp, controller),

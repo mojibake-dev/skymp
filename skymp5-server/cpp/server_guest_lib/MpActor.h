@@ -467,6 +467,12 @@ public:
   bool RemovePerkByServer(uint32_t perk);
   uint16_t PerkPoints() const;
   void SendPerkState();
+  // This player's perks (while perks are on) and actor values to the game of
+  // `listener`, which shows its figure, named by this actor, so the figure
+  // there holds them (ADR-094): at the figure's sight (PartOne's subscribe)
+  // and when the record's perks or bases change (SetActorValueRecord)
+  void SendFigureStateTo(MpActor& listener, bool perks = true,
+                         bool values = true);
   // The server takes a RaceMenu look only from a race menu it opened, the
   // rule SkyMP keeps for an appearance (ActionListener::OnUpdateAppearance):
   // one look per opening, whether it comes before or after the appearance

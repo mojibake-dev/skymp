@@ -1,0 +1,48 @@
+// A shown frame's rules (src/sync/shownFrame.ts): which relayed animation answers this game's own player's press, the
+// message its copy's graph state travels in, and which frame the owner's owed turns are settled with.
+import { test } from "node:test";
+import * as assert from "node:assert/strict";
+import { FRAME_AFTER_MS, PRESS_FRAME_MS, answersOwnPress, forgetPresses, frameMessage, frameSettles, newerFrame, notePress, pressedAt } from "../src/sync/shownFrame";
+
+const FRAME = "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000";
+
+test("a relayed animation within ten seconds of this game's own press of the object answers that press; one with no press, or long after it, does not", () => {
+  assert.strictEqual(answersOwnPress(1000, 1400), true);
+  assert.strictEqual(answersOwnPress(1000, 1000 + PRESS_FRAME_MS), true);
+  assert.strictEqual(answersOwnPress(1000, 1001 + PRESS_FRAME_MS), false);
+  assert.strictEqual(answersOwnPress(undefined, 1400), false);
+  // a press noted after the relay is another press
+  assert.strictEqual(answersOwnPress(2000, 1400), false);
+});
+
+test("a press is held by its reference, and the frame is read after the turn's own second", () => {
+  forgetPresses();
+  assert.strictEqual(pressedAt(0xaa8cb), undefined);
+  notePress(0xaa8cb, 5000);
+  notePress(0xaa8cc, 6000);
+  assert.deepStrictEqual([pressedAt(0xaa8cb), pressedAt(0xaa8cc), pressedAt(0xaa8cd)], [5000, 6000, undefined]);
+  assert.ok(FRAME_AFTER_MS > 1000);
+});
+
+test("the frame travels as the relay this game's copy played, by its own pair and event, with the copy's graph state and nothing of a script's own call", () => {
+  assert.deepStrictEqual(frameMessage(0xaa8cb, "Trigger01", FRAME), {
+    t: 75, epoch: 0, selfId: 0xaa8cb, cls: "ObjectReference", fn: "PlayAnimation", args: ["Trigger01"],
+    caller: "", handler: "", latent: false, graph: FRAME,
+  });
+});
+
+test("the owner keeps the newer frame of an object by its sequence", () => {
+  const older = { event: "Trigger01", seq: 4, graph: "00" };
+  const newer = { event: "Trigger02", seq: 5, graph: FRAME };
+  assert.strictEqual(newerFrame(undefined, older), older);
+  assert.strictEqual(newerFrame(older, newer), newer);
+  assert.strictEqual(newerFrame(newer, older), newer);
+});
+
+test("a frame stands for the owed turns when it shows the object after the last of them, whatever the event's case", () => {
+  const owed = [{ event: "Trigger02" }, { event: "trigger03" }];
+  assert.strictEqual(frameSettles(owed, { event: "Trigger03", seq: 7, graph: FRAME }), true);
+  assert.strictEqual(frameSettles(owed, { event: "Trigger02", seq: 6, graph: FRAME }), false);
+  assert.strictEqual(frameSettles(owed, undefined), false);
+  assert.strictEqual(frameSettles([], { event: "Trigger03", seq: 7, graph: FRAME }), false);
+});

@@ -74,6 +74,9 @@ const { ObjectAnimationService } = require("../src/services/services/objectAnima
 
 // the platform's count of the pillar's owed turns, lowered by each settle the client names
 const settles: Array<[number, number]> = [];
+// the graph states the engine was asked to restore on the pillar, and whether it restores one
+const restores: string[] = [];
+let restoring = true;
 const exportsOfPlatform: Record<string, unknown> = {
   settings: { "skymp5-client": {} },
   Actor: { from: native(() => null) },
@@ -87,7 +90,15 @@ const sp: any = new Proxy(exportsOfPlatform, { get: (t, k) => (k in t ? (t as an
 
 // this seat hosts the temple; no record of the pillar is being applied
 const others: Record<string, unknown> = {
-  ScriptStateService: { noteCall: () => {}, viewOf: () => undefined, afterHosting: () => {} },
+  ScriptStateService: {
+    noteCall: () => {}, viewOf: () => undefined, afterHosting: () => {},
+    applyGraph: native((_refr: unknown, hex: string) => {
+      restores.push(hex);
+      return restoring
+        ? { applied: true, retry: false, how: "restored", bytes: hex.length / 2, reason: "" }
+        : { applied: false, retry: true, how: "", bytes: 0, reason: "its behavior graph is not built yet" };
+    }),
+  },
   SpSnippetService: { seqOf: () => undefined },
   HostService: { epochForActor: () => 3, ownerFlips: () => 0, hostsCell: () => true },
 };
@@ -99,6 +110,8 @@ const seat = () => {
   waited.length = 0;
   ends.length = 0;
   settles.length = 0;
+  restores.length = 0;
+  restoring = true;
   const handlers: Record<string, Array<(e?: unknown) => void>> = {};
   const onces: Record<string, Array<(e?: unknown) => void>> = {};
   const listeners: Record<string, unknown> = { ...others };
@@ -135,8 +148,11 @@ const seat = () => {
       inUpdate = false;
     }
   };
-  return { raise, update };
+  return { raise, update, animation };
 };
+
+// the graph state the presser's game read off its own copy of the pillar after a turn, as the server hands it on
+const FRAME = "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000";
 
 // the host's defaultPuzzlePillarScript turning the pillar for another player's press, answered at once by the seam
 const turn = (event: string) => ({
@@ -277,6 +293,89 @@ test("a pillar turned all the way round behind a slept turn already stands on it
     pass(3000);
     update();
     assert.deepEqual(waited, [["Trigger01", "Turned01"]]);
+  });
+});
+
+test("turns that end on side 1, with the presser's frame of the last one at hand: the engine restores the frame, and no jump and no turn is played", async () => {
+  await clock(async (pass) => {
+    const { raise, update, animation } = seat();
+    raise("scriptCalls", turn("Trigger01"));
+    raise("scriptCalls", turn("Trigger02"));
+    raise("scriptCalls", turn("Trigger03"));
+    update();
+    // the presser's game showed each turn and sent its copy's graph state after it; the last is the one kept
+    animation.noteShown(PILLAR, "Trigger02", 2, "00");
+    animation.noteShown(PILLAR, "trigger03", 3, FRAME);
+    animation.noteShown(PILLAR, "Trigger02", 2, "00");
+    pass(1000);
+    loaded = true;
+    update();
+    assert.deepEqual(restores, [FRAME]);
+    assert.deepEqual([plays, waited], [[], []]);
+    assert.deepEqual(settles, [[PILLAR, 3]]);
+    assert.equal(animation.graphSide.get(PILLAR), 1);
+    // nothing is left to play
+    pass(3000);
+    update();
+    assert.deepEqual([plays, waited, restores.length], [[], [], 1]);
+  });
+});
+
+test("a frame of an earlier turn stands for nothing: the turns go to the jump", async () => {
+  await clock(async (pass) => {
+    const { raise, update, animation } = seat();
+    raise("scriptCalls", turn("Trigger03"));
+    raise("scriptCalls", turn("Trigger01"));
+    update();
+    animation.noteShown(PILLAR, "Trigger03", 1, FRAME);
+    pass(1000);
+    loaded = true;
+    update();
+    assert.deepEqual(restores, []);
+    assert.deepEqual(plays, ["StartState02"]);
+    assert.deepEqual(settles, [[PILLAR, 2]]);
+  });
+});
+
+test("a frame the engine does not restore leaves the turns to the jump", async () => {
+  await clock(async (pass) => {
+    const { raise, update, animation } = seat();
+    restoring = false;
+    raise("scriptCalls", turn("Trigger03"));
+    raise("scriptCalls", turn("Trigger01"));
+    update();
+    animation.noteShown(PILLAR, "Trigger01", 2, FRAME);
+    pass(1000);
+    loaded = true;
+    update();
+    assert.deepEqual(restores, [FRAME]);
+    assert.deepEqual(plays, ["StartState02"]);
+    assert.deepEqual(settles, [[PILLAR, 2]]);
+  });
+});
+
+test("a frame for a pillar this game's graph is owed nothing on is not kept: its own graph showed the turn", async () => {
+  await clock(async (pass) => {
+    const { raise, update, animation } = seat();
+    loaded = true;
+    raise("scriptCalls", turn("Trigger01"));
+    update();
+    pass(1000);
+    ends[0](true);
+    await Promise.resolve();
+    // the presser's frame of that turn arrives after this game's graph played it
+    animation.noteShown(PILLAR, "Trigger01", 1, FRAME);
+    // three more turns round to the same event, not shown here
+    loaded = false;
+    raise("scriptCalls", turn("Trigger02"));
+    raise("scriptCalls", turn("Trigger03"));
+    raise("scriptCalls", turn("Trigger01"));
+    update();
+    pass(1000);
+    loaded = true;
+    update();
+    assert.deepEqual(restores, []);
+    assert.deepEqual(plays, ["StartState02"]);
   });
 });
 

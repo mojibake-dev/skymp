@@ -1893,7 +1893,7 @@ struct CharacterSetDialogueWithPlayer
  * the visit returns
  */
 namespace {
-using PerkRanks = std::vector<RE::BGSPerkRankArray::PerkRankData>;
+using PerkRanks = std::vector<RE::PerkRankData>;
 struct
 {
   std::mutex m;
@@ -1920,7 +1920,7 @@ struct CharacterForEachPerk
     }
     for (const auto& rank : *held) {
       auto* entry = reinterpret_cast<RE::BGSPerkEntry*>(
-        const_cast<RE::BGSPerkRankArray::PerkRankData*>(&rank));
+        const_cast<RE::PerkRankData*>(&rank));
       if (a_visitor.Visit(entry) !=
           RE::BSContainer::ForEachResult::kContinue) {
         break;

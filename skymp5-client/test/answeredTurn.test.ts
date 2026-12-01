@@ -1,7 +1,7 @@
 // A pillar turn the host's own script made while the pillar's 3D was away, through the services' own paths
 // (src/services/services/scriptCallService.ts: the scriptCalls handler hands an answered action to
-// ObjectAnimationService; objectAnimationService.ts: answeredAtOnce keeps the turn and the update plays it on the
-// host's graph through the engine's own PlayAnimationAndWait). The platform module is a stand-in loaded under its
+// ObjectAnimationService; objectAnimationService.ts: answeredAtOnce keeps the turn and the update puts the host's
+// graph on the side the turn leaves, with the graph's own jump, once the 3D is there). The platform module is a stand-in loaded under its
 // name. Its natives answer only inside an update, as Skyrim Platform's do (a native called from the scriptCalls
 // event throws, CallNativeApi.cpp); the pillar's reads (its 3D, its graph's plays and the turns it waits out) are
 // this file's.
@@ -132,7 +132,7 @@ const turnCall = (event: string, answered: boolean) => ({
 });
 const turn = (event: string) => ({ calls: [turnCall(event, true)] });
 
-test("a turn the host's script made with the pillar's 3D away is played and waited out on the host's graph when its 3D loads, with no jump before it", () => {
+test("a turn the host's script made with the pillar's 3D away is the jump to the side it leaves when its 3D loads, and no turn is played late", () => {
   const realNow = Date.now;
   let now = realNow();
   Date.now = () => now;
@@ -149,8 +149,8 @@ test("a turn the host's script made with the pillar's 3D away is played and wait
     now += 1000;
     loaded = true;
     update();
-    assert.deepEqual(waited, [["Trigger02", "Turned02"]]);
-    assert.deepEqual(plays, []);
+    assert.deepEqual(plays, ["StartState03"]);
+    assert.deepEqual(waited, []);
   } finally {
     Date.now = realNow;
   }

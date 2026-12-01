@@ -41,6 +41,21 @@ TEST_CASE("The host's own turn of a loaded pillar is answered at once while "
   REQUIRE(!OwnedObject::AnswersAtOnce(false, false, true, false, 1));
 }
 
+TEST_CASE("Turns the client settled with a jump of the pillar's graph leave "
+          "it owed that many fewer, and never fewer than none",
+          "[OwnedObject]")
+{
+  // two turns another player made while this game was not showing the
+  // pillar, settled with one jump to their last side: nothing is owed, and
+  // this game's own player's next turn waits on its graph again
+  REQUIRE(OwnedObject::OwedAfter(2, 2) == 0);
+  // the turn onto side 1, which no jump reaches, is still played: it stays
+  // owed until its play ends
+  REQUIRE(OwnedObject::OwedAfter(3, 2) == 1);
+  REQUIRE(OwnedObject::OwedAfter(1, 2) == 0);
+  REQUIRE(OwnedObject::OwedAfter(4, 0) == 4);
+}
+
 TEST_CASE("A cobweb's own tear sound on the host crosses to the games that "
           "render the web",
           "[OwnedObject]")

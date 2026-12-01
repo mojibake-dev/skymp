@@ -7242,8 +7242,10 @@ void RecordWorldForm(
   next.push_back(std::move(write));
   const size_t held = next.size();
   partOne.SetWorldForms(std::move(next));
-  SpSnippet relay(msg.cls.c_str(), msg.fn.c_str(), WorldFormArgs(rule.write),
-                  verdict.subject);
+  // the snippet reads its arguments where they stand, so they are kept for
+  // as long as it is served
+  const auto relayArgs = WorldFormArgs(rule.write);
+  SpSnippet relay(msg.cls.c_str(), msg.fn.c_str(), relayArgs, verdict.subject);
   // a write that replaces a kept one is run on its reporter's game too: the
   // replaced write's relay may have reached that game after its script made
   // this one, and this is delivered behind that relay

@@ -71,9 +71,8 @@ LeveledRollFn g_leveledRollOriginal = nullptr;
 
 // For a fated reference the engine's roll is replaced by the server's: a_out
 // is emptied and the server's NPC_ written as its one CALCED_OBJECT (include/
-// RE/T/TESLeveledList.h:27-37: form, count, two pads, a ContainerItemExtra
-// whose default is owner null and healthMult 100, src/RE/C/
-// ContainerItemExtra.cpp:10-19), through CommonLib's own BSScrapArray API:
+// RE/T/TESLeveledList.h:27-37: form, count, two pads and the engine's empty
+// container extra, FatePick.h), through CommonLib's own BSScrapArray API:
 // BSTArray::clear (include/RE/B/BSTArray.h:518), emplace_back (:544-553,
 // value-initializing the element), the alias BSScrapArray (:652), the scrap
 // allocator (:285-371, whose allocate takes the calling thread's scrap heap

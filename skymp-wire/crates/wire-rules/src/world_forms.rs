@@ -273,6 +273,10 @@ mod tests {
         assert_eq!(refused(judge(&[], ally(JAIL, PLAYERS), Facts { other_is_fact: false, ..FITS })), Some("E_WORLDFORM_OTHER"));
         assert_eq!(refused(judge(&[], reaction(JAIL, PLAYERS, 4), FITS)), Some("E_WORLDFORM_VALUE"));
         assert_eq!(refused(judge(&[], reaction(JAIL, PLAYERS, -1), FITS)), Some("E_WORLDFORM_VALUE"));
+        let full: Vec<Write> = (0..MAX_WRITES).map(|i| essential(0x1000 + u32::try_from(i).unwrap_or(0), false)).collect();
+        assert_eq!(refused(judge(&full, essential(0x9000, false), FITS)), Some("E_WORLDFORM_FULL"));
+        // a fitting write has no refusal to name
+        assert_eq!(refused(judge(&[], ally(JAIL, PLAYERS), FITS)), None);
         // a base's flag reads no other faction
         assert_eq!(judge(&[], essential(THONAR, false), Facts { other_is_fact: false, ..FITS }), recorded(&[]));
     }

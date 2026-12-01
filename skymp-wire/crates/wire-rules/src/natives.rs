@@ -1622,12 +1622,10 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
     if kind == RecordKind::Marker {
         return marker_owner(subject, facts);
     }
-    // a form nobody owns is no reference of the server's: its class is asked
-    if kind == RecordKind::WorldForm {
-        return world_form_owner(subject, facts);
-    }
     let placed = if facts.kind == SubjectKind::Record { BY_RECORD } else { "" };
     match (kind, facts.kind) {
+        // a form nobody owns is no reference of the server's: its class is asked
+        (RecordKind::WorldForm, _) => world_form_owner(subject, facts),
         (_, SubjectKind::Unknown) => Err(refusal(Code::Owner, "the server holds no such reference".to_owned())),
         (RecordKind::Standing, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             Err(refusal(Code::Row, "the subject is no actor: a standing row is an NPC's".to_owned()))
@@ -1648,7 +1646,7 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
             hosts_at_epoch(facts, facts.owner, facts.owner_epoch, placed)
         }
         // judged above, its subject alone, and its cause alone
-        (RecordKind::PlayerOwn | RecordKind::Marker | RecordKind::WorldForm, _) => Ok(()),
+        (RecordKind::PlayerOwn | RecordKind::Marker, _) => Ok(()),
     }
 }
 
@@ -4278,13 +4276,15 @@ mod tests {
             let mut s = ScriptCalls::default();
             let ally = row("Faction", "SetAlly");
             let args = [Arg::Object(0xdb1), Arg::Bool, Arg::Bool];
-            match s.judge(ally, &args, &Facts { world_form: false, ..fits(THONAR) }, 0) {
-                Verdict::Refuse(r) => {
-                    assert_eq!(r.code, Code::Row);
-                    assert!(r.why.starts_with("133ba is no record of the native's class by the master files"), "{}", r.why);
-                }
-                other => panic!("not refused: {other:?}"),
-            }
+            let why = |v: Verdict| match v {
+                Verdict::Refuse(r) => Some((r.code, r.why)),
+                _ => None,
+            };
+            assert_eq!(
+                why(s.judge(ally, &args, &Facts { world_form: false, ..fits(THONAR) }, 0)),
+                Some((Code::Row, "133ba is no record of the native's class by the master files: the write is a faction's or an actor base's".to_owned()))
+            );
+            assert_eq!(why(s.judge(ally, &args, &fits(JAIL), 0)), None);
             // the reporter's own player is no faction; the shape is the row's
             assert_eq!(code(&s.judge(ally, &args, &Facts { kind: SubjectKind::Actor, ..fits(0x14) }, 0)), Some(Code::Row));
             assert_eq!(code(&s.judge(ally, &[Arg::Object(0xdb1)], &fits(JAIL), 0)), Some(Code::Args));

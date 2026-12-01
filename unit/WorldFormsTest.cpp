@@ -60,7 +60,7 @@ void LeaveBoth(PartOne& p)
   DoDisconnect(p, 0);
 }
 
-Arg Faction(uint32_t formId)
+Arg FactionArg(uint32_t formId)
 {
   SpSnippetObjectArgument object;
   object.formId = formId;
@@ -91,7 +91,7 @@ void Report(PartOne& p, Networking::UserId user, const char* cls,
 void Escape(PartOne& p, Networking::UserId user)
 {
   Report(p, user, "Faction", "SetEnemy", kJail,
-         { Faction(kPlayers), Arg(false), Arg(false) },
+         { FactionArg(kPlayers), Arg(false), Arg(false) },
          "WinterholdJailTriggerScript", "OnTriggerEnter");
 }
 
@@ -99,7 +99,7 @@ void Escape(PartOne& p, Networking::UserId user)
 void Arrest(PartOne& p, Networking::UserId user)
 {
   Report(p, user, "Faction", "SetAlly", kJail,
-         { Faction(kPlayers), Arg(false), Arg(false) }, "TIF__00020F99",
+         { FactionArg(kPlayers), Arg(false), Arg(false) }, "TIF__00020F99",
          "Fragment_0");
 }
 
@@ -274,7 +274,7 @@ TEST_CASE("The world's writes to forms nobody owns survive a restart through "
          "QF_MS02_00040A5E", "Fragment_47");
   Escape(running, 0);
   Report(running, 1, "Faction", "SetReaction", kPlayers,
-         { Faction(kJail), Arg(3.0) }, "WinterholdJailTriggerScript",
+         { FactionArg(kJail), Arg(3.0) }, "WinterholdJailTriggerScript",
          "OnTriggerEnter");
   const std::vector<Write> kept = {
     Kept(running, kThonar, 4, 0), Kept(running, kJail, 2, kPlayers),
@@ -322,7 +322,7 @@ TEST_CASE("A write on a form that is no record of the native's class, toward "
     LogCapture log;
     // a faction's native on an actor base, and a base's on a faction
     Report(p, 0, "Faction", "SetAlly", kThonar,
-           { Faction(kPlayers), Arg(false), Arg(false) }, "TIF__00020F99",
+           { FactionArg(kPlayers), Arg(false), Arg(false) }, "TIF__00020F99",
            "Fragment_0");
     Report(p, 0, "ActorBase", "SetEssential", kJail, { Arg(false) },
            "QF_MS02_00040A5E", "Fragment_47");
@@ -330,11 +330,11 @@ TEST_CASE("A write on a form that is no record of the native's class, toward "
                       "files") == 2);
     // toward the frost atronach's base, which is no faction
     Report(p, 0, "Faction", "SetEnemy", kJail,
-           { Faction(kAtronach), Arg(false), Arg(false) },
+           { FactionArg(kAtronach), Arg(false), Arg(false) },
            "WinterholdJailTriggerScript", "OnTriggerEnter");
     REQUIRE(log.Count("E_WORLDFORM_OTHER") == 1);
     Report(p, 1, "Faction", "SetReaction", kJail,
-           { Faction(kPlayers), Arg(7.0) }, "WinterholdJailTriggerScript",
+           { FactionArg(kPlayers), Arg(7.0) }, "WinterholdJailTriggerScript",
            "OnTriggerEnter");
     REQUIRE(log.Count("E_WORLDFORM_VALUE") == 1);
   }

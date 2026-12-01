@@ -52,6 +52,15 @@ Napi::Value GetPackageDestinationCells(const Napi::CallbackInfo& info);
 Napi::Value SetHosted(const Napi::CallbackInfo& info);
 // isHosted(actorFormId): whether the set holds the actor
 Napi::Value IsHosted(const Napi::CallbackInfo& info);
+// ADR-094: setFigurePerks(actorFormId, perks, fresh), another player's
+// figure's perks, its player's (FigurePerks.h): the list noted on the JS
+// thread; on the game thread the perks looked up and held for HasPerk, and
+// each perk's entries applied to the figure or removed from it by the
+// engine's own BGSPerkEntry::ApplyPerkEntry and RemovePerkEntry, a quest
+// stage's and the five that apply a spell left out. `fresh` when the
+// figure's process table was just rebuilt from its base, so every perk is
+// applied again. False for 0 and for the player's own id
+Napi::Value SetFigurePerks(const Napi::CallbackInfo& info);
 // ADR-068 rung 5 (the acting scope, ActingScope.h):
 // setActingPlayer(questId, stage, figureLocalId, serverId, ttlMs), the acting
 // player of a relayed stage (0 to 65535), start (-1), stop (-2) or trigger
@@ -434,6 +443,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "isHosted",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(IsHosted)));
+  exports.Set(
+    "setFigurePerks",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetFigurePerks)));
   exports.Set(
     "setActingPlayer",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetActingPlayer)));

@@ -2,6 +2,7 @@
 #include "ActingScope.h"
 #include "CallNativeApi.h"
 #include "ChangeForm.h"
+#include "FigurePerks.h"
 #include "ForceGreet.h"
 #include "FridaHooks.h"
 #include "Hooks.h"
@@ -16,7 +17,9 @@
 #include "game/Offsets.h"
 #include <RE/A/ActivateHandler.h>
 #include <RE/A/ActiveEffect.h>
+#include <RE/B/BGSEntryPointPerkEntry.h>
 #include <RE/B/BGSPackageDataLocation.h>
+#include <RE/B/BGSPerk.h>
 #include <RE/B/BGSProcedureTreeBranch.h>
 #include <RE/B/BGSProcedureTreeProcedure.h>
 #include <RE/B/BSXFlags.h>
@@ -612,6 +615,76 @@ Napi::Value PuppetApi::SetHosted(const Napi::CallbackInfo& info)
   Hosted::Set(actorFormId, hosted);
   logger::info("[verb:npc-stream] setHosted({:x}, {}): hosted set {}",
                actorFormId, hosted, Hosted::Count());
+  return Napi::Boolean::New(info.Env(), true);
+}
+
+Napi::Value PuppetApi::SetFigurePerks(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  if (actorFormId == 0 || actorFormId == 0x14 || info.Length() < 2 ||
+      !info[1].IsArray()) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  std::vector<uint32_t> perks;
+  auto arr = info[1].As<Napi::Array>();
+  for (uint32_t i = 0; i < arr.Length(); ++i) {
+    perks.push_back(NapiHelper::ExtractUInt32(arr.Get(i), "perks"));
+  }
+  const bool fresh =
+    info.Length() > 2 && NapiHelper::ExtractBoolean(info[2], "fresh");
+  const auto change = Hooks::NoteFigurePerks(actorFormId, perks, fresh);
+  g_nativeCallRequirements.gameThrQ->AddTask(
+    [actorFormId, perks, change](Viet::Void) {
+      auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+      if (!actor) {
+        return;
+      }
+      Hooks::HoldFigurePerks(actorFormId, perks);
+      // each entry of rank 0 (a perk's first rank, every rank a vanilla
+      // perk has) by its type and entry point
+      size_t applied = 0, left = 0;
+      const auto each = [&](uint32_t perkId, bool add) {
+        auto* perk = RE::TESForm::LookupByID<RE::BGSPerk>(perkId);
+        if (!perk) {
+          return;
+        }
+        for (auto* entry : perk->perkEntries) {
+          if (!entry || entry->GetRank() != 0) {
+            continue;
+          }
+          const auto type = static_cast<int>(entry->GetType());
+          std::uint32_t point = 0;
+          if (type == FigurePerks::kEntryPoint) {
+            point = static_cast<std::uint32_t>(
+              static_cast<RE::BGSEntryPointPerkEntry*>(entry)
+                ->entryData.entryPoint.get());
+          }
+          if (!FigurePerks::Applies(type, point)) {
+            ++left;
+            continue;
+          }
+          if (add) {
+            entry->ApplyPerkEntry(actor);
+          } else {
+            entry->RemovePerkEntry(actor);
+          }
+          ++applied;
+        }
+      };
+      for (uint32_t id : change.remove) {
+        each(id, false);
+      }
+      for (uint32_t id : change.add) {
+        each(id, true);
+      }
+      logger::info(
+        "[verb:the-player] figure {:x} holds its player's {} "
+        "perk(s): {} added, {} removed, {} entries applied or "
+        "removed, {} left to its player's own game; its Sneak {}",
+        actorFormId, perks.size(), change.add.size(), change.remove.size(),
+        applied, left,
+        actor->AsActorValueOwner()->GetActorValue(RE::ActorValue::kSneak));
+    });
   return Napi::Boolean::New(info.Env(), true);
 }
 

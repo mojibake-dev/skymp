@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <vector>
 
 // Another player's figure holds that player's perks on this game (ADR-094):
@@ -30,7 +31,22 @@ enum EntryType : int
 // 53 ApplyReanimateSpell, 67 ApplyWeaponSwingSpell, 69 ApplySneakingSpell)
 inline bool Applies(int type, std::uint32_t entryPoint)
 {
-  return true;
+  if (type == kAbility) {
+    return true;
+  }
+  if (type != kEntryPoint) {
+    return false;
+  }
+  switch (entryPoint) {
+    case 51:
+    case 52:
+    case 53:
+    case 67:
+    case 69:
+      return false;
+    default:
+      return true;
+  }
 }
 
 // the perks to apply and to remove when a figure's perks go from `had` to
@@ -44,6 +60,15 @@ struct Change
 inline Change Diff(std::vector<std::uint32_t> had,
                    std::vector<std::uint32_t> now)
 {
-  return {};
+  for (auto* list : { &had, &now }) {
+    std::sort(list->begin(), list->end());
+    list->erase(std::unique(list->begin(), list->end()), list->end());
+  }
+  Change change;
+  std::set_difference(now.begin(), now.end(), had.begin(), had.end(),
+                      std::back_inserter(change.add));
+  std::set_difference(had.begin(), had.end(), now.begin(), now.end(),
+                      std::back_inserter(change.remove));
+  return change;
 }
 }

@@ -34,7 +34,8 @@ struct UpdateMovementMessage : public MessageBase<UpdateMovementMessage>
         .Serialize("isWeapDrawn", isWeapDrawn)
         .Serialize("isDead", isDead)
         .Serialize("lookAt", lookAt)
-        .Serialize("turnRate", turnRate);
+        .Serialize("turnRate", turnRate)
+        .Serialize("collisionsDisabled", collisionsDisabled);
     }
 
     uint32_t worldOrCell = 0;
@@ -55,6 +56,9 @@ struct UpdateMovementMessage : public MessageBase<UpdateMovementMessage>
     // the turn rate the sender's engine stepped the actor at, degrees per
     // second (skymp-wire MovementData::turn_rate); absent without a sample
     std::optional<float> turnRate = std::nullopt;
+    // set while the sender's engine has the actor's collisions disabled
+    // (skymp-wire MovementData::collisions_disabled); absent otherwise
+    std::optional<bool> collisionsDisabled = std::nullopt;
   };
 
   template <class Archive>

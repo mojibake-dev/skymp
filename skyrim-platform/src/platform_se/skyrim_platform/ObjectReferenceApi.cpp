@@ -22,3 +22,15 @@ Napi::Value ObjectReferenceApi::SetCollision(const Napi::CallbackInfo& info)
   refr->SetCollision(NapiHelper::ExtractBoolean(info[1], "collision"));
   return info.Env().Undefined();
 }
+
+// Whether the reference collides: its kCollisionsDisabled record flag
+// (CommonLibSSE-NG include/RE/T/TESObjectREFR.h:169) clear, the bit
+// SetCollision writes (src/RE/T/TESObjectREFR.cpp:848-855)
+Napi::Value ObjectReferenceApi::GetCollision(const Napi::CallbackInfo& info)
+{
+  auto refr = GetArgObjectReference(info[0]);
+  const bool disabled =
+    (refr->GetFormFlags() &
+     RE::TESObjectREFR::RecordFlags::kCollisionsDisabled) != 0;
+  return Napi::Boolean::New(info.Env(), !disabled);
+}

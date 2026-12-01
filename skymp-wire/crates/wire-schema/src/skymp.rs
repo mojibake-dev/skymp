@@ -502,6 +502,11 @@ wire_struct! {
         /// rotationSpeed.z, the value the actor's graph reads as TurnDelta.
         /// Absent when the sender has no movement-step sample of the actor.
         pub turn_rate: Option<f32>,
+        /// Set while the sender's engine has the actor's collisions disabled
+        /// (the reference's kCollisionsDisabled record flag, tcl's noclip),
+        /// whose movement step then skips the character controller and the
+        /// actor does not fall; absent otherwise.
+        pub collisions_disabled: Option<bool>,
     }
 }
 

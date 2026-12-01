@@ -369,8 +369,12 @@ use bounded::{String, Vec};
 /// game's own copy of a world object held after it played a relayed
 /// animation its own player's press started, sent to the object's owner,
 /// whose graph never played it. A 79 peer would misread both messages.
+/// 81: UpdateMovement's optional `collisions_disabled`, set while the
+/// sender's engine has the actor's collisions disabled, so another seat's
+/// copy of it holds where its record puts it instead of falling. An 80
+/// peer would misread every UpdateMovement.
 /// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 80;
+pub const SCHEMA_VERSION: u16 = 81;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

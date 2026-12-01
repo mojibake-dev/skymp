@@ -3192,6 +3192,26 @@ mod tests {
         assert_eq!(validate_server(&at(Some(1.5))), Err(Reject::Range));
     }
 
+    // a sample's collisions-disabled flag is the sender's engine's
+    // (recorded, not judged): set or absent, the sample is taken
+    #[test]
+    fn skymp_movement_collisions_disabled_is_taken() {
+        let mut g = ClientGuard::default();
+        let at = |collisions_disabled: Option<bool>| {
+            Message::UpdateMovement(skymp::UpdateMovement {
+                t: skymp::MsgT,
+                idx: 1,
+                data: skymp::MovementData {
+                    pos: [0.0, 0.0, 0.0],
+                    collisions_disabled,
+                    ..Default::default()
+                },
+            })
+        };
+        assert!(validate(&at(None), &mut g, 0).is_ok());
+        assert!(validate(&at(Some(true)), &mut g, 0).is_ok());
+    }
+
     #[test]
     fn skymp_movement_both_ways() {
         let mut g = ClientGuard::default();

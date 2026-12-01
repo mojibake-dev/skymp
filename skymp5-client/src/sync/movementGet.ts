@@ -1,5 +1,6 @@
 import { FormModel } from '../view/model';
-import { ObjectReference, Actor, TESModPlatform, getActorLocomotion } from "skyrimPlatform";
+import { ObjectReference, Actor, TESModPlatform, getActorLocomotion, getCollision } from "skyrimPlatform";
+import { sampledCollisionsDisabled } from "./collisionHold";
 import { NiPoint3, Movement, RunMode } from "./movement";
 import { sampleTurnRate } from "./puppetTurn";
 import { ObjectReferenceEx } from '../extensions/objectReferenceEx';
@@ -159,7 +160,8 @@ export const getMovement = (refr: ObjectReference, form?: FormModel): Movement =
     healthPercentage: healthPercentage || 0,
     lookAt,
     speed,
-    turnRate: sampleTurnRate(engine)
+    turnRate: sampleTurnRate(engine),
+    collisionsDisabled: sampledCollisionsDisabled(getCollision(id)),
   };
 }
 

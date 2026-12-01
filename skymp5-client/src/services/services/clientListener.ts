@@ -329,6 +329,10 @@ declare module "skyrimPlatform" {
     function getActorLocomotion(actorFormId: number): { speed: number; directionDeg: number; turnRateDeg: number; ageMs: number } | null;
     function setPuppetDetection(actorFormId: number, level: number | null): boolean;
     function getDetectionLevels(detectorFormIds: number[], targetFormIds: number[]): number[];
+    // a reference's collisions-disabled record flag: setCollision writes it,
+    // getCollision reads it (true: the reference collides)
+    function setCollision(refrFormId: number, collision: boolean): void;
+    function getCollision(refrFormId: number): boolean;
     function getHighProcessActors(): number[];
     // the cells the actor's running package names as its
     // location, the game thread's latest snapshot (PuppetService's demote)

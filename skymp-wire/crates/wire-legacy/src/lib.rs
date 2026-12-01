@@ -188,6 +188,8 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("HitData", "damage"),
     // the share of a hit its engine saw blocked (SCHEMA_VERSION 75)
     ("HitData", "blockedShare"),
+    // a movement sample's collisions-disabled flag (SCHEMA_VERSION 81)
+    ("MovementData", "collisionsDisabled"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,

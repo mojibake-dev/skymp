@@ -196,6 +196,7 @@ mod tests {
                 is_dead: false,
                 look_at: None,
                 turn_rate: None,
+                collisions_disabled: None,
             },
         })
     }

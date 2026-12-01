@@ -9,11 +9,29 @@
 #include <stdexcept>
 
 namespace {
-// The entries a single pick chooses among, from those at or under the level
+// The entries a single pick chooses among, from those at or under the
+// level: every one when the list has "all levels" (LVLF AllLevels, 0x01) or
+// the roll has no level (0); otherwise only those at the highest level among
+// them, as the engine's pick (fn 14750) takes them
 std::vector<const espm::LeveledListBase::Entry*> PickableAt(
-  std::vector<const espm::LeveledListBase::Entry*> allowed, uint8_t, uint32_t)
+  std::vector<const espm::LeveledListBase::Entry*> allowed, uint8_t flags,
+  uint32_t level)
 {
-  return allowed;
+  if (level == 0 || (flags & espm::LeveledListBase::AllLevels) ||
+      allowed.empty()) {
+    return allowed;
+  }
+  uint32_t highest = 0;
+  for (const auto* entry : allowed) {
+    highest = std::max(highest, entry->level);
+  }
+  std::vector<const espm::LeveledListBase::Entry*> out;
+  for (const auto* entry : allowed) {
+    if (entry->level == highest) {
+      out.push_back(entry);
+    }
+  }
+  return out;
 }
 
 bool IsLeveledType(const espm::LookupResult& lookupRes) noexcept

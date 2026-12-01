@@ -7,9 +7,13 @@
 #include "MpChangeForms.h"
 #include "MpObjectReference.h"
 #include "condition_functions/ConditionFunctionFactory.h"
+#include "libespm/ACHR.h"
 #include "libespm/CELL.h"
+#include "libespm/Convert.h"
+#include "libespm/ECZN.h"
 #include "libespm/GMST.h"
 #include "libespm/GroupUtils.h"
+#include "libespm/REFR.h"
 #include "libespm/RecordFlags.h"
 #include "libespm/WRLD.h"
 #include "papyrus-vm/Reader.h"
@@ -1454,9 +1458,58 @@ std::optional<uint32_t> WorldState::CellOf(uint32_t cellOrWorld,
   return cell.ToGlobalId(cell.rec->GetId());
 }
 
+// The zone the engine finds for a reference: its own (ExtraEncounterZone,
+// from its XEZN), else its cell's, else, outdoors, its worldspace's, the
+// order TESObjectCELL::GetOwner walks for a cell (CommonLibSSE-NG
+// src/RE/T/TESObjectCELL.cpp:88-96)
 std::optional<EncounterZoneLevels> WorldState::EncounterZoneOf(
-  uint32_t, uint32_t, const NiPoint3&) const
+  uint32_t refId, uint32_t cellOrWorld, const NiPoint3& pos) const
 {
+  if (!espm) {
+    return std::nullopt;
+  }
+  const auto& browser = espm->GetBrowser();
+  espm::CompressedFieldsCache cache;
+  const auto zoneOf =
+    [&](const espm::LookupResult& from,
+        uint32_t localZoneId) -> std::optional<EncounterZoneLevels> {
+    if (localZoneId == 0) {
+      return std::nullopt;
+    }
+    const uint32_t zoneId = from.ToGlobalId(localZoneId);
+    const auto* zone =
+      espm::Convert<espm::ECZN>(browser.LookupById(zoneId).rec);
+    if (!zone) {
+      return std::nullopt;
+    }
+    const auto data = zone->GetData(cache);
+    return EncounterZoneLevels{ zoneId, data.minLevel, data.flags,
+                                data.maxLevel };
+  };
+  if (refId < 0xff000000) {
+    const auto ref = browser.LookupById(refId);
+    if (ref.rec &&
+        (ref.rec->GetType() == espm::REFR::kType ||
+         ref.rec->GetType() == espm::ACHR::kType)) {
+      const auto data =
+        reinterpret_cast<const espm::REFR*>(ref.rec)->GetData(cache);
+      if (auto zone = zoneOf(ref, data.encounterZoneId)) {
+        return zone;
+      }
+    }
+  }
+  if (const auto cellId = CellOf(cellOrWorld, pos)) {
+    const auto cell = browser.LookupById(*cellId);
+    if (const auto* record = espm::Convert<espm::CELL>(cell.rec)) {
+      if (auto zone = zoneOf(cell, record->GetData(cache).encounterZoneId)) {
+        return zone;
+      }
+    }
+  }
+  const auto world = browser.LookupById(cellOrWorld);
+  if (const auto* record = espm::Convert<espm::WRLD>(world.rec)) {
+    return zoneOf(world, record->GetData(cache).encounterZoneId);
+  }
   return std::nullopt;
 }
 

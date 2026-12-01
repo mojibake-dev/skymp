@@ -48,6 +48,10 @@ struct Facts
   // its activator is the acting player's figure here: the engine's own use
   // of the subject (a furniture's seat) by that player
   bool usesAsActingPlayer = false;
+  // the call is GlobalVariable.SetValue on a player's own global (the
+  // server's list, ActingScope::PlayerGlobals): the acting player's value,
+  // which that player's own game holds
+  bool ownGlobal = false;
 };
 
 inline Route Of(const Facts& f)
@@ -84,6 +88,16 @@ inline bool ForwardsListen(bool otherPlayerActs, bool pressRoot)
 inline bool ReportsHeard(bool worldObject, bool hostedHere, bool fromOwnPlayer)
 {
   return worldObject && !hostedHere && fromOwnPlayer;
+}
+
+// Whether a script's read of a global (GlobalVariable.GetValue) answers the
+// acting player's value in place of this game's own. No read does: a global
+// is read on the game that runs the script.
+inline bool ReadsActingPlayers(bool otherPlayerActs, bool ownGlobal)
+{
+  (void)otherPlayerActs;
+  (void)ownGlobal;
+  return false;
 }
 
 // The self a forwarded act names: the player (0x14, which the server reads

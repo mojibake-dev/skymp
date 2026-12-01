@@ -1698,7 +1698,8 @@ std::string ArmActivationImpl(RE::TESObjectREFR* refr,
 std::string SendObjectEventImpl(RE::TESObjectREFR* refr, std::int32_t event,
                                 RE::TESObjectREFR* actionRef,
                                 RE::TESForm* source, RE::TESForm* projectile,
-                                std::int32_t count, std::int32_t flags)
+                                std::int32_t count, std::int32_t flags,
+                                const std::string& heard = std::string())
 {
   const RE::FormID formId = refr ? refr->formID : 0;
   const RE::FormID actionRefId = actionRef ? actionRef->formID : 0;
@@ -1723,15 +1724,19 @@ std::string SendObjectEventImpl(RE::TESObjectREFR* refr, std::int32_t event,
                                      "OnHit",
                                      "OnItemAdded",
                                      "OnItemRemoved",
-                                     "OnMagicEffectApply" };
+                                     "OnMagicEffectApply",
+                                     "OnAnimationEvent" };
   if (!refr) {
     return refuse("no reference");
   }
   if (!actionRef) {
     return refuse("no actionRef (None)");
   }
-  if (event < 1 || event > 5) {
+  if (event < 1 || event > 6) {
     return refuse("no script event of the channel's");
+  }
+  if (event == 6 && heard.empty()) {
+    return refuse("an animation event with no name");
   }
   // an actor's scripts run where it is simulated (ADR-062), never by a relay
   if (refr->GetFormType() == RE::FormType::ActorCharacter) {
@@ -1793,6 +1798,16 @@ std::string SendObjectEventImpl(RE::TESObjectREFR* refr, std::int32_t event,
                             RE::TESObjectREFR*>
         args{ std::move(item), std::move(n), std::move(none),
               std::move(actor) };
+      SendAndRelay(target, name, &args);
+      break;
+    }
+    case 6: {
+      // OnAnimationEvent(akSource, asEventName): the source the actor whose
+      // graph raised the event on its own game, here that player's figure
+      RE::BSFixedString eventName(heard);
+      RE::FunctionArguments<RE::TESObjectREFR*, RE::BSFixedString> args{
+        std::move(actor), std::move(eventName)
+      };
       SendAndRelay(target, name, &args);
       break;
     }
@@ -2352,6 +2367,28 @@ std::string ScriptState::ArmActivation(RE::TESObjectREFR* refr,
   } catch (...) {
   }
   return ExceptionAnswer(formId, "armed", what.c_str());
+}
+
+std::string ScriptState::SendHeardAnimation(RE::TESObjectREFR* refr,
+                                            RE::TESObjectREFR* source,
+                                            std::string_view name)
+{
+  const std::uint32_t formId = refr ? refr->formID : 0u;
+  std::string what;
+  try {
+    return SendObjectEventImpl(refr, 6, source, nullptr, nullptr, 0, 0,
+                               std::string(name));
+  } catch (const std::exception& e) {
+    what = e.what();
+  } catch (...) {
+    what = "a non-standard exception";
+  }
+  try {
+    logger::error("[verb:scripts] SendHeardAnimation {:x} threw: {}", formId,
+                  what);
+  } catch (...) {
+  }
+  return ExceptionAnswer(formId, "sent", what.c_str());
 }
 
 std::string ScriptState::SendObjectEvent(

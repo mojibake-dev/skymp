@@ -161,6 +161,16 @@ std::string SendObjectEvent(RE::TESObjectREFR* refr, std::int32_t event,
                             RE::TESForm* projectile, std::int32_t count,
                             std::int32_t flags);
 
+// SendHeardAnimation(refr, source, name): the channel's sixth event,
+// OnAnimationEvent(akSource, asEventName), sent as SendObjectEvent sends the
+// others: an animation event another player's own game heard from its
+// player's graph, which this game's script on `refr` registered for on that
+// player's figure, `source`. The same answer, refusals and acting scope; an
+// empty name is refused
+std::string SendHeardAnimation(RE::TESObjectREFR* refr,
+                               RE::TESObjectREFR* source,
+                               std::string_view name);
+
 // ADR-068 rung 5 (every seat reports a listed condition-read variable it
 // changes; a marked quest's scalar variables kept per player as
 // ScriptVariables 81's own entries): script variables read and written by

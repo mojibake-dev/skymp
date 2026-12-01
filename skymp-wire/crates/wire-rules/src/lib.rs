@@ -58,6 +58,7 @@ pub mod summons;
 pub mod teleports;
 pub mod trigger_entry;
 pub mod weather;
+pub mod world_forms;
 pub mod world_globals;
 pub mod world_streamer;
 

@@ -255,6 +255,31 @@ test("a jump the graph refuses settles nothing: the turns are each played, and t
   });
 });
 
+test("a pillar turned all the way round behind a slept turn already stands on its last side: the jump there is refused, and the turns are settled all the same", async () => {
+  await clock(async (pass) => {
+    const { raise, update } = seat();
+    loaded = true;
+    raise("scriptCalls", turn("Trigger01"));
+    update();
+    // three more presses while the first turn sleeps on the far graph: round to the side the first leaves
+    raise("scriptCalls", turn("Trigger02"));
+    raise("scriptCalls", turn("Trigger03"));
+    raise("scriptCalls", turn("Trigger01"));
+    pass(15_000);
+    ends[0](true);
+    await Promise.resolve();
+    // the graph stands on side 2 and takes no jump to the state it is in
+    jumpTaken = false;
+    update();
+    assert.deepEqual(plays, ["StartState02"]);
+    assert.deepEqual(waited, [["Trigger01", "Turned01"]]);
+    assert.deepEqual(settles, [[PILLAR, 3]]);
+    pass(3000);
+    update();
+    assert.deepEqual(waited, [["Trigger01", "Turned01"]]);
+  });
+});
+
 test("a platform without the count's export plays each turn as before, with no jump", async () => {
   await clock(async (pass) => {
     const { raise, update } = seat();

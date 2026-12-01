@@ -207,7 +207,7 @@ const world = async (run: (pass: (ms: number) => void) => Promise<void>) => {
   }
 };
 
-test("two turns another player pressed while the host stood far play on the host's graph one at a time, the second only after the first has ended", async () => {
+test("two turns another player pressed while the host stood far: the first ends at the host's arrival, and the second is a jump to the side it leaves, not a turn played in view", async () => {
   await world(async (pass) => {
     const p = pillarOf(FIRST);
     const { raise, update, animation } = seat();
@@ -228,16 +228,15 @@ test("two turns another player pressed while the host stood far play on the host
     p.ends[0](true);
     await settle();
     update();
-    assert.deepEqual(p.waited, [["Trigger01", "Turned01"], ["trigger02", "Turned02"]]);
-    p.ends[1](true);
-    await settle();
+    assert.deepEqual(p.waited, [["Trigger01", "Turned01"]]);
+    assert.deepEqual(p.plays, ["StartState03"]);
     // the graph stands where the script does, and nothing plays again
     for (let i = 0; i < 60; i++) {
       pass(250);
       update();
     }
-    assert.equal(p.waited.length, 2);
-    assert.deepEqual(p.plays, []);
+    assert.equal(p.waited.length, 1);
+    assert.deepEqual(p.plays, ["StartState03"]);
     assert.equal(animation.graphSide.get(FIRST), 3);
     assert.equal(animation.graphSide.get(FIRST), animation.scriptSide.get(FIRST));
   });

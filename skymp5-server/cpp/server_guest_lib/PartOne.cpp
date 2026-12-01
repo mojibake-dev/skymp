@@ -2225,8 +2225,12 @@ void PartOne::Init()
       }
       // and its perks and actor values, so the figure holds them (ADR-094)
       emitterAsActor->SendFigureStateTo(*listenerAsActor);
-      // and its own globals, for the scripts the listener's game runs for it
-      emitterAsActor->SendFigureGlobalsTo(*listenerAsActor);
+      // and its own globals, for the scripts the listener's game runs for
+      // it; with no global listed as the players' own, no player has any
+      if (emitterAsActor->IsCreatedAsPlayer() &&
+          !PlayerGlobalsWatch().empty()) {
+        emitterAsActor->SendFigureGlobalsTo(*listenerAsActor);
+      }
     }
   };
 

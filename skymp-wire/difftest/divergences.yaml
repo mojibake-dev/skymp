@@ -47,8 +47,10 @@ divergences:
   # M5: the server's perks. With `perks` on (the
   # lab's deployed settings, which T2 copies), the wire server tells each
   # player its perk set and points at the login itself (PerkState, MsgType
-  # 68); a session that picks a perk declares its own further states. The
-  # legacy server has no such message.
+  # 68); a session that picks a perk declares its own further states, and one
+  # in which another player's record is set declares the PerkState naming that
+  # player (`actor`, ADR-094), which a session's own declarations set aside
+  # before this one counts. The legacy server has no such message.
   - msg: {t: 68}
     legacy: 0
     wire: 1

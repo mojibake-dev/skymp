@@ -30,9 +30,10 @@ export const pressedAt = (localId: number): number | undefined => presses.get(lo
 
 export const forgetPresses = (): void => presses.clear();
 
-// whether a relayed animation of an object answers this game's own player's press of it. No relay is taken as one:
-// no frame is read or sent
-export const answersOwnPress = (_pressed: number | undefined, _now: number): boolean => false;
+// whether a relayed animation of an object answers this game's own player's press of it: the owner answered that
+// press at once, so its own graph is owed the animation and this game's frame is the one that shows it
+export const answersOwnPress = (pressed: number | undefined, now: number): boolean =>
+  pressed !== undefined && now >= pressed && now - pressed <= PRESS_FRAME_MS;
 
 // the frame's message: the relay this game's copy played, by its own pair and argument, with the copy's graph state
 export const frameMessage = (selfId: number, event: string, graph: string): ScriptCallMessage => ({
@@ -60,6 +61,8 @@ export interface ShownFrame {
 export const newerFrame = (held: ShownFrame | undefined, got: ShownFrame): ShownFrame =>
   held !== undefined && held.seq > got.seq ? held : got;
 
-// whether a held frame stands for every turn this game's graph is owed on the object. None does: the owed turns
-// are settled by the graph's own jump or played (owedTurns.ts)
-export const frameSettles = (_turns: { event: string }[], _frame: ShownFrame | undefined): boolean => false;
+// whether a held frame stands for every turn this game's graph is owed on the object: it shows the object after the
+// last of them. An engine's event names are case-blind. A frame of an earlier turn stands for nothing: the frame of
+// the last is on its way
+export const frameSettles = (turns: { event: string }[], frame: ShownFrame | undefined): boolean =>
+  frame !== undefined && turns.length > 0 && turns[turns.length - 1].event.toLowerCase() === frame.event.toLowerCase();

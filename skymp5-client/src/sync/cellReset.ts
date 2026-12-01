@@ -7,6 +7,6 @@
 // The hour a grant carries, as the engine can take it: a whole hour from 1 (0 is no detach time to the engine) up to
 // 0xFFFFFFFE (0xFFFFFFFF is its mark for a forced reset). Anything else is no hour.
 export const leftHourOf = (grant: { leftHour?: number }): number | undefined => {
-    void grant;
-    return undefined;
+    const hour = grant.leftHour;
+    return typeof hour === "number" && Number.isInteger(hour) && hour >= 1 && hour <= 0xfffffffe ? hour : undefined;
 };

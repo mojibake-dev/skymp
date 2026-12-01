@@ -3399,6 +3399,9 @@ void ApplyHostDecisions(PartOne& partOne,
         HostGrantMessage grant;
         grant.cell = d.cell;
         grant.epoch = d.epoch;
+        // the hour the cell's last host left it, once: its reset is the new
+        // host's engine's to judge
+        grant.leftHour = partOne.TakeCellLeftHour(d.cell);
         partOne.GetSendTarget().Send(partOne.serverState.UserByActor(host),
                                      grant, true);
         FlipHostedFlags(partOne, *host, d.cell, host);
@@ -3440,6 +3443,7 @@ void ApplyHostDecisions(PartOne& partOne,
                      "its record (epoch {} kept)",
                      d.cell, d.epoch);
         partOne.NoteCellHostDecision(PartOne::CellHostNote::Unhosted, d.cell);
+        partOne.NoteCellLeft(d.cell);
         break;
       case skymp::rules::HostKind::ClaimEnded:
       case skymp::rules::HostKind::ClaimGone: {
@@ -7647,6 +7651,26 @@ bool PartOne::SetWorldForms(
     return false;
   }
   return WorldJournal().SetWorldForms(std::move(writes));
+}
+
+std::vector<MpChangeFormREFR::CellLeftHour> PartOne::GetCellLeftHours()
+{
+  // a read makes no journal (GetAliasFills says why)
+  if (!worldState.LookupFormById(kWorldJournalRefId)) {
+    return {};
+  }
+  return WorldJournal().GetCellLeftHours();
+}
+
+void PartOne::NoteCellLeft(uint32_t cell)
+{
+  (void)cell;
+}
+
+std::optional<uint32_t> PartOne::TakeCellLeftHour(uint32_t cell)
+{
+  (void)cell;
+  return std::nullopt;
 }
 
 std::vector<MpChangeFormREFR::QuestRun> PartOne::GetQuestRuns()

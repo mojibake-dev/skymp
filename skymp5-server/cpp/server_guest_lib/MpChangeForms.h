@@ -494,6 +494,28 @@ public:
   };
   std::optional<std::vector<WorldFormWrite>> worldForms;
 
+  // The Calendar hour at which each unhosted cell's last host left it
+  // (wire-rules clock::calendar_hour), kept until the cell's next grant
+  // carries it (HostGrant's leftHour), on the world's journal
+  // (PartOne::WorldJournal), never on a player; absent in older records,
+  // read as none
+  struct CellLeftHour
+  {
+    FormDesc cell;
+    uint32_t hour = 0;
+
+    auto ToTuple() const { return std::make_tuple(cell, hour); }
+    friend bool operator==(const CellLeftHour& lhs, const CellLeftHour& rhs)
+    {
+      return lhs.ToTuple() == rhs.ToTuple();
+    }
+    friend bool operator<(const CellLeftHour& lhs, const CellLeftHour& rhs)
+    {
+      return lhs.ToTuple() < rhs.ToTuple();
+    }
+  };
+  std::optional<std::vector<CellLeftHour>> cellLeftHours;
+
   // ADR-068 rung 5 (QuestStage 57's word; its design's
   // rung5-quests section 1(b)): the world's quest runs, each
   // quest recorded running or stopped by its last start or stop word, with
@@ -587,7 +609,8 @@ public:
       playerGlobals, knownEnchantments, questStages, placedBySpell, lock,
       destruction, changeFormRecord, scriptState, refStateSeq, crimeFaction,
       relationships, placedByScript, aliasFills, worldGlobals, questRuns,
-      scriptVariables, unresolved, crimeRecord, aiVariables, worldForms);
+      scriptVariables, unresolved, crimeRecord, aiVariables, worldForms,
+      cellLeftHours);
   }
 
   // The record boundary (ADR-043; the map

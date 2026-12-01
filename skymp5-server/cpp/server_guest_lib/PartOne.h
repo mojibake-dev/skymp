@@ -296,6 +296,18 @@ public:
   std::vector<MpChangeFormREFR::WorldFormWrite> GetWorldForms();
   bool SetWorldForms(std::vector<MpChangeFormREFR::WorldFormWrite> writes);
 
+  // A cell's reset is its host's engine's (ADR-063): the server only
+  // remembers the Calendar hour at which each cell's last host left it, on
+  // the world's journal, and the first grant after it carries the hour once
+  // (HostGrant's leftHour); the new host's game hands it to its engine as
+  // the cell's detach time and the engine's own reset pass decides. A read
+  // makes no journal. NoteCellLeft stamps the clock's hour for a cell that
+  // went unhosted; TakeCellLeftHour answers the kept hour for a grant and
+  // forgets it, none for a cell with no hour kept.
+  std::vector<MpChangeFormREFR::CellLeftHour> GetCellLeftHours();
+  void NoteCellLeft(uint32_t cell);
+  std::optional<uint32_t> TakeCellLeftHour(uint32_t cell);
+
   // ADR-073 step 4's S6: a world quest's map markers, the ones its
   // scripts revealed (ObjectReference.AddToMap's record), on the journal
   // beside its stages, so every player is shown them at its login beside its

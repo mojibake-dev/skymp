@@ -1974,7 +1974,13 @@ wire_struct! {
     /// `epoch`, one counter per cell that goes up at every grant and is kept
     /// while the cell is unhosted, so a grant or a report from an older
     /// epoch is dropped (a fencing token). Idempotent per (cell, epoch).
-    /// Reason codes: `E_VAL_RANGE` (a cell or an epoch of 0).
+    /// With `left_hour`, the first grant after the cell stood unhosted: the
+    /// hour its last host left it, which the receiving game hands its engine
+    /// as the cell's detach time before the engine's own reset pass; the
+    /// engine decides whether the cell is due.
+    /// Reason codes: `E_VAL_RANGE` (a cell or an epoch of 0; a left hour of 0,
+    /// which the engine reads as no detach time, or of 0xFFFFFFFF, its mark
+    /// for a forced reset).
     pub struct HostGrant {
         /// `"t": 48`.
         #[serde(default)]
@@ -1983,6 +1989,11 @@ wire_struct! {
         pub cell: u32,
         /// The grant's epoch, 1 at a cell's first grant.
         pub epoch: u32,
+        /// Since SCHEMA_VERSION 83.
+        /// The Calendar hour (whole game hours of the clock's days passed)
+        /// at which the cell's last host left it. Absent at a cell's first
+        /// grant, at a hand-off between hosts, and once it has been sent.
+        pub left_hour: Option<u32>,
     }
 }
 

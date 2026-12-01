@@ -377,8 +377,12 @@ use bounded::{String, Vec};
 /// message carries when they are another player's, so that player's figure
 /// on the receiving game holds them for the scripts that game runs for it. An
 /// 81 peer would misread every PlayerGlobals.
+/// 83: HostGrant's optional `left_hour`, the game hour the cell's last host
+/// left it, sent once with the first grant after the cell stood unhosted, so
+/// the new host's engine can judge the cell's reset by it. An 82 peer would
+/// misread such a grant.
 /// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 82;
+pub const SCHEMA_VERSION: u16 = 83;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

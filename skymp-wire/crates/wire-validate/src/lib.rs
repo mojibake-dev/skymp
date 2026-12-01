@@ -2756,7 +2756,15 @@ pub fn validate_server(msg: &Message) -> Result<(), Reject> {
             }
             Ok(())
         }
-        Message::HostGrant(m) => check_host(m.cell, m.epoch),
+        Message::HostGrant(m) => {
+            check_host(m.cell, m.epoch)?;
+            // the engine reads a detach time of 0 as none and of 0xFFFFFFFF
+            // as a forced reset: neither is an hour a cell was left
+            if matches!(m.left_hour, Some(0 | u32::MAX)) {
+                return Err(Reject::Range);
+            }
+            Ok(())
+        }
         Message::HostRelease(m) => check_host(m.cell, m.epoch),
         Message::PlayerBowShot(m) => {
             if !all_finite(m) {
@@ -5368,6 +5376,17 @@ mod tests {
         assert_eq!(validate_server(&grant(0, 1)), Err(Reject::Range));
         assert_eq!(validate_server(&grant(0x9732, 0)), Err(Reject::Range));
         assert_eq!(validate_server(&release(0x9732, 0)), Err(Reject::Range));
+    }
+
+    #[test]
+    fn a_grants_left_hour_is_an_hour_a_cell_was_left() {
+        let grant = |left_hour| Message::HostGrant(skymp::HostGrant { cell: 0x371de, epoch: 2, left_hour, ..Default::default() });
+        assert_eq!(validate_server(&grant(None)), Ok(()));
+        assert_eq!(validate_server(&grant(Some(255))), Ok(()));
+        assert_eq!(validate_server(&grant(Some(u32::MAX - 1))), Ok(()));
+        // no detach time, and the engine's forced mark
+        assert_eq!(validate_server(&grant(Some(0))), Err(Reject::Range));
+        assert_eq!(validate_server(&grant(Some(u32::MAX))), Err(Reject::Range));
     }
 
     proptest! {

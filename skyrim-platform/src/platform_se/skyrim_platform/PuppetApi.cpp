@@ -621,6 +621,19 @@ Napi::Value PuppetApi::IsHosted(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), Hosted::Is(actorFormId));
 }
 
+// the turns owed to this game's graph on an object it owns
+// (ScriptNatives.cpp's count), lowered by the ones skymp5-client's
+// ObjectAnimationService settled with a jump of the graph to their last side
+// in place of their plays; setHosted's shape, the JS thread alone, no game
+// call
+Napi::Value PuppetApi::SettleOwedTurns(const Napi::CallbackInfo& info)
+{
+  const auto formId = NapiHelper::ExtractUInt32(info[0], "formId");
+  const auto turns = NapiHelper::ExtractUInt32(info[1], "turns");
+  return Napi::Number::New(info.Env(),
+                           ScriptNatives::SettleOwedTurns(formId, turns));
+}
+
 // ADR-068 rung 5 (the acting scope, ActingScope.h, read 12: an export, not a
 // TESModPlatform native, so the message handler can write it): the acting
 // player of a request the server relayed, written before skymp5-client

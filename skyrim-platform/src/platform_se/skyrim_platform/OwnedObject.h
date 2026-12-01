@@ -26,6 +26,15 @@ inline bool AnswersAtOnce(bool latentAction, bool actor, bool loaded3D,
     (!loaded3D || otherPlayersPress || owedTurns > 0);
 }
 
+// The turns this game's graph is owed on an object (`owed`) after the client
+// said it settled `settled` of them without a play. The count goes down only
+// when a play of the platform's own on the object ends, so it stays as it is.
+inline std::uint32_t OwedAfter(std::uint32_t owed, std::uint32_t settled)
+{
+  (void)settled;
+  return owed;
+}
+
 // Whether a look-only row's call (a sound, a noise) on a world object this
 // game owns, made by that object's own script, crosses as a look to the
 // games that render the object, as its animations do: the owner's script

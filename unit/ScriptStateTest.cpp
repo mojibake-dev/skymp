@@ -1,11 +1,13 @@
 #include "ActionListener.h"
 #include "Messages.h"
+#include "MpChangeForms.h"
 #include "TestUtils.hpp"
 #include "wire_bridge_cxx/rules.h"
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <fmt/format.h>
 #include <optional>
+#include <simdjson.h>
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 #include <sstream>
@@ -559,6 +561,52 @@ TEST_CASE("A presser's frame of the turn its own copy played goes to the "
   }
   REQUIRE(SentTo<SpSnippetMessage>(p, 1).empty());
   REQUIRE(pillar.GetScriptState()->graph == std::optional<std::string>(after));
+  Leave(p);
+}
+
+TEST_CASE("A presser's frame in the pillar's record is what a restart "
+          "loads, and a game that arrives after it is served that frame",
+          "[ScriptState][espm]")
+{
+  const std::string before =
+    "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000";
+  const std::string after =
+    "4e80010100000013005275696e7350757a7a6c6550696c6c617230322a0000000000";
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p);
+  auto& pillar = p.worldState.GetFormAt<MpObjectReference>(kPillar);
+  auto record = Record(epoch);
+  record.graph = before;
+  Report(p, 0, record);
+  Press(p, 1, kPillar);
+  Turn(p, 0, epoch, "Trigger02", "Turned02");
+  Shown(p, 1, "Trigger02", after);
+  REQUIRE(pillar.GetScriptState()->graph == std::optional<std::string>(after));
+
+  // the pillar's change form as the store writes it, and as a restart reads
+  // it back: the record carries the presser's frame
+  simdjson::dom::parser parser;
+  const std::string dump = MpChangeForm::ToJson(pillar.GetChangeForm()).dump();
+  auto element = parser.parse(dump).value();
+  const MpChangeForm loaded = MpChangeForm::JsonToChangeForm(element);
+  REQUIRE(loaded.scriptState.has_value());
+  REQUIRE(loaded.scriptState->graph == std::optional<std::string>(after));
+  REQUIRE(*loaded.scriptState == *pillar.GetScriptState());
+
+  // the restarted server holds that record; a game that arrives by the
+  // pillar is served it with the frame
+  pillar.SetScriptState(loaded.scriptState);
+  p.Messages().clear();
+  DoConnect(p, 2);
+  p.CreateActor(kLateActor, pillar.GetPos() + NiPoint3{ 100.f, 0.f, 0.f }, 0,
+                kTemple);
+  p.SetUserActor(2, kLateActor);
+  const auto applies = SentTo<ScriptStateApplyMessage>(p, 2);
+  REQUIRE(applies.size() == 1);
+  REQUIRE(applies[0].formId == kPillar);
+  REQUIRE(applies[0].graph == std::optional<std::string>(after));
+  DoDisconnect(p, 2);
+  p.DestroyActor(kLateActor);
   Leave(p);
 }
 

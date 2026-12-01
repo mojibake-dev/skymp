@@ -2424,23 +2424,21 @@ void MpActor::SendFigureStateTo(MpActor& listener, bool perks, bool values)
 
 void MpActor::SendFigureGlobalsTo(MpActor& listener)
 {
-  const auto globals = GetPlayerGlobals();
   auto* worldState = GetParent();
-  if (globals.empty() || !worldState) {
+  if (!IsCreatedAsPlayer() || !worldState) {
     return;
   }
+  // a player with none recorded is named too, with no value: the listener's
+  // game then knows the figure's player keeps the game files' values
   PlayerGlobalsMessage message;
   message.actor = GetFormId();
-  for (const auto& global : globals) {
+  for (const auto& global : GetPlayerGlobals()) {
     try {
       message.values.push_back(
         { global.global.ToFormId(worldState->espmFiles), global.value });
     } catch (const std::exception&) {
       // a recorded global whose plugin this load order lacks
     }
-  }
-  if (message.values.empty()) {
-    return;
   }
   listener.SendToUser(message, true);
   spdlog::info("[verb:player-globals] {:x}'s own globals sent to {:x}'s game "

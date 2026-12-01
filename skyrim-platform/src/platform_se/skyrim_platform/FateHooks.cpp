@@ -1,3 +1,4 @@
+#include "FatePick.h"
 #include "Fates.h"
 #include "FridaHookHandler.h"
 #include "game/Offsets.h"
@@ -111,11 +112,7 @@ std::uintptr_t LeveledRollReplacement(RE::TESLeveledList* list,
   }
   out->clear();
   if (npc) {
-    auto& pick = out->emplace_back();
-    pick.form = npc;
-    pick.count = 1;
-    pick.pad0A = 0;
-    pick.pad0C = 0;
+    FatePick::Append(*out, npc, 1);
     logger::info("[verb:npc-fate] pinned {:x} to {:x}", ref->formID,
                  npc->formID);
   } else {
@@ -499,11 +496,7 @@ void ContainerAddReplacement(RE::InventoryChanges* changes,
         ++heldWeapons;
         continue;
       }
-      auto& pick = picks->emplace_back();
-      pick.form = weapon;
-      pick.count = 1;
-      pick.pad0A = 0;
-      pick.pad0C = 0;
+      FatePick::Append(*picks, weapon, 1);
       ++written;
     }
     // the inventory rows next, from what the worn weapons left in `held`
@@ -520,11 +513,7 @@ void ContainerAddReplacement(RE::InventoryChanges* changes,
       if (missing <= 0) {
         continue;
       }
-      auto& pick = picks->emplace_back();
-      pick.form = bound;
-      pick.count = static_cast<std::int32_t>(missing);
-      pick.pad0A = 0;
-      pick.pad0C = 0;
+      FatePick::Append(*picks, bound, missing);
       ++rows;
     }
     t_armedOwner = ownerId;

@@ -356,6 +356,9 @@ Napi::Value PuppetApi::SetPuppet(const Napi::CallbackInfo& info)
   // thread waits for this tick, and a cell load holding that lock would
   // hold both (the gate's hang at a landing, under reading)
   Puppets::Set(actorFormId, puppet);
+  if (puppet) {
+    Hooks::DropDeferredForceGreet(actorFormId);
+  }
   g_nativeCallRequirements.gameThrQ->AddTask(
     [actorFormId, puppet](Viet::Void) {
       auto* pActor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
@@ -511,6 +514,21 @@ Napi::Value PuppetApi::SetHosted(const Napi::CallbackInfo& info)
   Hosted::Set(actorFormId, hosted);
   logger::info("[verb:npc-stream] setHosted({:x}, {}): hosted set {}",
                actorFormId, hosted, Hosted::Count());
+  // a force-greet the hook refused before this word (ForceGreet::Deferred):
+  // the engine picks the actor's package again on the game thread, as a
+  // promote does, so its force-greet starts on the game that now runs it
+  if (hosted && Hooks::TakeDeferredForceGreet(actorFormId)) {
+    g_nativeCallRequirements.gameThrQ->AddTask([actorFormId](Viet::Void) {
+      auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+      if (!actor || actor->IsDead() || !Hosted::SimulatedHere(actorFormId)) {
+        return;
+      }
+      actor->EvaluatePackage(false, false);
+      logger::info("[verb:npc-talk] a force-greet by {:x} refused before "
+                   "this game took it: its package evaluated at the take",
+                   actorFormId);
+    });
+  }
   return Napi::Boolean::New(info.Env(), true);
 }
 

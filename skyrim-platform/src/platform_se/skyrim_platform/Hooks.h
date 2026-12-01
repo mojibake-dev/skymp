@@ -34,4 +34,12 @@ bool AddItemFunctorSlotHolds();
 // empties them
 std::vector<std::uint32_t> TakeForceGreetStarts();
 
+// this game takes the actor (setHosted true): true once when the hook refused
+// its force-greet while no game's word named its simulation
+// (ForceGreet::Deferred), so its package is picked again
+bool TakeDeferredForceGreet(std::uint32_t formId);
+
+// the actor became a puppet here: a refusal kept for it is dropped
+void DropDeferredForceGreet(std::uint32_t formId);
+
 }

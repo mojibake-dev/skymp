@@ -345,10 +345,30 @@
 #define SKYMP_NATIVE_HOOK_ACTING_LOOK 17
 
 /**
+ * Hook: ObjectReference.Activate with its script events inside an acting
+ * scope, the scope carried to the activated reference's OnActivate.
+ */
+#define SKYMP_NATIVE_HOOK_ACTING_ACTIVATION 18
+
+/**
+ * Hook: a registration for an animation event on the acting player's figure
+ * inside another player's acting scope, forwarded for that player's own
+ * game to make on its own player (Form.RegisterForAnimationEvent,
+ * UnregisterForAnimationEvent).
+ */
+#define SKYMP_NATIVE_HOOK_ACTING_LISTEN 19
+
+/**
+ * Hook: Actor.IsInCombat on another player's figure, answered from this
+ * game's combat groups (one with members holds the figure as a target).
+ */
+#define SKYMP_NATIVE_HOOK_FIGURE_COMBAT 20
+
+/**
  * The largest hook code: a row with a larger one is a table this build does
  * not read.
  */
-#define SKYMP_NATIVE_HOOK_LAST 17
+#define SKYMP_NATIVE_HOOK_LAST 20
 
 /**
  * The callback `Tick` calls once per event: packet type, content and its

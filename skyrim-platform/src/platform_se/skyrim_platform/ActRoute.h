@@ -18,7 +18,12 @@
 // any state or action row whose owner is asked) takes the same route when
 // its subject, its self or its first argument, is the acting player's
 // figure here: a player's own game owns that player, so the call never runs
-// on the figure. On any other subject such a row runs here.
+// on the figure. On any other subject such a row runs here, with one
+// exception: a script's Activate of a reference with the acting player's
+// figure as the activator and default processing only is the engine's own
+// use of that reference by the player's body (a furniture's seat), which is
+// that player's own game's too. It takes the same route, its self the
+// reference, and the server runs it as that player's own use.
 namespace ActRoute {
 
 enum class Route
@@ -39,14 +44,46 @@ struct Facts
   bool otherPlayerActs = false;
   // the scope's root is a press or an entry this game runs for its presser
   bool pressRoot = false;
+  // the call is ObjectReference.Activate with default processing only, and
+  // its activator is the acting player's figure here: the engine's own use
+  // of the subject (a furniture's seat) by that player
+  bool usesAsActingPlayer = false;
 };
 
 inline Route Of(const Facts& f)
 {
-  if ((!f.actingSeatAlone && !f.onActingPlayer) || !f.otherPlayerActs) {
+  if ((!f.actingSeatAlone && !f.onActingPlayer && !f.usesAsActingPlayer) ||
+      !f.otherPlayerActs) {
     return Route::kRun;
   }
   return f.pressRoot ? Route::kForward : Route::kSkip;
+}
+
+// Whether a script's registration for an animation event on the acting
+// player's figure (Form.RegisterForAnimationEvent, and its unregistration)
+// is also sent for that player's own game to make. The figure's graph here
+// follows the player and raises none of its own animation's events, so a
+// registration on it alone hears nothing: the event comes from the player's
+// own game's graph. From a press or an entry this game runs for that player
+// the player's game never ran the script, so the registration goes to it;
+// from a stage that game set it ran the same script and registered itself.
+// The call runs here as written either way.
+inline bool ForwardsListen(bool otherPlayerActs, bool pressRoot)
+{
+  return otherPlayerActs && pressRoot;
+}
+
+// Whether an OnAnimationEvent the Papyrus event gate blanks is reported to
+// the server as heard: one to a world object in a cell this game does not
+// host, whose source is this game's own player. The object's script runs on
+// the cell's host and registered for the event on this player (the host
+// forwarded that registration, ForwardsListen, and this game made it), and
+// this player's graph is the only one that raises it. An event this game's
+// own script takes, another actor's, and one to a quest's, an effect's or
+// an actor's script are not: their scripts' games hear their own.
+inline bool ReportsHeard(bool worldObject, bool hostedHere, bool fromOwnPlayer)
+{
+  return worldObject && !hostedHere && fromOwnPlayer;
 }
 
 // The self a forwarded act names: the player (0x14, which the server reads

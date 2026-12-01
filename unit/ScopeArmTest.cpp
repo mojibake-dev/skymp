@@ -35,3 +35,21 @@ TEST_CASE("A joined stack that still calls natives keeps its scope: a loop "
   // never read again: 120 s after the join
   REQUIRE(ScopeArm::LapsesAt(1000, 1000, idle) == 121000);
 }
+
+TEST_CASE("A script's activation of another reference with its script "
+          "events, inside a player's scope, carries the scope to that "
+          "reference's scripts; one with default processing only, an "
+          "activated actor and a reference with no script carry none",
+          "[ScopeArm]")
+{
+  // a vein's script, run for the player who pressed it, hands the press to
+  // its mining furniture: the furniture's OnActivate reads that player
+  REQUIRE(ScopeArm::Carries(false, false, 1));
+  REQUIRE(ScopeArm::Carries(false, false, 3));
+  // abDefaultProcessingOnly raises no script event; an actor's scripts run
+  // where it is simulated; nothing joins an arm on a reference with no
+  // script
+  REQUIRE(!ScopeArm::Carries(true, false, 1));
+  REQUIRE(!ScopeArm::Carries(false, true, 1));
+  REQUIRE(!ScopeArm::Carries(false, false, 0));
+}

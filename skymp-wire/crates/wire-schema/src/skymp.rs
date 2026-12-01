@@ -1608,6 +1608,13 @@ wire_struct! {
         /// player's figure): kept for the seat's scripts, nothing run.
         /// Absent otherwise.
         pub answer: Option<SnippetArg>,
+        /// Since SCHEMA_VERSION 80: on a relayed animation sent to its
+        /// object's owner, the animation graph state another game's copy
+        /// held after playing it (ScriptCall's `graph`), with `seq` the
+        /// object's sequence at the send: the owner, whose own graph did not
+        /// play the animation, restores the frame in place of a play.
+        /// Absent on every other snippet, and only with `seq`.
+        pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
     }
 }
 
@@ -2757,7 +2764,7 @@ wire_struct! {
         /// act another seat made on an object the receiver owns, sent to
         /// the object's scripts alone, never the engine's default
         /// processing: [`SCRIPT_EVENT_ACTIVATE`] to
-        /// [`SCRIPT_EVENT_EFFECT_APPLY`]; absent on an activation and on an
+        /// [`SCRIPT_EVENT_ANIMATION`]; absent on an activation and on an
         /// entry.
         pub event: Option<u8>,
         /// The event's form: OnHit's source (a weapon or a spell, absent for
@@ -2771,6 +2778,11 @@ wire_struct! {
         /// OnHit's flags: [`HIT_POWER`], [`HIT_SNEAK`], [`HIT_BASH`],
         /// [`HIT_BLOCKED`].
         pub flags: Option<u8>,
+        /// Since SCHEMA_VERSION 79: OnAnimationEvent's asEventName
+        /// ([`SCRIPT_EVENT_ANIMATION`]), the graph event of the caster the
+        /// target's script registered for; never empty. Absent on every
+        /// other event.
+        pub name: Option<String<{ cap::ANIM_EVENT }>>,
     }
 }
 
@@ -2784,6 +2796,9 @@ pub const SCRIPT_EVENT_ITEM_ADDED: u8 = 3;
 pub const SCRIPT_EVENT_ITEM_REMOVED: u8 = 4;
 /// OnMagicEffectApply: the caster the caster.
 pub const SCRIPT_EVENT_EFFECT_APPLY: u8 = 5;
+/// OnAnimationEvent (SCHEMA_VERSION 79): the caster the akSource whose graph
+/// raised the event, a player's figure on the receiver; `name` the event.
+pub const SCRIPT_EVENT_ANIMATION: u8 = 6;
 /// OnHit's abPowerAttack.
 pub const HIT_POWER: u8 = 1;
 /// OnHit's abSneakAttack.
@@ -2810,6 +2825,15 @@ wire_struct! {
         pub refr: u32,
         /// The behavior graph event name; never empty.
         pub event: String<{ cap::ANIM_EVENT }>,
+        /// Since SCHEMA_VERSION 79: true on a client's report of an event
+        /// its own player's graph raised that `refr`'s script registered
+        /// for (Form.RegisterForAnimationEvent on that player, made by the
+        /// script's owner for the player and served to its game). The
+        /// reporter's game does not run the script: the server sends the
+        /// event to the script's owner as RelayedActivation's
+        /// [`SCRIPT_EVENT_ANIMATION`], and no copy plays it. Absent on every
+        /// other animation, never false, and never sent by the server.
+        pub heard: Option<bool>,
     }
 }
 
@@ -3048,6 +3072,17 @@ wire_struct! {
         /// watch's first read, at each change and after each ask; the server
         /// sends it to the seats that asked. Absent on every other call.
         pub answer: Option<SnippetArg>,
+        /// Since SCHEMA_VERSION 80: on a call a game reports for a relayed
+        /// animation its own copy played, on a world object another seat
+        /// owns that the sender's own player pressed (`self_id` the object,
+        /// the pair and the arguments the relay's own): the copy's
+        /// animation graph state after the play, lowercase hex of the
+        /// engine's frame (ScriptState's `graph`). The owner answered that
+        /// press at once and its own graph never played it; the server sends
+        /// the frame to the owner alone. R2, the sender's word about its own
+        /// copy. Absent on every other call, and never beside `forward`,
+        /// `cause`, `acting`, `answer`, a landing or a creation's result.
+        pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
     }
 }
 

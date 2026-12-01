@@ -1,4 +1,4 @@
-import { EffectShader, FormType, FurnitureAnimationEvent, ObjectReference, TextureSet, Utility, VisualEffect } from 'skyrimPlatform';
+import { EffectShader, FormType, FurnitureAnimationEvent, HeardAnimationEvent, ObjectReference, TextureSet, Utility, VisualEffect } from 'skyrimPlatform';
 import { ClientListener, CombinedController, Sp } from './clientListener';
 import { ConnectionMessage } from '../events/connectionMessage';
 import { ObjectAnimationMessage } from '../messages/objectAnimationMessage';
@@ -17,6 +17,8 @@ import { HELD_PLAY_MS, HeldPlays } from '../../sync/heldPlays';
 import { reapplyNow } from '../../sync/reapplyGate';
 import { PILLAR_CYCLE, turnsToFeed } from '../../sync/pillarFeed';
 import { JUMP_SETTLE_MS, settleUnwatched, slept } from '../../sync/owedTurns';
+import { HEARD_MAX, Heard, heardReport } from '../../sync/heardAnimation';
+import { ShownFrame, answersOwnPress, frameMessage, frameSettles, newerFrame, pressedAt } from '../../sync/shownFrame';
 
 // ADR-059 decision 3: the cell's host runs the
 // world scripts, so guests see what the host's engine SHOWS. On every seat
@@ -364,6 +366,8 @@ export class ObjectAnimationService extends ClientListener {
     this.controller.emitter.on('connectionAccepted', () => {
       this.lastAnimations.clear();
       this.owed.clear();
+      this.shown.clear();
+      this.framesDue.clear();
       this.graphSide.clear();
       this.subscribed.clear();
       this.subscribedIdx.clear();
@@ -403,10 +407,19 @@ export class ObjectAnimationService extends ClientListener {
       this.sp.hooks.sendAnimationEvent.add(handler, 1, PLAYER_ID - 1, pattern);
       this.sp.hooks.sendAnimationEvent.add(handler, PLAYER_ID + 1, LAST_GAME_FILE_ID, pattern);
     }
+    // an animation event this game's own player raised for a script another
+    // game runs (sync/heardAnimation); an older platform never raises it
+    try {
+      this.controller.on('heardAnimation', (e) => this.onHeardAnimation(e));
+      this.controller.on('update', () => this.sendHeard());
+    } catch (e) {
+      logLab('verb:scripts', `heardAnimation unavailable on this platform (${e}); a script another game runs hears no event of this game's player`);
+    }
     this.controller.on('update', () => this.onUpdate());
     this.controller.on('update', () => this.pollLastAnimations());
     this.controller.on('update', () => this.retryHeldPlays());
     this.controller.on('update', () => this.playOwed());
+    this.controller.on('update', () => this.sendDueFrames());
   }
 
   // a recorded lastAnimation arriving with a game-file reference's CreateActor
@@ -602,6 +615,36 @@ export class ObjectAnimationService extends ClientListener {
     return true;
   }
 
+  // the platform's heardAnimation (a tick task at the gate's blank; no game
+  // call in its handler, JS state alone): held for the update
+  private onHeardAnimation(e: HeardAnimationEvent) {
+    if (this.heard.length < HEARD_MAX) {
+      this.heard.push({ refrId: e.refrId, event: e.event });
+    }
+  }
+
+  // each held event told to the server as this game's own player's
+  // (ObjectAnimation's `heard`): the server hands it to the game that runs
+  // the reference's script
+  private sendHeard() {
+    if (this.heard.length === 0) {
+      return;
+    }
+    const heard = this.heard;
+    this.heard = [];
+    for (const h of heard) {
+      const report = heardReport(h, localIdToRemoteId);
+      if (!report) {
+        continue;
+      }
+      this.controller.emitter.emit('sendMessage', {
+        message: { t: MsgType.ObjectAnimation, ...report },
+        reliability: 'reliable',
+      });
+      logLab('verb:scripts', `animation event ${report.event} heard for ${report.refr.toString(16)}: told to the server for the game that runs its script`);
+    }
+  }
+
   // the platform's furnitureAnimation (a tick task at the hook's leave; no
   // game call in its handler, JS state alone): noted for the update with the
   // furniture mark, as the hook's events are
@@ -682,7 +725,7 @@ export class ObjectAnimationService extends ClientListener {
   // relayed ObjectAnimation, with the call's seq for the kept last animation
   // (rung 3) where a create word named the reference; a relayed
   // ObjectAnimation carries none and takes the newest seq known here
-  play(remoteRefr: number, event: string, seq?: number) {
+  play(remoteRefr: number, event: string, seq?: number, until?: string) {
     const localId = remoteIdToLocalId(remoteRefr);
     const refr = ObjectReference.from(this.sp.Game.getFormEx(localId));
     if (!refr) {
@@ -697,6 +740,32 @@ export class ObjectAnimationService extends ClientListener {
     // a later relay of the reference supersedes a play held for it
     this.heldPlays.drop(localId);
     const played = this.playRelayed(refr, event, "relayed", remoteRefr, true, keepSeq);
+    // a latent relay that answers this game's own player's press
+    // (shownFrame.ts): the object's owner answered that press at once and its
+    // own graph never played the animation, so this copy's graph state is
+    // sent for the owner once the play is over. The play is over when this
+    // copy's own graph raises the event the script's wait ends on (`until`,
+    // the relay's second argument), which the engine's own wait tells; its
+    // end comes outside any update, so the read is left for the next one. A
+    // later relay of the object takes this one's place
+    if (played && seq !== undefined && until !== undefined && remoteRefr < 0xff000000 && answersOwnPress(pressedAt(localId), Date.now())) {
+      const wait = { remote: remoteRefr, event, seq, ended: false };
+      this.framesDue.set(localId, wait);
+      refr.waitForAnimationEvent(until).then(
+        (ended) => {
+          if (ended === true && this.framesDue.get(localId) === wait) {
+            wait.ended = true;
+          } else if (this.framesDue.get(localId) === wait) {
+            this.framesDue.delete(localId);
+          }
+        },
+        () => {
+          if (this.framesDue.get(localId) === wait) {
+            this.framesDue.delete(localId);
+          }
+        },
+      );
+    }
     const side = pillar && /^Trigger0[1-3]$/i.test(event) ? sideOfRecord(event) : undefined;
     if (!played && side !== undefined && this.controller.lookupListener(HostService).epochForActor(refr) === 0) {
       void this.settleRefusedTurn(localId, remoteRefr, event, side);
@@ -708,6 +777,48 @@ export class ObjectAnimationService extends ClientListener {
     if (!played && !pillar && !keptForLoad) {
       this.heldPlays.hold(localId, remoteRefr, event, Date.now());
     }
+  }
+
+  // the frames due, each update: this copy's graph state after a relayed
+  // animation that answered this game's own player's press and has played
+  // to its end (the wait in play ended), read through the
+  // engine's own save (ScriptStateService.readGraph) and sent on ScriptCall's
+  // `graph` for the object's owner. A copy whose 3D went, or that gives no
+  // frame, sends none. The update's context
+  private sendDueFrames(): void {
+    if (this.framesDue.size === 0) {
+      return;
+    }
+    this.framesDue.forEach((due, localId) => {
+      if (!due.ended) {
+        return;
+      }
+      this.framesDue.delete(localId);
+      const refr = ObjectReference.from(this.sp.Game.getFormEx(localId));
+      if (!refr || !refr.is3DLoaded()) {
+        return;
+      }
+      const graph = this.controller.lookupListener(ScriptStateService).readGraph(refr);
+      if (graph === undefined) {
+        logLab('verb:scripts', `object animation ${localId.toString(16)} ${due.event}: no graph state read off this game's copy after the relay of seq ${due.seq}, none sent for its owner`);
+        return;
+      }
+      this.controller.emitter.emit('sendMessage', { message: frameMessage(due.remote, due.event, graph), reliability: 'reliable' });
+      logLab('verb:scripts', `object animation ${localId.toString(16)} ${due.event}: this game's copy played the relay its own player's press started (seq ${due.seq}); its graph state after it, ${graph.length / 2} bytes, sent for the object's owner`);
+    });
+  }
+
+  // a shown frame the server sent this game, the object's owner
+  // (SpSnippetService): the graph state another game's copy held after an
+  // animation this game answered at once. Kept, the newest by the object's
+  // sequence, while this game's graph is owed turns on the object: with none
+  // owed its graph showed the animation itself and the frame stands for
+  // nothing. JS state alone
+  noteShown(localId: number, event: string, seq: number, graph: string): void {
+    if (!this.owed.has(localId)) {
+      return;
+    }
+    this.shown.set(localId, newerFrame(this.shown.get(localId), { event, seq, graph }));
   }
 
   // a graph state restored for the reference stands for every relay at or
@@ -1268,15 +1379,37 @@ export class ObjectAnimationService extends ClientListener {
   // without the count's export (said once) settles nothing: each turn is
   // played as it was. True when the turns were settled. An update's context
   private settleOwed(id: number, refr: ObjectReference, owed: OwedTurns, now: number): boolean {
-    const plan = settleUnwatched(owed.turns);
-    if (plan.jump === undefined || !this.isPillar(refr)) {
-      return false;
-    }
     if (typeof this.sp.settleOwedTurns !== 'function') {
       if (!this.settleMissing) {
         this.settleMissing = true;
         logLab('verb:scripts', 'settleOwedTurns unavailable on this platform; turns this game did not show are each played');
       }
+      return false;
+    }
+    // a frame of the last owed turn, from the game that showed it
+    // (shownFrame.ts): restored through the engine's own 3D-load restore, it
+    // stands for every owed turn, the one onto a pillar's first side
+    // included, with no jump and no play. One the engine does not restore
+    // leaves the turns to the jump below
+    const frame = this.shown.get(id);
+    if (frame !== undefined && frameSettles(owed.turns, frame)) {
+      const got = this.controller.lookupListener(ScriptStateService).applyGraph(refr, frame.graph);
+      if (got.applied && got.how === 'restored') {
+        const settled = owed.turns.length;
+        const left = this.sp.settleOwedTurns(id, settled);
+        const side = sideOfRecord(frame.event);
+        if (side !== undefined) {
+          this.graphSide.set(id, side);
+        }
+        this.shown.delete(id);
+        this.owed.delete(id);
+        logLab('verb:scripts', `object animation ${id.toString(16)}: ${settled} turn(s) this game did not show settled with the graph state the game that showed them sent (after ${frame.event}, seq ${frame.seq}, ${got.bytes} bytes) and no play; the platform counts ${left} owed`);
+        return true;
+      }
+      logLab('verb:scripts', `object animation ${id.toString(16)}: the graph state sent for ${frame.event} (seq ${frame.seq}) not restored (${got.reason || got.how}), the turns go to the jump`);
+    }
+    const plan = settleUnwatched(owed.turns);
+    if (plan.jump === undefined || !this.isPillar(refr)) {
       return false;
     }
     const side = sideOfRecord(plan.jump);
@@ -1330,6 +1463,7 @@ export class ObjectAnimationService extends ClientListener {
     owed.nextAt = 0;
     if (owed.turns.length === 0) {
       this.owed.delete(id);
+      this.shown.delete(id);
     } else if (slept(now - owed.since)) {
       owed.unseen = true;
     }
@@ -1352,6 +1486,7 @@ export class ObjectAnimationService extends ClientListener {
       return;
     }
     this.owed.delete(id);
+    this.shown.delete(id);
     logLab('verb:scripts', `object animation ${id.toString(16)}: ${owed.turns.length} turn(s) owed to this game's graph dropped, ${why}`);
   }
 
@@ -2038,6 +2173,7 @@ export class ObjectAnimationService extends ClientListener {
   }
 
   private noted: { selfId: number; event: string; took: boolean; furniture: boolean }[] = [];
+  private heard: Heard[] = [];
   private selfPlayed = new Map<string, number>();
   private scriptSide = new Map<number, number>();
   // the side each pillar's graph stands on here as far as this game knows:
@@ -2049,6 +2185,10 @@ export class ObjectAnimationService extends ClientListener {
   private owed = new Map<number, OwedTurns>();
   private flights = 0;
   private settleMissing = false;
+  // the frames due off this game's copies (sendDueFrames) and the frames held
+  // for this game's owed turns (noteShown), by the reference's local id
+  private framesDue = new Map<number, { remote: number; event: string; seq: number; ended: boolean }>();
+  private shown = new Map<number, ShownFrame>();
   private recordEvent = new Map<number, string>();
   private pillars = new Set<number>();
   // the pillars a script record was applied to on this game (noteRecordApplied)

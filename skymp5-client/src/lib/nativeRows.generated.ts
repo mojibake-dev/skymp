@@ -76,6 +76,7 @@ export const NATIVE_HOOKS: { readonly [native: string]: string } = {
   "ObjectReference.AddItem": "leveled-landing",
   "ObjectReference.Delete": "helper-delete",
   "ObjectReference.PlaceAtMe": "effect-helper",
+  "ObjectReference.Activate": "acting-activation",
   "ObjectReference.SetDestroyed": "trap-destroyed",
   "Actor.Kill": "death-report",
   "Actor.KillSilent": "death-report",

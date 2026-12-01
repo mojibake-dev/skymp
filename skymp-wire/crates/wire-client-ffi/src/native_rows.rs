@@ -182,9 +182,20 @@ pub const SKYMP_NATIVE_HOOK_PUSH_FIGURE: u8 = 16;
 /// acting scope, answered from that player's own game's look (a question on
 /// the script channel).
 pub const SKYMP_NATIVE_HOOK_ACTING_LOOK: u8 = 17;
+/// Hook: ObjectReference.Activate with its script events inside an acting
+/// scope, the scope carried to the activated reference's OnActivate.
+pub const SKYMP_NATIVE_HOOK_ACTING_ACTIVATION: u8 = 18;
+/// Hook: a registration for an animation event on the acting player's figure
+/// inside another player's acting scope, forwarded for that player's own
+/// game to make on its own player (Form.RegisterForAnimationEvent,
+/// UnregisterForAnimationEvent).
+pub const SKYMP_NATIVE_HOOK_ACTING_LISTEN: u8 = 19;
+/// Hook: Actor.IsInCombat on another player's figure, answered from this
+/// game's combat groups (one with members holds the figure as a target).
+pub const SKYMP_NATIVE_HOOK_FIGURE_COMBAT: u8 = 20;
 /// The largest hook code: a row with a larger one is a table this build does
 /// not read.
-pub const SKYMP_NATIVE_HOOK_LAST: u8 = 17;
+pub const SKYMP_NATIVE_HOOK_LAST: u8 = 20;
 
 /// One row of the table, every string NUL-terminated and valid for the
 /// process's life.
@@ -480,6 +491,9 @@ mod tests {
             SKYMP_NATIVE_HOOK_ACTING_INVENTORY,
             SKYMP_NATIVE_HOOK_PUSH_FIGURE,
             SKYMP_NATIVE_HOOK_ACTING_LOOK,
+            SKYMP_NATIVE_HOOK_ACTING_ACTIVATION,
+            SKYMP_NATIVE_HOOK_ACTING_LISTEN,
+            SKYMP_NATIVE_HOOK_FIGURE_COMBAT,
         ];
         assert_eq!(codes.map(usize::from), std::array::from_fn(|i| i));
         assert_eq!(Hook::ALL.map(Hook::code), codes);

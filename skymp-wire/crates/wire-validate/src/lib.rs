@@ -1175,6 +1175,14 @@ fn check_sp_snippet(m: &skymp::SpSnippet) -> Result<(), Reject> {
     if m.question == Some(false) || (m.question.is_some() && (m.self_id & 0xffff_ffff != u64::from(OWN_PLAYER) || m.answer.is_some())) {
         return Err(Reject::Range);
     }
+    // since SCHEMA_VERSION 80: a frame rides a relayed call with its
+    // sequence, never a question, an answer or a kept look
+    if m.graph.is_some() {
+        if m.seq.is_none() || m.question.is_some() || m.answer.is_some() || m.keep.is_some() {
+            return Err(Reject::Range);
+        }
+        check_graph_state(m.graph.as_deref())?;
+    }
     match m.keep {
         None => Ok(()),
         Some(k) if (1..=5).contains(&k) && m.seq.is_some() => Ok(()),
@@ -1557,6 +1565,11 @@ fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> 
         return Err(Reject::Range);
     }
     let fields = (m.source, m.projectile, m.count, m.flags);
+    // since SCHEMA_VERSION 79 a name rides OnAnimationEvent alone, and that
+    // event carries its name and nothing else
+    if m.name.is_some() != (m.event == Some(skymp::SCRIPT_EVENT_ANIMATION)) || m.name.as_ref().is_some_and(|n| n.as_str().is_empty()) {
+        return Err(Reject::Range);
+    }
     match m.event {
         None => {
             if fields != (None, None, None, None) {
@@ -1585,6 +1598,11 @@ fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> 
                 return Err(Reject::Range);
             }
         }
+        Some(skymp::SCRIPT_EVENT_ANIMATION) => {
+            if fields != (None, None, None, None) {
+                return Err(Reject::Range);
+            }
+        }
         Some(_) => return Err(Reject::Range),
     }
     if let Some(inventory) = &m.presser_inventory {
@@ -1599,7 +1617,8 @@ fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> 
 /// 3): a reference, never 0, and an event name, never empty; the host's
 /// budget is `object_animation_budget`, the same shape both ways.
 fn check_object_animation(m: &skymp::ObjectAnimation) -> Result<(), Reject> {
-    if m.refr == 0 || m.event.as_str().is_empty() {
+    // since SCHEMA_VERSION 79 a heard event is marked only as true
+    if m.refr == 0 || m.event.as_str().is_empty() || m.heard == Some(false) {
         return Err(Reject::Range);
     }
     Ok(())
@@ -2157,6 +2176,17 @@ fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
     }
     if m.answer.is_some() && (m.self_id != OWN_PLAYER || m.forward.is_some() || m.acting.is_some() || m.landed.is_some() || m.placed.is_some()) {
         return Err(Reject::Range);
+    }
+    // since SCHEMA_VERSION 80: a frame is the sender's own copy's graph state
+    // after a relayed animation of another seat's object: a load-order
+    // subject, the engine's frame, and nothing a call of the sender's own
+    // script carries beside it
+    if m.graph.is_some() {
+        let own = m.forward.is_some() || m.cause.is_some() || m.acting.is_some() || m.answer.is_some() || m.landed.is_some() || m.placed.is_some() || m.local_args.is_some();
+        if own || m.self_id == 0 || m.self_id == OWN_PLAYER || m.self_id >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
+        check_graph_state(m.graph.as_deref())?;
     }
     Ok(())
 }

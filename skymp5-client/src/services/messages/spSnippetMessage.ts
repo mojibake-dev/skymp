@@ -35,4 +35,9 @@ export interface SpSnippetMessage {
     acting?: number;
     question?: boolean;
     answer?: SpSnippetArgument;
+    // since SCHEMA_VERSION 80: on a relayed animation sent to its object's
+    // owner, the animation graph state another game's copy held after playing
+    // it (lowercase hex of the engine's frame), with seq: this game, whose
+    // own graph did not play the animation, restores it in place of a play
+    graph?: string;
 };

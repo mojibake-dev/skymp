@@ -1763,7 +1763,7 @@ export class ScriptStateService extends ClientListener {
     // GraphState.cpp), lowercase hex of the engine's frame; undefined for a
     // refusal (no 3D, nothing animated, a frame past the wire's cap: the
     // platform logs each reason's first) or a platform without the native
-    private readGraph(refr: ObjectReference): string | undefined {
+    readGraph(refr: ObjectReference): string | undefined {
         if (this.graphSerializeMissing) {
             return undefined;
         }
@@ -1790,7 +1790,7 @@ export class ScriptStateService extends ClientListener {
     // ApplyGraphState: with its 3D through the engine's own 3D-load restore,
     // with none held for its next load); retry for a moment's refusal (a 3D
     // whose behavior graph is not built yet)
-    private applyGraph(refr: ObjectReference, hex: string): { applied: boolean; retry: boolean; how: string; bytes: number; reason: string } {
+    applyGraph(refr: ObjectReference, hex: string): { applied: boolean; retry: boolean; how: string; bytes: number; reason: string } {
         const no = (reason: string) => ({ applied: false, retry: false, how: "", bytes: 0, reason });
         if (this.graphApplyMissing) {
             return no("ApplyGraphState unavailable on this platform");

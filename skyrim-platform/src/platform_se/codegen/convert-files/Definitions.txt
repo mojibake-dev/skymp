@@ -463,6 +463,11 @@ export interface TriggerEntryEvent {
   enter: boolean;
   family: boolean;
 }
+// an OnAnimationEvent the Papyrus event gate blanked on a world object whose cell this game does not host, raised by this game's own player's graph for a registration that object's script made on the player: the object and the event's name. The game that runs the object's script hears it through the server. No game call in its handler
+export interface HeardAnimationEvent {
+  refrId: number;
+  event: string;
+}
 // an event the engine sent to a furniture's own graph (a plain reference whose base is a FURN; the platform's hook on NotifyAnimationGraph), noted in native while setFurnitureAnimation(true) holds, under the platform's own call or not (Bleak Falls Temple's puzzle lever's 'Lever_PlayerPush' comes from TESFurniture::Activate's NoPlayer branch inside the client's own activate), and raised on the next tick, never through the sendAnimationEvent handlers: refrId the furniture's form id, event the graph event's name as the engine sent it, took the graph's answer. No game call in its handler
 export interface FurnitureAnimationEvent {
   refrId: number;
@@ -915,6 +920,8 @@ export declare function on(eventName: 'scriptCensus', callback: (event: ScriptCe
 export declare function once(eventName: 'scriptCensus', callback: (event: ScriptCensusEvent) => void): EventHandle
 export declare function on(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle
 export declare function once(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle
+export declare function on(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle
+export declare function once(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle
 export declare function on(eventName: 'furnitureAnimation', callback: (event: FurnitureAnimationEvent) => void): EventHandle
 export declare function once(eventName: 'furnitureAnimation', callback: (event: FurnitureAnimationEvent) => void): EventHandle
 export declare function on(eventName: 'sceneStart', callback: (event: SceneStartEvent) => void): EventHandle

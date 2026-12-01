@@ -137,6 +137,9 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("SpSnippet", "acting"),
     ("SpSnippet", "question"),
     ("SpSnippet", "answer"),
+    // a shown frame, the graph state another game's copy held after a
+    // relayed animation (SCHEMA_VERSION 80)
+    ("SpSnippet", "graph"),
     // the summon's bind, its caster alone (SCHEMA_VERSION 57)
     ("CreateActorProps", "ownLocal"),
     // the summon's arrival art for its watchers (SCHEMA_VERSION 59)

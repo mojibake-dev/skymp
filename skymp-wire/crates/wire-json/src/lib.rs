@@ -1111,6 +1111,76 @@ mod tests {
         }
     }
 
+    /// SCHEMA_VERSION 79: a heard animation event's fixtures. 71-2 is a
+    /// guest's game reporting "AddToInventory" from its own player's graph,
+    /// which Bleak Falls Temple's mining furniture 0x10d4bf's script
+    /// registered for; 71-3 the mark as false, which is no mark. 70-9 is the
+    /// server's send of it to the furniture's owner as OnAnimationEvent with
+    /// its name; 70-10 that event with no name; 70-11 a name on OnActivate.
+    #[test]
+    fn heard_animation_event_fixtures_validate_as_named() {
+        use wire_validate::{validate, validate_server, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let verdicts: [(&str, Result<(), Reject>); 6] = [
+            ("71-ObjectAnimation-2.json", Ok(())),
+            ("71-ObjectAnimation-3.json", Err(Reject::Range)),
+            ("70-RelayedActivation-9.json", Ok(())),
+            ("70-RelayedActivation-10.json", Err(Reject::Range)),
+            ("70-RelayedActivation-11.json", Err(Reject::Range)),
+            ("70-RelayedActivation-12.json", Err(Reject::Range)),
+        ];
+        for (name, want) in verdicts {
+            let m = recognize(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(validate_server(&m), want, "{name}");
+        }
+        let heard = recognize(&read("71-ObjectAnimation-2.json"));
+        assert!(matches!(&heard, Ok(Message::ObjectAnimation(a)) if (a.refr, a.event.as_str(), a.heard) == (0x10d4bf, "AddToInventory", Some(true))), "{heard:?}");
+        // a client may send it
+        assert_eq!(heard.as_ref().map(|m| validate(m, &mut ClientGuard::default(), 0)), Ok(Ok(())));
+        let relayed = recognize(&read("70-RelayedActivation-9.json"));
+        assert!(matches!(&relayed, Ok(Message::RelayedActivation(r)) if (r.target, r.event, r.name.as_ref().map(|n| n.as_str())) == (0x10d4bf, Some(skymp::SCRIPT_EVENT_ANIMATION), Some("AddToInventory"))), "{relayed:?}");
+        // an animation with no mark and a relayed event with no name carry no key
+        for name in ["71-ObjectAnimation-0.json", "70-RelayedActivation-6.json"] {
+            let m = recognize(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let text = render(&m).unwrap_or_default();
+            assert!(!text.contains("\"heard\"") && !text.contains("\"name\""), "{name}: {text}");
+        }
+    }
+
+    /// SCHEMA_VERSION 80: a shown frame's fixtures. 75-13 is a guest's game
+    /// reporting the turn its own copy of Bleak Falls Temple's first pillar
+    /// (0xaa8cb) played, with the copy's graph state after it; 75-14 the
+    /// same beside `forward`, which is a call of the sender's own script and
+    /// carries no frame; 75-15 a frame cut short of the engine's size. 30-6
+    /// is the server's send of that frame to the pillar's owner at the
+    /// pillar's sequence; 30-7 the same with no sequence.
+    #[test]
+    fn shown_frame_fixtures_validate_as_named() {
+        use wire_validate::{validate_server, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let verdicts: [(&str, Result<(), Reject>); 5] = [
+            ("75-ScriptCall-13.json", Ok(())),
+            ("75-ScriptCall-14.json", Err(Reject::Range)),
+            ("75-ScriptCall-15.json", Err(Reject::Range)),
+            ("30-SpSnippet-6.json", Ok(())),
+            ("30-SpSnippet-7.json", Err(Reject::Range)),
+        ];
+        for (name, want) in verdicts {
+            let m = recognize(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(validate_server(&m), want, "{name}");
+        }
+        let graph = "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000";
+        let call = recognize(&read("75-ScriptCall-13.json"));
+        assert!(matches!(&call, Ok(Message::ScriptCall(c)) if (c.self_id, c.func.as_str(), c.graph.as_ref().map(|g| g.as_str())) == (0xaa8cb, "PlayAnimation", Some(graph))), "{call:?}");
+        let snippet = recognize(&read("30-SpSnippet-6.json"));
+        assert!(matches!(&snippet, Ok(Message::SpSnippet(s)) if (s.self_id, s.seq, s.graph.as_ref().map(|g| g.as_str())) == (0xaa8cb, Some(7), Some(graph))), "{snippet:?}");
+        // a call and a snippet with no frame carry no key
+        for name in ["75-ScriptCall-9.json", "30-SpSnippet-5.json"] {
+            let m = recognize(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(!render(&m).unwrap_or_default().contains("\"graph\""), "{name}: no frame, no key");
+        }
+    }
+
     /// SCHEMA_VERSION 40: the trigger entry's
     /// fixtures, shapes and refusals. 06-2 is c2's own player (0x14)
     /// entering Bleak Falls Temple's web 0x37281 (FXtriggerAmbFX on

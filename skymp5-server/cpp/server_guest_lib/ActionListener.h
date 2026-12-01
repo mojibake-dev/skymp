@@ -667,6 +667,23 @@ private:
                             MsgType msgType = MsgType::Invalid);
 
   std::deque<RecentActivation> recentActivations;
+  // the animation events a player's own game was told to listen for on a
+  // reference: a script's RegisterForAnimationEvent on that player, which the
+  // script's owner forwarded and the server served to the player's game
+  // (OnScriptCall), by the reference and the player, each event's name in
+  // lower case; an UnregisterForAnimationEvent takes its name off. A heard
+  // event (ObjectAnimation's `heard`) is taken from that player for those
+  // names alone (wire-rules object_animation). Runtime only, bounded
+  // (kListensHeld references and kListenNames names each)
+  std::unordered_map<uint64_t, std::set<std::string>> servedListens;
+  void NoteListen(uint32_t reference, uint32_t player, const std::string& name,
+                  bool listen);
+  // a player's press of a scripted world object the server relayed to the
+  // object's owner, by the object and the presser, to when (MonotonicMs): a
+  // shown frame is taken from that presser alone for a while after
+  // (wire-rules natives PRESS_FRAME_MS; OnScriptCall). Runtime only, bounded
+  // (kPressesHeld, the oldest dropped)
+  std::unordered_map<uint64_t, uint64_t> relayedPresses;
   // a trap's setter by its reference: the player whose report took it from
   // rest, until a report takes it from rest again
   std::unordered_map<uint32_t, uint32_t> trapSetters;

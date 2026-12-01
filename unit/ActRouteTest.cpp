@@ -97,3 +97,61 @@ TEST_CASE("A call on the acting player's figure from a stage that player's "
 {
   REQUIRE(RouteOnPlayer(true, true, false) == ActRoute::Route::kSkip);
 }
+
+TEST_CASE("A furniture's seat of the acting player's figure, from a press "
+          "this game runs for that player, is forwarded as that player's "
+          "own use; from a stage that player's own game set it is skipped, "
+          "and outside a scope it runs here",
+          "[ActRoute]")
+{
+  ActRoute::Facts seat;
+  seat.usesAsActingPlayer = true;
+  // the mining furniture's self.Activate(akActionRef, True), reached from
+  // the guest's press of the vein: never run on the figure here
+  seat.otherPlayerActs = true;
+  seat.pressRoot = true;
+  REQUIRE(ActRoute::Of(seat) == ActRoute::Route::kForward);
+  seat.pressRoot = false;
+  REQUIRE(ActRoute::Of(seat) == ActRoute::Route::kSkip);
+  // this game's own player sits by its own engine
+  seat.otherPlayerActs = false;
+  seat.pressRoot = true;
+  REQUIRE(ActRoute::Of(seat) == ActRoute::Route::kRun);
+  // the forward names the furniture, the call's own subject
+  REQUIRE(ActRoute::SelfOf(false, 0x10d4bf, 0xff000e3a) == 0x10d4bf);
+}
+
+TEST_CASE("A script's registration for an animation event on the acting "
+          "player's figure, from a press this game runs for that player, is "
+          "sent for that player's own game to make too; from a stage that "
+          "player's own game set, and outside a scope, it stays here",
+          "[ActRoute]")
+{
+  // the mining furniture's RegisterForAnimationEvent(Game.GetPlayer(),
+  // "AddToInventory"), reached from the guest's press of the vein: the
+  // guest's own graph is the one that mines
+  REQUIRE(ActRoute::ForwardsListen(true, true));
+  // that player's own game ran the stage's script and registered itself
+  REQUIRE(!ActRoute::ForwardsListen(true, false));
+  // this game's own player: the registration is this game's alone
+  REQUIRE(!ActRoute::ForwardsListen(false, true));
+  REQUIRE(!ActRoute::ForwardsListen(false, false));
+}
+
+TEST_CASE("An animation event this game's own player's graph raised for a "
+          "script another game runs is reported as heard; one this game "
+          "runs itself, another actor's, and one to no world object are "
+          "not",
+          "[ActRoute]")
+{
+  // the mining furniture in a cell this game does not host hears
+  // "AddToInventory" from this game's own player: the host's script is the
+  // one that gives the ore
+  REQUIRE(ActRoute::ReportsHeard(true, false, true));
+  // this game hosts the cell: its own script takes the event
+  REQUIRE(!ActRoute::ReportsHeard(true, true, true));
+  // another actor's graph (a figure, an NPC): its own game reports it
+  REQUIRE(!ActRoute::ReportsHeard(true, false, false));
+  // a quest's, an effect's or an actor's script: no world object's
+  REQUIRE(!ActRoute::ReportsHeard(false, false, true));
+}

@@ -1,10 +1,25 @@
 #pragma once
 #include <cstdint>
 
-// Two rules of the acting scope's tables (ActingScope.h). Std only, so the
+// The rules of the acting scope's tables (ActingScope.h). Std only, so the
 // server's unit build reaches them by path, as OwnedObjectTest.cpp reaches
 // OwnedObject.h.
 namespace ScopeArm {
+
+// Whether an ObjectReference.Activate a scoped stack calls carries its scope
+// to the activated reference. The OnActivate such a call raises runs on
+// stacks rooted at the activated reference, which join no arm of the calling
+// script's: a script run for the player who pressed its object would hand
+// the press to a second object whose script reads this game's own player.
+// So an activation with its script events (abDefaultProcessingOnly false)
+// arms the activated reference for the scope's player when it has scripts
+// to run them. A default-processing-only activation raises no script event,
+// and an actor's scripts run where the actor is simulated: neither carries.
+inline bool Carries(bool defaultProcessingOnly, bool actor,
+                    std::uint32_t scripts)
+{
+  return !defaultProcessingOnly && !actor && scripts > 0;
+}
 
 // Whether a subject's live arm ends at an event sent to the subject for
 // `presser`. An arm stands open for a window so the stacks its own event

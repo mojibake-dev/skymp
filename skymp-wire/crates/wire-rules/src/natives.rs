@@ -2584,9 +2584,6 @@ mod tests {
         assert_eq!(code(&forwarded(&mut s, lock, &[Arg::Bool], &gate)), Some(Code::Args));
     }
 
-    // the one script channel: the host's word wall script asks whether the
-    // guest sees the wall's look marker, a read only the guest's own game can
-    // answer; the guest's game answers about its own player
     // the mining furniture's script, run on the host for the guest who
     // pressed its vein, registers for "AddToInventory" on Game.GetPlayer(),
     // the guest's figure there. The registration is the guest's own game's
@@ -2610,6 +2607,9 @@ mod tests {
         assert_eq!(refused_by(s.shape_forward(row("Alias", "RegisterForAnimationEvent"), &args, HOST, FURNITURE, 0)), Some(Code::Row));
     }
 
+    // the one script channel: the host's word wall script asks whether the
+    // guest sees the wall's look marker, a read only the guest's own game can
+    // answer; the guest's game answers about its own player
     #[test]
     fn a_question_goes_to_the_acting_players_own_game_and_its_answer_to_the_askers() {
         const MARKER: u64 = 0x709d4;

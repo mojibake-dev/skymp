@@ -1261,10 +1261,12 @@ export class ObjectAnimationService extends ClientListener {
   // any is played: the jump settleUnwatched names for them (owedTurns.ts) is
   // played with no wait, marked self-played as a turn's play is, the
   // platform's count goes down by the turns the jump stands for, and a turn
-  // it leaves is played JUMP_SETTLE_MS on. No jump named, a jump the graph
-  // refuses, an object that is no pillar or a platform without the count's
-  // export (said once) settles nothing: each turn is played as it was. True
-  // when the jump was played. An update's context
+  // it leaves is played JUMP_SETTLE_MS on. A graph takes no jump to the state
+  // it is in, so a jump refused on a graph this service has on that side
+  // already (graphSide) settles the turns as a jump taken does. No jump
+  // named, any other refusal, an object that is no pillar or a platform
+  // without the count's export (said once) settles nothing: each turn is
+  // played as it was. True when the turns were settled. An update's context
   private settleOwed(id: number, refr: ObjectReference, owed: OwedTurns, now: number): boolean {
     const plan = settleUnwatched(owed.turns);
     if (plan.jump === undefined || !this.isPillar(refr)) {
@@ -1277,17 +1279,19 @@ export class ObjectAnimationService extends ClientListener {
       }
       return false;
     }
+    const side = sideOfRecord(plan.jump);
+    const stands = side !== undefined && this.graphSide.get(id) === side;
     this.markSelfPlayed(id, plan.jump);
-    if (!refr.playAnimation(plan.jump)) {
+    const taken = refr.playAnimation(plan.jump);
+    if (!taken && !stands) {
       logLab('verb:scripts', `object animation ${id.toString(16)}: ${plan.jump} refused, the ${owed.turns.length} turn(s) owed to this game's graph are each played`);
       return false;
     }
     const left = this.sp.settleOwedTurns(id, plan.settled);
-    const side = sideOfRecord(plan.jump);
     if (side !== undefined) {
       this.graphSide.set(id, side);
     }
-    logLab('verb:scripts', `object animation ${id.toString(16)}: ${plan.settled} turn(s) this game did not show settled with ${plan.jump} and no play, ${plan.turns.length} left to play; the platform counts ${left} owed`);
+    logLab('verb:scripts', `object animation ${id.toString(16)}: ${plan.settled} turn(s) this game did not show settled with ${plan.jump} (${taken ? 'taken' : 'refused, the graph on that side already'}) and no play, ${plan.turns.length} left to play; the platform counts ${left} owed`);
     owed.turns = plan.turns;
     owed.tries = 0;
     if (owed.turns.length === 0) {

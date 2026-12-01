@@ -148,6 +148,41 @@ mod tests {
         assert_eq!(report(NONE, u8::MAX, true), ReportVerdict::Range);
     }
 
+    #[test]
+    fn an_owners_set_destroyed_sets_and_lifts_the_flag_and_keeps_the_stage() {
+        // a vein mined out: its depleted stage stands, its script marks it
+        let depleted = Destruction { stage: 1, destroyed: false };
+        let spent = Destruction { stage: 1, destroyed: true };
+        assert_eq!(write(depleted, Write::Destroyed(true)), WriteVerdict::Recorded(spent));
+        // its reset lifts the mark; the stage is ClearDestruction's
+        assert_eq!(write(spent, Write::Destroyed(false)), WriteVerdict::Recorded(depleted));
+        // the record says so already
+        assert_eq!(write(spent, Write::Destroyed(true)), WriteVerdict::Folded(spent));
+        assert_eq!(write(NONE, Write::Destroyed(false)), WriteVerdict::Folded(NONE));
+    }
+
+    #[test]
+    fn an_owners_clear_takes_the_stage_to_none_and_keeps_the_flag() {
+        let spent = Destruction { stage: 1, destroyed: true };
+        assert_eq!(write(spent, Write::Clear), WriteVerdict::Recorded(Destruction { stage: 0, destroyed: true }));
+        assert_eq!(write(Destruction { stage: MAX_STAGE, destroyed: false }, Write::Clear), WriteVerdict::Recorded(NONE));
+        // nothing to clear
+        assert_eq!(write(NONE, Write::Clear), WriteVerdict::Folded(NONE));
+        assert_eq!(write(Destruction { stage: 0, destroyed: true }, Write::Clear), WriteVerdict::Folded(Destruction { stage: 0, destroyed: true }));
+    }
+
+    #[test]
+    fn a_reset_vein_is_whole_and_its_next_mining_out_is_recorded_again() {
+        // the vein's reset: the destruction cleared, then the mark lifted
+        let spent = Destruction { stage: 1, destroyed: true };
+        let cleared = Destruction { stage: 0, destroyed: true };
+        assert_eq!(write(spent, Write::Clear), WriteVerdict::Recorded(cleared));
+        assert_eq!(write(cleared, Write::Destroyed(false)), WriteVerdict::Recorded(NONE));
+        // mined out a second time: the same rise as the first, recorded
+        assert_eq!(report(NONE, 1, false), ReportVerdict::Recorded(Destruction { stage: 1, destroyed: false }));
+        assert_eq!(report(NONE, 1, true), ReportVerdict::Recorded(spent));
+    }
+
     proptest! {
         #[test]
         fn the_record_never_moves_back_and_a_report_lands_once(
@@ -168,6 +203,28 @@ mod tests {
                     prop_assert!(stage <= record.stage && (!destroyed || record.destroyed));
                 }
                 ReportVerdict::Range => prop_assert!(stage > MAX_STAGE),
+            }
+        }
+
+        #[test]
+        fn a_write_lands_once_and_touches_its_own_half(
+            on in any::<bool>(), clear in any::<bool>(),
+            record_stage in 0..=MAX_STAGE, record_destroyed in any::<bool>(),
+        ) {
+            let record = Destruction { stage: record_stage, destroyed: record_destroyed };
+            let w = if clear { Write::Clear } else { Write::Destroyed(on) };
+            let want = if clear { Destruction { stage: 0, ..record } } else { Destruction { destroyed: on, ..record } };
+            match write(record, w) {
+                WriteVerdict::Recorded(after) => {
+                    prop_assert_eq!(after, want);
+                    prop_assert!(after != record);
+                    // the same write again: folded
+                    prop_assert_eq!(write(after, w), WriteVerdict::Folded(after));
+                }
+                WriteVerdict::Folded(kept) => {
+                    prop_assert_eq!(kept, record);
+                    prop_assert_eq!(want, record);
+                }
             }
         }
     }

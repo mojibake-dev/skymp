@@ -332,9 +332,8 @@ use bounded::{String, Vec};
 /// UpdateMovement.
 /// MsgTypes 84 to 87 (wire ids 92 to 95) are all built here; none is held.
 /// 76: ActorClaim's purpose CLAIM_FORCE_GREET (3) with its `package`: the
-/// claimant's game runs the actor's ForceGreet package for its own player.
-/// Taken past 71 to 75, which other open branches carry. A 70 peer refuses
-/// the purpose.
+/// claimant's game runs the actor's ForceGreet package for its own player. A
+/// 70 peer refuses the purpose.
 pub const SCHEMA_VERSION: u16 = 76;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so

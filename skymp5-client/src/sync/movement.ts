@@ -21,6 +21,9 @@ export interface AnimationVariables {
   healthPercentage: number;
   lookAt?: NiPoint3;
   speed: number;
+  // set while the actor's engine has its collisions disabled (tcl's noclip),
+  // absent otherwise (sync/collisionHold.ts)
+  collisionsDisabled?: boolean;
 }
 
 // `placed`, this game's own mark, never on the wire: the server vouched for

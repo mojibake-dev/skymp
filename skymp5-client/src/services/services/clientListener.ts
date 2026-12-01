@@ -302,6 +302,10 @@ declare module "skyrimPlatform" {
     // simulates, the relay's feed for a puppet (null: no sample, or a
     // platform without the step's detour)
     function getActorLocomotion(actorFormId: number): { speed: number; directionDeg: number; turnRateDeg: number; ageMs: number } | null;
+    // a reference's collisions-disabled record flag: setCollision writes it,
+    // getCollision reads it (true: the reference collides)
+    function setCollision(refrFormId: number, collision: boolean): void;
+    function getCollision(refrFormId: number): boolean;
     function getHighProcessActors(): number[];
     // the cells the actor's running package names as its
     // location, the game thread's latest snapshot (PuppetService's demote)

@@ -2081,6 +2081,8 @@ export declare function getAnimationVariablesFromActor(actorFormId: number): Act
 export declare function applyAnimationVariablesToActor(actorFormId: number, animationVariables: ActorAnimationVariables): boolean;
 
 export declare function setCollision(refrFormId: number, collision: boolean): void;
+// whether the reference collides: its collisions-disabled record flag, the bit setCollision writes, clear
+export declare function getCollision(refrFormId: number): boolean;
 
 // Based on Form.pex
 export declare class Form extends PapyrusObject {

@@ -15,20 +15,29 @@ struct Group
   bool targetsFigure = false;
 };
 
-// Whether the seam answers Actor.IsInCombat itself for this subject. It
-// never does: the engine's own test answers for every actor, from the
-// actor's own combat controller.
+// Whether the seam answers Actor.IsInCombat itself for this subject: for
+// another player's figure. The engine's own test reads the actor's combat
+// controller, which only an actor whose AI this game runs ever has, so it
+// answers no for a figure in the middle of a fight. Every other actor, this
+// game's own player among them, keeps the engine's own test.
 inline bool Answers(bool otherPlayersFigure)
 {
-  (void)otherPlayersFigure;
-  return false;
+  return otherPlayersFigure;
 }
 
-// How many of the groups put the figure in combat. None does.
+// How many of the groups put the figure in combat: the engine's rule for
+// its own player, whose combat state is set while a combat group with
+// members holds the player as a target. A group with no member left is
+// ending and fights nobody.
 inline std::uint32_t Holding(const std::vector<Group>& groups)
 {
-  (void)groups;
-  return 0;
+  std::uint32_t holding = 0;
+  for (const Group& group : groups) {
+    if (group.members > 0 && group.targetsFigure) {
+      ++holding;
+    }
+  }
+  return holding;
 }
 
 }

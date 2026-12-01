@@ -9,6 +9,7 @@ import { HostService } from "./hostService";
 import { VoiceService } from "./voiceService";
 import { PuppetService } from "./puppetService";
 import { missLine } from "../../sync/talkMiss";
+import { servedHere } from "./claimRules";
 import { ForceGreetApproaches } from "../../sync/forceGreet";
 import { HostedActorStateMessage } from "../messages/hostedActorStateMessage";
 import { ConnectionMessage } from "../events/connectionMessage";
@@ -148,6 +149,14 @@ export class TalkService extends ClientListener {
         const remoteId = localIdToRemoteId(localId);
         if (!remoteId) {
             logTrace(this, `E: ${localId.toString(16)} has no remote id`);
+            return;
+        }
+        // a copy the server no longer serves this game has no form in the
+        // world model, so a claim has no idx to go under and the send would
+        // drop it: nothing is sent, the line says so, and the press stays the
+        // engine's
+        if (!servedHere(this.controller.lookupListener(RemoteServer).getWorldModel().forms, remoteId)) {
+            logLab("verb:npc-talk", `claim ${remoteId.toString(16)} (local ${localId.toString(16)}) not sent on E: the server serves this game no record of it`);
             return;
         }
         if (this.claimed) {

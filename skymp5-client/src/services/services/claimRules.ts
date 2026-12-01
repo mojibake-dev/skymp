@@ -377,3 +377,9 @@ export class SceneMarks {
     private readonly marks = new Map<number, Mark>();
     private readonly claimsMade = new Map<string, SceneClaim>();
 }
+
+// whether the server serves this game a record of `refrId`: a form of it in the world model, which a message about it
+// goes under (networkingService's send drops one with none, unsaid)
+export function servedHere(forms: ReadonlyArray<{ refrId?: number } | null | undefined>, refrId: number): boolean {
+    return forms.some((f) => !!f && f.refrId === refrId);
+}

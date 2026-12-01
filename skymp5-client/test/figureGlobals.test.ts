@@ -8,7 +8,7 @@ import { figureGlobals } from '../src/sync/figureGlobals';
 
 // two shouts' counts of words found, and a global no pristine value was read for
 const FORCE = 0x7096d;
-const FIRE = 0x7097b;
+const FIRE = 0x7096f;
 const NEED = 0x81a;
 
 test("a figure's table holds its player's recorded value of each global the players keep, else the game files'", () => {

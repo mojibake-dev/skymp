@@ -12,7 +12,7 @@ const FIGURE = 0xff000e1a;
 const REMADE = 0xff000e2b;
 // two shouts' counts of words found
 const FORCE = 0x7096d;
-const FIRE = 0x7097b;
+const FIRE = 0x7096f;
 
 // this file's clock: the service reads the watched globals once a second
 let now = 1_000_000;

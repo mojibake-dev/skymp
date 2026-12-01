@@ -242,7 +242,9 @@ pub enum Relay {
     Same,
     /// A non-latent twin (6.11 item 2: a receiver never runs a latent native,
     /// so no guest stack waits) with the call's arguments at `args`, in that
-    /// order.
+    /// order: the twin's own, then any the latent call has beyond them, which
+    /// name what its wait ends on (PlayAnimationAndWait's end event). The
+    /// receiver runs the twin with its own and may wait for that end itself.
     Twin {
         /// The twin's class.
         cls: &'static str,
@@ -1166,6 +1168,10 @@ pub struct Facts {
     /// whose activator is the acting player, by the core's read of its two
     /// arguments: the engine's own use of the subject by that player.
     pub acting_use: bool,
+    /// How long ago the reporter's own player pressed the subject, as the
+    /// core noted the press it relayed to the subject's owner, milliseconds;
+    /// none for no press it still holds. Read for a shown frame alone.
+    pub pressed_ago_ms: Option<u64>,
 }
 
 /// What started a script call (ScriptCall's `cause`): its kind (1 a quest
@@ -1357,6 +1363,10 @@ enum Channel {
     /// player makes ([`Scoped::ActingSeatAlone`]), run on that player's own
     /// game.
     Act,
+    /// A shown frame ([`ScriptCalls::shape_shown`]): the graph state a
+    /// game's own copy held after a relayed animation, sent to the object's
+    /// owner.
+    Shown,
 }
 
 /// The channel a forwarded call of `row` leaves by ("forward, never
@@ -1922,6 +1932,55 @@ fn use_by(row: Row, subject: u32, facts: &Facts) -> Verdict {
     })
 }
 
+/// How long after a player's press of a world object a relayed animation of
+/// it is that press's answer, milliseconds: the press reaches the owner, its
+/// script runs and reports, the relay comes back, and the presser's copy
+/// plays it to its end before its frame is read.
+pub const PRESS_FRAME_MS: u64 = 10_000;
+
+/// The owner step on a shown frame: the subject is a world object another
+/// seat owns, and the reporter's own player pressed it within
+/// [`PRESS_FRAME_MS`], so the relayed animation its copy played answers its
+/// own press, which the owner answered at once without playing it. Sent to
+/// the owner alone ([`Audience::Host`]) as the same native with every
+/// argument, at the subject's sequence as it stands (a frame is no call and
+/// takes none), kept nowhere. R2: the frame is the reporter's word about its
+/// own copy, which the server cannot read.
+fn shown(row: Row, subject: u32, facts: &Facts, seq: u32) -> Verdict {
+    match facts.kind {
+        SubjectKind::WorldObject => {}
+        SubjectKind::Unknown => return refuse(Code::Owner, "the server holds no such reference".to_owned()),
+        SubjectKind::Actor | SubjectKind::DoorOrContainer | SubjectKind::Record => {
+            return refuse(Code::Row, "a frame is a world object's: an actor's, a door's, a container's and a placement's looks travel their own ways".to_owned());
+        }
+    }
+    if facts.owner == 0 {
+        return refuse(Code::Owner, format!("nobody owns {subject:x}: a frame is for its owner's graph"));
+    }
+    if facts.owner == facts.sender {
+        return refuse(Code::Owner, format!("the reporter owns {subject:x}: its own graph is the object's"));
+    }
+    match facts.pressed_ago_ms {
+        Some(ago) if ago <= PRESS_FRAME_MS => {}
+        Some(ago) => return refuse(Code::Owner, format!("the reporter pressed {subject:x} {ago} ms ago, past {PRESS_FRAME_MS}: the animation answers no press of its own")),
+        None => return refuse(Code::Owner, format!("the reporter did not press {subject:x}: a frame is its presser's")),
+    }
+    Verdict::Accept(Accept {
+        subject,
+        seq,
+        relay_cls: row.cls,
+        relay_fn: row.func,
+        relay_args: EVERY_ARG.get(..row.params.len()).unwrap_or(&[]),
+        relay_self: subject,
+        audience: Audience::Host,
+        keep: Keep::Nothing,
+        graph_event_arg: None,
+        variable_kind: None,
+        look: false,
+        figure_args: false,
+    })
+}
+
 /// The owner step on an answer: the reporter answers about its own player,
 /// sent to the seats that asked ([`Audience::Askers`]) as the same native on
 /// the reporter's actor, every argument, no sequence and nothing kept.
@@ -2008,6 +2067,22 @@ impl ScriptCalls {
         Ok(shaped)
     }
 
+    /// The shape step on a shown frame (ScriptCall's `graph`): the call names
+    /// an animation the table keeps as its subject's last ([`Keep::Last`]),
+    /// the relay the reporter's own copy played, on an object that is not
+    /// the reporter's own player; from the actions' budget.
+    pub fn shape_shown(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64) -> Result<Shaped, Refusal> {
+        if row.is_some_and(|r| r.kind != Kind::Action || !matches!(r.keep, Keep::Last)) {
+            return Err(refusal(Code::Row, "a frame beside no animation: the row is not one the table keeps as its subject's last animation".to_owned()));
+        }
+        if self_id == OWN_PLAYER {
+            return Err(refusal(Code::Args, "a frame of the reporter's own player: a frame is a world object's".to_owned()));
+        }
+        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, false)?;
+        shaped.channel = Channel::Shown;
+        Ok(shaped)
+    }
+
     fn shape_with(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64, forward: bool) -> Result<Shaped, Refusal> {
         let record = !forward && row.is_some_and(|r| matches!(r.keep, Keep::Record(_)) && !r.staged);
         let (budgets, burst, per_second, whose) =
@@ -2073,6 +2148,7 @@ impl ScriptCalls {
             Channel::Question => return self.question(row, facts, now_ms),
             Channel::Answer => return answer(row, facts),
             Channel::Act => return act(row, subject, facts),
+            Channel::Shown => return shown(row, subject, facts, self.seq_of(subject)),
             Channel::Evidence => return keep_evidence(subject, facts),
             Channel::Record(kind) => {
                 return match record_owner(subject, kind, facts) {
@@ -2354,7 +2430,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -2429,6 +2505,47 @@ mod tests {
         // game, as before, and no other row takes the use
         assert_eq!(code(&forwarded(&mut s, activate, &args, &Facts { acting_use: false, ..seat })), Some(Code::Owner));
         assert_eq!(code(&forwarded(&mut s, row("ObjectReference", "Lock"), &[Arg::Bool, Arg::Bool], &seat)), Some(Code::Owner));
+    }
+
+    fn shown_by(s: &mut ScriptCalls, row: Option<&Row>, args: &[Arg], facts: &Facts) -> Verdict {
+        match s.shape_shown(row, args, facts.sender, facts.self_id, 0) {
+            Ok(shaped) => s.owner(shaped, facts),
+            Err(r) => Verdict::Refuse(r),
+        }
+    }
+
+    // SCHEMA_VERSION 80: a guest pressed Bleak Falls Temple's first pillar,
+    // the host's script turned it and answered its wait at once, and the
+    // guest's own copy played the relayed turn. The guest's frame of that
+    // copy goes to the host alone at the pillar's sequence as it stands
+    #[test]
+    fn a_pressers_frame_of_a_relayed_animation_goes_to_the_objects_owner_alone() {
+        const PILLAR: u32 = 0xaa8cb;
+        let play = row("ObjectReference", "PlayAnimation");
+        let args = [Arg::String];
+        let pressed = Facts { sender: GUEST, epoch: 0, pressed_ago_ms: Some(1700), ..hosted(PILLAR) };
+        let mut s = ScriptCalls::default();
+        // the host's own report of the turn took the pillar's first sequence
+        assert_eq!(accepted(&s.judge(row("ObjectReference", "PlayAnimationAndWait"), &[Arg::String, Arg::String], &hosted(PILLAR), 0)).seq, 1);
+        let a = accepted(&shown_by(&mut s, play, &args, &pressed));
+        assert_eq!((a.subject, a.relay_self, a.seq), (PILLAR, PILLAR, 1));
+        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "PlayAnimation", &[0u8][..]));
+        assert_eq!((a.audience, a.keep, a.look, a.figure_args), (Audience::Host, Keep::Nothing, false, false));
+        // a frame is no call: the pillar's sequence stands
+        assert_eq!(s.seq_of(PILLAR), 1);
+        // from a game whose player did not press it, or pressed it long ago
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { pressed_ago_ms: None, ..pressed })), Some(Code::Owner));
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { pressed_ago_ms: Some(PRESS_FRAME_MS + 1), ..pressed })), Some(Code::Owner));
+        // the owner's own graph is the object's; nobody owning it; no such
+        // reference; an actor's animation is its stream's
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { sender: HOST, ..pressed })), Some(Code::Owner));
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { owner: 0, ..pressed })), Some(Code::Owner));
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { kind: SubjectKind::Unknown, ..pressed })), Some(Code::Owner));
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { kind: SubjectKind::Actor, ..pressed })), Some(Code::Row));
+        // a frame rides an animation the table keeps as the last, nothing else
+        assert_eq!(refused_by(s.shape_shown(row("ObjectReference", "Lock"), &[Arg::Bool, Arg::Bool], GUEST, PILLAR, 0)), Some(Code::Row));
+        assert_eq!(code(&shown_by(&mut s, row("ObjectReference", "Lock"), &[Arg::Bool, Arg::Bool], &pressed)), Some(Code::Row));
+        assert_eq!(refused_by(s.shape_shown(play, &args, GUEST, OWN_PLAYER, 0)), Some(Code::Args));
     }
 
     #[test]
@@ -2650,10 +2767,13 @@ mod tests {
 
     #[test]
     fn a_latent_row_is_relayed_as_its_twin() {
-        // PlayAnimationAndWait("Trigger02", "Turned02") as PlayAnimation("Trigger02")
+        // PlayAnimationAndWait("Trigger02", "Turned02") as PlayAnimation
+        // with "Trigger02", the twin's own argument, and then "Turned02", the
+        // event the wait ends on, for a receiver that waits for the end
+        // itself
         let mut s = ScriptCalls::default();
         let a = accepted(&s.judge(row("ObjectReference", "PlayAnimationAndWait"), &[Arg::String, Arg::String], &hosted(PILLAR), 0));
-        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "PlayAnimation", &[0u8][..]));
+        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "PlayAnimation", &[0u8, 1][..]));
         assert_eq!((a.keep, a.graph_event_arg, a.seq), (Keep::Last, Some(0), 1));
         // the names compare without case, as Papyrus's do
         assert!(matches!(s.judge(row("objectreference", "playanimationandwait"), &[Arg::String, Arg::String], &hosted(PILLAR), 0), Verdict::Accept(_)));
@@ -3321,7 +3441,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None }
     }
 
     #[test]
@@ -3546,7 +3666,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None }
     }
 
     #[test]
@@ -3819,7 +3939,7 @@ mod tests {
             // the twin's relay and its arguments, as the action's own channel
             let wait = row("ObjectReference", "PlayAnimationAndWait");
             let w = accepted(&s.judge(wait, &[Arg::String, Arg::String], &guest_by(PLATE), 0));
-            assert_eq!((w.look, w.relay_fn, w.relay_args, w.seq), (true, "PlayAnimation", &[0u8][..], 2));
+            assert_eq!((w.look, w.relay_fn, w.relay_args, w.seq), (true, "PlayAnimation", &[0u8, 1][..], 2));
             // a variable row's look keeps no variable either
             let blend = row("ObjectReference", "SetAnimationVariableFloat");
             let v = accepted(&s.judge(blend, &[Arg::String, Arg::Number], &guest_by(PLATE), 0));

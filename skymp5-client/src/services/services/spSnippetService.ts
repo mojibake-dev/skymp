@@ -8,6 +8,7 @@ import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
 
 // TODO: refactor worldViewMisc into service
 import { gameFileIdOfLongId, remoteIdToLocalId, snippetIdToLocalId } from '../../view/worldViewMisc';
+import { waitEndOf } from '../../sync/shownFrame';
 import { NATIVE_GRAPH_VAR_KINDS, NATIVE_LOOK_ONLY_FNS, NATIVE_LOOK_RELAYS } from "../../lib/nativeRows.generated";
 import { logError, logLab, logTrace } from "../../logging";
 import { noteSpellAddedSinceLogin } from "../../sync/spell";
@@ -213,6 +214,16 @@ export class SpSnippetService extends ClientListener {
     // player starts or renews its look watch, and another player's answer to
     // a question this seat asked is written for this seat's scripts. Neither
     // carries a seq, and neither is run
+    // a shown frame (shownFrame.ts): the graph state another game's copy
+    // held after an animation this game, the object's owner, answered at
+    // once. Kept for the turns its own graph is owed; nothing is run
+    if (typeof msg.graph === "string" && typeof msg.seq === "number") {
+      const event = msg.arguments[0];
+      if (typeof event === "string" && msg.selfId > 0 && msg.selfId < 0xff000000) {
+        this.controller.lookupListener(ObjectAnimationService).noteShown(remoteIdToLocalId(msg.selfId), event, msg.seq, msg.graph);
+      }
+      return;
+    }
     const role = snippetRole(msg);
     if (role === "question") {
       this.onLookQuestion(msg);
@@ -332,7 +343,7 @@ export class SpSnippetService extends ClientListener {
       && snippet.function.toLowerCase() === "playanimation"
       && snippet.selfId > 0 && snippet.selfId < 0xff000000
       && typeof event === "string") {
-      this.controller.lookupListener(ObjectAnimationService).play(snippet.selfId, event, snippet.seq);
+      this.controller.lookupListener(ObjectAnimationService).play(snippet.selfId, event, snippet.seq, waitEndOf(snippet.arguments));
       if (look !== undefined) {
         this.sayLook(snippet, look);
       }

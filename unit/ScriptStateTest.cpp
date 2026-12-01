@@ -1,11 +1,13 @@
 #include "ActionListener.h"
 #include "Messages.h"
+#include "MpChangeForms.h"
 #include "TestUtils.hpp"
 #include "wire_bridge_cxx/rules.h"
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <fmt/format.h>
 #include <optional>
+#include <simdjson.h>
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 #include <sstream>
@@ -185,6 +187,36 @@ void Turn(PartOne& p, Networking::UserId user, uint32_t epoch,
   msg.caller = "defaultPuzzlePillarScript";
   msg.handler = "onActivate";
   msg.latent = true;
+  RawMessageData raw;
+  raw.userId = user;
+  p.GetActionListener().OnScriptCall(raw, msg);
+}
+
+// a player's own press of a world object (ActivationService's Activate)
+void Press(PartOne& p, Networking::UserId user, uint32_t target)
+{
+  ActivateMessage msg;
+  msg.data.caster = 0x14;
+  msg.data.target = target;
+  msg.data.isSecondActivation = false;
+  RawMessageData raw;
+  raw.userId = user;
+  p.GetActionListener().OnActivate(raw, msg);
+}
+
+// the pillar's relayed turn as `user`'s own copy played it, with the copy's
+// graph state after it (ScriptCall's `graph`)
+void Shown(PartOne& p, Networking::UserId user, const char* trigger,
+           const std::string& graph)
+{
+  ScriptCallMessage msg;
+  msg.epoch = 0;
+  msg.selfId = kPillar;
+  msg.cls = "ObjectReference";
+  msg.fn = "PlayAnimation";
+  msg.args = { Arg(std::string(trigger)) };
+  msg.latent = false;
+  msg.graph = graph;
   RawMessageData raw;
   raw.userId = user;
   p.GetActionListener().OnScriptCall(raw, msg);
@@ -465,6 +497,119 @@ TEST_CASE("A game that subscribes to a recorded reference hears the record, "
 // the kept one behind a late game's create word. The two frames are
 // wire-json's 76-2 fixture and the same with one data byte changed
 // (illustrative bytes, the engine's frame)
+TEST_CASE("A presser's frame of the turn its own copy played goes to the "
+          "pillar's host alone at the pillar's sequence and becomes the "
+          "record's graph state; a frame with no press behind it and the "
+          "host's own are refused",
+          "[ScriptState][espm]")
+{
+  const std::string before =
+    "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000";
+  const std::string after =
+    "4e80010100000013005275696e7350757a7a6c6550696c6c617230322a0000000000";
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p);
+  auto& pillar = p.worldState.GetFormAt<MpObjectReference>(kPillar);
+  // the host's record of the pillar with the graph state its own copy holds
+  auto record = Record(epoch);
+  record.graph = before;
+  Report(p, 0, record);
+  p.Messages().clear();
+
+  // the guest's game shows a turn its player never pressed for: refused, and
+  // the host hears nothing
+  {
+    LogCapture log;
+    Shown(p, 1, "Trigger02", after);
+    REQUIRE(log.Count("E_SCRIPTCALL_OWNER") == 1);
+    REQUIRE(log.Count("did not press aa8cb") == 1);
+  }
+  REQUIRE(SentTo<SpSnippetMessage>(p, 0).empty());
+  REQUIRE(pillar.GetScriptState()->graph ==
+          std::optional<std::string>(before));
+
+  // the guest presses the pillar; the host's script turns it, answered at
+  // once, so the host's own graph never plays the turn (sequence 1); the
+  // guest's copy plays the relay and its game sends the frame it then holds
+  Press(p, 1, kPillar);
+  Turn(p, 0, epoch, "Trigger02", "Turned02");
+  p.Messages().clear();
+  {
+    LogCapture log;
+    Shown(p, 1, "Trigger02", after);
+    REQUIRE(log.Count("[verb:scripts] ff000fe9 shows "
+                      "ObjectReference.PlayAnimation on aa8cb") == 1);
+    REQUIRE(log.Count("E_SCRIPTCALL") == 0);
+  }
+  const auto toHost = SentTo<SpSnippetMessage>(p, 0);
+  REQUIRE(toHost.size() == 1);
+  REQUIRE(toHost[0].function == "PlayAnimation");
+  REQUIRE(toHost[0].selfId == kPillar);
+  REQUIRE(toHost[0].seq == std::optional<uint32_t>(1));
+  REQUIRE(toHost[0].graph == std::optional<std::string>(after));
+  // the presser hears nothing back, and the frame is the record's now
+  REQUIRE(SentTo<SpSnippetMessage>(p, 1).empty());
+  REQUIRE(pillar.GetScriptState()->graph == std::optional<std::string>(after));
+  p.Messages().clear();
+
+  // the host's own graph is the object's: its frame travels in its record,
+  // never as a shown one
+  {
+    LogCapture log;
+    Shown(p, 0, "Trigger02", before);
+    REQUIRE(log.Count("E_SCRIPTCALL_OWNER") == 1);
+  }
+  REQUIRE(SentTo<SpSnippetMessage>(p, 1).empty());
+  REQUIRE(pillar.GetScriptState()->graph == std::optional<std::string>(after));
+  Leave(p);
+}
+
+TEST_CASE("A presser's frame in the pillar's record is what a restart "
+          "loads, and a game that arrives after it is served that frame",
+          "[ScriptState][espm]")
+{
+  const std::string before =
+    "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000";
+  const std::string after =
+    "4e80010100000013005275696e7350757a7a6c6550696c6c617230322a0000000000";
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p);
+  auto& pillar = p.worldState.GetFormAt<MpObjectReference>(kPillar);
+  auto record = Record(epoch);
+  record.graph = before;
+  Report(p, 0, record);
+  Press(p, 1, kPillar);
+  Turn(p, 0, epoch, "Trigger02", "Turned02");
+  Shown(p, 1, "Trigger02", after);
+  REQUIRE(pillar.GetScriptState()->graph == std::optional<std::string>(after));
+
+  // the pillar's change form as the store writes it, and as a restart reads
+  // it back: the record carries the presser's frame
+  simdjson::dom::parser parser;
+  const std::string dump = MpChangeForm::ToJson(pillar.GetChangeForm()).dump();
+  auto element = parser.parse(dump).value();
+  const MpChangeForm loaded = MpChangeForm::JsonToChangeForm(element);
+  REQUIRE(loaded.scriptState.has_value());
+  REQUIRE(loaded.scriptState->graph == std::optional<std::string>(after));
+  REQUIRE(*loaded.scriptState == *pillar.GetScriptState());
+
+  // the restarted server holds that record; a game that arrives by the
+  // pillar is served it with the frame
+  pillar.SetScriptState(loaded.scriptState);
+  p.Messages().clear();
+  DoConnect(p, 2);
+  p.CreateActor(kLateActor, pillar.GetPos() + NiPoint3{ 100.f, 0.f, 0.f }, 0,
+                kTemple);
+  p.SetUserActor(2, kLateActor);
+  const auto applies = SentTo<ScriptStateApplyMessage>(p, 2);
+  REQUIRE(applies.size() == 1);
+  REQUIRE(applies[0].formId == kPillar);
+  REQUIRE(applies[0].graph == std::optional<std::string>(after));
+  DoDisconnect(p, 2);
+  p.DestroyActor(kLateActor);
+  Leave(p);
+}
+
 TEST_CASE("A record's graph state is kept, the last one given, and a moved "
           "one is served at once to the reference's other listeners",
           "[ScriptState][espm]")

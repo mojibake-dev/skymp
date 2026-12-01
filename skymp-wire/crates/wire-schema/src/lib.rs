@@ -373,8 +373,12 @@ use bounded::{String, Vec};
 /// sender's engine has the actor's collisions disabled, so another seat's
 /// copy of it holds where its record puts it instead of falling. An 80
 /// peer would misread every UpdateMovement.
+/// 82: PlayerGlobals' optional `actor`, the player whose own globals a server
+/// message carries when they are another player's, so that player's figure
+/// on the receiving game holds them for the scripts that game runs for it. An
+/// 81 peer would misread every PlayerGlobals.
 /// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 81;
+pub const SCHEMA_VERSION: u16 = 82;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

@@ -1204,6 +1204,11 @@ fn check_player_globals(m: &skymp::PlayerGlobals) -> Result<(), Reject> {
             return Err(Reject::Range);
         }
     }
+    // another player's values name that player by server id, and name no
+    // global to watch: the watch is the receiver's own
+    if m.actor.is_some_and(|a| a < PLAYER_IDS || !m.watch.is_empty()) {
+        return Err(Reject::Range);
+    }
     Ok(())
 }
 
@@ -2537,8 +2542,9 @@ pub fn validate(msg: &Message, guard: &mut ClientGuard, now_ms: u64) -> Result<(
             take(&mut guard.actor_values_budget, now_ms)
         }
         Message::PlayerGlobals(m) => {
-            // a client reports values; which globals to watch is the server's
-            if !m.watch.is_empty() {
+            // a client reports its own values; which globals to watch is
+            // the server's, and so is another player's
+            if !m.watch.is_empty() || m.actor.is_some() {
                 return Err(Reject::Range);
             }
             take(&mut guard.player_globals_budget, now_ms)
@@ -4610,6 +4616,28 @@ mod tests {
         assert_eq!(validate_server(&state(&[], 0)), Ok(()));
         assert_eq!(validate_server(&state(&[0xbabe4, 0x79343], 1)), Ok(()));
         assert_eq!(validate_server(&state(&[0xbabe4, 0], 1)), Err(Reject::Range));
+    }
+
+    // another player's own globals name that player by server id and no
+    // global to watch; a client reports its own and names nobody
+    #[test]
+    fn another_players_globals_name_a_player_and_a_client_names_none() {
+        use wire_schema::skymp::{GlobalEntry, PlayerGlobals};
+        let globals = |actor, watch: &[u32]| {
+            Message::PlayerGlobals(PlayerGlobals {
+                watch: watch.to_vec().try_into().unwrap_or_default(),
+                values: [GlobalEntry { global: 0x7096d, value: 1.0 }].to_vec().try_into().unwrap_or_default(),
+                actor,
+                ..Default::default()
+            })
+        };
+        assert_eq!(validate_server(&globals(None, &[0x7096d])), Ok(()));
+        assert_eq!(validate_server(&globals(Some(0xff00_0001), &[])), Ok(()));
+        assert_eq!(validate_server(&globals(Some(0x14), &[])), Err(Reject::Range));
+        assert_eq!(validate_server(&globals(Some(0xff00_0001), &[0x7096d])), Err(Reject::Range));
+        let mut guard = ClientGuard::default();
+        assert_eq!(validate(&globals(None, &[]), &mut guard, 1_000), Ok(()));
+        assert_eq!(validate(&globals(Some(0xff00_0001), &[]), &mut guard, 2_000), Err(Reject::Range));
     }
 
     // another player's perks and values name that player by server id; a

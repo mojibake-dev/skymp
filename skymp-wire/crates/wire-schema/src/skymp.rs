@@ -1201,8 +1201,13 @@ wire_struct! {
     /// recorded values, which the client's game sets. Client to server: the
     /// watched globals whose values changed since its last report (R2:
     /// recorded unvalidated), naming none to watch. Idempotent: the latest
-    /// value wins per global. Reason codes: `E_VAL_RANGE` (a global given
-    /// twice, or a client's report naming globals to watch),
+    /// value wins per global. Server to client also, with `actor`: another
+    /// player's recorded values, sent to every game that sees that player's
+    /// figure, at its first sight and at each change, naming none to watch
+    /// and set on no global: the receiving game answers them to a script it
+    /// runs for that player. Reason codes: `E_VAL_RANGE` (a global given
+    /// twice, a client's report naming globals to watch or an actor, an
+    /// actor that is no player's id or one beside globals to watch),
     /// `E_VAL_NONFINITE`, `E_VAL_RATE` (client to server).
     pub struct PlayerGlobals {
         /// `"t": 45`.
@@ -1213,6 +1218,12 @@ wire_struct! {
         pub watch: Vec<u32, { cap::PLAYER_GLOBALS }>,
         /// Values, each global once.
         pub values: Vec<GlobalEntry, { cap::PLAYER_GLOBALS }>,
+        /// Since SCHEMA_VERSION 82.
+        /// The player whose values these are, by server id (0xff000000 and
+        /// up), when the server sends another player's: that player's figure
+        /// on the receiving game holds them. Absent from a client and for
+        /// the receiver's own player.
+        pub actor: Option<u32>,
     }
 }
 

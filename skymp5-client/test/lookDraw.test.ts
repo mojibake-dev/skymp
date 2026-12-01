@@ -7,10 +7,13 @@ const figure = 0xff000e1a;
 
 test("a figure whose look is due is asked drawn only once the look's rebuild settles", () => {
   const draws = new LookDraws();
-  draws.setLookDue((id) => id === figure);
+  // RaceMenuService's word: due until its look pass loads the look onto the figure
+  let loaded = false;
+  draws.setLookDue((id) => id === figure && !loaded);
   // made with its bow drawn, its look not loaded yet: nothing asked
   assert.equal(draws.after(figure, true, 1000, false), "wait");
   assert.equal(draws.after(figure, true, 1500, false), "wait");
+  loaded = true;
   draws.looked(figure, 2000);
   // the rebuild settling, then the usual apply, which asks the draw through the native
   assert.equal(draws.after(figure, true, 2000 + 100, false), "wait");

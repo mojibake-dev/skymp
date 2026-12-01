@@ -65,6 +65,21 @@ export class RaceMenuService extends ClientListener {
         this.controller.emitter.on("createActorMessage", (e) => this.onCreateActor(e));
         this.controller.on("update", () => this.onUpdate());
         this.restore();
+        // another player's figure whose look is wanted and not yet loaded onto
+        // it: its drawn state's apply holds the draw for the look's rebuild
+        lookDraws.setLookDue((localId) => this.lookDue(localId));
+    }
+
+    // whether a look is wanted for the figure at `localId` and not yet loaded
+    // onto it (the look pass's own record of where each look went)
+    private lookDue(localId: number): boolean {
+        const me = this.myId();
+        for (const actor of this.wanted.keys()) {
+            if (actor !== me && remoteIdToLocalId(actor) === localId) {
+                return !(this.applied.get(actor) ?? "").startsWith(localId.toString(16) + " ");
+            }
+        }
+        return false;
     }
 
     // RaceMenu puts its own saved copy of the player's hair color and tints

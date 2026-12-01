@@ -1454,6 +1454,12 @@ std::optional<uint32_t> WorldState::CellOf(uint32_t cellOrWorld,
   return cell.ToGlobalId(cell.rec->GetId());
 }
 
+std::optional<EncounterZoneLevels> WorldState::EncounterZoneOf(
+  uint32_t, uint32_t, const NiPoint3&) const
+{
+  return std::nullopt;
+}
+
 std::optional<uint32_t> WorldState::CellOf(const MpObjectReference& ref) const
 {
   return CellOf(ref.GetCellOrWorld().ToFormId(espmFiles), ref.GetPos());

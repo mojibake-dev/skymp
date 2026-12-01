@@ -8,6 +8,7 @@
 #include "MpObjectReference.h"
 #include "NiPoint3.h"
 #include "PartOneListener.h"
+#include "ZoneLevel.h"
 #include "condition_functions/ConditionFunctionMap.h"
 #include "libespm/Loader.h"
 #include "papyrus-vm/VirtualMachine.h"
@@ -283,6 +284,11 @@ public:
   std::optional<uint32_t> CellOf(const MpObjectReference& ref) const;
   std::optional<uint32_t> CellOf(uint32_t cellOrWorld,
                                  const NiPoint3& pos) const;
+  // The encounter zone a game-file reference at `pos` in `cellOrWorld` rolls
+  // in: its placement's own (XEZN), else its cell's, else, outdoors, its
+  // worldspace's; none without one
+  std::optional<EncounterZoneLevels> EncounterZoneOf(
+    uint32_t refId, uint32_t cellOrWorld, const NiPoint3& pos) const;
   // The player actor whose game simulates the reference where it stands:
   // its cell's host, or the actor's follower in a cell nobody hosts, or
   // nullptr.

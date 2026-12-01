@@ -9,6 +9,13 @@
 #include <stdexcept>
 
 namespace {
+// The entries a single pick chooses among, from those at or under the level
+std::vector<const espm::LeveledListBase::Entry*> PickableAt(
+  std::vector<const espm::LeveledListBase::Entry*> allowed, uint8_t, uint32_t)
+{
+  return allowed;
+}
+
 bool IsLeveledType(const espm::LookupResult& lookupRes) noexcept
 {
   espm::Type type = lookupRes.rec->GetType();
@@ -56,8 +63,10 @@ std::vector<LeveledListUtils::Entry> LeveledListUtils::EvaluateList(
     bool useRandomEntry =
       !(data.leveledItemFlags & espm::LeveledListBase::UseAll);
     if (useRandomEntry && !entriesAllowed.empty()) {
-      std::uniform_int_distribution<int> dist(0, entriesAllowed.size() - 1);
-      auto entry = entriesAllowed[dist(mt)];
+      const auto pickable =
+        PickableAt(entriesAllowed, data.leveledItemFlags, pcLevel);
+      std::uniform_int_distribution<int> dist(0, pickable.size() - 1);
+      auto entry = pickable[dist(mt)];
 
       uint32_t formId = lookupRes.ToGlobalId(entry->formId);
       res.push_back({ formId, entry->count });

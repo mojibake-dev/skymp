@@ -186,7 +186,7 @@ pub fn judge(kept: &[Write], write: Write, facts: Facts) -> Verdict {
         return Verdict::Folded;
     }
     let drops: Vec<usize> = kept.iter().enumerate().filter(|(_, k)| replaces(&write, k)).map(|(i, _)| i).collect();
-    if kept.len() - drops.len() >= MAX_WRITES {
+    if kept.len().saturating_sub(drops.len()) >= MAX_WRITES {
         return Verdict::Refuse(Code::Full, format!("the record holds {MAX_WRITES} writes"));
     }
     Verdict::Recorded { drops }

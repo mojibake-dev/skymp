@@ -997,6 +997,37 @@ Napi::Value PuppetApi::SetPlayerGlobals(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), true);
 }
 
+// Another player's own globals for its figure here (ActingScope.h,
+// FigureGlobals): the values skymp5-client holds for that player, one for
+// each global the players keep, replaced whole at each call; inside that
+// player's acting scope the seam answers a GlobalVariable.GetValue of one
+// from them. setPlayerGlobals' shape: the JS thread alone, no game call,
+// logged for the lab
+Napi::Value PuppetApi::SetFigureGlobals(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  const auto globals = NapiHelper::ExtractArray(info[1], "globalFormIds");
+  const auto values = NapiHelper::ExtractArray(info[2], "values");
+  const uint32_t n = globals.Length();
+  if (actorFormId == 0 || actorFormId == 0x14 || values.Length() != n) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  std::vector<std::pair<uint32_t, float>> pairs;
+  pairs.reserve(n);
+  for (uint32_t i = 0; i < n; ++i) {
+    const std::string at = "[" + std::to_string(i) + "]";
+    pairs.emplace_back(
+      NapiHelper::ExtractUInt32(globals.Get(i),
+                                ("globalFormIds" + at).c_str()),
+      NapiHelper::ExtractFloat(values.Get(i), ("values" + at).c_str()));
+  }
+  ActingScope::FigureGlobals::Set(actorFormId, pairs);
+  logger::info("[verb:player-globals] setFigureGlobals: figure {:x} holds "
+               "its player's {} own global(s); {} figure(s) held",
+               actorFormId, pairs.size(), ActingScope::FigureGlobals::Count());
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 // ADR-068 rung 5's full build ("yes full
 // transformation";
 // ActingScope.h, PlayerQuests): the per-player quests, the server's derived

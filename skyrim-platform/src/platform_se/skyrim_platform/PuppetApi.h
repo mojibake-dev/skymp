@@ -117,6 +117,12 @@ Napi::Value MarkQuestCause(const Napi::CallbackInfo& info);
 // GlobalVariable.SetValue on one is skipped. The JS thread alone, no game
 // call; true when stored
 Napi::Value SetPlayerGlobals(const Napi::CallbackInfo& info);
+// setFigureGlobals(actorFormId, globalFormIds, values): another player's own
+// globals for its figure here, replaced whole; a scoped stack's
+// GlobalVariable.GetValue of a player's own global answers from them. The JS
+// thread alone, no game call; false for no figure (0 or 0x14) or two lists
+// of different lengths
+Napi::Value SetFigureGlobals(const Napi::CallbackInfo& info);
 // setPlayerQuests(questFormIds): the per-player quests (the server's derived
 // playerQuests), replaced whole; the Papyrus event gate passes an event to
 // such a quest's own scripts and its aliases' scripts on every seat, for its
@@ -472,6 +478,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "setPlayerGlobals",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPlayerGlobals)));
+  exports.Set(
+    "setFigureGlobals",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetFigureGlobals)));
   exports.Set(
     "setPlayerQuests",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPlayerQuests)));

@@ -459,6 +459,53 @@ size_t ActingScope::PlayerGlobals::Count()
   return g_playerGlobals.size.load(std::memory_order_relaxed);
 }
 
+namespace {
+// the figures whose globals are held at most (a cell's players are a few)
+constexpr size_t kFigureGlobalsMax = 64;
+std::mutex g_figureGlobalsMutex;
+std::unordered_map<uint32_t, std::unordered_map<uint32_t, float>>
+  g_figureGlobals;
+}
+
+void ActingScope::FigureGlobals::Set(
+  uint32_t figureFormId, const std::vector<std::pair<uint32_t, float>>& values)
+{
+  if (figureFormId == 0) {
+    return;
+  }
+  std::lock_guard l(g_figureGlobalsMutex);
+  if (g_figureGlobals.size() >= kFigureGlobalsMax &&
+      g_figureGlobals.find(figureFormId) == g_figureGlobals.end()) {
+    g_figureGlobals.clear();
+  }
+  auto& table = g_figureGlobals[figureFormId];
+  table.clear();
+  for (const auto& [global, value] : values) {
+    if (global != 0) {
+      table[global] = value;
+    }
+  }
+}
+
+std::optional<float> ActingScope::FigureGlobals::Get(uint32_t figureFormId,
+                                                     uint32_t globalFormId)
+{
+  std::lock_guard l(g_figureGlobalsMutex);
+  const auto figure = g_figureGlobals.find(figureFormId);
+  if (figure == g_figureGlobals.end()) {
+    return std::nullopt;
+  }
+  const auto value = figure->second.find(globalFormId);
+  return value == figure->second.end() ? std::nullopt
+                                       : std::optional<float>(value->second);
+}
+
+size_t ActingScope::FigureGlobals::Count()
+{
+  std::lock_guard l(g_figureGlobalsMutex);
+  return g_figureGlobals.size();
+}
+
 void ActingScope::PlayerQuests::Set(const std::vector<uint32_t>& questFormIds)
 {
   ReplaceIds(g_playerQuests, questFormIds);

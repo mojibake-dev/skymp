@@ -1,7 +1,7 @@
 // Which parts of a live body the engine drives (src/sync/drivenParts.ts), JS state alone.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { learnedUndriven, pastReachStep, placeUndriven, skeletonKey, undrivenIn, UNDRIVEN_WAIT_MS } from "../src/sync/drivenParts";
+import { learnedUndriven, pastReachStep, placeUndriven, skeletonKey, UndrivenSkeletons, undrivenIn, UNDRIVEN_WAIT_MS } from "../src/sync/drivenParts";
 
 // a beast's ragdoll, knocked: the COM and legs dynamic, the tail keyframed
 const knocked = [
@@ -56,4 +56,21 @@ test("a later read with every part dynamic keeps the skeleton's undriven parts",
 test("a read that finds another undriven part adds it", () => {
   assert.deepStrictEqual([...learnedUndriven(new Set([7, 8]), [8, 9])].sort((a, b) => a - b), [7, 8, 9]);
   assert.deepStrictEqual([...learnedUndriven(undefined, [3])], [3]);
+});
+
+// a body killed while its puppet was keyframed: the read before the death's
+// hand-off finds only the dropped weapon loose, every bone still keyframed
+const weaponLoose = [...knocked.map((p) => ({ ...p, motion: 4 })), { node: "Weapon", motion: 2 }];
+
+test("a ragdolled read whose root part is keyframed, only a dropped weapon loose, says nothing", () => {
+  assert.strictEqual(undrivenIn(weaponLoose, true), undefined);
+});
+
+test("a body's read with only its weapon loose teaches its skeleton nothing, and its ragdoll's read after teaches the tail alone", () => {
+  const skeletons = new UndrivenSkeletons();
+  assert.strictEqual(skeletons.learn(1, weaponLoose, true), undefined);
+  assert.strictEqual(skeletons.of(1), undefined);
+  const withWeapon = [...knocked, { node: "Weapon", motion: 2 }];
+  assert.deepStrictEqual([...(skeletons.learn(1, withWeapon, true) ?? [])].sort((a, b) => a - b), [3, 4]);
+  assert.deepStrictEqual([...(skeletons.of(1) ?? [])].sort((a, b) => a - b), [3, 4]);
 });

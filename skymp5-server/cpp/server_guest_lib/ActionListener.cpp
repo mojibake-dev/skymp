@@ -7244,22 +7244,29 @@ void RecordWorldForm(
   partOne.SetWorldForms(std::move(next));
   SpSnippet relay(msg.cls.c_str(), msg.fn.c_str(), WorldFormArgs(rule.write),
                   verdict.subject);
+  // a write that replaces a kept one is run on its reporter's game too: the
+  // replaced write's relay may have reached that game after its script made
+  // this one, and this is delivered behind that relay
+  const bool replaced = !drops.empty();
   size_t relayed = 0;
   for (size_t i = 0, n = partOne.serverState.maxConnectedId; i <= n; ++i) {
     MpActor* player =
       partOne.serverState.ActorByUser(static_cast<Networking::UserId>(i));
-    if (!player || player == &reporter) {
+    if (!player || (player == &reporter && !replaced)) {
       continue;
     }
     relay.Serve(player);
-    ++relayed;
+    if (player != &reporter) {
+      ++relayed;
+    }
   }
   spdlog::info("[verb:scripts] {:x} reports {}.{} on {:x} (from {}.{}): a "
                "write to a form nobody owns, recorded as the world's ({} "
                "kept write(s) replaced, {} held) and relayed to {} other "
-               "player(s)",
+               "player(s){}",
                reporter.GetFormId(), msg.cls, msg.fn, verdict.subject,
-               msg.caller, msg.handler, drops.size(), held, relayed);
+               msg.caller, msg.handler, drops.size(), held, relayed,
+               replaced ? " and to its reporter again" : "");
 }
 
 void RecordQuestMarker(PartOne& partOne, MpActor& reporter,

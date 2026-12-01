@@ -225,7 +225,7 @@ TEST_CASE("The change form keeps the world's writes to forms nobody owns in "
 
 TEST_CASE("An escape's enemy and an arrest's ally, each reported by the game "
           "whose script made it, are the world's: the later replaces the "
-          "earlier and each is run on the other game alone",
+          "earlier, and a repeat goes nowhere",
           "[WorldForms][espm]")
 {
   PartOne& p = GetPartOne();
@@ -247,7 +247,6 @@ TEST_CASE("An escape's enemy and an arrest's ally, each reported by the game "
   REQUIRE(p.GetWorldForms() ==
           std::vector<Write>{ Kept(p, kJail, 1, kPlayers) });
   REQUIRE(RunOn(p, 0) == std::vector<std::string>{ kAllyRun });
-  REQUIRE(RunOn(p, 1).empty());
 
   // the record ends with it: a second report changes nothing and goes to
   // nobody, from either game

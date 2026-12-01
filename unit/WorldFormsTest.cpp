@@ -349,3 +349,36 @@ TEST_CASE("A write on a form that is no record of the native's class, toward "
 
   LeaveBoth(p);
 }
+
+TEST_CASE("A write that replaces a kept write is run on its own game too, "
+          "behind the relay of the write it replaced",
+          "[WorldForms][espm]")
+{
+  PartOne& p = GetPartOne();
+  Both(p);
+
+  // the host's trigger and the guest's arrest in one moment: the escape
+  // reaches the server first and is relayed to the guest, whose game has
+  // made its ally already and runs the relayed enemy over it
+  Escape(p, 0);
+  REQUIRE(RunOn(p, 1) == std::vector<std::string>{ kEnemyRun });
+  // the guest's ally arrives and replaces the enemy: the host runs it, and
+  // the guest's game is told its own ally again, behind that enemy
+  p.Messages().clear();
+  Arrest(p, 1);
+  REQUIRE(p.GetWorldForms() ==
+          std::vector<Write>{ Kept(p, kJail, 1, kPlayers) });
+  REQUIRE(RunOn(p, 0) == std::vector<std::string>{ kAllyRun });
+  REQUIRE(RunOn(p, 1) == std::vector<std::string>{ kAllyRun });
+
+  // a write that replaces none is its reporter's already: the others alone
+  p.Messages().clear();
+  Report(p, 1, "ActorBase", "SetEssential", kThonar, { Arg(false) },
+         "QF_MS02_00040A5E", "Fragment_47");
+  REQUIRE(
+    RunOn(p, 0) ==
+    std::vector<std::string>{ R"(ActorBase.SetEssential 133ba [false])" });
+  REQUIRE(RunOn(p, 1).empty());
+
+  LeaveBoth(p);
+}

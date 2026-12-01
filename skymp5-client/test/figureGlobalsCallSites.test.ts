@@ -6,9 +6,12 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { PlayerGlobalsService as PlayerGlobalsServiceClass } from '../src/services/services/playerGlobalsService';
+import type { PlayerGlobalsMessage } from '../src/services/messages/playerGlobalsMessage';
 
 const OTHER = 0xff000001;
+const THIRD = 0xff000002;
 const FIGURE = 0xff000e1a;
+const THIRD_FIGURE = 0xff000e3c;
 const REMADE = 0xff000e2b;
 // two shouts' counts of words found
 const FORCE = 0x7096d;
@@ -31,11 +34,14 @@ const anything: any = new Proxy(
 );
 // the other player's figure on this seat, by the view; 0 while it is not here
 let figureOf = FIGURE;
+// a third player's figure, not here unless a case brings it
+let thirdFigureOf = 0;
 const platform = new Proxy(
   {
     storage: {
       view: {
-        getLocalRefrId: (remote: number) => (remote === OTHER ? figureOf : 0),
+        getLocalRefrId: (remote: number) =>
+          remote === OTHER ? figureOf : remote === THIRD ? thirdFigureOf : 0,
         getRemoteRefrId: () => 0,
       },
     },
@@ -56,26 +62,41 @@ require.cache['skyrimPlatform'] = {
   loaded: true,
   exports: platform,
 } as any;
+// the message's own module, loaded as the bundle loads it
+require('../src/services/messages/playerGlobalsMessage');
 const { PlayerGlobalsService } =
   require('../src/services/services/playerGlobalsService') as {
     PlayerGlobalsService: typeof PlayerGlobalsServiceClass;
   };
 
 // one seat: this game's own globals (both counts 0, as the game files have them), the calls made on them and through
-// the platform, and what the service sent. `native` false is a platform without setFigureGlobals
-const seat = (opts: { native?: boolean } = {}) => {
+// the platform, and what the service sent. `native` false is a platform without setFigureGlobals; `answers` is what
+// its setFigureGlobals does at each call in turn (true past the list's end); `storage` and `own` are a game whose
+// plugin ran before
+const seat = (
+  opts: {
+    native?: boolean;
+    answers?: Array<boolean | 'throw'>;
+    storage?: Record<string, unknown>;
+    own?: Array<[number, number]>;
+  } = {},
+) => {
   figureOf = FIGURE;
-  const own = new Map<number, number>([
-    [FORCE, 0],
-    [FIRE, 0],
-  ]);
+  thirdFigureOf = 0;
+  const own = new Map<number, number>(
+    opts.own ?? [
+      [FORCE, 0],
+      [FIRE, 0],
+    ],
+  );
+  const answers = [...(opts.answers ?? [])];
   const calls: unknown[][] = [];
   const sent: Array<Record<string, unknown>> = [];
   const handlers: Record<string, (e: unknown) => void> = {};
   const updates: Array<() => void> = [];
   const sp: any = new Proxy(
     {
-      storage: {},
+      storage: opts.storage ?? {},
       Game: { getFormEx: (id: number) => (own.has(id) ? id : null) },
       GlobalVariable: {
         from: (form: number | null) =>
@@ -97,8 +118,14 @@ const seat = (opts: { native?: boolean } = {}) => {
         opts.native === false
           ? undefined
           : (figure: number, globals: number[], values: number[]) => {
-              calls.push(['figure', figure, globals, values]);
-              return true;
+              const answer = answers.length > 0 ? answers.shift() : true;
+              if (answer === 'throw') {
+                throw new Error('no figure');
+              }
+              if (answer === true) {
+                calls.push(['figure', figure, globals, values]);
+              }
+              return answer;
             },
     },
     { get: (t, k) => (k in t ? (t as any)[k] : anything) },
@@ -123,7 +150,7 @@ const seat = (opts: { native?: boolean } = {}) => {
     lookupListener: () => anything,
   };
   const service = new PlayerGlobalsService(sp, controller);
-  const receive = (message: Record<string, unknown>) =>
+  const receive = (message: Partial<PlayerGlobalsMessage>) =>
     handlers['playerGlobalsMessage']({
       message: { t: 45, watch: [], values: [], ...message },
     });
@@ -227,4 +254,76 @@ test("a platform without setFigureGlobals leaves this game's own globals working
   second();
   assert.equal(own.get(FORCE), 1);
   assert.deepEqual(service.watched(), [FORCE, FIRE]);
+});
+
+test('a table the platform refuses or throws on is offered again each second until it is taken', () => {
+  const { receive, second, figureCalls } = seat({ answers: [false, 'throw'] });
+  receive(login);
+  second();
+  receive({ actor: OTHER, values: [{ global: FORCE, value: 2 }] });
+  second();
+  second();
+  assert.deepEqual(figureCalls(), []);
+  second();
+  assert.deepEqual(figureCalls(), [['figure', FIGURE, [FORCE, FIRE], [2, 0]]]);
+  second();
+  assert.equal(figureCalls().length, 1);
+});
+
+test("a second login keeps the game files' values first read, not this game's own player's since", () => {
+  const { own, receive, second, figureCalls } = seat();
+  receive(login);
+  second();
+  // this game's own player learns a word of Fire Breath, then reconnects
+  own.set(FIRE, 1);
+  second();
+  receive({
+    watch: [FORCE, FIRE],
+    values: [
+      { global: FORCE, value: 1 },
+      { global: FIRE, value: 1 },
+    ],
+  });
+  second();
+  receive({ actor: OTHER });
+  second();
+  assert.deepEqual(figureCalls(), [['figure', FIGURE, [FORCE, FIRE], [0, 0]]]);
+});
+
+test("a reloaded plugin takes the game files' values from the platform's storage, not from the globals as they stand", () => {
+  const { service, receive, second, figureCalls } = seat({
+    storage: {
+      playerGlobalsWatch: [FORCE, FIRE],
+      playerGlobalsPristine: [[FORCE, 0], [FIRE, 0], ['x', 1], [7]],
+    },
+    own: [
+      [FORCE, 1],
+      [FIRE, 2],
+    ],
+  });
+  assert.deepEqual(service.watched(), [FORCE, FIRE]);
+  receive({ actor: OTHER, values: [{ global: FIRE, value: 3 }] });
+  second();
+  assert.deepEqual(figureCalls(), [['figure', FIGURE, [FORCE, FIRE], [0, 3]]]);
+});
+
+test('past sixty-four held players the table starts over, and a dropped player waits for its next word', () => {
+  const { receive, second, figureCalls } = seat();
+  receive(login);
+  second();
+  // a third player, not here, then sixty-three more
+  receive({ actor: THIRD, values: [{ global: FORCE, value: 3 }] });
+  for (let i = 0; i < 63; i++) {
+    receive({ actor: 0xff000100 + i });
+  }
+  receive({ actor: OTHER, values: [{ global: FORCE, value: 2 }] });
+  second();
+  assert.deepEqual(figureCalls(), [['figure', FIGURE, [FORCE, FIRE], [2, 0]]]);
+  // the third player's figure appears: its word went with the table
+  thirdFigureOf = THIRD_FIGURE;
+  second();
+  assert.equal(figureCalls().length, 1);
+  receive({ actor: THIRD, values: [{ global: FORCE, value: 3 }] });
+  second();
+  assert.deepEqual(figureCalls()[1], ['figure', THIRD_FIGURE, [FORCE, FIRE], [3, 0]]);
 });

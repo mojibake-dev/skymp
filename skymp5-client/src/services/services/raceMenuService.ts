@@ -74,12 +74,13 @@ export class RaceMenuService extends ClientListener {
     // onto it (the look pass's own record of where each look went)
     private lookDue(localId: number): boolean {
         const me = this.myId();
-        for (const actor of this.wanted.keys()) {
+        let due = false;
+        this.wanted.forEach((_preset, actor) => {
             if (actor !== me && remoteIdToLocalId(actor) === localId) {
-                return !(this.applied.get(actor) ?? "").startsWith(localId.toString(16) + " ");
+                due = !(this.applied.get(actor) ?? "").startsWith(localId.toString(16) + " ");
             }
-        }
-        return false;
+        });
+        return due;
     }
 
     // RaceMenu puts its own saved copy of the player's hair color and tints

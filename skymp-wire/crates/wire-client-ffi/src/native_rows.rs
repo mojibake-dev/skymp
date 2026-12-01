@@ -190,9 +190,12 @@ pub const SKYMP_NATIVE_HOOK_ACTING_ACTIVATION: u8 = 18;
 /// game to make on its own player (Form.RegisterForAnimationEvent,
 /// UnregisterForAnimationEvent).
 pub const SKYMP_NATIVE_HOOK_ACTING_LISTEN: u8 = 19;
+/// Hook: Actor.IsInCombat on another player's figure, answered from this
+/// game's combat groups (one with members holds the figure as a target).
+pub const SKYMP_NATIVE_HOOK_FIGURE_COMBAT: u8 = 20;
 /// The largest hook code: a row with a larger one is a table this build does
 /// not read.
-pub const SKYMP_NATIVE_HOOK_LAST: u8 = 19;
+pub const SKYMP_NATIVE_HOOK_LAST: u8 = 20;
 
 /// One row of the table, every string NUL-terminated and valid for the
 /// process's life.
@@ -490,6 +493,7 @@ mod tests {
             SKYMP_NATIVE_HOOK_ACTING_LOOK,
             SKYMP_NATIVE_HOOK_ACTING_ACTIVATION,
             SKYMP_NATIVE_HOOK_ACTING_LISTEN,
+            SKYMP_NATIVE_HOOK_FIGURE_COMBAT,
         ];
         assert_eq!(codes.map(usize::from), std::array::from_fn(|i| i));
         assert_eq!(Hook::ALL.map(Hook::code), codes);

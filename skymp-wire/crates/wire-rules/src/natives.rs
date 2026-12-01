@@ -535,11 +535,17 @@ pub enum Hook {
     /// to make on its own player, whose graph is the one that raises the
     /// event; a staged row's, read by the platform's OnStaged.
     ActingListen,
+    /// Actor.IsInCombat on another player's figure: answered by the engine's
+    /// rule for a player, asked of the figure on this game (a combat group
+    /// with members holds it as a target), in place of the actor's own
+    /// combat controller, which a figure never has; a staged row's, read by
+    /// the platform's OnStaged. Nothing is sent.
+    FigureCombat,
 }
 
 impl Hook {
     /// Every code, in the order of its number.
-    pub const ALL: [Hook; 20] = [
+    pub const ALL: [Hook; 21] = [
         Hook::None,
         Hook::DeathReport,
         Hook::TrapDestroyed,
@@ -560,6 +566,7 @@ impl Hook {
         Hook::ActingLook,
         Hook::ActingActivation,
         Hook::ActingListen,
+        Hook::FigureCombat,
     ];
 
     /// The code's number, skymp_wire.h's `SKYMP_NATIVE_HOOK_*`.
@@ -586,6 +593,7 @@ impl Hook {
             Hook::ActingLook => 17,
             Hook::ActingActivation => 18,
             Hook::ActingListen => 19,
+            Hook::FigureCombat => 20,
         }
     }
 
@@ -613,6 +621,7 @@ impl Hook {
             Hook::ActingLook => "acting-look",
             Hook::ActingActivation => "acting-activation",
             Hook::ActingListen => "acting-listen",
+            Hook::FigureCombat => "figure-combat",
         }
     }
 
@@ -631,6 +640,7 @@ impl Hook {
             Hook::PushFigure => "push",
             Hook::ActingLook => "player-look",
             Hook::ActingActivation | Hook::ActingListen => "forward",
+            Hook::FigureCombat => "the-player",
         }
     }
 
@@ -660,6 +670,7 @@ impl Hook {
             Hook::ActingLook => "Actor.HasLOS on the acting player's figure inside another player's acting scope answers that player's own game's look at the target (the engine's test refuses a subject that is not its own player when the target is no actor): the seam asks that game through the server (a question on ScriptCall) and keeps its answers (ScriptCall's answer, setPlayerLook), and answers false while none stands; ADR-073 decision 5 (a), a player's own camera (R3), its own game's",
             Hook::ActingActivation => "ObjectReference.Activate called with its script events (abDefaultProcessingOnly false) inside an acting scope arms the activated reference for the scope's player, so the OnActivate it raises there runs for that player as a relayed press's does (ADR-086: the one script channel): a stopgap (ADR-073 decision 5 (c)), replaced by the singleton sink evidence the acting-return hook waits for (a script's read of the player, by its sink, wherever the script's stack is rooted); deletes with the acting-return hook",
             Hook::ActingListen => "Form.RegisterForAnimationEvent and UnregisterForAnimationEvent on the acting player's figure inside another player's acting scope run where the script runs and are forwarded too, so that player's own game registers the same reference on its own player, whose graph raises the event (ADR-086: the one script channel; ADR-063: a player's body is its own game's): a stopgap (ADR-073 decision 5 (c)), replaced by the singleton sink evidence the acting-return hook waits for (a script's registration on the player, by its sink); deletes with the acting-return hook",
+            Hook::FigureCombat => "Actor.IsInCombat on another player's figure (an actor with a dynamic form id on base 0x7, the server's IsCreatedAsPlayer) answers the engine's rule for a player, asked of the figure on this game: a combat group with members holds it as a target. The engine's own test reads the actor's combat controller, which a figure never has, so a script asking whether that player is in combat was answered no in a fight. The game that runs the fighting actors computes the answer (R2) and nothing is sent (ADR-063, ADR-086): a stopgap (ADR-073 decision 5 (c)), replaced by one rule that answers every player test asked of a figure, a condition's as a script's; deletes when that rule answers a figure's combat state",
         }
     }
 }
@@ -3300,7 +3311,12 @@ mod tests {
         // the two hooks on staged rows, both read by the platform's OnStaged:
         // the acting look and the push figure
         let staged_hooked: Vec<String> = TABLE.iter().filter(|r| r.staged && r.hook != Hook::None).map(|r| format!("{}.{}", r.cls, r.func)).collect();
-        assert_eq!(staged_hooked, ["Actor.HasLOS", "Form.RegisterForAnimationEvent", "Form.UnregisterForAnimationEvent", "ObjectReference.PushActorAway"]);
+        assert_eq!(staged_hooked, ["Actor.HasLOS", "Actor.IsInCombat", "Form.RegisterForAnimationEvent", "Form.UnregisterForAnimationEvent", "ObjectReference.PushActorAway"]);
+        // a figure's combat state is read where the script runs: the row
+        // stays local, never relayed and never forwarded
+        let combat = row("Actor", "IsInCombat");
+        assert!(combat.is_some_and(|r| r.hook == Hook::FigureCombat && r.staged && r.kind == Kind::Local));
+        assert_eq!(refused_by(ScriptCalls::default().shape_forward(combat, &[], 0xff00_0000, 0xff00_0001, 0)), Some(Code::Row));
         for (i, hook) in Hook::ALL.iter().enumerate() {
             assert_eq!(usize::from(hook.code()), i, "{hook:?}");
             assert_eq!((hook.name().is_empty(), hook.verb().is_empty(), hook.line().is_empty()), (*hook == Hook::None, *hook == Hook::None, *hook == Hook::None), "{hook:?}");

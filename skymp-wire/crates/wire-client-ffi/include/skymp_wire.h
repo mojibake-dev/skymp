@@ -359,10 +359,16 @@
 #define SKYMP_NATIVE_HOOK_ACTING_LISTEN 19
 
 /**
+ * Hook: Actor.IsInCombat on another player's figure, answered from this
+ * game's combat groups (one with members holds the figure as a target).
+ */
+#define SKYMP_NATIVE_HOOK_FIGURE_COMBAT 20
+
+/**
  * The largest hook code: a row with a larger one is a table this build does
  * not read.
  */
-#define SKYMP_NATIVE_HOOK_LAST 19
+#define SKYMP_NATIVE_HOOK_LAST 20
 
 /**
  * The callback `Tick` calls once per event: packet type, content and its

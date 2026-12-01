@@ -476,16 +476,24 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
         teleport.rot = { msg.data.rot[0], msg.data.rot[1], msg.data.rot[2] };
         teleport.worldOrCell = msg.data.worldOrCell;
         // only the games the move unsubscribes (outside the destination's
-        // 3x3): a border crossed inside both seats' grids rides the relay as
-        // every other step, no snap (unfiltered, the teleports came to
-        // about thirty such lines in four minutes for Riverwood's walkers)
+        // 3x3, and not holding the destination loaded, which keeps them
+        // listening: ForceSubscriptionsUpdate): a border crossed inside a
+        // seat's grid or its loaded cells rides the relay as every other
+        // step, no snap (unfiltered, the teleports came to about thirty such
+        // lines in four minutes for Riverwood's walkers)
         const auto& staying = partOne.worldState.GetNeighborsByPosition(
           msg.data.worldOrCell, static_cast<int16_t>(destPos.x / 4096),
           static_cast<int16_t>(destPos.y / 4096));
+        std::vector<uint32_t> destLoaders;
+        if (destCell && partOne.worldState.cellLoadersOf) {
+          destLoaders = partOne.worldState.cellLoadersOf(*destCell);
+        }
         size_t told = 0;
         for (MpObjectReference* listener : moved->GetListeners()) {
           MpActor* viewer = listener ? listener->AsActor() : nullptr;
-          if (!viewer || viewer == myActor || staying.count(viewer)) {
+          if (!viewer || viewer == myActor || staying.count(viewer) ||
+              std::find(destLoaders.begin(), destLoaders.end(),
+                        viewer->GetFormId()) != destLoaders.end()) {
             continue;
           }
           const auto viewerUser = partOne.serverState.UserByActor(viewer);

@@ -1413,6 +1413,39 @@ void MpObjectReference::ForceSubscriptionsUpdate()
       }
     }
   }
+  // a game draws every actor of every cell it reports loaded (its engine's
+  // 5x5 exterior cells) where the grid serves 3x3 squares, so an actor and a
+  // played actor stay a pair where the grid would part them while that
+  // player's game reports the other's cell loaded (the cells rule's loaders,
+  // ADR-047), on both sides, since one subscription is both edges. It keeps
+  // only what the grid served: a copy two squares off goes on moving on that
+  // game, where a drop left it standing as a puppet no word moved. Like the
+  // simulator's keep it holds inside one world or cell: a door into another
+  // parts the pair, the game's report of the cells it left coming after
+  if (AsActor() && worldState->cellLoadersOf) {
+    const auto loads = [&](MpActor& player, MpObjectReference& other) {
+      if (player.GetUserId() == Networking::InvalidUserId) {
+        return false;
+      }
+      const auto cell = worldState->CellOf(other);
+      if (!cell) {
+        return false;
+      }
+      const auto loaders = worldState->cellLoadersOf(*cell);
+      return std::find(loaders.begin(), loaders.end(), player.GetFormId()) !=
+        loaders.end();
+    };
+    for (MpObjectReference* listener : was) {
+      MpActor* other = listener->AsActor();
+      if (!other || listener == this || now.count(listener) != 0 ||
+          other->GetCellOrWorld() != GetCellOrWorld()) {
+        continue;
+      }
+      if (loads(*AsActor(), *listener) || loads(*other, *this)) {
+        now.insert(listener);
+      }
+    }
+  }
   // physics rung 3 (the simulator's keep, for a prop):
   // a live prop row's owner and the prop stay a pair where the grid would
   // part them, on both sides, since one subscription is both edges: the

@@ -402,6 +402,66 @@ TEST_CASE("The first loader in reach hosts the cell and alone moves its "
   p.DestroyActor(kC2);
 }
 
+// A game draws every actor of every cell it reports loaded (its engine's 5x5
+// exterior cells) where the grid serves 3x3 squares: an actor another game
+// runs two squares off stays served to it while it holds the actor's cell
+// loaded, and is dropped once the actor leaves the cells it holds
+TEST_CASE("A game keeps an actor another game runs past the grid's 3x3 "
+          "squares while it reports the actor's cell loaded",
+          "[CellHost]")
+{
+  auto& p = GetPartOne();
+  // c2 at square 4 hosts squares 3, 4 and 5; c1 at square 2 hosts its own
+  // and has 3 and 4 loaded, not 5
+  const NiPoint3 kTwo{ kHere.x + 2 * 4096.f, kHere.y, kHere.z };
+  const NiPoint3 kThree{ kHere.x + 3 * 4096.f, kHere.y, kHere.z };
+  const auto here = p.worldState.CellOf(kTamriel, kHere);
+  const auto east1 = p.worldState.CellOf(kTamriel, kEast);
+  const auto east2 = p.worldState.CellOf(kTamriel, kTwo);
+  const auto east3 = p.worldState.CellOf(kTamriel, kThree);
+  REQUIRE(here.has_value());
+  REQUIRE(east1.has_value());
+  REQUIRE(east2.has_value());
+  REQUIRE(east3.has_value());
+  auto& c2 = Player(p, 1, kC2, kTwo);
+  CellLoaded(p, 1, *east1);
+  CellLoaded(p, 1, *east2);
+  CellLoaded(p, 1, *east3);
+  auto& c1 = Player(p, 0, kC1, kHere);
+  CellLoaded(p, 0, *here);
+  CellLoaded(p, 0, *east1);
+  CellLoaded(p, 0, *east2);
+  REQUIRE(p.GetCellHost(*east1).player == kC2);
+  REQUIRE(p.GetCellHost(*east2).player == kC2);
+  REQUIRE(p.GetCellHost(*here).player == kC1);
+  p.CreateActor(kWolf, kEast, 0, kTamriel);
+  auto& wolf = p.worldState.GetFormAt<MpActor>(kWolf);
+  wolf.SetPos(kEast);
+  REQUIRE(p.SimulatorOf(wolf) == kC2);
+  REQUIRE(wolf.GetListeners().count(&c1) == 1);
+  REQUIRE(wolf.GetListeners().count(&c2) == 1);
+
+  // its host walks it two squares from c1, into a cell c1's game has
+  // loaded: c1 stays its listener, with no teleport ahead of a drop
+  p.Messages().clear();
+  Move(p, 1, kWolf, kTwo);
+  REQUIRE(p.worldState.CellOf(wolf) == east2);
+  REQUIRE(wolf.GetListeners().count(&c1) == 1);
+  REQUIRE(SentTo<TeleportMessage>(p, 0).empty());
+
+  // on into square 5, which c1's game does not hold: dropped
+  Move(p, 1, kWolf, kThree);
+  REQUIRE(p.worldState.CellOf(wolf) == east3);
+  REQUIRE(wolf.GetListeners().count(&c1) == 0);
+  REQUIRE(wolf.GetListeners().count(&c2) == 1);
+
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kWolf);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}
+
 TEST_CASE("A cell loaded before the grid reaches it is granted when the "
           "player walks in, and the grid leaving arms the grace",
           "[CellHost]")

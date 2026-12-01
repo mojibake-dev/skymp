@@ -179,6 +179,10 @@ bool Requested();
 // arm's, lets Widen find it
 Scope Arm(uint32_t subject, Player player, uint64_t ttlMs, RootKind root,
           uint32_t maxJoins = 0, std::optional<int32_t> stage = std::nullopt);
+// ends the subject's live arm at an event sent to the subject for `presser`
+// when ScopeArm::EndsAt says the arm does not outlive that event: the stacks
+// the event starts then join nothing. True when an arm ended
+bool EndArm(uint32_t subject, uint32_t presser);
 // a later item's event of the stage that opened the subject's live capped
 // arm: the arm joins one stack more; false for none
 bool Widen(uint32_t subject, int32_t stage);

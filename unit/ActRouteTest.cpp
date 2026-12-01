@@ -120,3 +120,20 @@ TEST_CASE("A furniture's seat of the acting player's figure, from a press "
   // the forward names the furniture, the call's own subject
   REQUIRE(ActRoute::SelfOf(false, 0x10d4bf, 0xff000e3a) == 0x10d4bf);
 }
+
+TEST_CASE("A script's registration for an animation event on the acting "
+          "player's figure, from a press this game runs for that player, is "
+          "sent for that player's own game to make too; from a stage that "
+          "player's own game set, and outside a scope, it stays here",
+          "[ActRoute]")
+{
+  // the mining furniture's RegisterForAnimationEvent(Game.GetPlayer(),
+  // "AddToInventory"), reached from the guest's press of the vein: the
+  // guest's own graph is the one that mines
+  REQUIRE(ActRoute::ForwardsListen(true, true));
+  // that player's own game ran the stage's script and registered itself
+  REQUIRE(!ActRoute::ForwardsListen(true, false));
+  // this game's own player: the registration is this game's alone
+  REQUIRE(!ActRoute::ForwardsListen(false, true));
+  REQUIRE(!ActRoute::ForwardsListen(false, false));
+}

@@ -1938,6 +1938,8 @@ export declare function performAction(actorFormId: number, actionFormId: number,
 export declare function performActionResult(actorFormId: number): number;
 // whether the actor's graph has answered a cast request for the hand (0 left, 1 right, 2 voice) since the last call, the BeginCast graph event the engine's own caster waits for before it performs a start; taken by the call
 export declare function castReady(actorFormId: number, hand: number): boolean;
+// an enchanted weapon's hit applied by contact, as the engine's own hit applies it: from the attacker's caster for the hand (leftHand false: the right), at the target, the weapon its source (0: none); queued to the game thread
+export declare function applyHitEnchantment(attackerFormId: number, leftHand: boolean, enchantmentFormId: number, targetFormId: number, weaponFormId: number): void;
 // hides or shows a reference's activation prompt text (ExtraFlags kBlockActivateText), so an invisible figure is not named by the crosshair
 export declare function setActivateTextHidden(refrFormId: number, hidden: boolean): boolean;
 // a figure's aim pitch (radians, down positive), its reference angle X and AimPitchCurrent, the two the engine's GetAimAngle reads to aim its stream every frame; call each update

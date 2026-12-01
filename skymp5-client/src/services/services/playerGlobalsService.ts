@@ -59,7 +59,8 @@ const FIGURES_MAX = 64;
 // never changed is in no record, so the table takes this game's own value
 // from before its own player's were first set (the game files'), read at
 // the login and kept in the platform's storage across a plugin reload. The
-// table goes to the figure once the figure is here, again when the record,
+// table goes to the figure once the figure is here (looked for once a second,
+// with this game's own read), again when the record,
 // the list or the figure's own form changes, and on an older platform not at
 // all, said once.
 export class PlayerGlobalsService extends ClientListener {
@@ -97,12 +98,13 @@ export class PlayerGlobalsService extends ClientListener {
             this.apply(m);
             return;
         }
-        this.giveFigures();
         const now = Date.now();
         if (this.watch.length === 0 || now - this.lastRead < WATCH_MS) {
             return;
         }
         this.lastRead = now;
+        // once a second, with the own read: a figure's table needs a list
+        this.giveFigures();
         const changed: Array<{ global: number; value: number }> = [];
         for (const id of this.watch) {
             const value = this.read(id);

@@ -8093,6 +8093,14 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
     facts.acting_use = forward && NamesFunc(msg.cls, "ObjectReference") &&
       NamesFunc(msg.fn, "Activate") && ObjectArgAt(msg, 0) == facts.acting &&
       defaultOnly && *defaultOnly;
+    // a forwarded write of a global for the acting player (wire-rules
+    // natives' act on a player's own global): whether the global is one of
+    // the players' own by the server's list
+    if (forward) {
+      const auto own = partOne.PlayerGlobalsWatch();
+      facts.own_global =
+        std::find(own.begin(), own.end(), shape.subject) != own.end();
+    }
   }
   if (msg.cause) {
     facts.origin_kind = static_cast<uint8_t>(msg.cause->kind);

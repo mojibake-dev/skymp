@@ -203,6 +203,20 @@ std::vector<std::tuple<uint32_t, uint32_t, float>> FiguresGlobals(
   }
   return out;
 }
+
+// the players user `user`'s game was told the own globals of since the last
+// clear, one for each such word, a word with no value among them
+std::vector<uint32_t> FiguresNamed(PartOne& p, Networking::UserId user)
+{
+  std::vector<uint32_t> out;
+  for (auto& m : p.Messages()) {
+    if (m.userId == user && m.j.contains("t") &&
+        m.j["t"] == MsgType::PlayerGlobals && m.j.contains("actor")) {
+      out.push_back(m.j["actor"].get<uint32_t>());
+    }
+  }
+  return out;
+}
 }
 
 TEST_CASE("A player's own globals reach every game that sees its figure, "
@@ -216,8 +230,9 @@ TEST_CASE("A player's own globals reach every game that sees its figure, "
   Report(p, kGameHour, 2.f);
 
   // a second player comes into sight: its game is told the first player's
-  // record with the figure; the first player's game is told nothing of the
-  // second's, which has none
+  // record with the figure. The first player's game is told the second's
+  // too, which holds no value: a word that names the player and no global,
+  // so that game knows the figure's player keeps the game files' values
   DoConnect(p, 1);
   p.CreateActor(kViewer, { 0, 0, 0 }, 0, 0x3c);
   p.SetUserActor(1, kViewer);
@@ -231,6 +246,8 @@ TEST_CASE("A player's own globals reach every game that sees its figure, "
           std::vector<std::tuple<uint32_t, uint32_t, float>>{
             { kActor, kGameHour, 2.f } });
   REQUIRE(FiguresGlobals(p, 0).empty());
+  REQUIRE(FiguresNamed(p, 0) == std::vector<uint32_t>{ kViewer });
+  REQUIRE(FiguresNamed(p, 1) == std::vector<uint32_t>{ kActor });
 
   // the first player's game reports a change: the viewer's game is told the
   // record again, the reporter's own hears nothing as another's
@@ -239,7 +256,7 @@ TEST_CASE("A player's own globals reach every game that sees its figure, "
   REQUIRE(FiguresGlobals(p, 1) ==
           std::vector<std::tuple<uint32_t, uint32_t, float>>{
             { kActor, kGameHour, 3.f } });
-  REQUIRE(FiguresGlobals(p, 0).empty());
+  REQUIRE(FiguresNamed(p, 0).empty());
 
   // an unchanged report tells nobody
   p.Messages().clear();

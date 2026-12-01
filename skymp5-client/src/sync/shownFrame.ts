@@ -1,6 +1,8 @@
 // A shown frame (wire SCHEMA_VERSION 80), JS state alone. A world object's owner answers at once the wait of an
 // animation its script plays for another player's press, and its own graph never plays it (OwnedObject.h). The
-// presser's game does: its copy plays the relay. So that game reads its copy's graph state once the play is over
+// presser's game does: its copy plays the relay. So that game reads its copy's graph state once the play is over,
+// which is when the copy's own graph raises the event the script's wait ends on (the relay carries its name behind
+// the animation's; the engine's own ObjectReference.WaitForAnimationEvent waits for it)
 // (TESModPlatform.SerializeGraphState, the engine's own saved frame) and sends it on ScriptCall's `graph`; the server
 // hands it to the owner on SpSnippet's `graph`, and the owner restores it in place of the plays it owes its graph
 // (ObjectAnimationService's settleOwed), so the object stands as the presser saw it with no animation shown late.
@@ -10,8 +12,6 @@ import { ScriptCallMessage } from "../services/messages/scriptCallMessage";
 // how long after this game's own player's press of an object a relayed animation of it is that press's answer (the
 // server's PRESS_FRAME_MS, wire-rules natives)
 export const PRESS_FRAME_MS = 10_000;
-// the copy's graph state is read this long after the relayed play: a turn's clip is about a second
-export const FRAME_AFTER_MS = 1500;
 // this game's own presses held, at most (past it the set starts over)
 const PRESSES_MAX = 64;
 
@@ -34,6 +34,13 @@ export const forgetPresses = (): void => presses.clear();
 // press at once, so its own graph is owed the animation and this game's frame is the one that shows it
 export const answersOwnPress = (pressed: number | undefined, now: number): boolean =>
   pressed !== undefined && now >= pressed && now - pressed <= PRESS_FRAME_MS;
+
+// the event a relayed animation's wait ends on: the relay's second argument, there for a latent call alone (its twin
+// takes the first). A relay with none is no latent call: its owner's own graph took it, and no frame is owed
+export const waitEndOf = (args: readonly unknown[]): string | undefined => {
+  const until = args[1];
+  return typeof until === "string" && until.length > 0 ? until : undefined;
+};
 
 // the frame's message: the relay this game's copy played, by its own pair and argument, with the copy's graph state
 export const frameMessage = (selfId: number, event: string, graph: string): ScriptCallMessage => ({

@@ -17,7 +17,7 @@ import { HELD_PLAY_MS, HeldPlays } from '../../sync/heldPlays';
 import { reapplyNow } from '../../sync/reapplyGate';
 import { PILLAR_CYCLE, turnsToFeed } from '../../sync/pillarFeed';
 import { JUMP_SETTLE_MS, settleUnwatched, slept } from '../../sync/owedTurns';
-import { FRAME_AFTER_MS, ShownFrame, answersOwnPress, frameMessage, frameSettles, newerFrame, pressedAt } from '../../sync/shownFrame';
+import { ShownFrame, answersOwnPress, frameMessage, frameSettles, newerFrame, pressedAt } from '../../sync/shownFrame';
 
 // ADR-059 decision 3: the cell's host runs the
 // world scripts, so guests see what the host's engine SHOWS. On every seat
@@ -686,7 +686,7 @@ export class ObjectAnimationService extends ClientListener {
   // relayed ObjectAnimation, with the call's seq for the kept last animation
   // (rung 3) where a create word named the reference; a relayed
   // ObjectAnimation carries none and takes the newest seq known here
-  play(remoteRefr: number, event: string, seq?: number) {
+  play(remoteRefr: number, event: string, seq?: number, until?: string) {
     const localId = remoteIdToLocalId(remoteRefr);
     const refr = ObjectReference.from(this.sp.Game.getFormEx(localId));
     if (!refr) {
@@ -701,13 +701,31 @@ export class ObjectAnimationService extends ClientListener {
     // a later relay of the reference supersedes a play held for it
     this.heldPlays.drop(localId);
     const played = this.playRelayed(refr, event, "relayed", remoteRefr, true, keepSeq);
-    // a relay that answers this game's own player's press (shownFrame.ts):
-    // the object's owner answered that press at once and its own graph never
-    // played the animation, so this copy's graph state, read once the play
-    // is over, is sent for the owner. A later relay of the object takes the
-    // read's place
-    if (played && seq !== undefined && remoteRefr < 0xff000000 && answersOwnPress(pressedAt(localId), Date.now())) {
-      this.framesDue.set(localId, { remote: remoteRefr, event, seq, at: Date.now() + FRAME_AFTER_MS });
+    // a latent relay that answers this game's own player's press
+    // (shownFrame.ts): the object's owner answered that press at once and its
+    // own graph never played the animation, so this copy's graph state is
+    // sent for the owner once the play is over. The play is over when this
+    // copy's own graph raises the event the script's wait ends on (`until`,
+    // the relay's second argument), which the engine's own wait tells; its
+    // end comes outside any update, so the read is left for the next one. A
+    // later relay of the object takes this one's place
+    if (played && seq !== undefined && until !== undefined && remoteRefr < 0xff000000 && answersOwnPress(pressedAt(localId), Date.now())) {
+      const wait = { remote: remoteRefr, event, seq, ended: false };
+      this.framesDue.set(localId, wait);
+      refr.waitForAnimationEvent(until).then(
+        (ended) => {
+          if (ended === true && this.framesDue.get(localId) === wait) {
+            wait.ended = true;
+          } else if (this.framesDue.get(localId) === wait) {
+            this.framesDue.delete(localId);
+          }
+        },
+        () => {
+          if (this.framesDue.get(localId) === wait) {
+            this.framesDue.delete(localId);
+          }
+        },
+      );
     }
     const side = pillar && /^Trigger0[1-3]$/i.test(event) ? sideOfRecord(event) : undefined;
     if (!played && side !== undefined && this.controller.lookupListener(HostService).epochForActor(refr) === 0) {
@@ -723,7 +741,8 @@ export class ObjectAnimationService extends ClientListener {
   }
 
   // the frames due, each update: this copy's graph state after a relayed
-  // animation that answered this game's own player's press, read through the
+  // animation that answered this game's own player's press and has played
+  // to its end (the wait in play ended), read through the
   // engine's own save (ScriptStateService.readGraph) and sent on ScriptCall's
   // `graph` for the object's owner. A copy whose 3D went, or that gives no
   // frame, sends none. The update's context
@@ -731,9 +750,8 @@ export class ObjectAnimationService extends ClientListener {
     if (this.framesDue.size === 0) {
       return;
     }
-    const now = Date.now();
     this.framesDue.forEach((due, localId) => {
-      if (now < due.at) {
+      if (!due.ended) {
         return;
       }
       this.framesDue.delete(localId);
@@ -2129,7 +2147,7 @@ export class ObjectAnimationService extends ClientListener {
   private settleMissing = false;
   // the frames due off this game's copies (sendDueFrames) and the frames held
   // for this game's owed turns (noteShown), by the reference's local id
-  private framesDue = new Map<number, { remote: number; event: string; seq: number; at: number }>();
+  private framesDue = new Map<number, { remote: number; event: string; seq: number; ended: boolean }>();
   private shown = new Map<number, ShownFrame>();
   private recordEvent = new Map<number, string>();
   private pillars = new Set<number>();

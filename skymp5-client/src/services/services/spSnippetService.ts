@@ -8,6 +8,7 @@ import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
 
 // TODO: refactor worldViewMisc into service
 import { gameFileIdOfLongId, remoteIdToLocalId, snippetIdToLocalId } from '../../view/worldViewMisc';
+import { waitEndOf } from '../../sync/shownFrame';
 import { NATIVE_GRAPH_VAR_KINDS, NATIVE_LOOK_ONLY_FNS, NATIVE_LOOK_RELAYS } from "../../lib/nativeRows.generated";
 import { logError, logLab, logTrace } from "../../logging";
 import { noteSpellAddedSinceLogin } from "../../sync/spell";
@@ -342,7 +343,7 @@ export class SpSnippetService extends ClientListener {
       && snippet.function.toLowerCase() === "playanimation"
       && snippet.selfId > 0 && snippet.selfId < 0xff000000
       && typeof event === "string") {
-      this.controller.lookupListener(ObjectAnimationService).play(snippet.selfId, event, snippet.seq);
+      this.controller.lookupListener(ObjectAnimationService).play(snippet.selfId, event, snippet.seq, waitEndOf(snippet.arguments));
       if (look !== undefined) {
         this.sayLook(snippet, look);
       }

@@ -3648,26 +3648,43 @@ void ScanCrimeWitnesses(const std::vector<std::uint32_t>& candidates)
     auto* high =
       runtime.currentProcess ? runtime.currentProcess->high : nullptr;
     const RE::Crime* crime = high ? high->crimeToReactTo : nullptr;
-    if (!crime) {
+    // the owner's steal warning: the running package (AIProcess's
+    // GetRunningPackage, an interrupt package first) of kStealWarning's type
+    const RE::TESPackage* running = actor->GetCurrentPackage();
+    const bool warns = running &&
+      running->packData.packType == RE::PACKAGE_PROCEDURE_TYPE::kStealWarning;
+    if (!crime && !warns) {
       g_crimeOnce.Clear(id);
       continue;
     }
     holding.push_back(id);
     std::uint32_t criminal = 0;
-    std::memcpy(&criminal,
-                reinterpret_cast<const std::uint8_t*>(crime) +
-                  kCrimeCriminalHandle,
-                sizeof(criminal));
+    if (crime) {
+      std::memcpy(&criminal,
+                  reinterpret_cast<const std::uint8_t*>(crime) +
+                    kCrimeCriminalHandle,
+                  sizeof(criminal));
+    }
     const Puppets::DetectionRead read = Puppets::ReadDetection(id);
-    if (CrimeClaim::Claims(Hosted::SimulatedHere(id), true,
-                           playerHandle != 0 && criminal == playerHandle,
-                           read.relayed.has, read.relayed.level) &&
-        g_crimeOnce.First(id, reinterpret_cast<std::uintptr_t>(crime))) {
+    const bool simulated = Hosted::SimulatedHere(id);
+    const bool witness = crime &&
+      CrimeClaim::Claims(simulated, true,
+                         playerHandle != 0 && criminal == playerHandle,
+                         read.relayed.has, read.relayed.level);
+    const bool warner = !witness && warns &&
+      CrimeClaim::ClaimsWarner(simulated, true, read.relayed.has,
+                               read.relayed.level);
+    const std::uintptr_t key = witness
+      ? reinterpret_cast<std::uintptr_t>(crime)
+      : reinterpret_cast<std::uintptr_t>(running);
+    if ((witness || warner) && g_crimeOnce.First(id, key)) {
       claims.push_back(id);
-      logger::info("[verb:guest-witness] {:x} holds this game's player's "
-                   "crime and its host relayed seeing this player (level "
-                   "{}): claimed as the crime's witness",
-                   id, read.relayed.level);
+      logger::info("[verb:guest-witness] {:x} {} and its host relayed seeing "
+                   "this player (level {}): claimed as the crime's witness",
+                   id,
+                   witness ? "holds this game's player's crime"
+                           : "warns this game's player of a theft",
+                   read.relayed.level);
     }
   }
   std::lock_guard lock(g_crimeMutex);

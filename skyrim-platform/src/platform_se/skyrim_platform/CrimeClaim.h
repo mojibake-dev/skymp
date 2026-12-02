@@ -26,11 +26,16 @@ inline bool Claims(bool simulatedHere, bool holdsCrime,
 }
 
 // whether this game claims an actor as the owner warning its player of a
-// theft, as the engine has it: never
+// theft: a copy running a steal warning (the interrupt package a day's first
+// theft its owner saw puts on him, Address Library 37556, aimed at this
+// game's own player; CommonLibSSE-NG include/RE/T/TESPackage.h:71
+// kStealWarning), seen by it as its host last relayed. The crime waits on
+// that package's end (37474) and never reaches crimeToReactTo, and a copy's
+// AI is off, so only this game's alarm puts one there
 inline bool ClaimsWarner(bool simulatedHere, bool runsStealWarning,
                          bool relayed, std::int32_t relayedLevel)
 {
-  return false;
+  return !simulatedHere && runsStealWarning && relayed && relayedLevel > 0;
 }
 
 // each crime an actor holds, claimed once: First is true for a crime (its

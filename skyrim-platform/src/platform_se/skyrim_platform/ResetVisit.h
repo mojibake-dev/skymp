@@ -15,6 +15,15 @@
 // The header is std only, so the server's T0 build reaches it by path.
 namespace ResetVisit {
 
+// whether this game holds the created reference with this form id as the
+// server's copy: a view's copy marks it (setServerMirror) and its destroy
+// takes the mark back
+inline void SetMirror(std::uint32_t formId, bool mirror)
+{
+  (void)formId;
+  (void)mirror;
+}
+
 // whether the pass leaves the reference with this form id unvisited
 inline bool Skips(std::uint32_t formId)
 {

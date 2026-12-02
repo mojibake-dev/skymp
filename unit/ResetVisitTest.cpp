@@ -21,20 +21,36 @@ std::vector<std::uint8_t> PassCode()
 }
 }
 
-TEST_CASE("A reset pass leaves a created reference unvisited, another "
-          "player's figure or a server-made copy, whose life is the "
-          "server's record, and visits a reference from the files as the "
-          "engine does",
+TEST_CASE("A reset pass leaves a created reference unvisited only while "
+          "this game holds it as the server's copy, and visits the engine's "
+          "own creations and the files' references as the engine does",
           "[ResetVisit]")
 {
-  // another player's figure and a server-made copy, as a game creates them
-  REQUIRE(ResetVisit::Skips(0xff000000u));
-  REQUIRE(ResetVisit::Skips(0xff0012abu));
-  // Whiterun's belongings chest, the player, and the last id below the
-  // created range
+  // another player's figure and a server-made copy, as this game's views
+  // place them, and an arrow this game's engine shot
+  constexpr std::uint32_t kFigure = 0xff000c01u;
+  constexpr std::uint32_t kServerCopy = 0xff0012abu;
+  constexpr std::uint32_t kArrow = 0xff0012acu;
+  ResetVisit::SetMirror(kFigure, true);
+  ResetVisit::SetMirror(kServerCopy, true);
+  REQUIRE(ResetVisit::Skips(kFigure));
+  REQUIRE(ResetVisit::Skips(kServerCopy));
+  REQUIRE_FALSE(ResetVisit::Skips(kArrow));
+
+  // a copy its view destroyed is the engine's to clean again
+  ResetVisit::SetMirror(kServerCopy, false);
+  REQUIRE_FALSE(ResetVisit::Skips(kServerCopy));
+  REQUIRE(ResetVisit::Skips(kFigure));
+
+  // a reference from the files is visited whatever a view says of it:
+  // Whiterun's belongings chest, the player, the last id below the range
+  ResetVisit::SetMirror(0x000267e8u, true);
   REQUIRE_FALSE(ResetVisit::Skips(0x000267e8u));
   REQUIRE_FALSE(ResetVisit::Skips(0x00000014u));
   REQUIRE_FALSE(ResetVisit::Skips(0xfeffffffu));
+  ResetVisit::SetMirror(0x000267e8u, false);
+  ResetVisit::SetMirror(kFigure, false);
+  REQUIRE_FALSE(ResetVisit::Skips(kFigure));
   // a skipped visit answers what keeps the walk going
   REQUIRE(ResetVisit::kGoOn == 1u);
 }

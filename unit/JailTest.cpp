@@ -8,6 +8,7 @@
 #include <functional>
 #include <optional>
 #include <simdjson.h>
+#include <thread>
 
 PartOne& GetPartOne();
 
@@ -608,6 +609,155 @@ TEST_CASE("A prisoner out of its jail before its end escaped: the term ends, "
   clock.Set(40.f);
   REQUIRE(!p.ReleaseIfServed(prisoner));
   Leave(p);
+}
+
+namespace {
+constexpr uint32_t kWhiterun = 0x267ea;
+// MsgType 90: the prisoner's own game's report that its engine ran the escape
+// (PlayerCharacter::SetEscaping with a_escaped, fn 40660), by its faction
+void Escape(PartOne& p, uint32_t faction)
+{
+  DoMessage(p, 0, nlohmann::json{ { "t", 90 }, { "faction", faction } });
+}
+
+// a movement report into the hold's jail's cell, which also ends the login's
+// pending pass, so the jails' tick reads the player
+void ReportInJail(PartOne& p, MpActor& prisoner, uint32_t faction)
+{
+  const auto jail = p.JailOf(faction);
+  REQUIRE(jail.has_value());
+  Report(p, prisoner, jail->landingWorldOrCell, jail->landingPos);
+}
+}
+
+TEST_CASE("A prisoner's own game's escape report ends its standing term in "
+          "that hold, its belongings left in the jail's chest; a report "
+          "naming another hold, or with no term, changes nothing",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 30.f);
+  auto& prisoner = Arrive(p);
+  prisoner.AddItem(kDagger, 1);
+  Arrest(p, kFalkreath, 3);
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  Put(p, kDagger, 1, kBelongings);
+  const uint32_t inChest = chest.GetInventory().GetItemCount(kDagger);
+  const uint32_t held = prisoner.GetInventory().GetItemCount(kDagger);
+  CloseWindow(prisoner);
+  ReportInJail(p, prisoner, kFalkreath);
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+
+  // another hold's escape is no escape from this term
+  Escape(p, kWhiterun);
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+
+  // its own hold's: the term ends, the belongings stay where the strip put
+  // them, the prisoner's inventory as it was
+  Escape(p, kFalkreath);
+  REQUIRE(!prisoner.GetCrimeRecord().jail);
+  REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChest);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held);
+
+  // with no term, a report changes nothing, and the shared clock's end later
+  // releases nothing
+  Escape(p, kFalkreath);
+  REQUIRE(!prisoner.GetCrimeRecord().jail);
+  clock.Set(40.f);
+  REQUIRE(!p.ReleaseIfServed(prisoner));
+  REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChest);
+  Leave(p);
+}
+
+TEST_CASE("A prisoner out of its jail's cell before its end with no escape "
+          "reported keeps its term: only its own game's escape ends it",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 30.f);
+  auto& prisoner = Arrive(p);
+  Arrest(p, kFalkreath, 3);
+  CloseWindow(prisoner);
+
+  // in the jail's cell, read by the jails' tick
+  ReportInJail(p, prisoner, kFalkreath);
+  p.Tick(); // the jails' tick runs inside the server's
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+
+  // out in Falkreath before its end, with no escape from its game: the term
+  // stands (the tick runs once a second)
+  Report(p, prisoner, kTamriel, kInFalkreath);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  p.Tick(); // the jails' tick runs inside the server's
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+  REQUIRE(prisoner.GetCrimeRecord().jail->faction.ToFormId(
+            p.worldState.espmFiles) == kFalkreath);
+  Leave(p);
+}
+
+TEST_CASE("An arrest reported while a term stands keeps that term for the "
+          "same hold, and another hold's arrest replaces it with that hold's",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 10.f);
+  auto& prisoner = Arrive(p);
+  Arrest(p, kFalkreath, 3);
+  CloseWindow(prisoner);
+  REQUIRE(prisoner.GetCrimeRecord().jail->releaseAt == Catch::Approx(13.0));
+
+  // the same hold again (a guard's arrest inside the jail, a relaunched
+  // game's re-arrest): the term already running
+  clock.Set(11.f);
+  Arrest(p, kFalkreath, 5);
+  REQUIRE(prisoner.GetCrimeRecord().jail->faction.ToFormId(
+            p.worldState.espmFiles) == kFalkreath);
+  REQUIRE(prisoner.GetCrimeRecord().jail->days == 3);
+  REQUIRE(prisoner.GetCrimeRecord().jail->releaseAt == Catch::Approx(13.0));
+
+  // another hold's: its engine's prison faction is that hold's now, and so is
+  // the record's term
+  Arrest(p, kWhiterun, 2);
+  const auto term = prisoner.GetCrimeRecord().jail;
+  REQUIRE(term.has_value());
+  REQUIRE(term->faction.ToFormId(p.worldState.espmFiles) == kWhiterun);
+  REQUIRE(term->days == 2);
+  REQUIRE(term->releaseAt == Catch::Approx(13.0));
+  Leave(p);
+}
+
+TEST_CASE("A jail term stored with the old arrived mark loads, and is written "
+          "without it",
+          "[Jail]")
+{
+  MpChangeForm changeForm;
+  changeForm.recType = MpChangeForm::ACHR;
+  CrimeRecord record;
+  JailTerm term;
+  term.faction = FormDesc::FromString("28170:Skyrim.esm");
+  term.days = 2;
+  term.releaseAt = 4.5;
+  term.belongings.AddItems({ Inventory::Entry(kDagger, 1) });
+  record.jail = term;
+  changeForm.crimeRecord = record;
+
+  // a record written before the escape became its game's own word carries
+  // the cell test's mark
+  nlohmann::json stored = MpChangeForm::ToJson(changeForm);
+  stored["crimeRecord"]["jail"]["arrived"] = true;
+  const std::string dump = stored.dump();
+  simdjson::dom::parser parser;
+  auto element = parser.parse(dump).value();
+  const MpChangeForm loaded = MpChangeForm::JsonToChangeForm(element);
+  REQUIRE(loaded.crimeRecord.has_value());
+  REQUIRE(loaded.crimeRecord->jail.has_value());
+  REQUIRE(loaded.crimeRecord->jail->days == 2);
+  REQUIRE(loaded.crimeRecord->jail->releaseAt == Catch::Approx(4.5));
+  REQUIRE(loaded.crimeRecord->jail->belongings.GetItemCount(kDagger) == 1);
+
+  const nlohmann::json written = MpChangeForm::ToJson(loaded);
+  REQUIRE(written["crimeRecord"]["jail"].contains("faction"));
+  REQUIRE(!written["crimeRecord"]["jail"].contains("arrived"));
 }
 
 // A stack's owner is the engine's stolen mark, recorded from the player's own

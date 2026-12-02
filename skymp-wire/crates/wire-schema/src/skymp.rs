@@ -3759,9 +3759,12 @@ wire_struct! {
     /// the jail term and its end on the shared clock, and takes the strip
     /// into the faction's two chests and its jail outfit for the arrest's
     /// window (the jail read from the faction's record, not from this
-    /// message). Safe to receive twice: a term running keeps itself. Reason
-    /// codes: `E_VAL_RANGE` (a faction of 0, a sentence outside 1 to 7
-    /// days), `E_VAL_RATE`.
+    /// message). Safe to receive twice: a term running keeps itself, and a
+    /// second report's outfit adds nothing the record holds already. Reason
+    /// codes: `E_VAL_RANGE` (a faction of 0, a sentence outside 1 to 7 days,
+    /// an outfit item outside the load order's forms, a negative count or a
+    /// base named twice), `E_VAL_ZERO_DELTA` (an outfit count of 0),
+    /// `E_VAL_RATE`.
     pub struct Arrest {
         /// `"t": 86`.
         #[serde(default)]
@@ -3772,6 +3775,16 @@ wire_struct! {
         /// iCrimeDaysInPrisonMod, 1 to iCrimeMaxNumberofDaysinJail (the
         /// exe's 7).
         pub days: u32,
+        /// Since SCHEMA_VERSION 86: the jail outfit the engine put on the
+        /// player in this arrest (the faction's JOUT through
+        /// InventoryChanges::InitOutfitItems, an inventory add that raises no
+        /// container event): what the player's inventory gained against the
+        /// record when the arrest's event reached the client, each base
+        /// once, its count above zero. Absent on an arrest that strips
+        /// nothing (a relaunch's, Winterhold's). R2, the seat's word: the
+        /// server records each base its faction's JOUT names (directly or
+        /// through a leveled list it names) and refuses the rest.
+        pub outfit: Option<Vec<ItemDelta, { cap::ARREST_OUTFIT }>>,
     }
 }
 

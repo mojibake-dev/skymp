@@ -979,12 +979,28 @@ fn check_owners(inv: &skymp::Inventory) -> Result<(), Reject> {
 }
 
 /// A player's arrest report, wire sanity only: a faction, never 0, and the
-/// game's sentence, 1 to 7 days.
-/// Whether the faction has a jail, and where, is the server's read of the
-/// records (PartOne::JailOf, `E_ARREST_NO_JAIL`).
+/// game's sentence, 1 to 7 days; since SCHEMA_VERSION 86 an outfit whose
+/// items each name a form of the load order both ends share (not 0, below
+/// 0xff000000), a count above zero (0 is `E_VAL_ZERO_DELTA`, a negative one
+/// `E_VAL_RANGE`) and a base no earlier item named. Its count holds at
+/// decode. Whether the faction has a jail, and where, and whether its JOUT
+/// names each outfit item, are the server's reads of the records
+/// (PartOne::JailOf, `E_ARREST_NO_JAIL`, `E_ARREST_OUTFIT`).
 fn check_arrest(m: &skymp::Arrest) -> Result<(), Reject> {
     if m.faction == 0 || m.days == 0 || m.days > MAX_JAIL_DAYS {
         return Err(Reject::Range);
+    }
+    let outfit = m.outfit.as_ref().map(|o| o.as_slice()).unwrap_or(&[]);
+    for (i, item) in outfit.iter().enumerate() {
+        if item.item.0 == 0 || item.item.0 >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
+        if item.count == 0 {
+            return Err(Reject::ZeroDelta);
+        }
+        if item.count < 0 || outfit.iter().take(i).any(|earlier| earlier.item == item.item) {
+            return Err(Reject::Range);
+        }
     }
     Ok(())
 }
@@ -4799,6 +4815,26 @@ mod tests {
         assert_eq!(validate(&report(0x28170, 7), &mut guard, 1_000), Ok(()));
         assert_eq!(validate(&report(0x28170, 7), &mut guard, 1_000), Err(Reject::Rate));
         assert_eq!(validate(&report(0x28170, 7), &mut guard, 2_000), Ok(()));
+    }
+
+    /// Whiterun's arrest, CrimeFactionWhiterun 0x267ea, with the jail outfit
+    /// its JOUT BeggarOutfit 0x28b60 put on the player: ClothesBeggarRobes
+    /// 0x13105 and ClothesBeggarBoots 0x13106 (Skyrim.esm)
+    #[test]
+    fn an_arrests_outfit_names_each_load_order_base_once_with_a_count_above_zero() {
+        use wire_schema::skymp::Arrest;
+        use wire_schema::{FormId, ItemDelta};
+        let report = |items: &[(u32, i32)]| {
+            let outfit = items.iter().map(|&(item, count)| ItemDelta { item: FormId(item), count }).collect::<std::vec::Vec<_>>();
+            Message::Arrest(Arrest { faction: 0x267ea, days: 1, outfit: Some(outfit.try_into().unwrap_or_default()), ..Default::default() })
+        };
+        assert_eq!(validate_server(&report(&[(0x13105, 1), (0x13106, 1)])), Ok(()));
+        assert_eq!(validate_server(&report(&[])), Ok(()));
+        assert_eq!(validate_server(&report(&[(0x13105, 0)])), Err(Reject::ZeroDelta));
+        assert_eq!(validate_server(&report(&[(0x13105, -1)])), Err(Reject::Range));
+        assert_eq!(validate_server(&report(&[(0, 1)])), Err(Reject::Range));
+        assert_eq!(validate_server(&report(&[(0xff00_0001, 1)])), Err(Reject::Range));
+        assert_eq!(validate_server(&report(&[(0x13105, 1), (0x13105, 1)])), Err(Reject::Range));
     }
 
     /// IronDagger 0x1397e put into Falkreath's evidence chest 0xef436, its

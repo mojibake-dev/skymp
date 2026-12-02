@@ -16,6 +16,23 @@ TEST_CASE("A guest's theft in full view of a guard the host's game runs "
   REQUIRE(CrimeClaim::Claims(false, true, true, true, 83));
 }
 
+TEST_CASE("A witness is not claimed when its host never relayed seeing the "
+          "thief, when it holds no crime or another's, or when this game "
+          "runs it already",
+          "[CrimeClaim]")
+{
+  // relayed unseen, or nothing relayed yet
+  REQUIRE_FALSE(CrimeClaim::Claims(false, true, true, true, -1000));
+  REQUIRE_FALSE(CrimeClaim::Claims(false, true, true, true, 0));
+  REQUIRE_FALSE(CrimeClaim::Claims(false, true, true, false, 83));
+  // no crime to react to, or a crime whose criminal is not this game's
+  // player
+  REQUIRE_FALSE(CrimeClaim::Claims(false, false, true, true, 83));
+  REQUIRE_FALSE(CrimeClaim::Claims(false, true, false, true, 83));
+  // an actor this game's engine simulates reacts here already
+  REQUIRE_FALSE(CrimeClaim::Claims(true, true, true, true, 83));
+}
+
 TEST_CASE("Each crime a witness holds is claimed once, and a new crime it "
           "holds after is claimed again",
           "[CrimeClaim]")

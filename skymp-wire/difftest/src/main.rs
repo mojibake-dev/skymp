@@ -231,13 +231,11 @@ fn declarations(s: &Session) -> Result<Vec<Divergence>, DiffError> {
     for client in names {
         for c in &common.divergences {
             let wire = others.checked_mul(c.wire_per_other_client).and_then(|n| n.checked_add(c.wire));
-            let Some(wire) = wire.filter(|w| *w != c.legacy && c.legacy >= 0 && c.wire >= 0 && c.wire_per_other_client >= 0)
-            else {
+            let Some(wire) = wire.filter(|w| {
+                *w != c.legacy && c.legacy >= 0 && c.wire >= 0 && c.wire_per_other_client >= 0 && !c.reason.trim().is_empty()
+            }) else {
                 return Err(DiffError::Session(format!("divergences.yaml: {} needs differing counts >= 0 and a reason", canonical(&c.msg))));
             };
-            if c.reason.trim().is_empty() {
-                return Err(DiffError::Session(format!("divergences.yaml: {} needs differing counts >= 0 and a reason", canonical(&c.msg))));
-            }
             all.push(Divergence {
                 client: client.clone(),
                 msg: c.msg.clone(),

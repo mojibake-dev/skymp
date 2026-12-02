@@ -30,6 +30,12 @@ inline REL::Relocation<std::uintptr_t> QuitShutdownCall{ REL::ID(36544),
 // AE only: the SE ids are unread, and the hooks install on AE
 // runtimes only.
 inline REL::Relocation<std::uintptr_t> CalculateDetection{ REL::ID(37774) };
+// the stamp of an actor's once-a-day package run (Address Library 37712,
+// 0x68d340 on 1.6.1170, by `just addr`): (the reference in rcx, the package
+// in rdx, the day in r8b), passed on to the run-once list's add (11641), then
+// the reference's AddChange with kGameOnlyExtra (TESObjectREFR.h:160), read
+// from Ghidra's listing. AE only: the SE id is unread.
+inline REL::Relocation<std::uintptr_t> RunOnceStamp{ REL::ID(37712) };
 inline REL::Relocation<std::uintptr_t> GetHostileToActor{ REL::ID(37537) };
 // the detection queue's processor (Address Library 42742, 0x7b0710 on
 // 1.6.1170, by `just addr`), which runs CalculateDetection for each queued

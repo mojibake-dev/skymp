@@ -45,6 +45,20 @@ TEST_CASE("A package that holds no ForceGreet, or no place near the player, "
   REQUIRE(ForceGreet::Reach(true, {}) == 0);
 }
 
+TEST_CASE("A once-a-day package run by an actor this game does not simulate "
+          "is not stamped, so the game that takes him runs it afresh; this "
+          "game's player's and its simulated actors' runs are",
+          "[ForceGreet]")
+{
+  // the gate guard's force-greet, once a day, run on the host's engine at
+  // the cell's load before the server's word, and on the other game's copy
+  REQUIRE_FALSE(ForceGreet::StampsRunOnce(false, false));
+  // the same package once this game takes him
+  REQUIRE(ForceGreet::StampsRunOnce(false, true));
+  // a package the engine runs on this game's own player
+  REQUIRE(ForceGreet::StampsRunOnce(true, false));
+}
+
 TEST_CASE("A force-greet refused before any game's word on the guard is kept "
           "for the game that takes him, and dropped for one that makes him a "
           "puppet",

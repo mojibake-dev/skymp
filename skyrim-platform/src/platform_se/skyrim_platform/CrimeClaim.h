@@ -25,6 +25,14 @@ inline bool Claims(bool simulatedHere, bool holdsCrime,
     relayedLevel > 0;
 }
 
+// whether this game claims an actor as the owner warning its player of a
+// theft, as the engine has it: never
+inline bool ClaimsWarner(bool simulatedHere, bool runsStealWarning,
+                         bool relayed, std::int32_t relayedLevel)
+{
+  return false;
+}
+
 // each crime an actor holds, claimed once: First is true for a crime (its
 // address, the engine's own object while the actor holds it) the actor was
 // not claimed for yet, and an actor that holds no crime any more is

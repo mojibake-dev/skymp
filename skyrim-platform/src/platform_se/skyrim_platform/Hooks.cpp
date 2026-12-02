@@ -1907,9 +1907,10 @@ void RunOnceStampReplacement(RE::TESObjectREFR* a_ref,
                                    Hosted::SimulatedHere(id))) {
       const std::uint64_t n = ++g_runOnceSkipped;
       if ((n & (n - 1)) == 0) {
-        logger::info("[verb:npc-talk] a once-a-day run of package {:x} by {:x} "
-                     "not stamped: this game does not simulate it ({} so far)",
-                     a_package ? a_package->GetFormID() : 0, id, n);
+        logger::info(
+          "[verb:npc-talk] a once-a-day run of package {:x} by {:x} "
+          "not stamped: this game does not simulate it ({} so far)",
+          a_package ? a_package->GetFormID() : 0, id, n);
       }
       return;
     }

@@ -784,10 +784,13 @@ public:
   // many items came back
   size_t GiveBackBelongings(MpActor& prisoner, const JailTerm& term,
                             const std::optional<JailOfFaction>& jail);
-  // A take that moved from a container: when the taker is a prisoner and the
-  // container its jail's prisoner-belongings chest, what it took comes off
-  // its own belongings first (MpActor::TakeJailBelonging), so its release
-  // gives back what is still its own and another prisoner's stays theirs
+  // A take that moved from a container: when the container is a crime
+  // faction's prisoner-belongings chest, what was taken comes off the
+  // taker's own belongings first (MpActor::TakeJailBelonging), then off the
+  // other prisoners' whose belongings the chest keeps, the earliest term
+  // first: a take by a player whose stack it was not makes the stack the
+  // taker's. The engine's stolen mark of the take (16059, the chest's
+  // faction) is no part of the match
   void OnJailChestTake(MpActor& taker, const MpObjectReference& container,
                        const Inventory::Entry& taken);
   // A prisoner out of its jail's cell before its end, once it has stood in
@@ -808,6 +811,9 @@ public:
   // The crime faction whose evidence chest (FACT's STOL) this container is,
   // read from the load order's FACT records; 0 for any other container
   uint32_t CrimeFactionOfEvidenceChest(uint32_t container);
+  // The crime faction whose prisoner-belongings chest (FACT's PLCN) this
+  // container is; 0 for any other container
+  uint32_t CrimeFactionOfBelongingsChest(uint32_t container);
   // The engine's confiscation (its walk 16120, at a fine paid with
   // removeStolen as at an arrest's strip): every stack its game marks with
   // an owner moves into the faction's evidence chest, from wherever the

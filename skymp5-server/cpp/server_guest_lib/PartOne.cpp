@@ -270,6 +270,9 @@ struct PartOne::Impl
   // once from the load order's FACT records at the first ask
   // (CrimeFactionOfEvidenceChest)
   std::optional<std::unordered_map<uint32_t, uint32_t>> evidenceChests;
+  // each crime faction's prisoner-belongings chest (FACT's PLCN), the chest
+  // to its faction
+  std::optional<std::unordered_map<uint32_t, uint32_t>> belongingsChests;
 
   // every player actor's ground speed budget (the rule is Rust's, ADR-020)
   rust::Box<skymp::rules::MovementBudgets> movementBudgets =
@@ -10788,6 +10791,43 @@ uint32_t PartOne::CrimeFactionOfEvidenceChest(uint32_t container)
   return it == pImpl->evidenceChests->end() ? 0 : it->second;
 }
 
+uint32_t PartOne::CrimeFactionOfBelongingsChest(uint32_t container)
+{
+  if (!HasEspm()) {
+    return 0;
+  }
+  if (!pImpl->belongingsChests) {
+    auto& chests = pImpl->belongingsChests.emplace();
+    auto& browser = GetEspm().GetBrowser();
+    auto& cache = worldState.GetEspmCache();
+    const auto byFile = browser.GetRecordsByType("FACT");
+    for (size_t i = 0; i < byFile.size(); ++i) {
+      const auto* mapping = browser.GetCombMapping(i);
+      if (!mapping || !byFile[i]) {
+        continue;
+      }
+      for (const auto* rec : *byFile[i]) {
+        const auto* fact = espm::Convert<espm::FACT>(rec);
+        if (!fact) {
+          continue;
+        }
+        const auto data = fact->GetData(cache);
+        if (data.playerBelongingsChest == 0) {
+          continue;
+        }
+        chests[espm::utils::GetMappedId(data.playerBelongingsChest,
+                                        *mapping)] =
+          espm::utils::GetMappedId(rec->GetId(), *mapping);
+      }
+    }
+    spdlog::info("[verb:jail] {} crime faction belongings chest(s) read from "
+                 "the load order's FACT records",
+                 chests.size());
+  }
+  const auto it = pImpl->belongingsChests->find(container);
+  return it == pImpl->belongingsChests->end() ? 0 : it->second;
+}
+
 bool PartOne::OnConfiscation(MpActor& player, MpObjectReference& chest,
                              const Inventory::Entry& entry)
 {
@@ -11005,20 +11045,74 @@ void PartOne::OnJailChestTake(MpActor& taker,
                               const MpObjectReference& container,
                               const Inventory::Entry& taken)
 {
-  const auto record = taker.GetCrimeRecord();
-  if (!record.jail || taken.count == 0) {
+  const uint32_t faction =
+    CrimeFactionOfBelongingsChest(container.GetFormId());
+  if (faction == 0 || taken.count == 0) {
     return;
   }
-  const auto jail =
-    JailOf(record.jail->faction.ToFormId(worldState.espmFiles));
-  if (!jail || jail->belongingsChest != container.GetFormId()) {
+  // the engine's take from the chest marks the taken stack with the chest's
+  // owner (16059, kSteal), the hold's crime faction (what 267e8 m:c1c1cc5f);
+  // the strip put the stack unmarked, so the mark is no part of whose it was
+  Inventory::Entry stack = taken;
+  if (stack.ownerId == faction) {
+    stack.ownerId.reset();
+  }
+  const auto keepsHere = [&](const MpActor& actor) {
+    const auto record = actor.GetCrimeRecord();
+    if (!record.jail) {
+      return false;
+    }
+    const auto jail =
+      JailOf(record.jail->faction.ToFormId(worldState.espmFiles));
+    return jail && jail->belongingsChest == container.GetFormId();
+  };
+  // the taker's own first, then the stacks of every other prisoner whose
+  // belongings this chest keeps, the earliest term first: a take by a player
+  // whose stack it was not makes the stack the taker's, and its prisoner's
+  // release gives back only what is still its own
+  uint32_t left = taken.count;
+  const auto takeOff = [&](MpActor& prisoner) {
+    Inventory::Entry part = stack;
+    part.count = left;
+    const uint32_t off = prisoner.TakeJailBelonging(part);
+    left -= off;
+    return off;
+  };
+  if (keepsHere(taker)) {
+    const uint32_t off = takeOff(taker);
+    spdlog::info("[verb:jail] {:x} takes {} of {:x} back from its belongings "
+                 "chest {:x}: {} off its own belongings",
+                 taker.GetFormId(), taken.count, taken.baseId,
+                 container.GetFormId(), off);
+  }
+  if (left == 0) {
     return;
   }
-  const uint32_t off = taker.TakeJailBelonging(taken);
-  spdlog::info("[verb:jail] {:x} takes {} of {:x} back from its belongings "
-               "chest {:x}: {} off its own belongings, {} of another's",
-               taker.GetFormId(), taken.count, taken.baseId,
-               container.GetFormId(), off, taken.count - off);
+  std::vector<MpActor*> holders;
+  for (uint32_t id : worldState.LoadedFormIds(0xff)) {
+    auto& form = worldState.LookupFormById(id);
+    MpActor* actor = form ? form->AsActor() : nullptr;
+    if (actor && actor != &taker && keepsHere(*actor)) {
+      holders.push_back(actor);
+    }
+  }
+  std::sort(holders.begin(), holders.end(), [](MpActor* a, MpActor* b) {
+    const auto termA = *a->GetCrimeRecord().jail;
+    const auto termB = *b->GetCrimeRecord().jail;
+    return termA.releaseAt - termA.days < termB.releaseAt - termB.days;
+  });
+  for (MpActor* holder : holders) {
+    if (left == 0) {
+      break;
+    }
+    const uint32_t off = takeOff(*holder);
+    if (off > 0) {
+      spdlog::info("[verb:jail] {:x} takes {} of {:x} from {:x}'s belongings "
+                   "in {:x}: the taker's now, off its prisoner's belongings",
+                   taker.GetFormId(), off, taken.baseId, holder->GetFormId(),
+                   container.GetFormId());
+    }
+  }
 }
 
 size_t PartOne::GiveBackBelongings(MpActor& prisoner, const JailTerm& term,

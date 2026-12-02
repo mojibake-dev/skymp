@@ -4344,6 +4344,28 @@ mod tests {
         }
     }
 
+    // a crime witness's claim names the actor alone: the crime is the one the
+    // claimant's own engine handed the actor's copy, and the server's gate is
+    // the actor's host's last word that it sees the claimant
+    #[test]
+    fn a_crime_claim_names_no_form() {
+        use wire_schema::skymp::CLAIM_CRIME;
+        assert_eq!(validate_server(&purposed(Some(CLAIM_CRIME), None, None, None)), Ok(()));
+        let release = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_CRIME), ..Default::default() });
+        assert_eq!(validate_server(&release), Ok(()));
+        let refused = [
+            purposed(Some(CLAIM_CRIME), Some(0x267eb), None, None),
+            purposed(Some(CLAIM_CRIME), None, Some(0xd198b), None),
+            purposed(Some(CLAIM_CRIME), None, None, Some(0x3839b)),
+            purposed(Some(CLAIM_CRIME + 1), None, None, None),
+        ];
+        for m in refused {
+            assert_eq!(validate_server(&m), Err(Reject::Range), "{m:?}");
+        }
+        let said = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_CRIME), why: Some(1), ..Default::default() });
+        assert_eq!(validate_server(&said), Err(Reject::Range));
+    }
+
     proptest! {
         // any purpose and any forms: a verdict, never a panic, and the
         // verdict the shape gives

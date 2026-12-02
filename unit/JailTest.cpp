@@ -916,6 +916,19 @@ void ReportAs(PartOne& p, Networking::UserId user, MpActor& me,
   p.GetActionListener().OnUpdateMovement(raw, msg);
 }
 
+// a take as a player's game reports it, its stack marked with an owner as
+// the engine marks a take from an owned container (16059, kSteal)
+void TakeAs(PartOne& p, Networking::UserId user, uint32_t baseId,
+            uint32_t count, uint32_t target, uint32_t owner)
+{
+  DoMessage(p, user,
+            nlohmann::json{ { "t", MsgType::TakeItem },
+                            { "baseId", baseId },
+                            { "count", count },
+                            { "target", target },
+                            { "ownerId", owner } });
+}
+
 void PutAs(PartOne& p, Networking::UserId user, uint32_t baseId,
            uint32_t count, uint32_t target,
            std::optional<float> health = std::nullopt)
@@ -1087,6 +1100,114 @@ TEST_CASE("A prisoner's own take from its hold's belongings chest comes off "
   REQUIRE(first.GetInventory().GetItemCount(kGold) == firstHeld);
   REQUIRE(second.GetInventory().GetItemCount(kGold) == secondHeld);
   REQUIRE(chest.GetInventory().GetItemCount(kGold) == inChestBefore);
+
+  if (oldLock) {
+    chest.SetLock(*oldLock);
+  }
+  DoDisconnect(p, 1);
+  p.DestroyActor(kSecondPrisoner);
+  Leave(p);
+}
+
+TEST_CASE("A prisoner's own take back from its belongings chest, marked with "
+          "the hold's faction as the engine marks it, comes off its own "
+          "belongings",
+          "[Jail][espm]")
+{
+  constexpr uint32_t kArrow = 0x1397d;
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 20.f);
+  auto& first = Arrive(p);
+  first.AddItem(kArrow, 10);
+  const auto jail = p.JailOf(kFalkreath);
+  REQUIRE(jail.has_value());
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+
+  REQUIRE(p.OnCrimeGold(first, kFalkreath, 100, 0));
+  Arrest(p, kFalkreath, 1);
+  Put(p, kArrow, 10, kBelongings);
+  REQUIRE(first.GetCrimeRecord().jail->belongings.GetItemCount(kArrow) == 10);
+  ServeInCell(p, first, *jail);
+
+  // its lock picked, the chest opened in the cell: the engine's take marks
+  // the ten with the chest's owner, Falkreath's crime faction
+  const auto oldLock = chest.GetLock();
+  chest.SetLock(MpChangeFormREFR::Lock{});
+  Report(p, first, jail->landingWorldOrCell,
+         chest.GetPos() + NiPoint3{ 50.f, 0.f, 0.f });
+  chest.Activate(first);
+  REQUIRE(chest.IsContainerOccupant(&first));
+  TakeAs(p, 0, kArrow, 10, kBelongings, kFalkreath);
+  chest.Activate(first);
+  REQUIRE(first.GetCrimeRecord().jail->belongings.GetItemCount(kArrow) == 0);
+
+  if (oldLock) {
+    chest.SetLock(*oldLock);
+  }
+  Leave(p);
+}
+
+TEST_CASE("Another player's take from a hold's belongings chest comes off the "
+          "owning prisoner's belongings, so a later strip's stack of the same "
+          "kind is not given to that prisoner at its release",
+          "[Jail][espm]")
+{
+  constexpr uint32_t kArrow = 0x1397d;
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 20.f);
+  auto& first = Arrive(p);
+  DoConnect(p, 1);
+  p.CreateActor(kSecondPrisoner, kInFalkreath, 0, kTamriel);
+  p.SetUserActor(1, kSecondPrisoner);
+  auto& second = p.worldState.GetFormAt<MpActor>(kSecondPrisoner);
+  p.Messages().clear();
+  first.AddItem(kArrow, 10);
+  second.AddItem(kArrow, 10);
+  const uint32_t firstHeld = first.GetInventory().GetItemCount(kArrow);
+  const auto jail = p.JailOf(kFalkreath);
+  REQUIRE(jail.has_value());
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  const uint32_t inChestBefore = chest.GetInventory().GetItemCount(kArrow);
+
+  // the first is jailed, its ten arrows stripped into the chest
+  REQUIRE(p.OnCrimeGold(first, kFalkreath, 100, 0));
+  Arrest(p, kFalkreath, 1);
+  Put(p, kArrow, 10, kBelongings);
+  ServeInCell(p, first, *jail);
+  REQUIRE(chest.GetInventory().GetItemCount(kArrow) == inChestBefore + 10);
+
+  // the second, free, picks the chest's lock and takes the ten: its engine
+  // marks them with the chest's owner; they are the second's now
+  const auto oldLock = chest.GetLock();
+  chest.SetLock(MpChangeFormREFR::Lock{});
+  ReportAs(p, 1, second, jail->landingWorldOrCell,
+           chest.GetPos() + NiPoint3{ 50.f, 0.f, 0.f });
+  chest.Activate(second);
+  REQUIRE(chest.IsContainerOccupant(&second));
+  TakeAs(p, 1, kArrow, 10, kBelongings, kFalkreath);
+  chest.Activate(second);
+  REQUIRE(chest.GetInventory().GetItemCount(kArrow) == inChestBefore);
+  REQUIRE(first.GetCrimeRecord().jail->belongings.GetItemCount(kArrow) == 0);
+
+  // then the second is jailed by the same hold, its own plain ten stripped
+  // into the same chest (the marked ten go to the evidence chest, the
+  // engine's walk's)
+  REQUIRE(p.OnCrimeGold(second, kFalkreath, 100, 0));
+  DoMessage(p, 1,
+            nlohmann::json{ { "t", MsgType::Arrest },
+                            { "faction", kFalkreath },
+                            { "days", 1 } });
+  PutAs(p, 1, kArrow, 10, kBelongings);
+  REQUIRE(chest.GetInventory().GetItemCount(kArrow) == inChestBefore + 10);
+
+  // the first, served and moved out by its own game, gets none of them
+  clock.Set(21.01f);
+  REQUIRE(p.ReleaseIfServed(first));
+  const NiPoint3 outside = jail->releasePos + NiPoint3{ 40.f, 0.f, 0.f };
+  Report(p, first, jail->releaseWorldOrCell, outside);
+  REQUIRE(p.ReleaseIfServed(first));
+  REQUIRE(first.GetInventory().GetItemCount(kArrow) == firstHeld - 10);
+  REQUIRE(chest.GetInventory().GetItemCount(kArrow) == inChestBefore + 10);
 
   if (oldLock) {
     chest.SetLock(*oldLock);

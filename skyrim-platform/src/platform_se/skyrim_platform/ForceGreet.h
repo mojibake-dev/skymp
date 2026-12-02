@@ -22,6 +22,14 @@ inline bool Refuse(bool forceGreet, bool simulatedHere)
   return forceGreet && !simulatedHere;
 }
 
+// whether an actor's run of a once-a-day package is stamped on this game:
+// the engine stamps every run it completes, whichever game simulates the
+// actor
+inline bool StampsRunOnce(bool isPlayer, bool simulatedHere)
+{
+  return true;
+}
+
 // one location input of a package, as the reach reads it: whether it is a
 // place near the player (a PackageLocation near a reference that is the
 // player), and its radius in units

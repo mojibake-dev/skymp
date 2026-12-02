@@ -12,6 +12,7 @@
 #include "CellLeftHoursBinding.h"
 #include "ChangeFormRecordBinding.h"
 #include "ConsoleCommandsAllowedBinding.h"
+#include "CrimeRecordBinding.h"
 #include "CustomPropertyBinding.h"
 #include "EquipmentBinding.h"
 #include "GameTimeBinding.h"
@@ -90,6 +91,7 @@ PropertyBindingFactory::CreateStandardPropertyBindings()
   result["respawnPercentages"] = std::make_shared<RespawnPercentagesBinding>();
   result["runningEffects"] = std::make_shared<RunningEffectsBinding>();
   result["shouts"] = std::make_shared<ShoutsBinding>();
+  result["crimeRecord"] = std::make_shared<CrimeRecordBinding>();
   // ADR-068 rung 4: the journal's world globals and alias fills
   result["worldGlobals"] = std::make_shared<WorldGlobalsBinding>();
   result["aliasFills"] = std::make_shared<AliasFillsBinding>();

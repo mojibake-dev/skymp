@@ -149,3 +149,24 @@ test("a platform without the scan's export claims nothing", () => {
     Date.now = realNow;
   }
 });
+
+test("a poll inside a quarter second asks nothing; a witness this game knows no server id of sends no claim and no release; one whose form is gone here counts as quiet", () => {
+  Date.now = () => clock;
+  try {
+    const DYNAMIC = 0xff000123;
+    const s = seat(new Set([GUARD, CITIZEN, DYNAMIC]));
+    tick(s, 1000);
+    const asked = s.asked.length;
+    tick(s, 100);
+    assert.equal(s.asked.length, asked);
+    s.answer.claim = [DYNAMIC, CITIZEN];
+    s.answer.holding = [];
+    tick(s, 250);
+    assert.deepEqual(s.sent.map((m) => [m.claim, m._refrId]), [[true, CITIZEN]]);
+    // neither form is found here (no fight, no dialogue): both quiet, and after 10 s the citizen's release alone goes
+    tick(s, 10000);
+    assert.deepEqual(s.sent.map((m) => [m.claim, m._refrId]), [[true, CITIZEN], [false, CITIZEN]]);
+  } finally {
+    Date.now = realNow;
+  }
+});

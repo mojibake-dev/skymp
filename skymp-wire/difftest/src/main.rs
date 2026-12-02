@@ -1052,6 +1052,32 @@ mod tests {
     }
 
     #[test]
+    fn a_common_divergence_counts_once_more_for_each_other_client() {
+        // the player's own globals at login, and one word for each other
+        // player's figure (MpActor::SendFigureGlobalsTo at sight): one per
+        // client alone, three per client beside two others
+        let dir = std::env::temp_dir().join(format!("difftest-per-other-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("s.yaml");
+        let session = |clients: &str| format!("id: t\nclients:\n{clients}steps:\n  - {{client: c1, move: {{dx: 1}}}}\n");
+        let globals_at = |clients: &str| -> Vec<(String, i64)> {
+            std::fs::write(&path, session(clients)).expect("write");
+            let s = load_session(&path).expect("parse");
+            declarations(&s)
+                .expect("declarations")
+                .into_iter()
+                .filter(|d| d.msg == json!({"t": 45}))
+                .map(|d| (d.client, d.wire))
+                .collect()
+        };
+        assert_eq!(globals_at("  c1: {profile_id: 1}\n"), vec![("c1".to_string(), 1)]);
+        assert_eq!(
+            globals_at("  c1: {profile_id: 1}\n  c2: {profile_id: 2}\n  c3: {profile_id: 3}\n"),
+            vec![("c1".to_string(), 3), ("c2".to_string(), 3), ("c3".to_string(), 3)]
+        );
+    }
+
+    #[test]
     fn common_divergences_apply_to_every_client() {
         let s = load_session(&smoke_path()).expect("smoke");
         let all = declarations(&s).expect("declarations");

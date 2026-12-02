@@ -124,12 +124,15 @@ inline std::uintptr_t HelloPlayer(const Candidate& speaker,
 
 // the acting scope a hello's call runs in (PlayerContext::t_scopeFigure),
 // given the address of the figure it greets (0 for the engine's own player)
-// and the scope it was called in
+// and the scope it was called in: the figure it greets, so the line its
+// greeting picks (19519, inside the greeting 37367, which the hello calls)
+// answers its conditions about the player (GetPCIsRace, GetPCIsSex,
+// GetPCInFaction, the player as subject or parameter) with that figure
+// (ADR-094); the scope it was called in when it greets the engine's own player
 inline std::uintptr_t HelloScope(std::uintptr_t helloFigure,
                                  std::uintptr_t outerScope)
 {
-  (void)helloFigure;
-  return outerScope;
+  return helloFigure != 0 ? helloFigure : outerScope;
 }
 
 // an NPC's greeting (the hello): the function that greets (Address Library

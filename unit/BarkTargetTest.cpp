@@ -135,6 +135,19 @@ TEST_CASE("A guard's greeting line picked inside his hello of a guest's "
   REQUIRE(PlayerContext::Choose(e) == kGuestFigure);
 }
 
+TEST_CASE("A hello that greets the host's own player keeps the scope it "
+          "was called in, so its line stays about the host's player",
+          "[BarkTarget][PlayerContext]")
+{
+  PlayerContext::Evaluation e;
+  e.enginePlayer = kHostPlayer;
+  e.scopeFigure = BarkTarget::HelloScope(0, 0);
+  e.action = kGuard;
+  e.target = kHostPlayer;
+  REQUIRE(PlayerContext::Choose(e) == kHostPlayer);
+  REQUIRE(BarkTarget::HelloScope(0, kGuestFigure) == kGuestFigure);
+}
+
 TEST_CASE("A hello's tests stay about the host's player when it stands "
           "nearest, on a tie, or with no figure",
           "[BarkTarget]")

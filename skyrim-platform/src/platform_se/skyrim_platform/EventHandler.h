@@ -124,6 +124,7 @@ public:
   // the engine's), hooked in Hooks.cpp
   static void OnArrest(RE::PlayerCharacter* player, RE::TESFaction* faction);
   static void OnServePrisonTime(RE::PlayerCharacter* player);
+  static void OnEscape(uint32_t factionId);
   static void OnCrimeGoldChanged(const RE::TESFaction* faction);
   // the engine's fine (PayFine): its own crime gold change is held back
   // while it runs, and one crimeGold event follows it carrying the gold it

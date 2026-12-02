@@ -681,6 +681,104 @@ TEST_CASE("An arrest reported while a term stands keeps that term for the "
   Leave(p);
 }
 
+namespace {
+// a skill's progress entry by the engine's skill index (0 OneHanded to 17
+// Enchanting), at level 20
+ActorValueRecord::Skill Progress(uint8_t index, float xp)
+{
+  return ActorValueRecord::Skill{ index, 20.f, xp, 500.f };
+}
+
+float XpOf(const MpActor& actor, uint8_t index)
+{
+  const auto record = actor.GetActorValueRecord();
+  REQUIRE(record.has_value());
+  for (const auto& s : record->skills) {
+    if (s.skill == index) {
+      return s.xp;
+    }
+  }
+  return -1.f;
+}
+
+float LevelOf(const MpActor& actor, uint8_t index)
+{
+  const auto record = actor.GetActorValueRecord();
+  REQUIRE(record.has_value());
+  for (const auto& s : record->skills) {
+    if (s.skill == index) {
+      return s.level;
+    }
+  }
+  return -1.f;
+}
+
+constexpr uint8_t kOneHandedIndex = 0, kArcheryIndex = 2, kBlockIndex = 3,
+                  kSneakIndex = 9;
+
+void SetProgress(MpActor& prisoner)
+{
+  ActorValueRecord record;
+  record.skills = { Progress(kOneHandedIndex, 5.f),
+                    Progress(kArcheryIndex, 2.f), Progress(kBlockIndex, 0.f),
+                    Progress(kSneakIndex, 9.f) };
+  REQUIRE(prisoner.SetActorValueRecord(record));
+}
+}
+
+TEST_CASE("A served term's end costs the prisoner the skill progress its "
+          "engine's serve would: the hold's bounty times "
+          "fCrimeGoldSkillPenaltyMult passes, each zeroing the least "
+          "progress above 0, no level dropping, once; an escape costs none",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  p.SetLevelingEnabled(true);
+  PinnedClock clock(p, 20.f);
+  auto& prisoner = Arrive(p);
+  SetProgress(prisoner);
+  const auto falkreath =
+    FormDesc::FromFormId(kFalkreath, p.worldState.espmFiles);
+  prisoner.SetCrimeGold(falkreath, 0, 25);
+  Arrest(p, kFalkreath, 1);
+  const auto jail = p.JailOf(kFalkreath);
+  REQUIRE(jail.has_value());
+  ServeInCell(p, prisoner, *jail);
+
+  // the day passed: a bounty of 25 is two passes, the 2 and then the 5;
+  // the 9 and the skill with none stay, and no level moves
+  clock.Set(21.01f);
+  REQUIRE(p.ReleaseIfServed(prisoner));
+  REQUIRE(XpOf(prisoner, kArcheryIndex) == 0.f);
+  REQUIRE(XpOf(prisoner, kOneHandedIndex) == 0.f);
+  REQUIRE(XpOf(prisoner, kSneakIndex) == Catch::Approx(9.f));
+  REQUIRE(XpOf(prisoner, kBlockIndex) == 0.f);
+  REQUIRE(LevelOf(prisoner, kOneHandedIndex) == 20.f);
+  REQUIRE(LevelOf(prisoner, kSneakIndex) == 20.f);
+  // the bounty the passes spent is the hold's no more, as the engine's
+  // release clears it after its serve
+  REQUIRE(!prisoner.GetCrimeRecord().Find(falkreath));
+
+  // a login before the release is told served again and costs nothing more
+  p.TellJailTermAtLogin(prisoner);
+  REQUIRE(XpOf(prisoner, kSneakIndex) == Catch::Approx(9.f));
+
+  // an escape: its own game's report ends the next term before its end, and
+  // no progress goes
+  REQUIRE(p.OnJailEscape(prisoner, kFalkreath));
+  SetProgress(prisoner);
+  prisoner.SetCrimeGold(falkreath, 0, 25);
+  Arrest(p, kFalkreath, 1);
+  ServeInCell(p, prisoner, *jail);
+  REQUIRE(p.OnJailEscape(prisoner, kFalkreath));
+  clock.Set(23.f);
+  REQUIRE(!p.ReleaseIfServed(prisoner));
+  REQUIRE(XpOf(prisoner, kArcheryIndex) == Catch::Approx(2.f));
+  REQUIRE(XpOf(prisoner, kOneHandedIndex) == Catch::Approx(5.f));
+  p.SetLevelingEnabled(false);
+  Leave(p);
+}
+
 TEST_CASE("A jail term stored with the old arrived mark loads, and is written "
           "without it",
           "[Jail]")

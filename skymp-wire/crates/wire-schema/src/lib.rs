@@ -1211,12 +1211,12 @@ const TABLE: [Row; 99] = [
     row("JailEscape", 90, 16, C2S),
 ];
 
-/// Wire ids in use: one past the last variant.
-/// Wire ids in use: one past the last variant, the table's length (the
-/// assertion below
-/// pins the two together).
-pub const WIRE_IDS: u32 = 98;
-const _: () = assert!(TABLE.len() == 99, "WIRE_IDS is the table's length");
+/// Wire ids in use: one past the last variant, the table's length, so a row
+/// added to the table is a wire id the decode takes.
+#[allow(clippy::as_conversions)]
+pub const WIRE_IDS: u32 = TABLE.len() as u32;
+#[allow(clippy::as_conversions)]
+const _: () = assert!(WIRE_IDS as usize == TABLE.len(), "WIRE_IDS is the table's length");
 
 /// The wire id of the first SkyMP variant; `wire id = MsgType + SKYMP_OFFSET`.
 pub const SKYMP_OFFSET: u32 = 8;

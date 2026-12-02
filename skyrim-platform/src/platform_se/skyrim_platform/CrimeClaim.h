@@ -44,14 +44,10 @@ inline bool ClaimsWarner(bool simulatedHere, bool runsStealWarning,
 // crime gold in the guard's crime faction) answers yes, seen by it as its
 // host last relayed. Only the guard's own AI update asks that test, and a
 // copy's AI is off
-inline bool ClaimsWanted(bool simulatedHere, bool arrestsOnSight,
-                         bool relayed, std::int32_t relayedLevel)
+inline bool ClaimsWanted(bool simulatedHere, bool arrestsOnSight, bool relayed,
+                         std::int32_t relayedLevel)
 {
-  (void)simulatedHere;
-  (void)arrestsOnSight;
-  (void)relayed;
-  (void)relayedLevel;
-  return false;
+  return !simulatedHere && arrestsOnSight && relayed && relayedLevel > 0;
 }
 
 // whether a claimed actor is still reacting to this game's player's crime:
@@ -60,15 +56,15 @@ inline bool ClaimsWanted(bool simulatedHere, bool arrestsOnSight,
 // include/RE/T/TESPackage.h:58 kAlarm)
 inline bool Holds(bool holdsCrime, bool runsStealWarning, bool runsAlarm)
 {
-  (void)runsAlarm;
-  return holdsCrime || runsStealWarning;
+  return holdsCrime || runsStealWarning || runsAlarm;
 }
 
 // each crime an actor holds, claimed once: First is true for a crime (its
 // address, the engine's own object while the actor holds it) the actor was
 // not claimed for yet, and an actor that holds no crime any more is
 // forgotten (Clear), so a later crime at the same address is a new one. Not
-// thread-safe: its user runs it on the game thread alone
+// thread-safe: its user runs it from SKSE's task queue alone, one scan at a
+// time
 class Once
 {
 public:

@@ -36,6 +36,12 @@ inline REL::Relocation<std::uintptr_t> CalculateDetection{ REL::ID(37774) };
 // the reference's AddChange with kGameOnlyExtra (TESObjectREFR.h:160), read
 // from Ghidra's listing. AE only: the SE id is unread.
 inline REL::Relocation<std::uintptr_t> RunOnceStamp{ REL::ID(37712) };
+// a guard's arrest-on-sight test of a target (Address Library 39748,
+// 0x70aad0 on 1.6.1170, by `just addr`): (the guard in rcx, the target in
+// rdx), a byte out, 1 for yes; it answers no for any target but the
+// PlayerCharacter singleton, read from Ghidra's decompile. AE only: the SE id
+// is unread.
+inline REL::Relocation<std::uintptr_t> ArrestOnSight{ REL::ID(39748) };
 inline REL::Relocation<std::uintptr_t> GetHostileToActor{ REL::ID(37537) };
 // the detection queue's processor (Address Library 42742, 0x7b0710 on
 // 1.6.1170, by `just addr`), which runs CalculateDetection for each queued

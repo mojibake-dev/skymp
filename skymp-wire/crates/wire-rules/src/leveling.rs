@@ -93,6 +93,10 @@ pub const XP_PER_SKILL_RANK: f32 = 1.0;
 pub const XP_LEVEL_UP_BASE: f32 = 75.0;
 /// fXPLevelUpMult.
 pub const XP_LEVEL_UP_MULT: f32 = 25.0;
+/// fCrimeGoldSkillPenaltyMult: the jail serve's passes of skill penalty per
+/// gold of the hold's bounty (fn 41568's read of 1.6.1170: the binary's 0.1;
+/// no plugin of the load order overrides it).
+pub const CRIME_GOLD_SKILL_PENALTY_MULT: f32 = 0.1;
 /// A skill's floor: where a Legendary reset puts it and where every skill
 /// starts before the racial bonus.
 pub const SKILL_FLOOR: u8 = 15;
@@ -416,6 +420,38 @@ impl Progress {
         Ok(events)
     }
 
+    /// The jail serve's skill penalty, as fn 41568 reads on 1.6.1170: the
+    /// hold's `bounty` times
+    /// [`CRIME_GOLD_SKILL_PENALTY_MULT`] passes, truncated; each pass sets to 0
+    /// the experience toward the next level of the skill whose experience is
+    /// the least above 0 (the first in ActorValue order among equals), until
+    /// no skill has any. No level moves and the character is untouched.
+    /// Returns the skills zeroed, in order.
+    pub fn apply_jail_penalty(&mut self, bounty: u32) -> Vec<Skill> {
+        let passes = (f64::from(bounty) * f64::from(CRIME_GOLD_SKILL_PENALTY_MULT)).floor();
+        let mut zeroed = Vec::new();
+        let mut pass: u32 = 1;
+        while f64::from(pass) <= passes {
+            let least = Skill::ALL.iter().copied().fold(None, |best: Option<(Skill, f32)>, skill| {
+                let xp = self.skill(skill).xp;
+                if !xp.is_finite() || xp <= 0.0 {
+                    return best;
+                }
+                match best {
+                    Some((_, least)) if least <= xp => best,
+                    _ => Some((skill, xp)),
+                }
+            });
+            let Some((skill, _)) = least else { break };
+            if let Some(slot) = self.skills.get_mut(usize::from(skill.index())) {
+                slot.xp = 0.0;
+            }
+            zeroed.push(skill);
+            pass = pass.saturating_add(1);
+        }
+        zeroed
+    }
+
     /// `gain` skill-level experience to the character, each threshold met a
     /// level, recorded in `events`.
     fn credit_character(&mut self, gain: f32, events: &mut Vec<Event>) {
@@ -661,5 +697,52 @@ mod tests {
         table.set(Skill::Smithing, Constants { use_mult: f32::NAN, use_offset: 0.0, improve_mult: 0.25, improve_offset: 300.0 });
         assert_eq!(table.constants(Skill::Smithing).use_mult, 160.0);
         assert_eq!(Table::default(), Table::uesp());
+    }
+
+    /// a skill's experience in a standing
+    fn with_xp(skills: &mut [SkillProgress; 18], skill: Skill, xp: f32) {
+        if let Some(slot) = skills.get_mut(usize::from(skill.index())) {
+            slot.xp = xp;
+        }
+    }
+
+    /// progresses 5 (One-handed), 2 (Archery), 0 (Block) and 9 (Sneak) at
+    /// level 20
+    fn jailed_standing() -> Progress {
+        let mut skills = [SkillProgress { level: 20, xp: 0.0 }; 18];
+        for (skill, xp) in [(Skill::OneHanded, 5.0), (Skill::Archery, 2.0), (Skill::Block, 0.0), (Skill::Sneak, 9.0)] {
+            with_xp(&mut skills, skill, xp);
+        }
+        Progress::from_record(skills, Character { level: 10, xp: 40.0 })
+    }
+
+    #[test]
+    fn a_served_terms_penalty_zeroes_the_least_progress_a_pass_its_bounty_times_the_mult_truncated() {
+        let mut p = jailed_standing();
+        // 25 gold: two passes, the 2 and then the 5; the 9 stays, no level moves, the character untouched
+        assert_eq!(p.apply_jail_penalty(25), vec![Skill::Archery, Skill::OneHanded]);
+        assert_eq!(p.skill(Skill::Sneak), SkillProgress { level: 20, xp: 9.0 });
+        assert_eq!(p.skill(Skill::OneHanded), SkillProgress { level: 20, xp: 0.0 });
+        assert_eq!(p.skill(Skill::Archery), SkillProgress { level: 20, xp: 0.0 });
+        assert_eq!(p.skill(Skill::Block), SkillProgress { level: 20, xp: 0.0 });
+        assert_eq!(p.character, Character { level: 10, xp: 40.0 });
+        // 30 gold: three passes take all three
+        let mut p = jailed_standing();
+        assert_eq!(p.apply_jail_penalty(30), vec![Skill::Archery, Skill::OneHanded, Skill::Sneak]);
+        // under 10 gold costs nothing; a bounty past every progress stops when none is left
+        let mut p = jailed_standing();
+        assert!(p.apply_jail_penalty(9).is_empty());
+        assert_eq!(p, jailed_standing());
+        assert_eq!(p.apply_jail_penalty(u32::MAX).len(), 3);
+    }
+
+    #[test]
+    fn a_served_terms_penalty_takes_the_first_skill_in_actor_value_order_among_equal_progresses() {
+        let mut skills = [SkillProgress { level: 30, xp: 0.0 }; 18];
+        with_xp(&mut skills, Skill::Enchanting, 4.0);
+        with_xp(&mut skills, Skill::Smithing, 4.0);
+        let mut p = Progress::from_record(skills, Character { level: 1, xp: 0.0 });
+        assert_eq!(p.apply_jail_penalty(10), vec![Skill::Smithing]);
+        assert_eq!(p.skill(Skill::Enchanting).xp, 4.0);
     }
 }

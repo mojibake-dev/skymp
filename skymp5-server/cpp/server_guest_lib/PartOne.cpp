@@ -11141,6 +11141,60 @@ size_t PartOne::GiveBackBelongings(MpActor& prisoner, const JailTerm& term,
   return returned;
 }
 
+size_t PartOne::ApplyJailSkillPenalty(MpActor& prisoner,
+                                      const FormDesc& faction)
+{
+  const auto crime = prisoner.GetCrimeRecord();
+  const CrimeGold* held = crime.Find(faction);
+  const uint64_t bounty =
+    held ? static_cast<uint64_t>(held->violent) + held->nonViolent : 0;
+  if (!pImpl->levelingEnabled || bounty == 0) {
+    return 0;
+  }
+  auto record = prisoner.GetActorValueRecord();
+  if (!record) {
+    spdlog::info("[verb:jail] {:x}'s served term by {} costs no skill "
+                 "progress: no actor values record yet",
+                 prisoner.GetFormId(), faction.ToString());
+    return 0;
+  }
+  const auto [skills, character] = LevelingStanding(*record);
+  const rust::Slice<const skymp::rules::LevelingSkill> slice(skills.data(),
+                                                             skills.size());
+  const auto outcome = pImpl->leveling->apply_jail_penalty(
+    slice, character,
+    static_cast<uint32_t>(std::min<uint64_t>(bounty, UINT32_MAX)));
+  std::string zeroed;
+  size_t zeroedCount = 0;
+  for (const auto& s : outcome.skills) {
+    const uint8_t index = static_cast<uint8_t>(s.skill_av - kFirstSkillAv);
+    auto it = std::find_if(
+      record->skills.begin(), record->skills.end(),
+      [&](const ActorValueRecord::Skill& r) { return r.skill == index; });
+    if (it != record->skills.end() && it->xp > 0.f && s.xp == 0.f) {
+      zeroed += fmt::format("{}{} ({:.1f})", zeroed.empty() ? "" : ", ",
+                            s.skill_av, it->xp);
+      ++zeroedCount;
+      it->xp = 0.f;
+    }
+  }
+  // the bounty the serve's passes spent is the hold's no more, as the
+  // engine's release clears it after its serve (40661): a later served tell
+  // (a login before the release) finds none and costs nothing
+  prisoner.SetCrimeGold(faction, 0, 0);
+  if (zeroedCount > 0) {
+    prisoner.SetActorValueRecord(*record);
+    prisoner.SendActorValueRecord();
+  }
+  spdlog::info("[verb:jail] {:x}'s served term by {}: the bounty of {} costs "
+               "the skill progress of {} skill(s){}{} (fn 41568's rule, "
+               "fCrimeGoldSkillPenaltyMult), no level dropping; the hold's "
+               "bounty cleared on the record",
+               prisoner.GetFormId(), faction.ToString(), bounty, zeroedCount,
+               zeroed.empty() ? "" : ": ", zeroed);
+  return zeroedCount;
+}
+
 bool PartOne::ReleaseIfServed(MpActor& prisoner)
 {
   const auto record = prisoner.GetCrimeRecord();
@@ -11166,6 +11220,7 @@ bool PartOne::ReleaseIfServed(MpActor& prisoner)
     if (pImpl->jailServedTold.count(prisoner.GetFormId())) {
       return false;
     }
+    ApplyJailSkillPenalty(prisoner, term.faction);
     return TellJailTerm(prisoner);
   }
 

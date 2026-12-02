@@ -20,7 +20,10 @@ import { MsgType } from "../../messages";
 // SCHEMA_VERSION 76 a purpose 3 is a force-greet (`package`: the actor's
 // ForceGreet package as its host reports it running), which this game's
 // engine runs for this player; the server grants it with a talk's gates but
-// the reach.
+// the reach. Since SCHEMA_VERSION 84 a purpose 4 is a crime's witness (no
+// form): a copy this game handed its player's crime to, to react on this
+// game; the server grants it when the actor's host last reported seeing this
+// player.
 export interface ActorClaimMessage {
     t: MsgType.ActorClaim;
     idx: number;

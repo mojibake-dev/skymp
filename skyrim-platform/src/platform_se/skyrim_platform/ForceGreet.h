@@ -22,6 +22,22 @@ inline bool Refuse(bool forceGreet, bool simulatedHere)
   return forceGreet && !simulatedHere;
 }
 
+// whether an actor's run of a once-a-day package is stamped on this game: the
+// engine adds {the package, today} to the actor reference's run-once list
+// (ExtraRunOncePacks, CommonLibSSE-NG include/RE/E/ExtraRunOncePacks.h)
+// through Address Library 37712 alone, when the package's procedure tree
+// completes, and its package pick skips a stamped package until the day
+// changes. A ForceGreet procedure completes before it asks to open the
+// conversation, so a refused start (Refuse) completes it all the same.
+// Stamped for this game's player and for an actor this game's engine
+// simulates; a copy's run, or one before the server's word names the actor's
+// simulation, spends nothing, and the game that takes the actor runs the
+// package afresh (ADR-063)
+inline bool StampsRunOnce(bool isPlayer, bool simulatedHere)
+{
+  return isPlayer || simulatedHere;
+}
+
 // one location input of a package, as the reach reads it: whether it is a
 // place near the player (a PackageLocation near a reference that is the
 // player), and its radius in units

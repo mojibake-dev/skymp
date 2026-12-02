@@ -1884,6 +1884,53 @@ struct CharacterSetDialogueWithPlayer
   static inline REL::Relocation<decltype(thunk)> func;
 };
 
+/**
+ * The run-once stamp (ForceGreet::StampsRunOnce; ADR-063): a once-a-day
+ * package's run is stamped on the actor reference by Address Library 37712,
+ * replaced here through Gum, every call forwarded but one for an actor this
+ * game's engine does not simulate. The cell's host candidate and the other
+ * game's copy both run an actor's AI before the server's word names its
+ * simulation; a force-greet run then is refused at its start and stamps
+ * nothing, so the host's package pick at the take finds it again
+ */
+using RunOnceStampFn = void (*)(RE::TESObjectREFR*, RE::TESPackage*,
+                                std::uint8_t);
+RunOnceStampFn g_runOnceStampOriginal = nullptr;
+std::atomic<std::uint64_t> g_runOnceSkipped{ 0 };
+
+void RunOnceStampReplacement(RE::TESObjectREFR* a_ref,
+                             RE::TESPackage* a_package, std::uint8_t a_day)
+{
+  if (a_ref) {
+    const std::uint32_t id = a_ref->GetFormID();
+    if (!ForceGreet::StampsRunOnce(a_ref->IsPlayerRef(),
+                                   Hosted::SimulatedHere(id))) {
+      const std::uint64_t n = ++g_runOnceSkipped;
+      if ((n & (n - 1)) == 0) {
+        logger::info("[verb:npc-talk] a once-a-day run of package {:x} by {:x} "
+                     "not stamped: this game does not simulate it ({} so far)",
+                     a_package ? a_package->GetFormID() : 0, id, n);
+      }
+      return;
+    }
+  }
+  g_runOnceStampOriginal(a_ref, a_package, a_day);
+}
+
+void InstallRunOnceHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:npc-talk] the run-once hook installs on AE only");
+    return;
+  }
+  const bool installed = Frida::HookHandler::GetSingleton()->Replace(
+    Offsets::Hooks::RunOnceStamp.address(),
+    reinterpret_cast<void*>(&RunOnceStampReplacement),
+    reinterpret_cast<void**>(&g_runOnceStampOriginal));
+  logger::info("[verb:npc-talk] run-once hook on the stamp (37712): {}",
+               installed ? "installed" : "NOT installed");
+}
+
 void InstallForceGreetHook()
 {
   REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_Character[0] };
@@ -2029,6 +2076,7 @@ void Hooks::Install()
   InstallBarkHook();
   InstallGreetingHook();
   InstallForceGreetHook();
+  InstallRunOnceHook();
   InstallFigurePerksHook();
 
   logger::info("CommonLib hooks installed.");

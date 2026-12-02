@@ -1088,6 +1088,31 @@ mod tests {
     }
 
     #[test]
+    fn a_sessions_own_declaration_stands_in_for_the_common_one() {
+        // c3 is c1's character again after c1 left: each heard its own globals
+        // and c2's figure's, two, where the common count names every other
+        // client, three; c2 heard both of the others' and keeps the common count
+        let dir = std::env::temp_dir().join(format!("difftest-own-stands-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("s.yaml");
+        let own = |client: &str| format!("  - {{client: {client}, msg: {{t: 45}}, legacy: 0, wire: 2, reason: one other player online at its login}}\n");
+        std::fs::write(
+            &path,
+            format!(
+                "id: t\nclients:\n  c1: {{profile_id: 9}}\n  c2: {{profile_id: 10}}\n  c3: {{profile_id: 9, start_ms: 14000}}\nsteps:\n  - {{client: c1, move: {{dx: 1}}}}\ndivergences:\n{}{}",
+                own("c1"),
+                own("c3")
+            ),
+        )
+        .expect("write");
+        let s = load_session(&path).expect("parse");
+        let mut globals: Vec<(String, i64)> =
+            declarations(&s).expect("declarations").into_iter().filter(|d| d.msg == json!({"t": 45})).map(|d| (d.client, d.wire)).collect();
+        globals.sort();
+        assert_eq!(globals, vec![("c1".to_string(), 2), ("c2".to_string(), 3), ("c3".to_string(), 2)]);
+    }
+
+    #[test]
     fn common_divergences_apply_to_every_client() {
         let s = load_session(&smoke_path()).expect("smoke");
         let all = declarations(&s).expect("declarations");

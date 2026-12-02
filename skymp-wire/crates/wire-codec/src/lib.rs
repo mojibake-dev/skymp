@@ -102,7 +102,7 @@ pub fn encode(msg: &Message) -> Result<Vec<u8>, WireError> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use wire_schema::{skymp, FormId, HitIntent, MovementSample, Transform};
+    use wire_schema::{skymp, ClientId, FormId, Hello, HitIntent, ItemDelta, MovementSample, ReservedHostedActorState, Transform};
 
     #[allow(clippy::too_many_arguments)]
     fn movement(
@@ -142,6 +142,125 @@ mod tests {
                 ..Default::default()
             },
         })
+    }
+
+    /// One message of every wire id, encoded and decoded back: a wire id the
+    /// decode's bound leaves out answers Malformed here. The ids must be 0 up
+    /// to WIRE_IDS, each once, so a row added to the table with no sample here
+    /// fails too.
+    #[test]
+    fn one_message_of_every_wire_id_round_trips() -> Result<(), WireError> {
+        let still = Transform { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
+        let samples = vec![
+            Message::Hello(Hello { schema_version: 1, client_build: 0, mod_hashes: Default::default(), name: "lab".try_into().map_err(|_| WireError::Malformed)? }),
+            Message::Welcome { client_id: ClientId(1), server_time_ms: 2 },
+            Message::Refuse { reason: 7 },
+            Message::Movement(MovementSample { seq: 1, actor: FormId(0x14), transform: still, run: false, sneak: false }),
+            Message::Hit(HitIntent { seq: 1, attacker: FormId(0x14), target: FormId(0x15), weapon: FormId(0x16), power_attack: false, client_time_ms: 0 }),
+            Message::ReservedHostedActor(ReservedHostedActorState { actor: FormId(0x14), transform: still, health: 1.0, inventory_delta: Default::default() }),
+            Message::InventoryApply { owner: FormId(0x14), delta: ItemDelta { item: FormId(0xf), count: 1 } },
+            Message::ReservedHostGrant { cell: FormId(0x3c) },
+            Message::ReservedHostRelease { cell: FormId(0x3c) },
+            Message::CustomPacket(skymp::CustomPacket::default()),
+            Message::UpdateMovement(skymp::UpdateMovement::default()),
+            Message::UpdateAnimation(skymp::UpdateAnimation::default()),
+            Message::UpdateAppearance(skymp::UpdateAppearance::default()),
+            Message::UpdateEquipment(skymp::UpdateEquipment::default()),
+            Message::Activate(skymp::Activate::default()),
+            Message::UpdateProperty(skymp::UpdateProperty::default()),
+            Message::PutItem(skymp::PutItem::default()),
+            Message::TakeItem(skymp::TakeItem::default()),
+            Message::FinishSpSnippet(skymp::FinishSpSnippet::default()),
+            Message::OnEquip(skymp::OnEquip::default()),
+            Message::ConsoleCommand(skymp::ConsoleCommand::default()),
+            Message::CraftItem(skymp::CraftItem::default()),
+            Message::Host(skymp::Host::default()),
+            Message::CustomEvent(skymp::CustomEvent::default()),
+            Message::ChangeValues(skymp::ChangeValues::default()),
+            Message::OnHit(skymp::OnHit::default()),
+            Message::DeathStateContainer(skymp::DeathStateContainer::default()),
+            Message::DropItem(skymp::DropItem::default()),
+            Message::Teleport(skymp::Teleport::default()),
+            Message::Teleport2(skymp::Teleport2::default()),
+            Message::OpenContainer(skymp::OpenContainer::default()),
+            Message::PlayerBowShot(skymp::PlayerBowShot::default()),
+            Message::SpellCast(skymp::SpellCast::default()),
+            Message::UpdateAnimVariables(skymp::UpdateAnimVariables::default()),
+            Message::DestroyActor(skymp::DestroyActor::default()),
+            Message::HostStart(skymp::HostStart::default()),
+            Message::HostStop(skymp::HostStop::default()),
+            Message::SetInventory(skymp::SetInventory::default()),
+            Message::SetRaceMenuOpen(skymp::SetRaceMenuOpen::default()),
+            Message::SpSnippet(skymp::SpSnippet::default()),
+            Message::UpdateGamemodeData(skymp::UpdateGamemodeData::default()),
+            Message::CreateActor(skymp::CreateActor::default()),
+            Message::SetGameTime(skymp::SetGameTime::default()),
+            Message::RestIntent(skymp::RestIntent::default()),
+            Message::MapMarkerDiscovered(skymp::MapMarkerDiscovered::default()),
+            Message::IngredientEffectsKnown(skymp::IngredientEffectsKnown::default()),
+            Message::Favorites(skymp::Favorites::default()),
+            Message::RaceMenuPreset(skymp::RaceMenuPreset::default()),
+            Message::ActorValues(skymp::ActorValues::default()),
+            Message::ConsoleOutput(skymp::ConsoleOutput::default()),
+            Message::ArrowShot(skymp::ArrowShot::default()),
+            Message::MagicEffects(skymp::MagicEffects::default()),
+            Message::UpdateAction(skymp::UpdateAction::default()),
+            Message::PlayerGlobals(skymp::PlayerGlobals::default()),
+            Message::ActorJump(skymp::ActorJump::default()),
+            Message::CellLoaded(skymp::CellLoaded::default()),
+            Message::HostGrant(skymp::HostGrant::default()),
+            Message::HostRelease(skymp::HostRelease::default()),
+            Message::ActorSightings(skymp::ActorSightings::default()),
+            Message::ActorFate(skymp::ActorFate::default()),
+            Message::ActorDeath(skymp::ActorDeath::default()),
+            Message::HostedActorState(skymp::HostedActorState::default()),
+            Message::ActorSpeech(skymp::ActorSpeech::default()),
+            Message::DamageCause(skymp::DamageCause::default()),
+            Message::ActorClaim(skymp::ActorClaim::default()),
+            Message::QuestStage(skymp::QuestStage::default()),
+            Message::PropTransform(skymp::PropTransform::default()),
+            Message::PropClaim(skymp::PropClaim::default()),
+            Message::PropOwner(skymp::PropOwner::default()),
+            Message::PlacedRequest(skymp::PlacedRequest::default()),
+            Message::PlacedReport(skymp::PlacedReport::default()),
+            Message::SkillUse(skymp::SkillUse::default()),
+            Message::LockReport(skymp::LockReport::default()),
+            Message::LockPrompt(skymp::LockPrompt::default()),
+            Message::SetWeather(skymp::SetWeather::default()),
+            Message::PerkPick(skymp::PerkPick::default()),
+            Message::PerkState(skymp::PerkState::default()),
+            Message::WordWall(skymp::WordWall::default()),
+            Message::RelayedActivation(skymp::RelayedActivation::default()),
+            Message::ObjectAnimation(skymp::ObjectAnimation::default()),
+            Message::ChangeForm(skymp::ChangeForm::default()),
+            Message::ChangeFormAck(skymp::ChangeFormAck::default()),
+            Message::ChangeFormApply(skymp::ChangeFormApply::default()),
+            Message::ScriptCall(skymp::ScriptCall::default()),
+            Message::ScriptState(skymp::ScriptState::default()),
+            Message::ScriptStateApply(skymp::ScriptStateApply::default()),
+            Message::DestructionStage(skymp::DestructionStage::default()),
+            Message::AliasFill(skymp::AliasFill::default()),
+            Message::WorldGlobal(skymp::WorldGlobal::default()),
+            Message::ScriptVariables(skymp::ScriptVariables::default()),
+            Message::OwnHeadParts(skymp::OwnHeadParts::default()),
+            Message::Summon(skymp::Summon::default()),
+            Message::CraftReport(skymp::CraftReport::default()),
+            Message::PushActor(skymp::PushActor::default()),
+            Message::Arrest(skymp::Arrest::default()),
+            Message::CrimeGold(skymp::CrimeGold::default()),
+            Message::JailTerm(skymp::JailTerm::default()),
+            Message::ScriptStateOverride(skymp::ScriptStateOverride::default()),
+            Message::JailEscape(skymp::JailEscape::default()),
+        ];
+        let mut ids = Vec::new();
+        for m in samples {
+            let bytes = encode(&m)?;
+            assert_eq!(decode(&bytes), Ok(m.clone()), "wire id {}", m.wire_id());
+            ids.push(m.wire_id());
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, (0..WIRE_IDS).collect::<Vec<_>>(), "every wire id up to the bound, each once");
+        Ok(())
     }
 
     #[test]

@@ -2,8 +2,10 @@
 // JailTerm kept by the service's handler, this seat's own login spawn settled (RemoteServer's ownSpawnSettled), and the update that
 // runs the engine's own release on this game. The platform module is a stand-in loaded under its name; the hold's
 // crime faction, which records the Papyrus calls made on it, is this file's. The release is the engine's fine path with
-// the bounty cleared first: PayFine takes the bounty's gold (none) and, with goToJail, the player's next update runs
-// the move out past the jail's door (40661), which clears the sentence and the prison faction.
+// the bounty and the prison state cleared first: Game.ClearPrison zeroes the engine's sentence (its native is a stub over
+// 40709), PayFine takes the bounty's gold (none) and sets the jail-move bit, and the player's queued move (40438) then
+// runs the move out past the jail's door (40661). With the sentence left set, the same bit runs the arrest's step (40656)
+// instead: the move back to the jail's marker and the loaded jail cell's forced reset.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import type { JailService as JailServiceClass } from "../src/services/services/jailService";
@@ -48,7 +50,11 @@ const platform = new Proxy({
   storage: {},
   Ui: { isMenuOpen: (name: string) => menus.has(name) },
   Faction: { from: (f: unknown) => (f === faction ? faction : null) },
-  Game: { getFormEx: (id: number) => (id === WHITERUN && engine.factionFound ? faction : null), getPlayer: () => null },
+  Game: {
+    getFormEx: (id: number) => (id === WHITERUN && engine.factionFound ? faction : null),
+    getPlayer: () => null,
+    clearPrison: () => { calls.push("clearPrison"); },
+  },
 }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
 
 const Module = require("module");
@@ -98,7 +104,19 @@ const seat = (reload = false) => {
   return { jail, update, raise, served };
 };
 
-const RELEASE = ["setCrimeGold 0", "setCrimeGoldViolent 0", "playerPayCrimeGold false true"];
+const RELEASE = ["setCrimeGold 0", "setCrimeGoldViolent 0", "clearPrison", "playerPayCrimeGold false true"];
+
+test("a served term's release clears this game's prison state right before the fine path, so the engine's queued move takes the move out past the jail's door and never the arrest's step back in", () => {
+  const { update, raise, served } = seat();
+  raise("ownSpawnSettled", { how: "moved" });
+  served(true);
+  update();
+  const clear = calls.indexOf("clearPrison");
+  const pay = calls.indexOf("playerPayCrimeGold false true");
+  assert.notEqual(clear, -1, `no Game.ClearPrison before the fine path: ${JSON.stringify(calls)}`);
+  assert.equal(pay, clear + 1, `the fine path does not follow Game.ClearPrison at once: ${JSON.stringify(calls)}`);
+  assert.equal(calls.filter((c) => c === "clearPrison").length, 1);
+});
 
 test("a served term once this seat's login spawn has settled is released by the engine's own fine path, once", () => {
   const { jail, update, raise, served } = seat();

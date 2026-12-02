@@ -1680,6 +1680,14 @@ void OnGreetingSayEnter(GumInvocationContext* ic)
     return;
   }
   target = figure->CreateRefHandle();
+  // the greeting's head-track turns with its target: the greeting function
+  // points it at the engine's own player (HighProcessData's head-track,
+  // kDialogue) just before it sets the dialogue target
+  auto* process = speaker->GetActorRuntimeData().currentProcess;
+  if (process && process->high) {
+    process->high->SetHeadtrackTarget(
+      RE::HighProcessData::HEAD_TRACK_TYPE::kDialogue, figure.get());
+  }
   const std::uint64_t n = ++g_greetingAims;
   if (n <= 5 || n % 1000 == 0) {
     logger::info("[verb:the-player] a greeting by {:x} is spoken to figure "
@@ -1687,6 +1695,129 @@ void OnGreetingSayEnter(GumInvocationContext* ic)
                  speaker->formID, figure->formID, n);
   }
 }
+}
+
+/**
+ * The hello (BarkTarget::kHelloFunction, ADR-094): an actor's hello on its AI
+ * update greets only the engine's own player, its tests of whom it greets
+ * (the speaker's detection, a line of sight and the distance against
+ * fAIMinGreetingDistance) each a call with that player as an argument. The
+ * hello is replaced through Gum to pick, once per call on its thread, the
+ * player those tests are asked of (BarkTarget::HelloPlayer: a figure nearer
+ * the speaker than the engine's own player), and the three calls are
+ * rewritten to pass it; the greeting hook above then speaks to that figure
+ */
+namespace {
+thread_local RE::Actor* t_helloPlayer = nullptr;
+using HelloFn = void (*)(RE::AIProcess*, RE::Actor*);
+using DetectFn = std::int32_t (*)(RE::Actor*, RE::Actor*, std::uint32_t);
+using SightFn = std::uint8_t (*)(RE::Actor*, RE::Actor*, std::uint32_t);
+using DistanceFn = float (*)(RE::TESObjectREFR*, RE::TESObjectREFR*,
+                             std::uint32_t, std::uint32_t);
+HelloFn g_helloOriginal = nullptr;
+std::uintptr_t g_helloDetect = 0;
+std::uintptr_t g_helloSight = 0;
+std::uintptr_t g_helloDistance = 0;
+std::atomic<std::uint64_t> g_helloFigures{ 0 };
+
+std::int32_t HelloDetect(RE::Actor* a_speaker, RE::Actor* a_target,
+                         std::uint32_t a_priority)
+{
+  return reinterpret_cast<DetectFn>(g_helloDetect)(
+    a_speaker, t_helloPlayer ? t_helloPlayer : a_target, a_priority);
+}
+
+std::uint8_t HelloSight(RE::Actor* a_speaker, RE::Actor* a_target,
+                        std::uint32_t a_arg)
+{
+  return reinterpret_cast<SightFn>(g_helloSight)(
+    a_speaker, t_helloPlayer ? t_helloPlayer : a_target, a_arg);
+}
+
+float HelloDistance(RE::TESObjectREFR* a_player, RE::TESObjectREFR* a_speaker,
+                    std::uint32_t a_arg3, std::uint32_t a_arg4)
+{
+  return reinterpret_cast<DistanceFn>(g_helloDistance)(
+    t_helloPlayer ? t_helloPlayer : a_player, a_speaker, a_arg3, a_arg4);
+}
+
+void HelloReplacement(RE::AIProcess* a_process, RE::Actor* a_speaker)
+{
+  RE::NiPointer<RE::TESObjectREFR> figure;
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  if (a_speaker && player) {
+    const std::vector<Puppets::FigureAt> figures = Puppets::GetFigures();
+    if (!figures.empty()) {
+      std::vector<BarkTarget::Candidate> candidates;
+      candidates.reserve(figures.size());
+      for (const Puppets::FigureAt& f : figures) {
+        candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
+      }
+      const RE::NiPoint3 s = a_speaker->GetPosition();
+      const RE::NiPoint3 p = player->GetPosition();
+      const std::uintptr_t aim = BarkTarget::HelloPlayer(
+        BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+        BarkTarget::Candidate{ reinterpret_cast<std::uintptr_t>(player), p.x,
+                               p.y, p.z },
+        candidates);
+      if (aim != 0) {
+        figure =
+          RE::TESObjectREFR::LookupByHandle(static_cast<RE::RefHandle>(aim));
+      }
+    }
+  }
+  RE::Actor* const previous = t_helloPlayer;
+  t_helloPlayer = figure ? figure->As<RE::Actor>() : nullptr;
+  if (t_helloPlayer) {
+    const std::uint64_t n = ++g_helloFigures;
+    if (n <= 5 || n % 1000 == 0) {
+      logger::info("[verb:the-player] a hello by {:x} asks its tests of "
+                   "figure {:x}, nearer to it than this game's player "
+                   "(hello {})",
+                   a_speaker->formID, t_helloPlayer->formID, n);
+    }
+  }
+  g_helloOriginal(a_process, a_speaker);
+  t_helloPlayer = previous;
+}
+}
+
+void InstallHelloHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the hello hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t entry = REL::ID(BarkTarget::kHelloFunction).address();
+  for (const BarkTarget::HelloTest& test : BarkTarget::kHelloTests) {
+    const std::uintptr_t ret = entry + test.returnOffset;
+    if (!BarkTarget::CallsTarget(
+          reinterpret_cast<const std::uint8_t*>(ret - 5), ret,
+          REL::ID(test.callee).address())) {
+      logger::warn("[verb:the-player] the hello's +{:x} is not a call to {} "
+                   "on this game's code: hellos stay the engine's own "
+                   "player's",
+                   test.returnOffset, test.callee);
+      return;
+    }
+  }
+  auto& trampoline = SKSE::GetTrampoline();
+  const auto at = [&](std::size_t i) {
+    return entry + BarkTarget::kHelloTests[i].returnOffset - 5;
+  };
+  g_helloDetect = trampoline.write_call<5>(
+    at(0), reinterpret_cast<std::uintptr_t>(&HelloDetect));
+  g_helloSight = trampoline.write_call<5>(
+    at(1), reinterpret_cast<std::uintptr_t>(&HelloSight));
+  g_helloDistance = trampoline.write_call<5>(
+    at(2), reinterpret_cast<std::uintptr_t>(&HelloDistance));
+  const bool replaced = Frida::HookHandler::GetSingleton()->Replace(
+    entry, reinterpret_cast<void*>(&HelloReplacement),
+    reinterpret_cast<void**>(&g_helloOriginal));
+  logger::info("[verb:the-player] hello hook on {}: its three tests "
+               "rewritten, the hello {}",
+               BarkTarget::kHelloFunction,
+               replaced ? "replaced" : "NOT replaced");
 }
 
 void InstallGreetingHook()
@@ -2138,6 +2269,7 @@ void Hooks::Install()
   InstallConditionPlayerHook();
   InstallBarkHook();
   InstallGreetingHook();
+  InstallHelloHook();
   InstallForceGreetHook();
   InstallRunOnceHook();
   InstallFigurePerksHook();

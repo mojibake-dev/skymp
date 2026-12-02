@@ -87,6 +87,41 @@ inline std::uintptr_t Aim(const Candidate& speaker,
   return aim;
 }
 
+// the hello on an actor's AI update (Address Library 39632): it greets only
+// the player its tests pass, and three of them are about that player as the
+// greeted target, each a 5-byte call whose target argument is loaded from the
+// player global (Address Library 403521) right before: the speaker's
+// detection of it (Actor::RequestDetectionLevel, 37764, its second argument),
+// 37762 (its second) and its squared distance (19824, its first), compared
+// with fAIMinGreetingDistance's square; by the callee and the offset of the
+// instruction after its call from 39632's entry, read from Ghidra's listing
+// of 1.6.1170. Its tests of the engine's player's own state (an AI
+// conversation, a greeting under way, combat, trespassing) stay the engine's:
+// two read fields only PlayerCharacter has
+struct HelloTest
+{
+  std::uint32_t callee = 0;
+  std::uint32_t returnOffset = 0;
+};
+inline constexpr std::uint32_t kHelloFunction = 39632;
+inline constexpr std::array<HelloTest, 3> kHelloTests = { {
+  { 37764, 0x184 },
+  { 37762, 0x20a },
+  { 19824, 0x1c7 },
+} };
+
+// the player a hello's tests of whom it greets are asked of: the figure
+// nearest the speaker when one stands nearer than the engine's own player
+// (Aim, the barks' and the greeting's own rule), else 0, the engine's own
+// player, its tests untouched
+inline std::uintptr_t HelloPlayer(const Candidate& speaker,
+                                  const Candidate& enginePlayer,
+                                  const std::vector<Candidate>& figures)
+{
+  const std::uintptr_t aim = Aim(speaker, enginePlayer, figures);
+  return aim == enginePlayer.ref ? 0 : aim;
+}
+
 // an NPC's greeting (the hello): the function that greets (Address Library
 // 37367) writes its game's player's handle to the speaker's
 // dialogueItemTarget (CommonLibSSE-NG include/RE/A/Actor.h,

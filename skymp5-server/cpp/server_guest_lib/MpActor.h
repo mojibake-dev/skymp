@@ -976,6 +976,14 @@ public:
   bool SetHostedEffects(const std::vector<uint32_t>& effects);
   const std::vector<uint32_t>& GetHostedEffects() const;
   void SendHostedEffectsTo(MpActor& listener);
+  // the actor's detection of each player, as its host's last report carrying
+  // it named it: {the player's actor, the level its engine holds of that
+  // player's figure} (R2: the host's word, the wire's shape checked; in
+  // memory, replaced whole by the next report carrying it). The gate of a
+  // crime witness's claim (ActionListener::OnActorClaim, purpose 4)
+  void SetHostedDetects(std::vector<std::pair<uint32_t, int32_t>> detects);
+  // the level of `player` in the last such report, -1000 when it named none
+  int32_t HostedDetectionOf(uint32_t player) const;
 
   // ADR-065 system 1: the latest change
   // form the actor's owner reported, kept on its change form (persisted,

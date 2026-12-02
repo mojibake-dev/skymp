@@ -1,0 +1,34 @@
+#include "../skyrim-platform/src/platform_se/skyrim_platform/CrimeClaim.h"
+#include <catch2/catch_all.hpp>
+
+// A crime's witness (CrimeClaim.h, ActorClaim purpose 4). The header is std
+// only, so the server's T0 build reaches it by path, as ForceGreetTest.cpp
+// reaches ForceGreet.h
+
+TEST_CASE("A guest's theft in full view of a guard the host's game runs "
+          "claims the guard on the guest's game: its copy holds the guest's "
+          "crime and its host relayed seeing the guest",
+          "[CrimeClaim]")
+{
+  // a guard's copy on the thief's game, handed the crime, its host's relayed
+  // levels 48 and 83
+  REQUIRE(CrimeClaim::Claims(false, true, true, true, 48));
+  REQUIRE(CrimeClaim::Claims(false, true, true, true, 83));
+}
+
+TEST_CASE("Each crime a witness holds is claimed once, and a new crime it "
+          "holds after is claimed again",
+          "[CrimeClaim]")
+{
+  CrimeClaim::Once once;
+  constexpr std::uint32_t kGuard = 0x1000f7;
+  constexpr std::uintptr_t kTheft = 0x1000;
+  constexpr std::uintptr_t kSecondTheft = 0x2000;
+  REQUIRE(once.First(kGuard, kTheft));
+  REQUIRE_FALSE(once.First(kGuard, kTheft));
+  REQUIRE(once.First(kGuard, kSecondTheft));
+  // the crime reacted to and cleared: the same address reused later is a new
+  // crime
+  once.Clear(kGuard);
+  REQUIRE(once.First(kGuard, kSecondTheft));
+}

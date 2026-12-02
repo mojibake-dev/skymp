@@ -18,6 +18,7 @@
 #include "MpChangeForms.h"
 #include "MsgType.h"
 #include "PerkStateMessage.h"
+#include "PlayerGlobalsMessage.h"
 #include "ServerState.h"
 #include "SpSnippet.h"
 #include "SpSnippetFunctionGen.h"
@@ -2222,6 +2223,12 @@ bool MpActor::SetPlayerGlobals(std::vector<PlayerGlobal> globals)
   EditChangeForm([&](MpChangeForm& changeForm) {
     changeForm.playerGlobals = std::move(globals);
   });
+  for (MpObjectReference* listener : GetListeners()) {
+    MpActor* viewer = listener ? listener->AsActor() : nullptr;
+    if (viewer && viewer != this) {
+      SendFigureGlobalsTo(*viewer);
+    }
+  }
   return true;
 }
 
@@ -2413,6 +2420,30 @@ void MpActor::SendFigureStateTo(MpActor& listener, bool perks, bool values)
                  listener.GetFormId(), record->perks.size(),
                  record->bases.size());
   }
+}
+
+void MpActor::SendFigureGlobalsTo(MpActor& listener)
+{
+  auto* worldState = GetParent();
+  if (!IsCreatedAsPlayer() || !worldState) {
+    return;
+  }
+  // a player with none recorded is named too, with no value: the listener's
+  // game then knows the figure's player keeps the game files' values
+  PlayerGlobalsMessage message;
+  message.actor = GetFormId();
+  for (const auto& global : GetPlayerGlobals()) {
+    try {
+      message.values.push_back(
+        { global.global.ToFormId(worldState->espmFiles), global.value });
+    } catch (const std::exception&) {
+      // a recorded global whose plugin this load order lacks
+    }
+  }
+  listener.SendToUser(message, true);
+  spdlog::info("[verb:player-globals] {:x}'s own globals sent to {:x}'s game "
+               "for its figure: {} value(s)",
+               GetFormId(), listener.GetFormId(), message.values.size());
 }
 
 bool MpActor::HasPerk(uint32_t perk) const

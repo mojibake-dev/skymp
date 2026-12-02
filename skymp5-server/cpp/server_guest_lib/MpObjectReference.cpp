@@ -2339,6 +2339,25 @@ bool MpObjectReference::SetWorldForms(
   return true;
 }
 
+std::vector<MpChangeFormREFR::CellLeftHour>
+MpObjectReference::GetCellLeftHours() const
+{
+  const auto& hours = ChangeForm().cellLeftHours;
+  return hours ? *hours : std::vector<MpChangeFormREFR::CellLeftHour>();
+}
+
+bool MpObjectReference::SetCellLeftHours(
+  std::vector<MpChangeFormREFR::CellLeftHour> hours)
+{
+  if (hours == GetCellLeftHours()) {
+    return false;
+  }
+  EditChangeForm([&](MpChangeForm& changeForm) {
+    changeForm.cellLeftHours = std::move(hours);
+  });
+  return true;
+}
+
 std::vector<MpChangeFormREFR::QuestRun> MpObjectReference::GetQuestRuns() const
 {
   const auto& runs = ChangeForm().questRuns;

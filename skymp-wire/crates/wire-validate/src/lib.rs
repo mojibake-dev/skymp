@@ -1204,6 +1204,11 @@ fn check_player_globals(m: &skymp::PlayerGlobals) -> Result<(), Reject> {
             return Err(Reject::Range);
         }
     }
+    // another player's values name that player by server id, and name no
+    // global to watch: the watch is the receiver's own
+    if m.actor.is_some_and(|a| a < PLAYER_IDS || !m.watch.is_empty()) {
+        return Err(Reject::Range);
+    }
     Ok(())
 }
 
@@ -2537,8 +2542,9 @@ pub fn validate(msg: &Message, guard: &mut ClientGuard, now_ms: u64) -> Result<(
             take(&mut guard.actor_values_budget, now_ms)
         }
         Message::PlayerGlobals(m) => {
-            // a client reports values; which globals to watch is the server's
-            if !m.watch.is_empty() {
+            // a client reports its own values; which globals to watch is
+            // the server's, and so is another player's
+            if !m.watch.is_empty() || m.actor.is_some() {
                 return Err(Reject::Range);
             }
             take(&mut guard.player_globals_budget, now_ms)
@@ -2750,7 +2756,15 @@ pub fn validate_server(msg: &Message) -> Result<(), Reject> {
             }
             Ok(())
         }
-        Message::HostGrant(m) => check_host(m.cell, m.epoch),
+        Message::HostGrant(m) => {
+            check_host(m.cell, m.epoch)?;
+            // the engine reads a detach time of 0 as none and of 0xFFFFFFFF
+            // as a forced reset: neither is an hour a cell was left
+            if matches!(m.left_hour, Some(0 | u32::MAX)) {
+                return Err(Reject::Range);
+            }
+            Ok(())
+        }
         Message::HostRelease(m) => check_host(m.cell, m.epoch),
         Message::PlayerBowShot(m) => {
             if !all_finite(m) {
@@ -4612,6 +4626,28 @@ mod tests {
         assert_eq!(validate_server(&state(&[0xbabe4, 0], 1)), Err(Reject::Range));
     }
 
+    // another player's own globals name that player by server id and no
+    // global to watch; a client reports its own and names nobody
+    #[test]
+    fn another_players_globals_name_a_player_and_a_client_names_none() {
+        use wire_schema::skymp::{GlobalEntry, PlayerGlobals};
+        let globals = |actor, watch: &[u32]| {
+            Message::PlayerGlobals(PlayerGlobals {
+                watch: watch.to_vec().try_into().unwrap_or_default(),
+                values: [GlobalEntry { global: 0x7096d, value: 1.0 }].to_vec().try_into().unwrap_or_default(),
+                actor,
+                ..Default::default()
+            })
+        };
+        assert_eq!(validate_server(&globals(None, &[0x7096d])), Ok(()));
+        assert_eq!(validate_server(&globals(Some(0xff00_0001), &[])), Ok(()));
+        assert_eq!(validate_server(&globals(Some(0x14), &[])), Err(Reject::Range));
+        assert_eq!(validate_server(&globals(Some(0xff00_0001), &[0x7096d])), Err(Reject::Range));
+        let mut guard = ClientGuard::default();
+        assert_eq!(validate(&globals(None, &[]), &mut guard, 1_000), Ok(()));
+        assert_eq!(validate(&globals(Some(0xff00_0001), &[]), &mut guard, 2_000), Err(Reject::Range));
+    }
+
     // another player's perks and values name that player by server id; a
     // client sends its own values and names nobody
     #[test]
@@ -5340,6 +5376,17 @@ mod tests {
         assert_eq!(validate_server(&grant(0, 1)), Err(Reject::Range));
         assert_eq!(validate_server(&grant(0x9732, 0)), Err(Reject::Range));
         assert_eq!(validate_server(&release(0x9732, 0)), Err(Reject::Range));
+    }
+
+    #[test]
+    fn a_grants_left_hour_is_an_hour_a_cell_was_left() {
+        let grant = |left_hour| Message::HostGrant(skymp::HostGrant { cell: 0x371de, epoch: 2, left_hour, ..Default::default() });
+        assert_eq!(validate_server(&grant(None)), Ok(()));
+        assert_eq!(validate_server(&grant(Some(255))), Ok(()));
+        assert_eq!(validate_server(&grant(Some(u32::MAX - 1))), Ok(()));
+        // no detach time, and the engine's forced mark
+        assert_eq!(validate_server(&grant(Some(0))), Err(Reject::Range));
+        assert_eq!(validate_server(&grant(Some(u32::MAX))), Err(Reject::Range));
     }
 
     proptest! {

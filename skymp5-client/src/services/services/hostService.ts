@@ -17,6 +17,7 @@ import { RefStateService } from "./refStateService";
 import { RemoteServer } from "./remoteServer";
 import { ScriptStateService } from "./scriptStateService";
 import { doorLinkBatches } from "../../sync/doorLinks";
+import { leftHourOf } from "../../sync/cellReset";
 
 // one actor's hold: the record to stand at, the word's arrival, the asks made
 // (the gate's move counts as the first), the checks run and the reports
@@ -438,6 +439,35 @@ export class HostService extends ClientListener {
         this.liftCellActivation(cell, true, true);
         this.askDoorLinks(cell);
         this.noteOwnerFlip();
+        this.resetIfDue(cell);
+    }
+
+    // A cell's reset is its host's engine's (ADR-063; sync/cellReset): the
+    // hour the cell's last host left it, carried once by this grant, goes to
+    // the platform now that the gate is open and the platform knows the cell
+    // is hosted here, so each reset object's script makes its calls as the
+    // owner's. The platform gives the engine the hour and runs the engine's
+    // own reset pass; the engine decides. An older platform has no such
+    // call, said once
+    private resetIfDue(cell: number) {
+        const hour = this.leftHours.get(cell);
+        if (hour === undefined) {
+            return;
+        }
+        this.leftHours.delete(cell);
+        if (typeof this.sp.resetCellIfDue !== "function") {
+            if (!this.resetExportMissing) {
+                this.resetExportMissing = true;
+                logTrace(this, "resetCellIfDue unavailable on this platform; no cell this game hosts is reset by the hour it was left");
+            }
+            return;
+        }
+        try {
+            const taken = this.sp.resetCellIfDue(cell, hour) === true;
+            logTrace(this, `[verb:cell-reset] cell ${cell.toString(16)} was left at hour ${hour}: ${taken ? "handed to the engine's own reset pass" : "the platform took no hour"}`);
+        } catch (e) {
+            logError(this, "resetCellIfDue threw for cell", cell.toString(16), e);
+        }
     }
 
     // The cells this game hosts, with their epochs.
@@ -1052,6 +1082,15 @@ export class HostService extends ClientListener {
         }
         this.lastEpoch.set(cell, epoch);
         this.hosted.set(cell, epoch);
+        // the hour the cell's last host left it rides the first grant after
+        // the cell stood unhosted, and waits here for the gate (resetIfDue);
+        // a grant without one forgets an older grant's
+        const leftHour = leftHourOf(e.message);
+        if (leftHour === undefined) {
+            this.leftHours.delete(cell);
+        } else {
+            this.leftHours.set(cell, leftHour);
+        }
         // ADR-068 decision 5 and amendment A (the script record): the gate (the
         // platform's hosted set, the activation lift)
         // opens once the cell's script records are applied, ScriptStateService's
@@ -1089,6 +1128,8 @@ export class HostService extends ClientListener {
             return;
         }
         this.hosted.delete(cell);
+        // a grant released before its gate opened hands its hour to nobody
+        this.leftHours.delete(cell);
         this.tellPlatform(cell, false);
         this.liftCellActivation(cell, false);
         // the cell's known references read once more under the released
@@ -1314,6 +1355,11 @@ export class HostService extends ClientListener {
     // the cells that left the loaded set, by the poll's time of the detach
     private readonly detached = new Map<number, number>();
     private readonly hosted = new Map<number, number>();
+    // the hour a cell's last host left it, by cell, from its grant until the
+    // grant's gate opens
+    private readonly leftHours = new Map<number, number>();
+    // an older platform without resetCellIfDue
+    private resetExportMissing = false;
     // the actors whose actions stream from here (npc-stream), by local id
     private readonly hostedActors = new Set<number>();
     private readonly streamEnabled: boolean;

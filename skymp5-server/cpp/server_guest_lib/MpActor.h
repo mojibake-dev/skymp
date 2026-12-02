@@ -473,6 +473,13 @@ public:
   // and when the record's perks or bases change (SetActorValueRecord)
   void SendFigureStateTo(MpActor& listener, bool perks = true,
                          bool values = true);
+  // This player's recorded own globals to the game of `listener`, which
+  // shows its figure, named by this actor (PlayerGlobals' `actor`), so a
+  // script that game runs for this player reads this player's values: at the
+  // figure's sight (PartOne's subscribe) and when the record changes
+  // (SetPlayerGlobals). A player with none recorded is named with no value:
+  // its values are the game files'. An actor that is no player sends nothing
+  void SendFigureGlobalsTo(MpActor& listener);
   // The server takes a RaceMenu look only from a race menu it opened, the
   // rule SkyMP keeps for an appearance (ActionListener::OnUpdateAppearance):
   // one look per opening, whether it comes before or after the appearance

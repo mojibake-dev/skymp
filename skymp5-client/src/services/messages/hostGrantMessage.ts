@@ -8,4 +8,7 @@ export interface HostGrantMessage {
     t: MsgType.HostGrant;
     cell: number;
     epoch: number;
+    // the Calendar hour at which the cell's last host left it, with the first grant after the cell stood unhosted:
+    // this game hands it to its engine as the cell's detach time, and the engine's own reset pass decides
+    leftHour?: number;
 }

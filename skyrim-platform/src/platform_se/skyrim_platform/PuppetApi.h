@@ -117,6 +117,12 @@ Napi::Value MarkQuestCause(const Napi::CallbackInfo& info);
 // GlobalVariable.SetValue on one is skipped. The JS thread alone, no game
 // call; true when stored
 Napi::Value SetPlayerGlobals(const Napi::CallbackInfo& info);
+// setFigureGlobals(actorFormId, globalFormIds, values): another player's own
+// globals for its figure here, replaced whole; a scoped stack's
+// GlobalVariable.GetValue of a player's own global answers from them. The JS
+// thread alone, no game call; false for no figure (0 or 0x14) or two lists
+// of different lengths
+Napi::Value SetFigureGlobals(const Napi::CallbackInfo& info);
 // setPlayerQuests(questFormIds): the per-player quests (the server's derived
 // playerQuests), replaced whole; the Papyrus event gate passes an event to
 // such a quest's own scripts and its aliases' scripts on every seat, for its
@@ -411,6 +417,18 @@ Napi::Value LinkedDoorOf(const Napi::CallbackInfo& info);
 // door stands in by its position against these squares
 Napi::Value PollCellGrids(const Napi::CallbackInfo& info);
 Napi::Value CellGridOf(const Napi::CallbackInfo& info);
+// resetCellIfDue(cellFormId, leftHour): a cell's reset is its host's
+// engine's (ADR-063). The cell this game hosts is given the Calendar hour
+// its last host left it and passed by the engine's own reset pass, on the
+// game's main thread (one task per call). The engine is asked first whether
+// the cell is due (its own hours test for a cell with no encounter zone, its
+// zone's two answers for a cell in one), and only on its yes is the cell
+// given the hour as its detach time and passed, since the pass resets the
+// cell's actors whether or not the cell is due; a zone whose own detach time
+// is older is given the hour. A cell that is not attached here is left alone.
+// True when queued; false for a cell of 0, an hour of 0 (no detach time to the
+// engine) or 0xFFFFFFFF (its forced mark), or with no task interface
+Napi::Value ResetCellIfDue(const Napi::CallbackInfo& info);
 
 inline void Register(Napi::Env env, Napi::Object& exports)
 {
@@ -472,6 +490,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "setPlayerGlobals",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPlayerGlobals)));
+  exports.Set(
+    "setFigureGlobals",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetFigureGlobals)));
   exports.Set(
     "setPlayerQuests",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPlayerQuests)));
@@ -608,5 +629,8 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "cellGridOf",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(CellGridOf)));
+  exports.Set(
+    "resetCellIfDue",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(ResetCellIfDue)));
 }
 }

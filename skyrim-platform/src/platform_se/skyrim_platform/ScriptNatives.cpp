@@ -421,6 +421,9 @@ struct RowInfo
   // the figure-combat hook (Actor.IsInCombat): another player's figure
   // answered from this game's combat groups (OnFigureCombat)
   bool figureCombat = false;
+  // the acting-global hook: GlobalVariable.GetValue, answered with the acting
+  // player's value of a player's own global (OnActingGlobal)
+  bool globalGet = false;
   // the acting-inventory hook
   // (ObjectReference.GetItemCount)
   bool itemCount = false;
@@ -616,6 +619,7 @@ enum StagedPlain : std::size_t
   kStagedFigurePush,
   kStagedActingLook,
   kStagedFigureCombat,
+  kStagedActingGlobal,
   kStagedActForwarded,
   kStagedActSkipped,
   kStagedPlains
@@ -629,6 +633,7 @@ constexpr const char* kStagedPlainName[kStagedPlains] = {
   "staged skipped (a push its pusher's own game throws)",
   "staged answered (a look its player's own game answers)",
   "staged answered (a figure's combat this game's groups hold)",
+  "staged answered (a global its acting player's figure carries)",
   "staged forwarded (an act its acting player's own game runs)",
   "staged skipped (an act its acting player's own game made)"
 };
@@ -1672,6 +1677,11 @@ struct Marks
   // figure, its result this game's combat groups' (OnFigureCombat)
   bool swapLook = false;
   bool lookAnswer = false;
+  // GlobalVariable.GetValue of a player's own global inside another
+  // player's acting scope, its body skipped and its result that player's
+  // value (OnActingGlobal)
+  bool swapFloat = false;
+  float floatAnswer = 0.f;
   ActingScope::Scope scope{};
   bool line = false;
   std::string caller;
@@ -3539,6 +3549,58 @@ bool OnFigureCombat(std::size_t row, const RowInfo& info,
   return true;
 }
 
+// The acting-global hook: a script's read of a global (ActRoute.h,
+// ReadsActingPlayers). Inside another player's acting scope a read of a
+// player's own global (setPlayerGlobals' set) is answered with that player's
+// value, held for its figure here (ActingScope::FigureGlobals,
+// setFigureGlobals): the body is skipped and the call returns the value. A
+// read outside such a scope, of any other global, by a frame that is not the
+// native's own, or for a figure whose values have not reached this game yet
+// runs here as written and answers this game's own
+bool OnActingGlobal(std::size_t row, const RowInfo& info,
+                    const RE::BSScript::IFunction* fn,
+                    const RE::BSScript::Stack* stack,
+                    const ActingScope::Scope& scope, Marks& marks)
+{
+  if (!stack) {
+    return false;
+  }
+  const RE::BSScript::StackFrame* top = stack->top;
+  if (!top || top->owningFunction.get() != fn) {
+    return false;
+  }
+  const std::uint32_t global = EveryoneSelfId(top->self);
+  if (!ActRoute::ReadsActingPlayers(
+        ActingScope::Swaps(scope),
+        global != 0 && ActingScope::PlayerGlobals::Is(global))) {
+    return false;
+  }
+  const auto value =
+    ActingScope::FigureGlobals::Get(scope.player.figure, global);
+  if (!value) {
+    if (SelfLineDue(g_skipLines[row], global)) {
+      logger::info("[verb:player-globals] GlobalVariable.GetValue on {:x}, "
+                   "a player's own global, inside acting player {:x}'s "
+                   "scope: its figure {:x} holds no value of it here yet, "
+                   "read as this game's own",
+                   global, scope.player.serverId, scope.player.figure);
+    }
+    return false;
+  }
+  marks.skip = true;
+  marks.result = info.result;
+  marks.swapFloat = true;
+  marks.floatAnswer = *value;
+  CountStagedPlain(row, kStagedActingGlobal);
+  if (SelfLineDue(g_skipLines[row], global)) {
+    logger::info("[verb:player-globals] GlobalVariable.GetValue on {:x}, a "
+                 "player's own global, inside acting player {:x}'s scope: "
+                 "answered {} from its figure {:x}",
+                 global, scope.player.serverId, *value, scope.player.figure);
+  }
+  return true;
+}
+
 // The acting-listen hook: a registration for an animation event (or its
 // unregistration) whose sender, the call's first argument, is the acting
 // player's figure, made by a script this game runs for that player. The
@@ -3628,6 +3690,10 @@ Marks OnStaged(std::size_t row, const RowInfo& info,
     OnActingListen(row, info, fn, stack, scope);
   }
   if (info.figureCombat && OnFigureCombat(row, info, fn, stack, marks)) {
+    return marks;
+  }
+  if (info.globalGet && scope &&
+      OnActingGlobal(row, info, fn, stack, *scope, marks)) {
     return marks;
   }
   if (native.kind == NativeKind::Local && !actingSeatAlone) {
@@ -4211,21 +4277,30 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     }
     // inside another player's acting scope
     // a player's own global (setPlayerGlobals) is never written here: the
-    // body is skipped, the row's empty result returned (SetValue's None),
-    // counted " (acting)"; the acting player's own seat runs the call
-    // natively and its PlayerGlobals report carries the value
+    // body is skipped, the row's empty result returned (SetValue's None).
+    // Where the write goes is the act's route (ActRoute.h): from a press or
+    // an entry this game runs for that player, whose own game never ran the
+    // script, it is forwarded for that game to make with the value this
+    // script computed; from a stage or a word that game set, that game ran
+    // the call itself and its PlayerGlobals report carries the value
     if (scope && ActingScope::Swaps(*scope) && info.globalSet &&
         ActingScope::PlayerGlobals::Is(selfId)) {
-      marks.skip = true;
-      marks.result = info.result;
-      Count(row, kCountActing);
+      ActRoute::Facts ownGlobal;
+      ownGlobal.ownGlobal = true;
+      ownGlobal.otherPlayerActs = true;
+      ownGlobal.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+      const ActRoute::Route route = ActRoute::Of(ownGlobal);
       if (ActingScope::LineDue(scope->seq, ActingScope::Line::kSkip)) {
         logger::info("[verb:quests] GlobalVariable.SetValue on {:x}, a "
                      "player's own global, skipped inside acting player "
-                     "{:x}'s scope, stack {}",
-                     selfId, scope->player.serverId, stack->stackID);
+                     "{:x}'s scope{}, stack {}",
+                     selfId, scope->player.serverId,
+                     route == ActRoute::Route::kForward
+                       ? " and forwarded to that player's own game"
+                       : "",
+                     stack->stackID);
       }
-      return marks;
+      return OnAct(row, info, stack, top, scope, route, selfId, selfId, marks);
     }
     CountSelf(row, selfId);
     return marks;
@@ -4783,6 +4858,7 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
   info.actingActivation = columns.hook == SKYMP_NATIVE_HOOK_ACTING_ACTIVATION;
   info.actingListen = columns.hook == SKYMP_NATIVE_HOOK_ACTING_LISTEN;
   info.figureCombat = columns.hook == SKYMP_NATIVE_HOOK_FIGURE_COMBAT;
+  info.globalGet = columns.hook == SKYMP_NATIVE_HOOK_ACTING_GLOBAL;
   info.placeAtMe = columns.hook == SKYMP_NATIVE_HOOK_EFFECT_HELPER;
   info.deletes = columns.hook == SKYMP_NATIVE_HOOK_HELPER_DELETE;
   info.addItem = columns.hook == SKYMP_NATIVE_HOOK_LEVELED_LANDING;
@@ -5521,6 +5597,9 @@ RE::BSScript::IFunction::CallResult NativeCallReplacement(
     SetEmptyResult(stack->returnValue, marks.result);
     if (marks.swapLook) {
       stack->returnValue.SetBool(marks.lookAnswer);
+    }
+    if (marks.swapFloat) {
+      stack->returnValue.SetFloat(marks.floatAnswer);
     }
     if (marks.resultTrue &&
         marks.result == RE::BSScript::TypeInfo::RawType::kBool) {

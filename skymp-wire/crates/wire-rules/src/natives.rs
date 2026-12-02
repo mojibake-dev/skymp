@@ -519,7 +519,8 @@ pub enum Hook {
     /// Quest.Stop: as [`Hook::QuestStage`], for the stop.
     QuestStop,
     /// GlobalVariable.SetValue: never written on a player's own global inside
-    /// another player's acting scope.
+    /// another player's acting scope; from a press or an entry the call is
+    /// forwarded for that player's own game to make ([`act`]).
     PlayerGlobal,
     /// ObjectReference.PlaceAtMe: a helper's placement inside this seat's own
     /// player's effect.
@@ -564,11 +565,17 @@ pub enum Hook {
     /// combat controller, which a figure never has; a staged row's, read by
     /// the platform's OnStaged. Nothing is sent.
     FigureCombat,
+    /// GlobalVariable.GetValue on a player's own global inside another
+    /// player's acting scope: answered with the acting player's value, which
+    /// reaches this game with that player's figure (PlayerGlobals' `actor`),
+    /// in place of this game's own; a staged row's, read by the platform's
+    /// OnStaged. Nothing is sent.
+    ActingGlobal,
 }
 
 impl Hook {
     /// Every code, in the order of its number.
-    pub const ALL: [Hook; 21] = [
+    pub const ALL: [Hook; 22] = [
         Hook::None,
         Hook::DeathReport,
         Hook::TrapDestroyed,
@@ -590,6 +597,7 @@ impl Hook {
         Hook::ActingActivation,
         Hook::ActingListen,
         Hook::FigureCombat,
+        Hook::ActingGlobal,
     ];
 
     /// The code's number, skymp_wire.h's `SKYMP_NATIVE_HOOK_*`.
@@ -617,6 +625,7 @@ impl Hook {
             Hook::ActingActivation => 18,
             Hook::ActingListen => 19,
             Hook::FigureCombat => 20,
+            Hook::ActingGlobal => 21,
         }
     }
 
@@ -645,6 +654,7 @@ impl Hook {
             Hook::ActingActivation => "acting-activation",
             Hook::ActingListen => "acting-listen",
             Hook::FigureCombat => "figure-combat",
+            Hook::ActingGlobal => "acting-global",
         }
     }
 
@@ -664,6 +674,7 @@ impl Hook {
             Hook::ActingLook => "player-look",
             Hook::ActingActivation | Hook::ActingListen => "forward",
             Hook::FigureCombat => "the-player",
+            Hook::ActingGlobal => "player-globals",
         }
     }
 
@@ -683,7 +694,7 @@ impl Hook {
             Hook::QuestStage => "Quest.SetCurrentStageID carries the acting scope to the stage it sets and marks its cause: a stopgap (ADR-073 decision 5 (c)), replaced by ADR-073 decision 2 (c)'s quest record (the server's record of the quest's stages and run words) carrying the stage's cause as decision 11's cause key; deletes when step 1's quest record and the forward take the cause from the record alone",
             Hook::QuestStart => "Quest.Start carries the acting scope to the start and marks its cause: as the quest-stage hook, a stopgap (ADR-073 decision 5 (c)) with the same replacing rule and deleting condition",
             Hook::QuestStop => "Quest.Stop carries the acting scope to the stop and marks its cause: as the quest-stage hook, a stopgap (ADR-073 decision 5 (c)) with the same replacing rule and deleting condition",
-            Hook::PlayerGlobal => "GlobalVariable.SetValue is skipped on a player's own global (playerGlobals) inside another player's acting scope: a stopgap (ADR-073 decision 5 (c)), replaced by the acting-seat rule keyed on a global ADR-073 makes derived (playerGlobals from every reader); deletes when playerGlobals is derived and the scoped column carries it",
+            Hook::PlayerGlobal => "GlobalVariable.SetValue is skipped on a player's own global (playerGlobals) inside another player's acting scope, and forwarded to that player's own game from a press or an entry: a stopgap (ADR-073 decision 5 (c)), replaced by the acting-seat rule keyed on a global ADR-073 makes derived (playerGlobals from every reader); deletes when playerGlobals is derived and the scoped column carries it",
             Hook::EffectHelper => "ObjectReference.PlaceAtMe of an activator, a static or a light inside this seat's own player's effect places a local helper: a declared R3 set (ADR-073 decision 5 (a): an effect's local helpers, ADR-073's R3 list), its natives named by this hook until decision 13's spell channel types a spell's placement; deletes with spellPlacedObjects when that channel lands",
             Hook::HelperDelete => "ObjectReference.Delete on a local helper lets it go: the effect-helper hook's declared R3 set (ADR-073 decision 5 (a)), deleting with it",
             Hook::LeveledLanding => "ObjectReference.AddItem of a leveled list on the seat's own player is parked until its AddItemFunctor lands the roll (the leveled roll's landing): a stopgap (ADR-073 decision 5 (c)), replaced by step 7's observe point (decision 10: the player's inventory change form carries what landed); deletes when the player's inventory travels by its change form",
@@ -694,6 +705,7 @@ impl Hook {
             Hook::ActingActivation => "ObjectReference.Activate called with its script events (abDefaultProcessingOnly false) inside an acting scope arms the activated reference for the scope's player, so the OnActivate it raises there runs for that player as a relayed press's does (ADR-086: the one script channel): a stopgap (ADR-073 decision 5 (c)), replaced by the singleton sink evidence the acting-return hook waits for (a script's read of the player, by its sink, wherever the script's stack is rooted); deletes with the acting-return hook",
             Hook::ActingListen => "Form.RegisterForAnimationEvent and UnregisterForAnimationEvent on the acting player's figure inside another player's acting scope run where the script runs and are forwarded too, so that player's own game registers the same reference on its own player, whose graph raises the event (ADR-086: the one script channel; ADR-063: a player's body is its own game's): a stopgap (ADR-073 decision 5 (c)), replaced by the singleton sink evidence the acting-return hook waits for (a script's registration on the player, by its sink); deletes with the acting-return hook",
             Hook::FigureCombat => "Actor.IsInCombat on another player's figure (an actor with a dynamic form id on base 0x7, the server's IsCreatedAsPlayer) answers the engine's rule for a player, asked of the figure on this game: a combat group with members holds it as a target. The engine's own test reads the actor's combat controller, which a figure never has, so a script asking whether that player is in combat was answered no in a fight. The game that runs the fighting actors computes the answer (R2) and nothing is sent (ADR-063, ADR-086): a stopgap (ADR-073 decision 5 (c)), replaced by one rule that answers every player test asked of a figure, a condition's as a script's; deletes when that rule answers a figure's combat state",
+            Hook::ActingGlobal => "GlobalVariable.GetValue on a player's own global (playerGlobals) inside another player's acting scope answers that player's value, held with its figure on this game (PlayerGlobals' actor): a stopgap (ADR-073 decision 5 (c)), replaced by the acting-seat rule keyed on a global ADR-073 makes derived; deletes with the player-global hook",
         }
     }
 }
@@ -1191,6 +1203,10 @@ pub struct Facts {
     /// row (gathered for a [`RecordKind::WorldForm`] row alone; false
     /// otherwise).
     pub world_form: bool,
+    /// The subject is one of the players' own globals by the server's list
+    /// (wire-rules player_globals), read for a forwarded write of one
+    /// ([`Hook::PlayerGlobal`]); false otherwise.
+    pub own_global: bool,
     /// The call's acting player (ScriptCall's `acting`), 0 for none.
     pub acting: u32,
     /// The acting player is a connected player other than the reporter.
@@ -1431,6 +1447,11 @@ fn forward_channel_of(row: &Row, names_player: bool) -> Result<Channel, Refusal>
     // a registration on the acting player's figure, made on that player's
     // own game too
     if row.hook == Hook::ActingListen {
+        return Ok(Channel::Act);
+    }
+    // a write of a player's own global the sender's script made for the
+    // acting player: that player's value, set on that player's own game
+    if row.hook == Hook::PlayerGlobal {
         return Ok(Channel::Act);
     }
     // an act on the player, run on the acting player's own game; a quit is
@@ -1929,8 +1950,18 @@ fn question_accept(row: Row, facts: &Facts) -> Verdict {
 /// subject for a method on a form (an image space modifier, a faction), on
 /// the acting player's actor for a method on the player (its game names it
 /// 0x14), and as a static otherwise, every argument, no sequence and
-/// nothing kept.
+/// nothing kept. A write of a player's own global
+/// ([`Hook::PlayerGlobal`], GlobalVariable.SetValue forwarded from a press or
+/// an entry the sender ran for the acting player) is such an act on the
+/// global: that player's own game sets it and reports it as its own
+/// (PlayerGlobals), which is how the record hears it.
 fn act(row: Row, subject: u32, facts: &Facts) -> Verdict {
+    // a global's write is another game's to make only for one of the
+    // players' own globals (the server's list): any other global is each
+    // game's own, or the world's
+    if row.hook == Hook::PlayerGlobal && !facts.own_global {
+        return refuse(Code::Row, format!("{subject:x} is no player's own global: its write stays on the game that made it"));
+    }
     if facts.acting == 0 || !facts.acting_other {
         return refuse(Code::Owner, format!("an act for {:x}: no other connected player acts", facts.acting));
     }
@@ -2489,7 +2520,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -2721,6 +2752,27 @@ mod tests {
         assert!(matches!(forward(&mut s, &Facts { origin_relayed: true, origin: Origin { n: 20, ..stage }, ..gate }, 0), Verdict::Folded { .. }));
         // no cause read: delivered as before
         assert!(matches!(forward(&mut s, &Facts { origin: Origin::default(), ..gate }, 700), Verdict::Accept(_)));
+    }
+
+    // the wall's count of its shout's words is the walker's own: the write
+    // the host's script made for the guest goes to the guest's own game
+    #[test]
+    fn a_write_of_a_players_own_global_goes_to_the_acting_players_own_game() {
+        const COUNT: u32 = 0x7096d;
+        let set = row("GlobalVariable", "SetValue");
+        let mut s = ScriptCalls::default();
+        let acting = Facts { kind: SubjectKind::Unknown, acting: GUEST, acting_other: true, own_global: true, ..hosted(COUNT) };
+        let a = accepted(&forwarded(&mut s, set, &[Arg::Number], &acting));
+        assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.seq, a.keep), (Audience::Acting, COUNT, "GlobalVariable", "SetValue", 0, Keep::Nothing));
+        assert_eq!(a.relay_args, &[0]);
+        // a global that is no player's own is never another game's to write
+        assert_eq!(code(&forwarded(&mut s, set, &[Arg::Number], &Facts { own_global: false, ..acting })), Some(Code::Row));
+        // nobody else acts: nobody to send it to
+        assert_eq!(code(&forwarded(&mut s, set, &[Arg::Number], &Facts { acting_other: false, ..acting })), Some(Code::Owner));
+        // the row's own argument
+        assert_eq!(code(&forwarded(&mut s, set, &[], &acting)), Some(Code::Args));
+        // reported and not forwarded, the write stays its seat's own
+        assert_eq!(code(&s.judge(set, &[Arg::Number], &acting, 0)), Some(Code::Row));
     }
 
     // the channel's OUT half: the host runs the word wall's script for the
@@ -3386,7 +3438,15 @@ mod tests {
         // the two hooks on staged rows, both read by the platform's OnStaged:
         // the acting look and the push figure
         let staged_hooked: Vec<String> = TABLE.iter().filter(|r| r.staged && r.hook != Hook::None).map(|r| format!("{}.{}", r.cls, r.func)).collect();
-        assert_eq!(staged_hooked, ["Actor.HasLOS", "Actor.IsInCombat", "Form.RegisterForAnimationEvent", "Form.UnregisterForAnimationEvent", "ObjectReference.PushActorAway"]);
+        assert_eq!(
+            staged_hooked,
+            ["Actor.HasLOS", "Actor.IsInCombat", "Form.RegisterForAnimationEvent", "Form.UnregisterForAnimationEvent", "GlobalVariable.GetValue", "ObjectReference.PushActorAway"]
+        );
+        // a global's read is answered where the script runs: the row stays
+        // local, never relayed and never forwarded
+        let read = row("GlobalVariable", "GetValue");
+        assert!(read.is_some_and(|r| r.hook == Hook::ActingGlobal && r.staged && r.kind == Kind::Local));
+        assert_eq!(refused_by(ScriptCalls::default().shape_forward(read, &[], 0xff00_0000, 0x7096d, 0)), Some(Code::Row));
         // a figure's combat state is read where the script runs: the row
         // stays local, never relayed and never forwarded
         let combat = row("Actor", "IsInCombat");
@@ -3539,7 +3599,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
     }
 
     #[test]
@@ -3764,7 +3824,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
     }
 
     #[test]
@@ -4367,7 +4427,7 @@ mod tests {
                 _ => None,
             };
             assert_eq!(
-                why(s.judge(ally, &args, &Facts { world_form: false, ..fits(THONAR) }, 0)),
+                why(s.judge(ally, &args, &Facts { world_form: false, own_global: false, ..fits(THONAR) }, 0)),
                 Some((Code::Row, "133ba is no record of the native's class by the master files: the write is a faction's or an actor base's".to_owned()))
             );
             assert_eq!(why(s.judge(ally, &args, &fits(JAIL), 0)), None);

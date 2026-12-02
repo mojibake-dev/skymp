@@ -23,7 +23,10 @@
 // figure as the activator and default processing only is the engine's own
 // use of that reference by the player's body (a furniture's seat), which is
 // that player's own game's too. It takes the same route, its self the
-// reference, and the server runs it as that player's own use.
+// reference, and the server runs it as that player's own use. A write to a
+// player's own global (GlobalVariable.SetValue on one of the server's listed
+// globals) takes the same route as well: the value is the acting player's,
+// which that player's own game holds and reports.
 namespace ActRoute {
 
 enum class Route
@@ -48,11 +51,16 @@ struct Facts
   // its activator is the acting player's figure here: the engine's own use
   // of the subject (a furniture's seat) by that player
   bool usesAsActingPlayer = false;
+  // the call is GlobalVariable.SetValue on a player's own global (the
+  // server's list, ActingScope::PlayerGlobals): the acting player's value,
+  // which that player's own game holds
+  bool ownGlobal = false;
 };
 
 inline Route Of(const Facts& f)
 {
-  if ((!f.actingSeatAlone && !f.onActingPlayer && !f.usesAsActingPlayer) ||
+  if ((!f.actingSeatAlone && !f.onActingPlayer && !f.usesAsActingPlayer &&
+       !f.ownGlobal) ||
       !f.otherPlayerActs) {
     return Route::kRun;
   }
@@ -84,6 +92,19 @@ inline bool ForwardsListen(bool otherPlayerActs, bool pressRoot)
 inline bool ReportsHeard(bool worldObject, bool hostedHere, bool fromOwnPlayer)
 {
   return worldObject && !hostedHere && fromOwnPlayer;
+}
+
+// Whether a script's read of a global (GlobalVariable.GetValue) answers the
+// acting player's value in place of this game's own: a player's own global
+// (a shout's count of words found, a progress value) read inside another
+// player's acting scope. Each game's engine holds one value of a global, its
+// own player's, so the script this game runs for the acting player would
+// read this game's player's. The acting player's values reach this game with
+// its figure (ActingScope::FigureGlobals), and the read answers from them.
+// Any other global, and any read outside such a scope, is this game's own.
+inline bool ReadsActingPlayers(bool otherPlayerActs, bool ownGlobal)
+{
+  return otherPlayerActs && ownGlobal;
 }
 
 // The self a forwarded act names: the player (0x14, which the server reads

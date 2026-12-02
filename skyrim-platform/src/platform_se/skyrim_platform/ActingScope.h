@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // ADR-068 rung 5 (every seat's VM applies
@@ -243,6 +244,24 @@ Counts Count();
 namespace PlayerGlobals {
 void Set(const std::vector<uint32_t>& globalFormIds);
 bool Is(uint32_t globalFormId);
+size_t Count();
+}
+
+// Another player's own globals, by its figure here: the values the server
+// sends to every game that sees the figure (PlayerGlobals' `actor`), which
+// skymp5-client completes (for each global the players keep, the player's
+// recorded value, else this game's own value before its own player's were
+// set) and hands over whole per figure by setFigureGlobals (PuppetApi.cpp).
+// Inside that player's acting scope the seam answers a
+// GlobalVariable.GetValue of a player's own global from here
+// (ScriptNatives.cpp, OnStaged; ActRoute::ReadsActingPlayers). A figure with
+// no table, or a global its table lacks, answers nothing, and the read runs
+// here as written. Mutex-guarded; the figures held are bounded, and the
+// table starts over past the bound
+namespace FigureGlobals {
+void Set(uint32_t figureFormId,
+         const std::vector<std::pair<uint32_t, float>>& values);
+std::optional<float> Get(uint32_t figureFormId, uint32_t globalFormId);
 size_t Count();
 }
 

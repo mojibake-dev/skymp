@@ -336,6 +336,39 @@ namespace Puppet {
 inline REL::ID ClearKeepOffsetFromActor(37895);
 }
 
+// A cell's reset by the game that hosts it (ADR-063; PuppetApi.cpp's
+// ResetCellIfDue). Neither function is in CommonLibSSE-NG. AE only,
+// 1.6.1170's ids from the Address Library; the bodies by static reads of
+// the 1.6.1170 binary.
+namespace CellReset {
+// `void (TESObjectCELL*, std::uint32_t a_hours, bool a_whileLoading)`: sets
+// the cell's detach time (its ExtraDetachTime, in Calendar hours); hours 0
+// removes it, 0xFFFFFFFF marks the cell for a forced reset
+inline REL::ID SetDetachTime(18986);
+// `bool (TESObjectCELL*)`: the reset pass a cell's load from the files runs.
+// With a detach time it is due when the hours since it pass the engine's
+// respawn setting, or, in an encounter zone, when the zone's two answers
+// say so; it walks the cell's references, sends each one it resets the reset
+// event, and removes the detach time. Its only gates are the save-loading
+// flag and the cell's lock, so it runs on an attached cell as well
+inline REL::ID ResetPass(19084);
+// `bool (std::uint32_t a_now, std::uint32_t a_since, bool a_cleared)`: the
+// engine's hours test, with no call in it. No time (0) is due; otherwise it
+// is due when the time is before now and more hours have passed than the
+// game setting iHoursToRespawnCell, or iHoursToRespawnCellCleared for a
+// cleared location. The pass applies the same rule to a cell with no zone
+inline REL::ID HoursTest(19086);
+// `bool (BGSEncounterZone*)`: whether a zone may reset. Yes for the default
+// zone and for a zone whose level is not set; no for a zone marked never
+// resets; else the hours test on the zone's detach time, with the cleared
+// flag of the zone's location
+inline REL::ID ZoneMayReset(18200);
+// `bool (BGSEncounterZone*, TESObjectCELL*)`: whether a cell is behind its
+// zone's reset: the zone's reset time is set and the cell's detach time is
+// before it. With ZoneMayReset it is the pass's answer for a cell in a zone
+inline REL::ID CellBehindZone(18196);
+}
+
 // the engine calls the fate natives make
 // (FateApi.cpp, FateHooks.cpp). AE only, 1.6.1170's ids from
 // the Address Library.

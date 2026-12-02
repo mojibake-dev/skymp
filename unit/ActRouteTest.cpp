@@ -155,3 +155,46 @@ TEST_CASE("An animation event this game's own player's graph raised for a "
   // a quest's, an effect's or an actor's script: no world object's
   REQUIRE(!ActRoute::ReportsHeard(false, false, true));
 }
+
+namespace {
+// a script's SetValue of a global, a player's own or not
+ActRoute::Route RouteOfGlobal(bool ownGlobal, bool otherPlayerActs,
+                              bool pressRoot)
+{
+  ActRoute::Facts f;
+  f.ownGlobal = ownGlobal;
+  f.otherPlayerActs = otherPlayerActs;
+  f.pressRoot = pressRoot;
+  return ActRoute::Of(f);
+}
+}
+
+TEST_CASE("A wall's count of a shout's words, read by the host's run for the "
+          "guest who walked in, answers the guest's own count",
+          "[ActRoute]")
+{
+  // the wall's script picks the word by the count: the walker's own
+  REQUIRE(ActRoute::ReadsActingPlayers(true, true));
+  // a global that is no player's own (the game hour) is this game's
+  REQUIRE(!ActRoute::ReadsActingPlayers(true, false));
+  // the host's own player walks in: no other player acts, its own count
+  REQUIRE(!ActRoute::ReadsActingPlayers(false, true));
+  REQUIRE(!ActRoute::ReadsActingPlayers(false, false));
+}
+
+TEST_CASE("The wall's rise of the walker's count is forwarded to the walker's "
+          "own game from an entry, skipped from a stage that game set, and "
+          "runs here for the host's own player",
+          "[ActRoute]")
+{
+  // the guest walked into the wall the host runs: its game never ran the
+  // script, so the write goes to it
+  REQUIRE(RouteOfGlobal(true, true, true) == ActRoute::Route::kForward);
+  // a stage the guest's game set and relayed here: that game wrote its own
+  REQUIRE(RouteOfGlobal(true, true, false) == ActRoute::Route::kSkip);
+  // the host's own player at its own wall
+  REQUIRE(RouteOfGlobal(true, false, true) == ActRoute::Route::kRun);
+  // a global that is no player's own is written here, whoever acts
+  REQUIRE(RouteOfGlobal(false, true, true) == ActRoute::Route::kRun);
+  REQUIRE(RouteOfGlobal(false, true, false) == ActRoute::Route::kRun);
+}

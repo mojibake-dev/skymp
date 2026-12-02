@@ -454,6 +454,10 @@ public:
   // order they were made; empty when none; false when unchanged
   std::vector<MpChangeFormREFR::WorldFormWrite> GetWorldForms() const;
   bool SetWorldForms(std::vector<MpChangeFormREFR::WorldFormWrite> writes);
+  // the hour each unhosted cell's last host left it, on the same journal;
+  // empty when none; false when unchanged
+  std::vector<MpChangeFormREFR::CellLeftHour> GetCellLeftHours() const;
+  bool SetCellLeftHours(std::vector<MpChangeFormREFR::CellLeftHour> hours);
 
   // the map markers in this reference's
   // change form, a player's (its discoveries and its own quests' markers) or,

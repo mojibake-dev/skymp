@@ -2,6 +2,7 @@
 #include "MessageBase.h"
 #include "MsgType.h"
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -11,6 +12,8 @@
 // recorded values, which the client's game sets. Client to server: the
 // watched globals whose values changed since its last report (R2: recorded
 // unvalidated), naming none to watch. The latest value wins per global.
+// Server to client also, with `actor`: another player's recorded values, for
+// every game that sees that player's figure, naming none to watch.
 struct PlayerGlobalsMessage : public MessageBase<PlayerGlobalsMessage>
 {
   static constexpr auto kMsgType =
@@ -38,9 +41,14 @@ struct PlayerGlobalsMessage : public MessageBase<PlayerGlobalsMessage>
   {
     archive.Serialize("t", kMsgType)
       .Serialize("watch", watch)
-      .Serialize("values", values);
+      .Serialize("values", values)
+      .Serialize("actor", actor);
   }
 
   std::vector<uint32_t> watch; // server to client only
   std::vector<Entry> values;
+  // the player whose values these are (its server id), when another
+  // player's: its figure on the receiving game holds them for the scripts
+  // that game runs for it; absent for the receiver's own player
+  std::optional<uint32_t> actor;
 };

@@ -997,6 +997,37 @@ Napi::Value PuppetApi::SetPlayerGlobals(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), true);
 }
 
+// Another player's own globals for its figure here (ActingScope.h,
+// FigureGlobals): the values skymp5-client holds for that player, one for
+// each global the players keep, replaced whole at each call; inside that
+// player's acting scope the seam answers a GlobalVariable.GetValue of one
+// from them. setPlayerGlobals' shape: the JS thread alone, no game call,
+// logged for the lab
+Napi::Value PuppetApi::SetFigureGlobals(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  const auto globals = NapiHelper::ExtractArray(info[1], "globalFormIds");
+  const auto values = NapiHelper::ExtractArray(info[2], "values");
+  const uint32_t n = globals.Length();
+  if (actorFormId == 0 || actorFormId == 0x14 || values.Length() != n) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  std::vector<std::pair<uint32_t, float>> pairs;
+  pairs.reserve(n);
+  for (uint32_t i = 0; i < n; ++i) {
+    const std::string at = "[" + std::to_string(i) + "]";
+    pairs.emplace_back(
+      NapiHelper::ExtractUInt32(globals.Get(i),
+                                ("globalFormIds" + at).c_str()),
+      NapiHelper::ExtractFloat(values.Get(i), ("values" + at).c_str()));
+  }
+  ActingScope::FigureGlobals::Set(actorFormId, pairs);
+  logger::info("[verb:player-globals] setFigureGlobals: figure {:x} holds "
+               "its player's {} own global(s); {} figure(s) held",
+               actorFormId, pairs.size(), ActingScope::FigureGlobals::Count());
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 // ADR-068 rung 5's full build ("yes full
 // transformation";
 // ActingScope.h, PlayerQuests): the per-player quests, the server's derived
@@ -4470,6 +4501,127 @@ Napi::Value PuppetApi::CellGridOf(const Napi::CallbackInfo& info)
     obj.Set("y", Napi::Number::New(info.Env(), it->second.y));
   }
   return obj;
+}
+
+namespace {
+using CellSetDetachTimeFn = void (*)(RE::TESObjectCELL*, std::uint32_t, bool);
+using CellResetPassFn = bool (*)(RE::TESObjectCELL*);
+using CellHoursTestFn = bool (*)(std::uint32_t, std::uint32_t, bool);
+using ZoneMayResetFn = bool (*)(RE::BGSEncounterZone*);
+using CellBehindZoneFn = bool (*)(RE::BGSEncounterZone*, RE::TESObjectCELL*);
+
+// On the game's main thread: the engine is asked whether the cell is due,
+// and only on its yes is the cell given the hour and passed. The pass
+// itself resets every actor of the cell whether or not the cell is due
+// (each loses its 3D and is sent the reset event, the player among them),
+// which a cell's load from the files hides and an attached cell does not,
+// so a cell that is not due is never passed. The answer is the engine's
+// own, by the two ways its pass takes: for a cell with no encounter zone
+// its hours test, with the cleared flag of the cell's location
+// (TESObjectCELL::GetLocation, BGSLocation::IsCleared); for a cell in a
+// zone the zone's two answers, after the zone is given the hour where its
+// own detach time is older (a game that never left the zone holds none, and
+// its zone then answers due for any hour). The zone is the attached cell's
+// loaded data's (CommonLibSSE-NG include/RE/T/TESObjectCELL.h:103 and
+// :237), its detach time the first of its game data's three times
+// (include/RE/B/BGSEncounterZone.h:34-36, :79)
+void ResetCellOnMainThread(uint32_t cellId, uint32_t hour)
+{
+  auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(cellId);
+  if (!cell || !cell->IsAttached()) {
+    logger::info("[verb:cell-reset] cell {:x} is not attached here: its left "
+                 "hour {} is given to nobody",
+                 cellId, hour);
+    return;
+  }
+  const auto* calendar = RE::Calendar::GetSingleton();
+  if (!calendar) {
+    logger::warn("[verb:cell-reset] cell {:x}: no Calendar to judge its left "
+                 "hour {} by, not passed",
+                 cellId, hour);
+    return;
+  }
+  const auto now = static_cast<uint32_t>(calendar->GetHoursPassed());
+  REL::Relocation<CellSetDetachTimeFn> setDetachTime{
+    Offsets::CellReset::SetDetachTime
+  };
+  const auto* loaded = cell->GetRuntimeData().loadedData;
+  auto* zone = loaded ? loaded->encounterZone : nullptr;
+  const uint32_t zoneId = zone ? zone->GetFormID() : 0u;
+  bool due = false;
+  if (zone) {
+    if (zone->gameData.detachTime < hour) {
+      zone->gameData.detachTime = hour;
+    }
+    // the second answer reads the cell's own detach time
+    setDetachTime(cell, hour, false);
+    REL::Relocation<ZoneMayResetFn> zoneMayReset{
+      Offsets::CellReset::ZoneMayReset
+    };
+    REL::Relocation<CellBehindZoneFn> cellBehindZone{
+      Offsets::CellReset::CellBehindZone
+    };
+    due = zoneMayReset(zone) && cellBehindZone(zone, cell);
+    if (!due) {
+      setDetachTime(cell, 0, false);
+    }
+  } else {
+    const auto* location = cell->GetLocation();
+    REL::Relocation<CellHoursTestFn> hoursTest{
+      Offsets::CellReset::HoursTest
+    };
+    due = hoursTest(now, hour, location && location->IsCleared());
+    if (due) {
+      setDetachTime(cell, hour, false);
+    }
+  }
+  if (!due) {
+    logger::info("[verb:cell-reset] cell {:x} was left at hour {} and it is "
+                 "hour {}: not due by the engine's own answer (zone {:x}), "
+                 "not passed",
+                 cellId, hour, now, zoneId);
+    return;
+  }
+  REL::Relocation<CellResetPassFn> resetPass{ Offsets::CellReset::ResetPass };
+  const bool answered = resetPass(cell);
+  const auto* main = RE::Main::GetSingleton();
+  logger::info("[verb:cell-reset] cell {:x} was left at hour {} and it is "
+               "hour {}: due by the engine's own answer (zone {:x}), given "
+               "the hour and passed: answered {}; thread {} main {}",
+               cellId, hour, now, zoneId, answered,
+               static_cast<uint32_t>(::GetCurrentThreadId()),
+               main ? main->threadID : 0u);
+}
+}
+
+Napi::Value PuppetApi::ResetCellIfDue(const Napi::CallbackInfo& info)
+{
+  const auto cellId = NapiHelper::ExtractUInt32(info[0], "cellFormId");
+  const auto hour = NapiHelper::ExtractUInt32(info[1], "leftHour");
+  if (cellId == 0 || hour == 0 || hour == 0xFFFFFFFFu) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  auto* tasks = SKSE::GetTaskInterface();
+  if (!tasks) {
+    static bool said = false;
+    if (!said) {
+      said = true;
+      logger::warn("[verb:cell-reset] resetCellIfDue({:x}, {}): no SKSE task "
+                   "interface, no cell is passed",
+                   cellId, hour);
+    }
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  tasks->AddUITask([cellId, hour]() {
+    try {
+      ResetCellOnMainThread(cellId, hour);
+    } catch (const std::exception& e) {
+      logger::error("[verb:cell-reset] resetCellIfDue({:x}, {}) threw on the "
+                    "main thread: {}",
+                    cellId, hour, e.what());
+    }
+  });
+  return Napi::Boolean::New(info.Env(), true);
 }
 
 Napi::Value PuppetApi::LinkedDoorOf(const Napi::CallbackInfo& info)

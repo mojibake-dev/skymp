@@ -365,10 +365,17 @@
 #define SKYMP_NATIVE_HOOK_FIGURE_COMBAT 20
 
 /**
+ * Hook: GlobalVariable.GetValue on a player's own global inside another
+ * player's acting scope, answered with that player's value as its figure
+ * carries it on this game.
+ */
+#define SKYMP_NATIVE_HOOK_ACTING_GLOBAL 21
+
+/**
  * The largest hook code: a row with a larger one is a table this build does
  * not read.
  */
-#define SKYMP_NATIVE_HOOK_LAST 20
+#define SKYMP_NATIVE_HOOK_LAST 21
 
 /**
  * The callback `Tick` calls once per event: packet type, content and its

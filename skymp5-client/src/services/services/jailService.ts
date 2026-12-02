@@ -44,6 +44,15 @@ const kTimeScaleId = 0x3a;
 //   released by this game's own engine once this connection's login spawn has
 //   settled (releaseIfServed); the server gives the prisoner's own belongings
 //   back when the move out leaves the jail's cell.
+// - the relaunch's arrest: a term that stands at a login, on a game whose
+//   engine never ran its arrest in this run (a relaunch loads the template
+//   save: no prison faction, no sentence, no JailQuest), gets the engine's own
+//   arrest without its strip once the login spawn has settled
+//   (arrestIfRelaunched: Faction.SendPlayerToJail(false, true), 40655). The
+//   engine then holds the prison faction, the sentence and JailQuest again, so
+//   a walk out of the cell is its own escape (PlayerCharacter::SetEscaping,
+//   40660) with the faction's escape bounty. Its Arrest reaches the server,
+//   which keeps the standing term.
 interface JailTerm {
     faction: number;
     releaseAt: number;
@@ -52,6 +61,7 @@ interface JailTerm {
 
 const TERM_KEY = "jailService.term";
 const SPAWN_SETTLED_KEY = "jailService.spawnSettled";
+const ENGINE_JAIL_KEY = "jailService.engineJail";
 // a move of this many units between two updates is the engine's own placing
 // of the player, never a walk, a run or a fall
 const kFarMove = 2000;
@@ -81,6 +91,7 @@ export class JailService extends ClientListener {
         });
         this.controller.emitter.on("ownSpawnSettled", () => { this.spawnSettled = true; });
         this.controller.on("update", () => this.releaseIfServed());
+        this.controller.on("update", () => this.arrestIfRelaunched());
         this.controller.on("update", () => this.closeStrandedDialogue());
     }
 
@@ -199,7 +210,52 @@ export class JailService extends ClientListener {
             return;
         }
         this.term = undefined;
+        this.engineJail = undefined;
         logLab(TAG, `the term by ${hex} served at day ${term.releaseAt.toFixed(3)} of the shared clock: released through the engine's own fine path, its bounty and prison state cleared first`);
+    }
+
+    // A term that stands at this connection's login, on a game whose engine
+    // has not run its arrest in this run, gets the engine's own arrest
+    // without its strip (Faction.SendPlayerToJail(false, true), 40655) once
+    // the login spawn has settled: it sets the prison faction and the
+    // sentence, raises the JAIL story event that starts JailQuest, and queues
+    // the move to the jail's marker (40438, 40656), so the engine's jail is
+    // whole again on a relaunched game. Not under an open Dialogue Menu (the
+    // move is a far move). Asked once per term on this client; a call that
+    // fails is asked again at the next update. The update's context
+    private arrestIfRelaunched(): void {
+        const term = this.term;
+        if (!term || term.served || !this.spawnSettled || this.engineJail === term.faction) {
+            return;
+        }
+        const key = `${term.faction}:${term.releaseAt}`;
+        if (this.arrestAsked === key || this.sp.Ui.isMenuOpen("Dialogue Menu")) {
+            return;
+        }
+        const hex = term.faction.toString(16);
+        const faction = Faction.from(this.sp.Game.getFormEx(term.faction));
+        if (!faction) {
+            this.sayOnce(term, `the standing term by ${hex}: no such faction in this game yet; its arrest asked again each update`);
+            return;
+        }
+        this.arrestAsked = key;
+        let asked: Promise<void>;
+        try {
+            asked = faction.sendPlayerToJail(false, true);
+        } catch (e) {
+            this.arrestAsked = undefined;
+            this.sayOnce(term, `the standing term by ${hex}: its arrest threw (${e}); asked again at the next update`);
+            return;
+        }
+        logLab(TAG, `the standing term by ${hex} ends at day ${term.releaseAt.toFixed(3)} of the shared clock and this game's engine holds no arrest: the engine's own arrest asked, without its strip`);
+        Promise.resolve(asked).then(() => {
+            this.engineJail = term.faction;
+        }, (e) => {
+            if (this.arrestAsked === key) {
+                this.arrestAsked = undefined;
+            }
+            logLab(TAG, `the standing term by ${hex}: its arrest failed (${e}); asked again at the next update`);
+        });
     }
 
     // a release's held reason, said once per term and reason
@@ -212,6 +268,7 @@ export class JailService extends ClientListener {
     }
 
     private onArrest(e: ArrestEvent): void {
+        this.engineJail = e.factionId;
         const message: ArrestMessage = {
             t: MsgType.Arrest,
             faction: e.factionId,
@@ -280,6 +337,8 @@ export class JailService extends ClientListener {
     private lastAt: [number, number, number] | undefined = undefined;
     private strand: { movedAt: number; askedAt?: number; said?: boolean } | undefined = undefined;
     // the last held reason releaseIfServed said (sayOnce)
+    // the term whose relaunch arrest this client asked (arrestIfRelaunched)
+    private arrestAsked: string | undefined = undefined;
     private said: string | undefined = undefined;
     // the bounty per faction last sent, so each change goes once
     private sent = new Map<number, { violent: number; nonViolent: number }>();
@@ -302,5 +361,15 @@ export class JailService extends ClientListener {
     }
     private set spawnSettled(settled: boolean) {
         this.sp.storage[SPAWN_SETTLED_KEY] = settled;
+    }
+    // the faction whose arrest this game's own engine ran in this run (its
+    // GoToPrison's arrest event), until this game releases it; in the
+    // storage, which lives as long as the game: a reload and a reconnect keep
+    // it, a relaunch starts with none
+    private get engineJail(): number | undefined {
+        return this.sp.storage[ENGINE_JAIL_KEY] as number | undefined;
+    }
+    private set engineJail(faction: number | undefined) {
+        this.sp.storage[ENGINE_JAIL_KEY] = faction;
     }
 }

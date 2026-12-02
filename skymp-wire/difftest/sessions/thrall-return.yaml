@@ -53,6 +53,20 @@ steps:
   - {client: c3, at_ms: 500, send: {t: 47, cell: 0xbbb1, loaded: true}, reliable: true}
   - {client: c3, at_ms: 1500, move: {dx: 30}}
 divergences:
+  # PlayerGlobals: each client hears its own globals at login and one word for
+  # each other player's figure it sees (divergences.yaml counts every other
+  # client). c1 and c3 never share the server, so each sees c2 alone: two
+  # each; c2 sees c1 and then c3, and keeps the common three.
+  - client: c1
+    msg: {t: 45}
+    legacy: 0
+    wire: 2
+    reason: its own globals at login and c2's figure's, the one other player it sees (c3 logs in after c1 left); the legacy server has none
+  - client: c3
+    msg: {t: 45}
+    legacy: 0
+    wire: 2
+    reason: its own globals at login and c2's figure's, the one other player it sees (c1 left before c3 logged in); the legacy server has none
   - client: c1
     msg: {t: 48, cell: 0xbbb1, epoch: 1}
     legacy: 0

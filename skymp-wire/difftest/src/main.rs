@@ -221,7 +221,10 @@ struct CommonFile {
     divergences: Vec<CommonDivergence>,
 }
 
-/// The session's own declarations and the common ones, one per client.
+/// The session's own declarations and the common ones, one per client. A
+/// session's own declaration of a message for a client stands in for the
+/// common one of that message (a client that saw fewer of the others than the
+/// common count names: one logged in after another left).
 fn declarations(s: &Session) -> Result<Vec<Divergence>, DiffError> {
     let common: CommonFile =
         serde_saphyr::from_str(COMMON_DIVERGENCES).map_err(|e| DiffError::Session(format!("divergences.yaml: {e}")))?;
@@ -229,7 +232,7 @@ fn declarations(s: &Session) -> Result<Vec<Divergence>, DiffError> {
     let names: Vec<String> = clients(s)?.into_iter().map(|(client, _)| client).collect();
     let others = i64::try_from(names.len().saturating_sub(1)).unwrap_or(i64::MAX);
     for client in names {
-        for c in &common.divergences {
+        for c in common.divergences.iter().filter(|c| !s.divergences.iter().any(|d| d.client == client && d.msg == c.msg)) {
             let wire = others.checked_mul(c.wire_per_other_client).and_then(|n| n.checked_add(c.wire));
             let Some(wire) = wire.filter(|w| {
                 *w != c.legacy && c.legacy >= 0 && c.wire >= 0 && c.wire_per_other_client >= 0 && !c.reason.trim().is_empty()

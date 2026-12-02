@@ -87,6 +87,15 @@ inline std::uintptr_t Aim(const Candidate& speaker,
   return aim;
 }
 
+// the player a hello's tests of whom it greets are asked of, as the engine
+// has it: its own player always (0, its tests untouched)
+inline std::uintptr_t HelloPlayer(const Candidate& speaker,
+                                  const Candidate& enginePlayer,
+                                  const std::vector<Candidate>& figures)
+{
+  return 0;
+}
+
 // an NPC's greeting (the hello): the function that greets (Address Library
 // 37367) writes its game's player's handle to the speaker's
 // dialogueItemTarget (CommonLibSSE-NG include/RE/A/Actor.h,

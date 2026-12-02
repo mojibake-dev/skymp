@@ -202,12 +202,17 @@ fn covers_within(want: &Value, got: &Value, path: &str, within: &BTreeMap<String
 /// The divergences every client of every session shows: `divergences.yaml`.
 const COMMON_DIVERGENCES: &str = include_str!("../divergences.yaml");
 
-/// A common divergence: a [`Divergence`] for every client.
+/// A common divergence: a [`Divergence`] for every client. `wire_per_other_client`
+/// adds that many on the wire for each other client of the session: a word each
+/// client hears once for every other player it sees (a figure's own globals at
+/// sight, MpActor::SendFigureGlobalsTo).
 #[derive(Debug, Deserialize)]
 struct CommonDivergence {
     msg: Value,
     legacy: i64,
     wire: i64,
+    #[serde(default)]
+    wire_per_other_client: i64,
     reason: String,
 }
 
@@ -221,16 +226,21 @@ fn declarations(s: &Session) -> Result<Vec<Divergence>, DiffError> {
     let common: CommonFile =
         serde_saphyr::from_str(COMMON_DIVERGENCES).map_err(|e| DiffError::Session(format!("divergences.yaml: {e}")))?;
     let mut all = s.divergences.clone();
-    for (client, _) in clients(s)? {
+    let names: Vec<String> = clients(s)?.into_iter().map(|(client, _)| client).collect();
+    let others = i64::try_from(names.len().saturating_sub(1)).unwrap_or(i64::MAX);
+    for client in names {
         for c in &common.divergences {
-            if c.legacy == c.wire || c.legacy < 0 || c.wire < 0 || c.reason.trim().is_empty() {
+            let wire = others.checked_mul(c.wire_per_other_client).and_then(|n| n.checked_add(c.wire));
+            let Some(wire) = wire.filter(|w| {
+                *w != c.legacy && c.legacy >= 0 && c.wire >= 0 && c.wire_per_other_client >= 0 && !c.reason.trim().is_empty()
+            }) else {
                 return Err(DiffError::Session(format!("divergences.yaml: {} needs differing counts >= 0 and a reason", canonical(&c.msg))));
-            }
+            };
             all.push(Divergence {
                 client: client.clone(),
                 msg: c.msg.clone(),
                 legacy: c.legacy,
-                wire: c.wire,
+                wire,
                 reason: c.reason.clone(),
                 within: BTreeMap::new(),
             });
@@ -1049,6 +1059,32 @@ mod tests {
             let err = load_session(&path).expect_err(why).to_string();
             assert!(err.contains(why), "{err}");
         }
+    }
+
+    #[test]
+    fn a_common_divergence_counts_once_more_for_each_other_client() {
+        // the player's own globals at login, and one word for each other
+        // player's figure (MpActor::SendFigureGlobalsTo at sight): one per
+        // client alone, three per client beside two others
+        let dir = std::env::temp_dir().join(format!("difftest-per-other-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("s.yaml");
+        let session = |clients: &str| format!("id: t\nclients:\n{clients}steps:\n  - {{client: c1, move: {{dx: 1}}}}\n");
+        let globals_at = |clients: &str| -> Vec<(String, i64)> {
+            std::fs::write(&path, session(clients)).expect("write");
+            let s = load_session(&path).expect("parse");
+            declarations(&s)
+                .expect("declarations")
+                .into_iter()
+                .filter(|d| d.msg == json!({"t": 45}))
+                .map(|d| (d.client, d.wire))
+                .collect()
+        };
+        assert_eq!(globals_at("  c1: {profile_id: 1}\n"), vec![("c1".to_string(), 1)]);
+        assert_eq!(
+            globals_at("  c1: {profile_id: 1}\n  c2: {profile_id: 2}\n  c3: {profile_id: 3}\n"),
+            vec![("c1".to_string(), 3), ("c2".to_string(), 3), ("c3".to_string(), 3)]
+        );
     }
 
     #[test]

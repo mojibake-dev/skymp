@@ -8,7 +8,9 @@
 # first movement did, now the login itself, so divergences.yaml declares it
 # for every client of every session); the legacy stack sends nothing. At 2 s c1
 # reports the Craftlord's unspent points (0x0C0B1C19, 202054681) at 3: the
-# wire stack records it, with no reply; the legacy stack knows no MsgType
+# wire stack records it, sends c1 no reply, and tells c2, which sees c1's
+# figure, c1's own value for that figure (PlayerGlobals with c1's actor,
+# MpActor::SendFigureGlobalsTo at each change); the legacy stack knows no MsgType
 # 45. At 2.5 s c1 reports Skyrim.esm's GameHour (0x38), which is not listed:
 # refused on the wire, logged only. c2 steps again at 5 s of its own, so it
 # outlives c1, as in every session.
@@ -26,6 +28,11 @@ steps:
   - {client: c2, at_ms: 0, move: {dx: 50}}
   - {client: c2, at_ms: 5000, move: {dx: 60}}
 divergences:
+  - client: c2
+    msg: {t: 45, actor: 4278190082, values: [{global: 202054681, value: 3}]}
+    legacy: 0
+    wire: 1
+    reason: c1's recorded value for c1's figure, told to c2, which sees it (the figure's own globals at each change); the legacy server has none
   - client: c2
     msg: {t: 25, idx: "refr:ff000002"}
     legacy: 0

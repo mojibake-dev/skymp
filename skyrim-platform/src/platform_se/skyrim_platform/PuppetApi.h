@@ -367,6 +367,11 @@ Napi::Value ConsumeActivatePress(const Napi::CallbackInfo& info);
 // last take, oldest first (the force-greet hook, Hooks.cpp), and empties
 // them
 Napi::Value TakeForceGreetStarts(const Napi::CallbackInfo& info);
+// takeCrimeWitnesses(candidateFormIds) answers, from the last scan on the
+// game thread (CrimeClaim.h), the copies to claim as witnesses of this game's
+// player's crime (each crime once) and the candidates that held a crime to
+// react to, as { claim, holding }, and queues a new scan of the candidates
+Napi::Value TakeCrimeWitnesses(const Napi::CallbackInfo& info);
 // forceGreetReach(packageId) answers how near a player must stand to the
 // actor for that package to force-greet the player (ForceGreet::Reach): the
 // nearest of its places near the player when its procedure tree holds a
@@ -599,6 +604,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("takeForceGreetStarts",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(TakeForceGreetStarts)));
+  exports.Set("takeCrimeWitnesses",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(TakeCrimeWitnesses)));
   exports.Set(
     "forceGreetReach",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(ForceGreetReach)));

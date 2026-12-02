@@ -381,8 +381,11 @@ use bounded::{String, Vec};
 /// left it, sent once with the first grant after the cell stood unhosted, so
 /// the new host's engine can judge the cell's reset by it. An 82 peer would
 /// misread such a grant.
+/// 84: ActorClaim's purpose 4, a crime's witness: an actor this game holds a
+/// copy of that the crime of its player was handed to, claimed to react on
+/// the claimant's game. An 83 peer would refuse such a claim.
 /// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 83;
+pub const SCHEMA_VERSION: u16 = 84;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

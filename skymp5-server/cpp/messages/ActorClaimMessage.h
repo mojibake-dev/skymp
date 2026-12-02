@@ -22,7 +22,9 @@
 // own report (R2). Since SCHEMA_VERSION 76 a purpose 3 is a force-greet
 // (`package`: the actor's ForceGreet package as its host reports it
 // running), run on the claimant's game for its own player; a talk's gates
-// but the reach. The contract is skymp-wire's (wire-schema skymp.rs,
+// but the reach. Since SCHEMA_VERSION 84 a purpose 4 is a crime's witness
+// (no form): granted when the actor's host last reported seeing the
+// claimant. The contract is skymp-wire's (wire-schema skymp.rs,
 // ActorClaim, MsgType 56, wire id 64).
 struct ActorClaimMessage : public MessageBase<ActorClaimMessage>
 {

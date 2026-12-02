@@ -68,6 +68,7 @@ import { PuppetFaceService } from "./services/services/puppetFaceService";
 import { TalkService } from "./services/services/talkService";
 import { LeadClaimService } from "./services/services/leadClaimService";
 import { SceneClaimService } from "./services/services/sceneClaimService";
+import { CrimeWitnessService } from "./services/services/crimeWitnessService";
 import { VoiceService } from "./services/services/voiceService";
 import { SpSnippetService } from "./services/services/spSnippetService";
 import { SweetTaffyDynamicPerksService } from "./services/services/sweetTaffyDynamicPerksService";
@@ -179,6 +180,7 @@ const main = () => {
       new TalkService(sp, controller),
       new LeadClaimService(sp, controller),
       new SceneClaimService(sp, controller),
+      new CrimeWitnessService(sp, controller),
       new VoiceService(sp, controller),
       new SpSnippetService(sp, controller),
       new SettingsService(sp, controller),

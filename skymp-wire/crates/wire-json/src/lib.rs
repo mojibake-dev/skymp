@@ -762,7 +762,8 @@ mod tests {
     /// 0x39645 (235077) from its travel package 0x2e4cc (189644), -4 its
     /// release, -5 its release saying c1's game no longer holds her loaded
     /// (why 2), -3 c1's scene claim on Lucan (idx 40) for
-    /// 0x38386's argument 0x3839b (230278, 230299; Skyrim.esm records).
+    /// 0x38386's argument 0x3839b (230278, 230299; Skyrim.esm records),
+    /// -6 a crime witness's claim (SCHEMA_VERSION 84, idx 12 illustrative).
     /// The talks 56-0 and 56-1 carry no purpose and
     /// render none, and no claim but -5 renders a why.
     #[test]
@@ -774,6 +775,7 @@ mod tests {
             ("56-ActorClaim-3.json", (true, Some(2), Some(0x38386), None, Some(0x3839b), None)),
             ("56-ActorClaim-4.json", (false, Some(1), Some(0x39645), Some(0x2e4cc), None, None)),
             ("56-ActorClaim-5.json", (false, Some(1), Some(0x39645), Some(0x2e4cc), None, Some(2))),
+            ("56-ActorClaim-6.json", (true, Some(4), None, None, None, None)),
         ];
         for (name, want) in named {
             match recognize(&read(name)) {

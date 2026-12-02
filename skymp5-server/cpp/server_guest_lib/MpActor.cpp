@@ -136,6 +136,8 @@ struct MpActor::Impl
   uint32_t hostedEmotionValue = 0;
   // the host's running effects with a look
   std::vector<uint32_t> hostedEffects;
+  // the host's detection of each player (SetHostedDetects)
+  std::vector<std::pair<uint32_t, int32_t>> hostedDetects;
   bool isBlockActive = false;
   std::chrono::steady_clock::time_point lastAttributesUpdateTimePoint;
   std::vector<std::pair<uint32_t, std::chrono::steady_clock::time_point>>
@@ -495,6 +497,22 @@ bool MpActor::SetHostedEffects(const std::vector<uint32_t>& effects)
 const std::vector<uint32_t>& MpActor::GetHostedEffects() const
 {
   return pImpl->hostedEffects;
+}
+
+void MpActor::SetHostedDetects(
+  std::vector<std::pair<uint32_t, int32_t>> detects)
+{
+  pImpl->hostedDetects = std::move(detects);
+}
+
+int32_t MpActor::HostedDetectionOf(uint32_t player) const
+{
+  for (const auto& [who, level] : pImpl->hostedDetects) {
+    if (who == player) {
+      return level;
+    }
+  }
+  return -1000;
 }
 
 void MpActor::SendHostedEffectsTo(MpActor& listener)

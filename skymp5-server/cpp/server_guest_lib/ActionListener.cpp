@@ -984,8 +984,8 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
   MpActor* actor = form ? form->AsActor() : nullptr;
   const uint32_t kind = msg.purpose.value_or(0);
   PartOne::ClaimPurpose purpose;
-  // a force-greet (3) is held as a talk is: its lease, its release at the
-  // dialogue's end
+  // a force-greet (3) and a crime's witness (4) are held as a talk is: its
+  // lease, its release at the dialogue's or the reaction's end
   purpose.kind = static_cast<uint8_t>(kind <= 2 ? kind : 0);
   purpose.quest = msg.quest.value_or(0);
   purpose.scene = msg.scene.value_or(0);
@@ -997,6 +997,7 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
     : kind == 2
     ? fmt::format(" for the scene {:x} of {:x}", purpose.scene, purpose.quest)
     : kind == 3 ? fmt::format(" for a force-greet (package {:x})", package)
+    : kind == 4 ? std::string(" for a crime's witness")
                 : std::string();
   const auto refuse = [&](const char* code, const std::string& why) {
     spdlog::warn("[verb:npc-talk] {}: {:x} {} idx {} ({:x}){}; {}", code,
@@ -1007,7 +1008,7 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
     refuse("E_CLAIM_NO_ACTOR", "no such actor");
     return;
   }
-  if (kind > 3) {
+  if (kind > 4) {
     // the validator refuses it first (wire-validate check_actor_claim)
     refuse("E_CLAIM_PURPOSE", fmt::format("no purpose {}", kind));
     return;
@@ -1086,7 +1087,24 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
       return;
     }
   }
-  if (kind == 3) {
+  if (kind == 4) {
+    // a crime's witness: the claimant's own engine handed its player's crime
+    // to its copy of the actor, which reacts only where its AI runs. No
+    // reach, no combat gate (a witness may fight the thief), the claimant's
+    // cell or world; the gate is the actor's host's last word that its
+    // engine sees the claimant (HostedActorState's detects, R2)
+    if (myActor->GetCellOrWorld() != actor->GetCellOrWorld()) {
+      refuse("E_CLAIM_REACH", "another cell or world");
+      return;
+    }
+    const int32_t level = actor->HostedDetectionOf(myActor->GetFormId());
+    if (level <= 0) {
+      refuse(
+        "E_CLAIM_UNSEEN",
+        fmt::format("its host's last detection of the claimant is {}", level));
+      return;
+    }
+  } else if (kind == 3) {
     // a force-greet has no reach: the claimant's engine runs the actor's
     // ForceGreet package, which walks it up to the claimant's player. Its
     // package must be the one the actor's host reports running (R2)
@@ -1532,8 +1550,18 @@ void ActionListener::OnHostedActorState(const RawMessageData& rawMsgData,
   }
   // the actor's detection of each player is
   // its host's engine's too (R2, the wire's shape checked, not recorded); a
-  // report carries it only on a change, so its relay goes reliable as well
+  // report carries it only on a change, so its relay goes reliable as well.
+  // The last one is kept in memory on the actor, the gate of a crime
+  // witness's claim (OnActorClaim, purpose 4)
   const bool carriesDetects = msg.detects.has_value();
+  if (carriesDetects) {
+    std::vector<std::pair<uint32_t, int32_t>> levels;
+    levels.reserve(msg.detects->size());
+    for (const auto& d : *msg.detects) {
+      levels.emplace_back(d.player, d.level);
+    }
+    actor->SetHostedDetects(std::move(levels));
+  }
   // the message itself to every listener with a user but the host, whose
   // puppets aim, make the face and play the effects' looks; unreliable but
   // for a report that carries the effects or the detection

@@ -2314,6 +2314,11 @@ pub const CLAIM_SCENE: u8 = 2;
 /// package on the actor walking up to the claimant's player and opening the
 /// dialogue there.
 pub const CLAIM_FORCE_GREET: u8 = 3;
+/// An ActorClaim's purpose: a crime's witness, an actor this game holds a
+/// copy of that the crime of this game's player was handed to (its process's
+/// crime to react to), to react on the claimant's game against its own
+/// player.
+pub const CLAIM_CRIME: u8 = 4;
 /// A lead's release `why` (SCHEMA_VERSION 49): the package
 /// the sender's engine started on the actor is not one of the lead's quest's
 /// own (its QNAM another quest, or none).
@@ -2351,12 +2356,19 @@ wire_struct! {
     /// as its host's engine reports it running (HostedActorState's
     /// `package`), to run on the claimant's game for its own player; the
     /// server grants it with a talk's gates but the reach, the package having
-    /// to be the one its host reports. Reason codes besides: `E_VAL_RANGE` (a
-    /// purpose above 3; a lead without its quest or package, or with a
+    /// to be the one its host reports. Since SCHEMA_VERSION 84
+    /// [`CLAIM_CRIME`] with no form: a crime's witness, a copy on the
+    /// claimant's game holding the crime of the claimant's player to react
+    /// to, to react on the claimant's game; the server grants it when the
+    /// actor's host last reported a level above 0 of the claimant in its
+    /// HostedActorState `detects`, in the claimant's cell or world, and
+    /// holds it as a talk. Reason codes besides: `E_VAL_RANGE` (a
+    /// purpose above 4; a lead without its quest or package, or with a
     /// scene; a scene without its quest or scene, or with a package; a
     /// force-greet without its package, or with a quest or a scene; a talk
-    /// with any of the three; any of them 0 or at or above 0xff000000; a
-    /// `why` above 2, or on a claim, a talk, a scene or a force-greet).
+    /// or a crime's witness with any of the three; any of them 0 or at or
+    /// above 0xff000000; a `why` above 2, or on a claim, a talk, a scene, a
+    /// force-greet or a crime's witness).
     pub struct ActorClaim {
         /// `"t": 56`.
         #[serde(default)]
@@ -2366,8 +2378,8 @@ wire_struct! {
         /// True asks for the actor, false releases it.
         pub claim: bool,
         /// Since SCHEMA_VERSION 47: [`CLAIM_TALK`], [`CLAIM_LEAD`] or
-        /// [`CLAIM_SCENE`], and since 76 [`CLAIM_FORCE_GREET`]; absent means
-        /// a talk.
+        /// [`CLAIM_SCENE`], since 76 [`CLAIM_FORCE_GREET`] and since 84
+        /// [`CLAIM_CRIME`]; absent means a talk.
         pub purpose: Option<u8>,
         /// Since SCHEMA_VERSION 47: a lead's or a scene's QUST, its form id in
         /// the load order both ends share.

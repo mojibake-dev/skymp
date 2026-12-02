@@ -1395,6 +1395,7 @@ fn check_actor_claim(m: &skymp::ActorClaim) -> Result<(), Reject> {
         skymp::CLAIM_LEAD => form(m.quest) && form(m.package) && m.scene.is_none(),
         skymp::CLAIM_SCENE => form(m.quest) && form(m.scene) && m.package.is_none(),
         skymp::CLAIM_FORCE_GREET => form(m.package) && m.quest.is_none() && m.scene.is_none(),
+        skymp::CLAIM_CRIME => m.quest.is_none() && m.package.is_none() && m.scene.is_none(),
         _ => false,
     };
     let why = m.why.is_none_or(|why| !m.claim && purpose == skymp::CLAIM_LEAD && why <= skymp::CLAIM_WHY_UNLOADED);
@@ -4291,7 +4292,7 @@ mod tests {
         assert_eq!(validate_server(&claimed), Err(Reject::Range));
         assert_eq!(validate_server(&purposed(Some(CLAIM_SCENE), argument_quest, None, argument)), Ok(()));
         let refused = [
-            // a force-greet with a quest; a purpose above 3
+            // a force-greet with a quest; a purpose above 4
             purposed(Some(3), ms13, travel, None),
             purposed(Some(u8::MAX), None, None, None),
             // a talk with any form
@@ -4344,6 +4345,28 @@ mod tests {
         }
     }
 
+    // a crime witness's claim names the actor alone: the crime is the one the
+    // claimant's own engine handed the actor's copy, and the server's gate is
+    // the actor's host's last word that it sees the claimant
+    #[test]
+    fn a_crime_claim_names_no_form() {
+        use wire_schema::skymp::CLAIM_CRIME;
+        assert_eq!(validate_server(&purposed(Some(CLAIM_CRIME), None, None, None)), Ok(()));
+        let release = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_CRIME), ..Default::default() });
+        assert_eq!(validate_server(&release), Ok(()));
+        let refused = [
+            purposed(Some(CLAIM_CRIME), Some(0x267eb), None, None),
+            purposed(Some(CLAIM_CRIME), None, Some(0xd198b), None),
+            purposed(Some(CLAIM_CRIME), None, None, Some(0x3839b)),
+            purposed(Some(CLAIM_CRIME + 1), None, None, None),
+        ];
+        for m in refused {
+            assert_eq!(validate_server(&m), Err(Reject::Range), "{m:?}");
+        }
+        let said = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_CRIME), why: Some(1), ..Default::default() });
+        assert_eq!(validate_server(&said), Err(Reject::Range));
+    }
+
     proptest! {
         // any purpose and any forms: a verdict, never a panic, and the
         // verdict the shape gives
@@ -4364,6 +4387,7 @@ mod tests {
                 1 => form(quest) && form(package) && scene.is_none(),
                 2 => form(quest) && form(scene) && package.is_none(),
                 3 => form(package) && quest.is_none() && scene.is_none(),
+                4 => quest.is_none() && package.is_none() && scene.is_none(),
                 _ => false,
             };
             let said = why.is_none_or(|why| !claim && purpose == Some(1) && why <= 2);

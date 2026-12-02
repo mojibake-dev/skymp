@@ -2,6 +2,7 @@
 #include "ActingScope.h"
 #include "CallNativeApi.h"
 #include "ChangeForm.h"
+#include "CrimeClaim.h"
 #include "FigurePerks.h"
 #include "ForceGreet.h"
 #include "FridaHooks.h"
@@ -27,6 +28,7 @@
 #include <RE/B/bhkWorld.h>
 #include <RE/C/Calendar.h>
 #include <RE/C/ContainerMenu.h>
+#include <RE/C/Crime.h>
 #include <RE/C/CrosshairPickData.h>
 #include <RE/D/DialogueMenu.h>
 #include <RE/E/EffectSetting.h>
@@ -54,6 +56,7 @@
 #include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <fmt/format.h>
 #include <functional>
 #include <limits>
@@ -3612,6 +3615,120 @@ Napi::Value PuppetApi::ConsumeActivatePress(const Napi::CallbackInfo& info)
                  "release of this press activates nothing");
   });
   return Napi::Boolean::New(info.Env(), true);
+}
+
+namespace {
+// the crime witnesses' scan (CrimeClaim.h), run on the game thread, where
+// the engine's AI writes and clears a witness's crime; its results wait here
+// for the next takeCrimeWitnesses
+std::mutex g_crimeMutex;
+std::vector<std::uint32_t> g_crimeClaims;
+std::vector<std::uint32_t> g_crimeHolding;
+CrimeClaim::Once g_crimeOnce;
+std::atomic<bool> g_crimeScanQueued{ false };
+
+// a crime's criminal: its handle at +0xC, the upper half of Crime's unk08
+// (CommonLibSSE-NG include/RE/C/Crime.h:39), as the witness's reaction
+// (Address Library 39631) reads it, read from Ghidra's decompile
+constexpr std::size_t kCrimeCriminalHandle = 0xC;
+
+void ScanCrimeWitnesses(const std::vector<std::uint32_t>& candidates)
+{
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  const std::uint32_t playerHandle =
+    player ? player->CreateRefHandle().native_handle() : 0;
+  std::vector<std::uint32_t> claims;
+  std::vector<std::uint32_t> holding;
+  for (const std::uint32_t id : candidates) {
+    auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+    if (!actor) {
+      continue;
+    }
+    auto& runtime = actor->GetActorRuntimeData();
+    auto* high =
+      runtime.currentProcess ? runtime.currentProcess->high : nullptr;
+    const RE::Crime* crime = high ? high->crimeToReactTo : nullptr;
+    // the owner's steal warning: the running package (AIProcess's
+    // GetRunningPackage, an interrupt package first) of kStealWarning's type
+    const RE::TESPackage* running = actor->GetCurrentPackage();
+    const bool warns = running &&
+      running->packData.packType == RE::PACKAGE_PROCEDURE_TYPE::kStealWarning;
+    if (!crime && !warns) {
+      g_crimeOnce.Clear(id);
+      continue;
+    }
+    holding.push_back(id);
+    std::uint32_t criminal = 0;
+    if (crime) {
+      std::memcpy(&criminal,
+                  reinterpret_cast<const std::uint8_t*>(crime) +
+                    kCrimeCriminalHandle,
+                  sizeof(criminal));
+    }
+    const Puppets::DetectionRead read = Puppets::ReadDetection(id);
+    const bool simulated = Hosted::SimulatedHere(id);
+    const bool witness = crime &&
+      CrimeClaim::Claims(simulated, true,
+                         playerHandle != 0 && criminal == playerHandle,
+                         read.relayed.has, read.relayed.level);
+    const bool warner = !witness && warns &&
+      CrimeClaim::ClaimsWarner(simulated, true, read.relayed.has,
+                               read.relayed.level);
+    const std::uintptr_t key = witness
+      ? reinterpret_cast<std::uintptr_t>(crime)
+      : reinterpret_cast<std::uintptr_t>(running);
+    if ((witness || warner) && g_crimeOnce.First(id, key)) {
+      claims.push_back(id);
+      logger::info("[verb:guest-witness] {:x} {} and its host relayed seeing "
+                   "this player (level {}): claimed as the crime's witness",
+                   id,
+                   witness ? "holds this game's player's crime"
+                           : "warns this game's player of a theft",
+                   read.relayed.level);
+    }
+  }
+  std::lock_guard lock(g_crimeMutex);
+  g_crimeClaims.insert(g_crimeClaims.end(), claims.begin(), claims.end());
+  g_crimeHolding = std::move(holding);
+}
+
+Napi::Array ToArray(Napi::Env env, const std::vector<std::uint32_t>& ids)
+{
+  auto array = Napi::Array::New(env, ids.size());
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    array.Set(static_cast<uint32_t>(i), Napi::Number::New(env, ids[i]));
+  }
+  return array;
+}
+}
+
+Napi::Value PuppetApi::TakeCrimeWitnesses(const Napi::CallbackInfo& info)
+{
+  std::vector<std::uint32_t> candidates;
+  if (info.Length() > 0 && info[0].IsArray()) {
+    auto arr = info[0].As<Napi::Array>();
+    for (uint32_t i = 0; i < arr.Length(); ++i) {
+      candidates.push_back(
+        NapiHelper::ExtractUInt32(arr.Get(i), "candidateFormIds"));
+    }
+  }
+  std::vector<std::uint32_t> claims;
+  std::vector<std::uint32_t> holding;
+  {
+    std::lock_guard lock(g_crimeMutex);
+    claims.swap(g_crimeClaims);
+    holding = g_crimeHolding;
+  }
+  if (!candidates.empty() && !g_crimeScanQueued.exchange(true)) {
+    g_nativeCallRequirements.gameThrQ->AddTask([candidates](Viet::Void) {
+      ScanCrimeWitnesses(candidates);
+      g_crimeScanQueued = false;
+    });
+  }
+  auto out = Napi::Object::New(info.Env());
+  out.Set("claim", ToArray(info.Env(), claims));
+  out.Set("holding", ToArray(info.Env(), holding));
+  return out;
 }
 
 Napi::Value PuppetApi::TakeForceGreetStarts(const Napi::CallbackInfo& info)

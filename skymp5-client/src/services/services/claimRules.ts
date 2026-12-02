@@ -12,6 +12,8 @@ import { MessageWithRefrId } from "../events/sendMessageWithRefrIdEvent";
 
 export const CLAIM_LEAD = 1;
 export const CLAIM_SCENE = 2;
+// since SCHEMA_VERSION 84: a crime's witness (CrimeWitnessService), no form
+export const CLAIM_CRIME = 4;
 
 // a lead's release's why (a lead also ends when its holder's game
 // stops running the actor, the holder's own report, R2): the package this
@@ -32,27 +34,29 @@ export function isRecordId(id: number): boolean {
 
 export type LeadForm = { purpose: typeof CLAIM_LEAD; quest: number; package: number };
 export type SceneForm = { purpose: typeof CLAIM_SCENE; quest: number; scene: number };
-export type ClaimForm = LeadForm | SceneForm;
+export type CrimeForm = { purpose: typeof CLAIM_CRIME };
+export type ClaimForm = LeadForm | SceneForm | CrimeForm;
 
 // the message for a claim (claim true) or its release (claim false): a lead
 // names its quest and package, a scene its quest and scene, the release as
 // its claim did (the validator refuses a lead without its package and a scene
-// without its scene, either way); a lead's release may carry its why (the
-// validator refuses one anywhere else)
+// without its scene, either way), a crime's witness no form; a lead's release
+// may carry its why (the validator refuses one anywhere else)
 export function claimMessage(remoteId: number, claim: boolean, form: ClaimForm, why = 0): MessageWithRefrId<ActorClaimMessage> {
     const message: MessageWithRefrId<ActorClaimMessage> = {
         t: MsgType.ActorClaim,
         claim,
         purpose: form.purpose,
-        quest: form.quest,
         _refrId: remoteId,
     };
     if (form.purpose === CLAIM_LEAD) {
+        message.quest = form.quest;
         message.package = form.package;
         if (!claim && why !== 0) {
             message.why = why;
         }
-    } else {
+    } else if (form.purpose === CLAIM_SCENE) {
+        message.quest = form.quest;
         message.scene = form.scene;
     }
     return message;

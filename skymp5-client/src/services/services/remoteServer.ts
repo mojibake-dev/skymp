@@ -33,7 +33,8 @@ import { setActorValuePercentage } from '../../sync/actorvalues';
 import { applyAppearanceToPlayer } from '../../sync/appearance';
 import { withOverlayRace } from '../../sync/raceOverlay';
 import { applyEquipment, isBadMenuShown, applyPlayerHands, Equipment, equippedAmmoAmong, handsTouchedBy } from '../../sync/equipment';
-import { Inventory, applyInventory, ApplyInventoryReport, keepSurplus } from '../../sync/inventory';
+import { Inventory, applyInventory, ApplyInventoryReport, getInventory, keepSurplus } from '../../sync/inventory';
+import { ownMoveHolds, stillReads } from '../../sync/ownMoves';
 import { holdBook, releaseBook, heldBookBases } from '../../sync/bookHold';
 import { LatestPerKey } from '../../sync/latestPerKey';
 import { ContainerApplyQueue } from '../../view/containerApplyQueue';
@@ -110,35 +111,17 @@ const setPcInventory = (inv: Inventory): void => {
 // (inventory.ts keepSurplus) and its deficit of a held removal
 // (keepDeficit), and once the hold lapses the record, the server's echo in
 // it by then, lands as before. A grant the server refused (a leveled list,
-// E_SCRIPTCALL_LEVELED) is the record's again at the lapse. JS state alone,
-// read by the update's apply
-const pcInvHolds = new Map<number, { sides: number; until: number }>();
-const pcInvHoldsMax = 256;
-
+// E_SCRIPTCALL_LEVELED) is the record's again at the lapse. The holds are
+// this game's own moves of every reference (sync/ownMoves.ts), the player's
+// among them; containersService holds each stack a container event reported
+// the same way. JS state alone, read by the update's apply
 export const holdPcInventoryBase = (baseId: number, sides: number, until: number): void => {
-  const held = pcInvHolds.get(baseId);
-  if (held === undefined && pcInvHolds.size >= pcInvHoldsMax) {
-    // bounded: the oldest hold goes first (the map keeps insertion order)
-    const oldest = pcInvHolds.keys().next();
-    if (!oldest.done) {
-      pcInvHolds.delete(oldest.value);
-    }
-  }
-  pcInvHolds.set(baseId, { sides: (held?.sides ?? 0) | sides, until: Math.max(held?.until ?? 0, until) });
+  ownMoveHolds.hold(0x14, baseId, sides, until);
 };
 
-// the holds still running at `now`, the lapsed ones dropped; undefined when
-// none runs
+// the player's holds still running at `now`; undefined when none runs
 const pcInvKept = (now: number): Map<number, number> | undefined => {
-  let kept: Map<number, number> | undefined;
-  pcInvHolds.forEach((held, baseId) => {
-    if (held.until <= now) {
-      pcInvHolds.delete(baseId);
-      return;
-    }
-    kept = kept ?? new Map<number, number>();
-    kept.set(baseId, held.sides);
-  });
+  let kept = ownMoveHolds.kept(0x14, now);
   // sync/bookHold.ts: an open world book's base
   // keeps the engine's surplus while its Book Menu decides and through a
   // Take's echo, so the close still reads the Take's copy
@@ -217,10 +200,18 @@ on('update', () => {
     return;
   }
   if (Date.now() - pcInvLastApply > 5000) {
-    pcInvLastApply = Date.now();
     const pcInv = getPcInventory();
-    if (pcInv) {
-      const player = Game.getPlayer()!;
+    const player = pcInv ? Game.getPlayer() : null;
+    // the record lands only on an update whose read of the player's
+    // inventory equals the read of the update before it, so the container
+    // events of the engine's moves before it (an arrest's strip and outfit
+    // under its load screen) are reported and held first (sync/ownMoves.ts);
+    // until then the apply stays due
+    if (player && !stillReads.ready(0x14, JSON.stringify(getInventory(player).entries))) {
+      return;
+    }
+    pcInvLastApply = Date.now();
+    if (pcInv && player) {
       const report: ApplyInventoryReport = { changed: new Set<number>() };
       applyInventory(player, pcInv, false, true, true, report, pcInvKept(Date.now()));
       // a created form the record names was still being made by this

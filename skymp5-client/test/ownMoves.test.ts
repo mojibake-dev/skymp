@@ -207,3 +207,55 @@ test("the server's give-back of stacks the engine lacks lands at the next still 
   assert.ok(apply.entries.some((e) => e.baseId === DAGGER && e.count === 3));
   assert.ok(!keeps(apply, DAGGER, KEEP_SURPLUS | KEEP_DEFICIT));
 });
+
+test("a script's own grant to the player, held through holdPcInventoryBase, stays as the engine holds it", () => {
+  begin([{ baseId: GOLD, count: 5 }], [{ baseId: GOLD, count: 5 }]);
+  // the fragment's 25 gold landed on the engine; its report's echo has not come
+  engine.set(PLAYER, [{ baseId: GOLD, count: 30 }]);
+  require("../src/services/services/remoteServer").holdPcInventoryBase(GOLD, KEEP_SURPLUS, clock + 10_000);
+  tick();
+  tick();
+  const apply = ofPlayer()[0];
+  assert.ok(apply);
+  assert.ok(keeps(apply, GOLD, KEEP_SURPLUS));
+});
+
+test("a container's read-back pass gives way to a newer record of it already queued", () => {
+  begin([], []);
+  engine.set(CHEST, []);
+  // the newer record queued first, then the older laid at once: its read-back is not queued over the newer
+  ContainerApplyQueue.enqueue(CHEST, { entries: [{ baseId: ARROWS, count: 5 }] });
+  ModelApplyUtils.applyModelInventory(ref(CHEST), { entries: [{ baseId: ARROWS, count: 20 }] });
+  for (let i = 0; i < 4; ++i) {
+    tick();
+  }
+  // the older laid once, then the newer (and the newer's own read-back); the older never again
+  const laid = applied.filter((a) => a.id === CHEST).map((a) => a.entries[0]?.count);
+  assert.equal(laid[0], 20);
+  assert.ok(laid.length > 1);
+  assert.ok(laid.slice(1).every((n) => n === 5));
+});
+
+test("a reference's holds are bounded: the oldest goes first", () => {
+  const { OwnMoveHolds } = require("../src/sync/ownMoves");
+  const holds = new OwnMoveHolds();
+  for (let baseId = 1; baseId <= 257; ++baseId) {
+    holds.hold(CHEST, baseId, KEEP_SURPLUS, clock + 10_000);
+  }
+  const kept: Map<number, number> = holds.kept(CHEST, clock);
+  assert.equal(kept.size, 256);
+  assert.ok(!kept.has(1));
+  assert.ok(kept.has(257));
+});
+
+test("an apply due on a reference that keeps moving lands after the most updates it waits", () => {
+  const { StillReads, stillWaitMax } = require("../src/sync/ownMoves");
+  const reads = new StillReads();
+  let landed = -1;
+  for (let i = 0; i <= stillWaitMax + 1 && landed < 0; ++i) {
+    if (reads.ready(CHEST, `read ${i}`)) {
+      landed = i;
+    }
+  }
+  assert.equal(landed, stillWaitMax);
+});

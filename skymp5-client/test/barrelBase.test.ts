@@ -5,10 +5,10 @@
 // the game files hold it, and the record is laid as a diff against what the engine counts there, the base's items and
 // the reference's changes. The platform module is a stand-in loaded under its name, as in
 // test/shoutClaimUpdate.test.ts; the engine here is this file's: a base list per base, a change list per reference,
-// and the engine's own count of a reference as their sum.
+// and the engine's own count of a reference as their sum. A landing that wrote something is read back on a later
+// update through ContainerApplyQueue, which this file's tick drives.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import type * as ModelApplyModule from "../src/view/modelApplyUtils";
 import type * as InventoryModule from "../src/sync/inventory";
 
 // a food barrel's base (a CONT) and two barrels of it; the items are stand-in forms
@@ -29,6 +29,13 @@ const anything: any = new Proxy(function () {
 });
 
 // the stand-in engine
+// the next update's callbacks, run by tick
+let updates: Array<() => void> = [];
+const tick = () => {
+  const due = updates;
+  updates = [];
+  due.forEach((fn) => fn());
+};
 const bases = new Map<number, Array<{ baseId: number; count: number }>>();
 const changes = new Map<number, Map<number, number>>();
 const refBase = new Map<number, number>();
@@ -78,7 +85,9 @@ const platform = new Proxy(
     storage: {},
     Form: StandInForm,
     FormType: { Misc: MISC, Potion: 46, Ingredient: 30, Container: 28 },
-    Game: { getFormEx: (id: number) => form(id) },
+    Game: { getFormEx: (id: number) => (refBase.has(id) ? reference(id) : form(id)) },
+    Ui: { isMenuOpen: () => false },
+    once: (name: string, fn: () => void) => { if (name === "update") { updates.push(fn); } return anything; },
     Ammo: { from: () => null },
     Actor: { from: () => null },
     ObjectReference: StandInReference,
@@ -105,7 +114,9 @@ Module._resolveFilename = function (request: string, ...rest: unknown[]) {
   return PLATFORM_NAMES.includes(request) ? "skyrimPlatform" : resolve.call(this, request, ...rest);
 };
 require.cache["skyrimPlatform"] = { id: "skyrimPlatform", filename: "skyrimPlatform", loaded: true, exports: platform } as any;
-const { ModelApplyUtils } = require("../src/view/modelApplyUtils") as typeof ModelApplyModule;
+const { ModelApplyUtils } = require("../src/view/modelApplyUtils");
+// its load sets the read-back pass's queue
+require("../src/view/containerApplyQueue");
 const { applyBodyInventory } = require("../src/sync/inventory") as typeof InventoryModule;
 
 // two barrels of one base whose list holds two apples, neither changed yet
@@ -120,8 +131,13 @@ const world = () => {
   refBase.set(BARREL_OPENED, BARREL_BASE);
   refBase.set(BARREL_UNTOUCHED, BARREL_BASE);
 };
-const apply = (refId: number, entries: Array<{ baseId: number; count: number }>) =>
+// a record laid at once, then its read-back pass, which the queue lays once the barrel holds still
+const apply = (refId: number, entries: Array<{ baseId: number; count: number }>) => {
   ModelApplyUtils.applyModelInventory(reference(refId) as any, { entries });
+  for (let i = 0; i < 4; ++i) {
+    tick();
+  }
+};
 
 test("a barrel's record lands on that barrel alone: an untouched barrel of its base still counts its apples", () => {
   world();

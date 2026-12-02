@@ -4725,8 +4725,8 @@ TEST_CASE("A guest's crime claim on a hosted NPC its host reported seeing "
   // it sees the guest, 900 units off, past a talk's reach: the guest's game
   // simulates it, the word naming it on both seats
   State(p, 0, kActor, 1.f, 1.f, 1.f, 0, 0, 0, 0, 0, 0, std::nullopt,
-        std::vector<HostedActorStateMessage::PlayerDetection>{
-          { kC1, 80 }, { kC2, 57 } });
+        std::vector<HostedActorStateMessage::PlayerDetection>{ { kC1, 80 },
+                                                               { kC2, 57 } });
   p.Messages().clear();
   claim(1, true);
   REQUIRE(p.SimulatorOf(actor) == kC2);

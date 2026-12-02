@@ -20,8 +20,6 @@ constexpr std::uint8_t kContainerFormType = 0x1C;
 // is a container and this game owns the reference for the record
 inline bool Queues(std::uint8_t a_baseFormType, bool a_ownedForRecord)
 {
-  (void)a_baseFormType;
-  (void)a_ownedForRecord;
-  return false;
+  return a_baseFormType == kContainerFormType && a_ownedForRecord;
 }
 }

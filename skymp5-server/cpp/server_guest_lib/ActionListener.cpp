@@ -21,6 +21,7 @@
 #include "gamemode_events/UpdateEquipmentAttemptEvent.h"
 #include "libespm/ACHR.h"
 #include "libespm/ALCH.h"
+#include "libespm/CONT.h"
 #include "libespm/Convert.h"
 #include "libespm/ENCH.h"
 #include "libespm/GLOB.h"
@@ -6176,6 +6177,67 @@ void RecordDestructionWrite(PartOne& partOne, MpActor& reporter,
                relayed);
 }
 
+// ADR-095 decision 4: an owner's reset of a container (record kind 9), the
+// cell's host's ObjectReference.Reset on it, a script's or its engine's reset
+// pass's. A container's contents are the server's record (R0), so a
+// container whose base respawns (CONT DATA's kRespawn, the flag the engine's
+// reset pass asks, fn 19804) is rolled again from its base's lists, once per
+// grant of its cell (wire-rules contents' `reset`): the record emptied, its
+// wall-clock reloot dropped, rolled, and heard by every game that watches it.
+// One a player holds open is left as it stands (ADR-067 decision 6: no
+// contents change under an open menu)
+void RecordContentsReset(PartOne& partOne, MpActor& reporter,
+                         const ScriptCallMessage& msg,
+                         const skymp::rules::ScriptCallVerdict& verdict,
+                         MpObjectReference* subject)
+{
+  const uint32_t id = verdict.subject;
+  if (!subject && partOne.worldState.AttachForRecord(id)) {
+    const auto& form = partOne.worldState.LookupFormByIdNoLoad(id);
+    subject = form ? form->AsObjectReference() : nullptr;
+  }
+  if (!subject || subject->GetBaseType() != "CONT") {
+    spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}): "
+                 "no container the server holds; not recorded",
+                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                 msg.handler);
+    return;
+  }
+  auto lookup =
+    partOne.GetEspm().GetBrowser().LookupById(subject->GetBaseId());
+  const auto* base = espm::Convert<espm::CONT>(lookup.rec);
+  const bool respawns = base &&
+    (base->GetData(partOne.worldState.GetEspmCache()).flags &
+     espm::CONT::kRespawn) != 0;
+  const uint32_t rolledAt = partOne.GetContentsResetEpoch(id);
+  const uint8_t rule =
+    skymp::rules::contents_reset(respawns, rolledAt, msg.epoch);
+  if (rule != 0) {
+    spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
+                 "at epoch {}: {}; its record stands",
+                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                 msg.handler, msg.epoch,
+                 rule == 1 ? "rolled at this grant already"
+                           : "its base does not respawn");
+    return;
+  }
+  if (subject->IsOpen()) {
+    spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
+                 "at epoch {}: a player holds it open; its record stands",
+                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                 msg.handler, msg.epoch);
+    return;
+  }
+  partOne.SetContentsResetEpoch(id, msg.epoch);
+  subject->ResetContents();
+  spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
+               "at epoch {}: rolled again from its base's lists, {} "
+               "entries, sent to {} game(s)",
+               reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+               msg.handler, msg.epoch, subject->GetInventory().entries.size(),
+               subject->GetActorListeners().size());
+}
+
 // a call's object argument and number, as the standing's rule reads them (a
 // None object as 0, the first number as an integer)
 std::pair<uint32_t, int64_t> StandingArgs(const ScriptCallMessage& msg)
@@ -8364,6 +8426,10 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   // an owner's write to its reference's destruction
   if (verdict.record == 8) {
     return RecordDestructionWrite(partOne, *reporter, msg, verdict, subject);
+  }
+  // an owner's reset of a container: its record rolled again
+  if (verdict.record == 9) {
+    return RecordContentsReset(partOne, *reporter, msg, verdict, subject);
   }
   if (verdict.record == 3) {
     uint32_t worldOrCell = 0;

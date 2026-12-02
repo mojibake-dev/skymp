@@ -27,8 +27,13 @@ pub enum Verdict {
 /// grant epoch `epoch`.
 #[must_use]
 pub fn reset(respawns: bool, rolled_at: u32, epoch: u32) -> Verdict {
-    let _ = (respawns, rolled_at, epoch);
-    Verdict::Roll
+    if !respawns {
+        Verdict::Kept
+    } else if rolled_at != 0 && rolled_at == epoch {
+        Verdict::Rolled
+    } else {
+        Verdict::Roll
+    }
 }
 
 #[cfg(test)]

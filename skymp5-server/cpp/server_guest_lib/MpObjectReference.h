@@ -394,6 +394,11 @@ public:
                    MpObjectReference* target = nullptr);
   void RemoveAllItems(MpObjectReference* target = nullptr);
   void RelootContainer();
+  // ADR-095 decision 4: the cell's reset of a container, rolled again by
+  // the server: the record emptied, its wall-clock reloot dropped, rolled
+  // from the base's lists (RelootContainer) and sent to every game that
+  // watches the container
+  void ResetContents();
   void RegisterProfileId(int32_t profileId);
   void RegisterPrivateIndexedProperty(
     const std::string& propertyName,

@@ -105,3 +105,17 @@ TEST_CASE("A bark's call site is a call to the say call as 1.6.1170's code "
   const std::uint8_t notACall[] = { 0x90, 0x11, 0xc9, 0x27, 0x00 };
   REQUIRE_FALSE(BarkTarget::CallsTarget(notACall, 0x1404650ff, kSay));
 }
+
+TEST_CASE("A guard's hello on the host's engine asks its tests of whom it "
+          "greets of the guest's figure standing nearer to him than the "
+          "host's player",
+          "[BarkTarget]")
+{
+  // the guard at the market, the guest's figure 120 units off, the host's
+  // player 900 units off: the hello greets within 150 units
+  const BarkTarget::Candidate guard{ 0, 0.f, 0.f, 0.f };
+  const BarkTarget::Candidate host{ 0x1000, 900.f, 0.f, 0.f };
+  const std::vector<BarkTarget::Candidate> figures{ { 0x2000, 120.f, 0.f,
+                                                      0.f } };
+  REQUIRE(BarkTarget::HelloPlayer(guard, host, figures) == 0x2000);
+}

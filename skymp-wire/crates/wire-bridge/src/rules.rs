@@ -2,7 +2,7 @@
 //! facts from its world model and asks; wire-rules decides. Plain values both
 //! ways; the movement budgets and the game clock (ADR-021) live here.
 
-use wire_rules::{activation, ai_variables, actor_looks, actor_values, alias_fills, appearance, ash, attributes, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, rest, perks, ref_state, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_forms, world_globals, world_streamer};
+use wire_rules::{activation, ai_variables, actor_looks, actor_values, alias_fills, appearance, ash, attributes, block, bonds, casts, cells, clock, console, contents, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, rest, perks, ref_state, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_forms, world_globals, world_streamer};
 
 // the perk table's effect calls carry a CTDA's five parts flat, as add_condition does
 #[allow(clippy::too_many_arguments)]
@@ -3401,6 +3401,12 @@ mod ffi {
         /// already), 2 a native that writes no destruction (`record`
         /// unchanged).
         fn destruction_write(record: &DestructionRow, func: &str, on: bool) -> DestructionVerdict;
+        /// An owner's Reset of a container (wire-rules contents' `reset`):
+        /// its base `respawns` or not, last rolled by a reset at the grant
+        /// epoch `rolled_at` (0 for never), reported at the grant `epoch`.
+        /// 0 roll the record again from its base's lists, 1 rolled at this
+        /// grant already, 2 a base that does not respawn (the record stands).
+        fn contents_reset(respawns: bool, rolled_at: u32, epoch: u32) -> u8;
         /// Sets standing in the world.
         fn live_sets(self: &Placements) -> usize;
 
@@ -5102,6 +5108,14 @@ fn destruction_write(record: &DestructionRow, func: &str, on: bool) -> Destructi
     match destruction::write(destruction_of(record), write) {
         destruction::WriteVerdict::Recorded(after) => DestructionVerdict { verdict: 0, record: destruction_row_of(after) },
         destruction::WriteVerdict::Folded(kept) => DestructionVerdict { verdict: 1, record: destruction_row_of(kept) },
+    }
+}
+
+fn contents_reset(respawns: bool, rolled_at: u32, epoch: u32) -> u8 {
+    match contents::reset(respawns, rolled_at, epoch) {
+        contents::Verdict::Roll => 0,
+        contents::Verdict::Rolled => 1,
+        contents::Verdict::Kept => 2,
     }
 }
 

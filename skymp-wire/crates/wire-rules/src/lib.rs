@@ -20,6 +20,7 @@ pub mod clock;
 pub mod console;
 pub mod created;
 pub mod damage;
+pub mod contents;
 pub mod destruction;
 pub mod effects;
 pub mod favorites;

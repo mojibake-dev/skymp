@@ -17,9 +17,6 @@ namespace JailEscape {
 inline bool Reports(bool a_escaped, bool a_heldFaction,
                     std::uint16_t a_escapeGold)
 {
-  (void)a_escaped;
-  (void)a_heldFaction;
-  (void)a_escapeGold;
-  return false;
+  return a_escaped && a_heldFaction && a_escapeGold > 0;
 }
 }

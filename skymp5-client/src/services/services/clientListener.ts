@@ -771,6 +771,12 @@ declare module "skyrimPlatform" {
         factionId: number;
         days: number;
     }
+    // the engine's own SetEscaping ran with its escape set: the hold whose
+    // sentence this game's player left
+    interface EscapeEvent {
+        faction: Faction;
+        factionId: number;
+    }
     interface CrimeGoldEvent {
         faction: Faction;
         factionId: number;
@@ -786,6 +792,8 @@ declare module "skyrimPlatform" {
     }
     function on(eventName: 'arrest', callback: (event: ArrestEvent) => void): EventHandle;
     function once(eventName: 'arrest', callback: (event: ArrestEvent) => void): EventHandle;
+    function on(eventName: 'escape', callback: (event: EscapeEvent) => void): EventHandle;
+    function once(eventName: 'escape', callback: (event: EscapeEvent) => void): EventHandle;
     function on(eventName: 'servePrisonTime', callback: (event: ServePrisonTimeEvent) => void): EventHandle;
     function once(eventName: 'servePrisonTime', callback: (event: ServePrisonTimeEvent) => void): EventHandle;
     function on(eventName: 'crimeGold', callback: (event: CrimeGoldEvent) => void): EventHandle;

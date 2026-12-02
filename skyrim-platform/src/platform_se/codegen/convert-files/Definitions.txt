@@ -271,6 +271,12 @@ export interface ArrestEvent {
   days: number
 }
 
+// this game's player escaped a jail: the engine's own PlayerCharacter::SetEscaping ran with its escape set (a load door activated while jailed), raised on an update task after it; the faction is the hold whose sentence it left
+export interface EscapeEvent {
+  faction: Faction
+  factionId: number
+}
+
 // the player asked the jail's bed to serve the sentence; the engine's ServePrisonTime does not run (its time skip is one player's, which the shared clock never takes), so the sentence is waited out
 export interface ServePrisonTimeEvent {
   factionId: number
@@ -855,6 +861,8 @@ export declare function once(eventName: 'summonEnd', callback: (event: SummonEnd
 
 export declare function on(eventName: 'arrest', callback: (event: ArrestEvent) => void): EventHandle
 export declare function once(eventName: 'arrest', callback: (event: ArrestEvent) => void): EventHandle
+export declare function on(eventName: 'escape', callback: (event: EscapeEvent) => void): EventHandle
+export declare function once(eventName: 'escape', callback: (event: EscapeEvent) => void): EventHandle
 
 export declare function on(eventName: 'servePrisonTime', callback: (event: ServePrisonTimeEvent) => void): EventHandle
 export declare function once(eventName: 'servePrisonTime', callback: (event: ServePrisonTimeEvent) => void): EventHandle

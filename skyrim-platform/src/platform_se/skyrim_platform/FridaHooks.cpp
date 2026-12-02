@@ -3,11 +3,13 @@
 #include "ActingScope.h"
 #include "CauseOwner.h"
 #include "ChangeForm.h"
+#include "EventHandler.h"
 #include "EventsApi.h"
 #include "Fates.h"
 #include "FridaHookHandler.h"
 #include "FridaHooksUtils.h"
 #include "Hosted.h"
+#include "JailEscape.h"
 #include "JsUtils.h"
 #include "MagicApi.h"
 #include "PapyrusTESModPlatform.h"
@@ -4211,6 +4213,52 @@ void StandInPassReplacement(RE::CombatGroup* group)
 }
 }
 
+// A jail escape as the engine makes it (JailEscape.h; ADR-079 decision 8):
+// PlayerCharacter::SetEscaping (40660, CommonLibSSE-NG PlayerCharacter.h:569)
+// runs the escape on this game's own player. The prison faction it holds and
+// that faction's escape bounty are read before the call, the call runs as the
+// engine made it, and the escape is raised after it (EventHandler::OnEscape)
+// when the body's own gate passed
+namespace {
+using SetEscapingFn = void (*)(RE::PlayerCharacter*, bool, bool);
+SetEscapingFn g_setEscapingOriginal = nullptr;
+
+void SetEscapingReplacement(RE::PlayerCharacter* self, bool a_flag,
+                            bool a_escaped)
+{
+  RE::TESFaction* held =
+    self ? self->GetPlayerRuntimeData().currentPrisonFaction : nullptr;
+  const std::uint16_t escapeGold =
+    held ? held->crimeData.crimevalues.escapeCrimeGold : 0;
+  if (g_setEscapingOriginal) {
+    g_setEscapingOriginal(self, a_flag, a_escaped);
+  }
+  if (!JailEscape::Reports(a_escaped, held != nullptr, escapeGold)) {
+    return;
+  }
+  const RE::TESFaction* after =
+    self->GetPlayerRuntimeData().currentPrisonFaction;
+  logger::info("[verb:jail] escape from {:x}: the engine's SetEscaping ran "
+               "with its escape set, its bounty {}, the prison faction after "
+               "it {:x}",
+               held->formID, escapeGold, after ? after->formID : 0);
+  EventHandler::OnEscape(held->formID);
+}
+}
+
+void InstallJailEscapeHook()
+{
+  const bool replaced = Frida::HookHandler::GetSingleton()->Replace(
+    REL::RelocationID(39574, 40660).address(),
+    reinterpret_cast<void*>(&SetEscapingReplacement),
+    reinterpret_cast<void**>(&g_setEscapingOriginal));
+  logger::info("[verb:jail] escape hook (40660) {}",
+               replaced ? "installed: the engine's own escape from a jail is "
+                          "raised as the escape event"
+                        : "NOT installed: an escape reaches the server as its "
+                          "bounty alone");
+}
+
 void InstallGuestWitnessHook()
 {
   if (!REL::Module::IsAE()) {
@@ -5856,6 +5904,8 @@ void Frida::InstallHooks()
   // the player's skill uses to JS
   InstallUseSkillHook();
   InstallGuestWitnessHook();
+  // the engine's own escape from a jail
+  InstallJailEscapeHook();
   InstallSendTopicInfoEventHook();
   // a relayed stage's fragment
   InstallQuestStageSinkHook();

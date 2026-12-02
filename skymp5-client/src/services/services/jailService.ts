@@ -157,11 +157,15 @@ export class JailService extends ClientListener {
     // A served term is released once this connection's own login spawn has
     // settled, so the login's re-sent move to the record's spot, inside the
     // jail, never pulls the released player back. The release is the engine's
-    // own fine path with the hold's bounty cleared first: PayFine then takes
-    // the bounty's gold (none), and its goToJail has the player's next update
-    // run the move out past the jail's door, which clears the sentence and the
-    // prison faction (PayFine 40659 and the move out 40661). Once per term. The
-    // update's context
+    // own fine path with the hold's bounty and the prison state cleared first:
+    // Game.ClearPrison zeroes the engine's sentence and prison faction (its
+    // native is a stub over 40709), PayFine then takes the bounty's gold (none)
+    // and sets the jail-move bit, and the player's queued move (40438) runs the
+    // move out past the jail's door (40661). The queued move reads the
+    // sentence to pick: with it still set, the same bit runs the arrest's step
+    // (40656), back to the jail's marker with the loaded jail cell's forced
+    // reset, so ClearPrison runs right before the fine path and nothing in
+    // between. Once per term. The update's context
     private releaseIfServed(): void {
         const term = this.term;
         if (!term || !term.served || !this.spawnSettled) {
@@ -188,13 +192,14 @@ export class JailService extends ClientListener {
         try {
             faction.setCrimeGold(0);
             faction.setCrimeGoldViolent(0);
+            this.sp.Game.clearPrison();
             faction.playerPayCrimeGold(false, true);
         } catch (e) {
             this.sayOnce(term, `the served term by ${hex}: its release threw (${e}); kept, asked again each update`);
             return;
         }
         this.term = undefined;
-        logLab(TAG, `the term by ${hex} served at day ${term.releaseAt.toFixed(3)} of the shared clock: released through the engine's own fine path, its bounty cleared first`);
+        logLab(TAG, `the term by ${hex} served at day ${term.releaseAt.toFixed(3)} of the shared clock: released through the engine's own fine path, its bounty and prison state cleared first`);
     }
 
     // a release's held reason, said once per term and reason

@@ -27,8 +27,8 @@ const anything: any = new Proxy(function () {
 
 // the Papyrus calls made on the hold's faction and the game, in order
 const calls: string[] = [];
-// whether this game finds the hold's faction yet
-const engine = { factionFound: true };
+// whether this game finds the hold's faction yet, and whether its next arrest call fails
+const engine = { factionFound: true, rejectOnce: false };
 const faction = {
   getFormID: () => WHITERUN,
   setCrimeGold: (n: number) => { calls.push(`setCrimeGold ${n}`); },
@@ -36,6 +36,10 @@ const faction = {
   playerPayCrimeGold: (removeStolen: boolean, goToJail: boolean) => { calls.push(`playerPayCrimeGold ${removeStolen} ${goToJail}`); },
   sendPlayerToJail: (removeInventory: boolean, realJail: boolean) => {
     calls.push(`sendPlayerToJail ${removeInventory} ${realJail}`);
+    if (engine.rejectOnce) {
+      engine.rejectOnce = false;
+      return Promise.reject(new Error("'Faction.sendPlayerToJail' can't be called in this context"));
+    }
     return Promise.resolve();
   },
   getCrimeGoldViolent: () => 0,
@@ -80,6 +84,7 @@ const seat = (sameGame = false) => {
     menus.clear();
     sp.storage = {};
     engine.factionFound = true;
+    engine.rejectOnce = false;
   }
   const handlers: Record<string, Array<(e?: unknown) => void>> = {};
   const messages: Record<string, Array<(e?: unknown) => void>> = {};
@@ -198,4 +203,20 @@ test("a term this game's release ended leaves no arrest behind: a later standing
   again.raise("ownSpawnSettled", { how: "moved" });
   again.update();
   assert.deepEqual(calls, REARREST);
+});
+
+test("the relaunch's arrest whose call fails is asked again at a later update, and once it runs is not asked again", async () => {
+  const { update, raise, told } = seat();
+  raise("ownSpawnSettled", { how: "loaded" });
+  engine.rejectOnce = true;
+  told(false);
+  update();
+  assert.deepEqual(calls, REARREST);
+  // the latent call's failure settles after the update that asked it
+  await new Promise((r) => setImmediate(r));
+  update();
+  assert.deepEqual(calls, [...REARREST, ...REARREST]);
+  await new Promise((r) => setImmediate(r));
+  update();
+  assert.deepEqual(calls, [...REARREST, ...REARREST]);
 });

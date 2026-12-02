@@ -1100,6 +1100,17 @@ void WorldState::LoadChunksAround(uint32_t cellOrWorld, int16_t x, int16_t y,
   }
 }
 
+std::vector<uint32_t> WorldState::LoadedFormIds(uint32_t modIndex) const
+{
+  std::vector<uint32_t> ids;
+  for (const auto& p : forms) {
+    if ((p.first >> 24) == modIndex) {
+      ids.push_back(p.first);
+    }
+  }
+  return ids;
+}
+
 std::shared_ptr<std::vector<uint32_t>> WorldState::GetAllForms(
   uint32_t modIndex)
 {

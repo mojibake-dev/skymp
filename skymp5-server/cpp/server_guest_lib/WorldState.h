@@ -176,6 +176,10 @@ public:
     uint32_t cellOrWorld, int16_t cellX, int16_t cellY);
 
   std::shared_ptr<std::vector<uint32_t>> GetAllForms(uint32_t modIndex);
+  // The ids of the loaded forms of one mod index, read afresh at each call
+  // (GetAllForms keeps its first answer): 0xff, the runtime forms, holds every
+  // player's actor, each loaded with its ChangeForm at the start
+  std::vector<uint32_t> LoadedFormIds(uint32_t modIndex) const;
 
   // See LookupFormById comment
   template <class F>

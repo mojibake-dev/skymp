@@ -109,8 +109,13 @@ const controller: any = new Proxy({
   lookupListener: (cls: { name: string }) => (cls.name === "LastInvService" ? lastInv : { canDropOrPutItem: () => true }),
 }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
 const containers: any = new ContainersService(platform as any, controller);
-// one container event of the engine's: a stack between the player and a container
-const moved = (from: number, to: number) => containers.onContainerChanged({ oldContainer: ref(from), newContainer: ref(to) });
+// one container event of the engine's: one stack, its base and count, between the player and a container
+// (TESContainerChangedEvent)
+const moved = (from: number, to: number, baseId: number, numItems: number) =>
+  containers.onContainerChanged({ oldContainer: ref(from), newContainer: ref(to), baseObj: ref(baseId), numItems });
+// the arrest's own event, which reports the jail outfit its engine put on the player (jailService.ts)
+const { JailService } = require("../src/services/services/jailService");
+const jail: any = new JailService(new Proxy({ Game: platform.Game, Ui: platform.Ui, storage: {} }, { get: (t, k) => (k in t ? (t as any)[k] : anything) }), controller);
 
 // a test starts with every hold lapsed and the loop due, the player's record and engine as it says, the loop's last
 // read of the player taken in a settled tick
@@ -135,11 +140,13 @@ const keeps = (a: { keep?: ReadonlyMap<number, number> } | undefined, baseId: nu
 test("the player's record apply waits a frame while the engine's inventory moves, so a strip and its outfit made under a load screen are never undone", () => {
   // the record from before the arrest; the engine stripped the player into the chest and dressed it in the rags
   begin([{ baseId: ARROWS, count: 10 }, { baseId: GOLD, count: 500 }], [{ baseId: ROBES, count: 1 }, { baseId: BOOTS, count: 1 }]);
-  // the first update after the load screen: the strip's container events are still queued behind it
+  // the first update after the load screen: the arrest's and the strip's events are still queued behind it
   tick();
   assert.deepEqual(ofPlayer(), []);
-  // the frame's tasks: the strip's events, reported
-  moved(PLAYER, CHEST);
+  // the frame's tasks: the arrest's event (its outfit), then the strip's events, one per stack moved
+  jail.onArrest({ factionId: 0x267ea, days: 1 });
+  moved(PLAYER, CHEST, ARROWS, 10);
+  moved(PLAYER, CHEST, GOLD, 500);
   assert.ok(sent.length > 0);
   // the next update, the engine still: the record lands, the strip and the rags left as the engine holds them
   tick();
@@ -155,7 +162,7 @@ test("a stack this game reported moving stays as the engine holds it until the r
   begin([{ baseId: ARROWS, count: 10 }], [{ baseId: ARROWS, count: 10 }]);
   // the player puts five arrows into the chest; the server's echo has not come
   engine.set(PLAYER, [{ baseId: ARROWS, count: 5 }]);
-  moved(PLAYER, CHEST);
+  moved(PLAYER, CHEST, ARROWS, 5);
   for (let i = 0; i < 3; ++i) {
     tick();
   }
@@ -182,7 +189,7 @@ test("a container's record lands once the container held still, a stack this gam
   assert.deepEqual(applied.filter((a) => a.id === CHEST), []);
   // the strip's event, reported, then the next update
   engine.set(PLAYER, []);
-  moved(PLAYER, CHEST);
+  moved(PLAYER, CHEST, ARROWS, 10);
   tick();
   const apply = applied.filter((a) => a.id === CHEST)[0];
   assert.ok(apply);

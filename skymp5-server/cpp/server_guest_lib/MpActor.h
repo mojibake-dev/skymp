@@ -388,23 +388,19 @@ public:
   uint32_t TakeJailBelonging(const Inventory::Entry& entry);
 
   // The moments of an arrest the player's own game reported
-  // (PartOne::OnArrest): until the window closes, the moves its game reports
-  // into or out of the faction's two chests are its engine's strip and jail
-  // outfit (PartOne::OnArrestStripPut, OnArrestStripTake), its own, never
-  // refused back into its game. Not kept in the record: a relaunch
-  // mid-arrest has no strip left to report
+  // (PartOne::OnArrest): until the window closes, the puts its game reports
+  // into the faction's two chests are its engine's strip
+  // (PartOne::OnArrestStripPut), its own, never refused back into its game.
+  // Not kept in the record: a relaunch mid-arrest has no strip left to
+  // report
   struct ArrestWindow
   {
     uint32_t evidenceChest = 0;   // the faction's stolen-goods chest (STOL)
     uint32_t belongingsChest = 0; // its prisoner-belongings chest (PLCN)
     std::vector<uint32_t> outfit; // the items of its jail outfit (JOUT)
-    std::vector<uint32_t> minted; // the outfit items created on the record
     std::chrono::steady_clock::time_point until{};
   };
   void OpenArrestWindow(ArrestWindow window);
-  // the open window, to note an outfit item created on the record (none when
-  // closed)
-  ArrestWindow* EditArrestWindow();
   // the window while it is open, else none
   const ArrestWindow* GetArrestWindow() const;
   // whether the open window names this container as one of the faction's

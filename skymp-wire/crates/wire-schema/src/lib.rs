@@ -387,8 +387,13 @@ use bounded::{String, Vec};
 /// 85: JailEscape (MsgType 90, wire id 98): the escape the prisoner's own
 /// game ran (SetEscaping's escape, fn 40660), so the server ends that hold's
 /// term on the record. An 84 peer has no wire id 98.
+/// 86: Arrest's optional `outfit`, the jail outfit the arrested player's own
+/// engine put on it in the arrest (InventoryChanges::InitOutfitItems, which
+/// raises no container event), each base once with its count, so the record
+/// holds what the engine dressed the prisoner in. An 85 peer would misread
+/// every Arrest.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 85;
+pub const SCHEMA_VERSION: u16 = 86;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -532,6 +537,11 @@ pub mod cap {
     /// include/RE/T/TESLeveledList.h:72, `numEntries`, LLCT); the platform
     /// folds the landings by base and never sends more.
     pub const SCRIPT_CALL_LANDED: usize = 255;
+    /// The jail outfit one arrest reports (Arrest's `outfit`): an outfit's
+    /// INAM list is at most six forms in the masters (Skyrim.esm's 481 OTFT
+    /// records, Dawnguard's, HearthFires' and Dragonborn's),
+    /// and a leveled entry among them may roll several; each base once.
+    pub const ARREST_OUTFIT: usize = 32;
     /// A Papyrus string argument or return value.
     pub const SNIPPET_STRING: usize = 16 * 1024;
     /// Scripts one script record carries (ADR-068 rung 3): the scripts
@@ -1189,7 +1199,7 @@ const TABLE: [Row; 99] = [
     // two ids at five-byte varints and the force (16 bytes at the longest)
     row("PushActor", 85, 32, C2S),
     // a faction and a sentence at five-byte varints
-    row("Arrest", 86, 16, C2S),
+    row("Arrest", 86, 512, C2S),
     // a faction, two sums and the paid gold at five-byte varints
     row("CrimeGold", 87, 32, C2S),
     // a faction at a five-byte varint, the end's four bytes and the flag
@@ -2157,6 +2167,23 @@ mod tests {
             overlay: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_arrest_at_its_caps_fits_its_byte_cap() {
+        // SCHEMA_VERSION 86: the wire id, a five-byte faction and sentence,
+        // the outfit's tag and count's bytes and 32 items of a five-byte id
+        // and a five-byte count; a 33rd item is no shape
+        let full = Message::Arrest(skymp::Arrest {
+            faction: u32::MAX,
+            days: u32::MAX,
+            outfit: (0..cap::ARREST_OUTFIT).map(|_| ItemDelta { item: FormId(u32::MAX), count: i32::MIN }).collect::<alloc::vec::Vec<_>>().try_into().ok(),
+            ..Default::default()
+        });
+        assert_eq!(postcard::to_allocvec(&full).map(|b| b.len()), Ok(333));
+        assert_eq!(Message::max_len(full.wire_id()), Some(512));
+        let over: Result<bounded::Vec<ItemDelta, { cap::ARREST_OUTFIT }>, _> = (0..=cap::ARREST_OUTFIT).map(|_| ItemDelta { item: FormId(0x13105), count: 1 }).collect::<alloc::vec::Vec<_>>().try_into();
+        assert!(over.is_err());
     }
 
     #[test]

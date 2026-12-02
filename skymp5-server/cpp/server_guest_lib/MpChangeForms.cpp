@@ -838,8 +838,7 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
       crime["jail"] = { { "faction", jail.faction.ToString() },
                         { "days", jail.days },
                         { "releaseAt", jail.releaseAt },
-                        { "belongings", jail.belongings.ToJson() },
-                        { "arrived", jail.arrived } };
+                        { "belongings", jail.belongings.ToJson() } };
     }
     res["crimeRecord"] = std::move(crime);
   }
@@ -1814,7 +1813,7 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
     ReadEx(element, crimeRecord, &jTmp);
     static const JsonPointer crimeGold("crimeGold"), faction("faction"),
       violent("violent"), nonViolent("nonViolent"), jail("jail"), days("days"),
-      releaseAt("releaseAt"), belongings("belongings"), arrived("arrived");
+      releaseAt("releaseAt"), belongings("belongings");
     CrimeRecord record;
     std::vector<simdjson::dom::element> golds;
     ReadVector(jTmp, crimeGold, &golds);
@@ -1840,10 +1839,9 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
       simdjson::dom::element belongingsTmp;
       ReadEx(jailTmp, belongings, &belongingsTmp);
       term.belongings = Inventory::FromJson(belongingsTmp);
-      if (jailTmp.at_pointer(arrived.GetData()).error() ==
-          simdjson::error_code::SUCCESS) {
-        ReadEx(jailTmp, arrived, &term.arrived);
-      }
+      // a term written while the server judged an escape by the prisoner's
+      // cell carries that test's "arrived" mark: read past, and written no
+      // more (the escape is the prisoner's own game's report, JailEscape)
       record.jail = std::move(term);
     }
     res.crimeRecord = std::move(record);

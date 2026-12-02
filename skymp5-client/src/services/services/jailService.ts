@@ -1,8 +1,9 @@
-import { ArrestEvent, CrimeGoldEvent, Faction, ServePrisonTimeEvent } from "skyrimPlatform";
+import { ArrestEvent, CrimeGoldEvent, EscapeEvent, Faction, ServePrisonTimeEvent } from "skyrimPlatform";
 import { logLab, logTrace } from "../../logging";
 import { MsgType } from "../../messages";
 import { ArrestMessage } from "../messages/arrestMessage";
 import { CrimeGoldMessage } from "../messages/crimeGoldMessage";
+import { JailEscapeMessage } from "../messages/jailEscapeMessage";
 import { JailTermMessage } from "../messages/jailTermMessage";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
@@ -34,6 +35,9 @@ const kTimeScaleId = 0x3a;
 //   its time skip would be this game's alone): the sentence is waited out on
 //   the shared clock, and the player is told how much of it is left from the
 //   term the server holds.
+// - escape (the platform's, after the engine's SetEscaping ran its escape at a
+//   jail's load door): a JailEscape with the prison faction, so the server
+//   ends that hold's term; this game keeps no term after it.
 // - jailTermMessage (the server's JailTerm): the term as the server's record
 //   holds it, its end on the shared clock, at the arrest's record, at every
 //   login while it stands and once when the clock passes the end; kept whole,
@@ -72,6 +76,7 @@ export class JailService extends ClientListener {
             this.controller.on("arrest", (e) => this.onArrest(e));
             this.controller.on("crimeGold", (e) => this.onCrimeGold(e));
             this.controller.on("servePrisonTime", (e) => this.onServePrisonTime(e));
+            this.controller.on("escape", (e) => this.onEscape(e));
         } catch (e) {
             logTrace(this, `the jail's events are unavailable on this platform (${e}); no arrest or bounty is reported`);
         }
@@ -192,6 +197,23 @@ export class JailService extends ClientListener {
             this.said = key;
             logLab(TAG, line);
         }
+    }
+
+    // The escape this game's own engine ran (the platform's escape event,
+    // raised after PlayerCharacter::SetEscaping ran its escape, fn 40660, at a
+    // jail's load door, fn 17922): the server is told its prison faction
+    // (JailEscape) and ends that hold's term on the record. The engine cleared
+    // its prison state, so this game keeps no term and no arrest of its own
+    private onEscape(e: EscapeEvent): void {
+        const message: JailEscapeMessage = {
+            t: MsgType.JailEscape,
+            faction: e.factionId,
+        };
+        this.controller.emitter.emit("sendMessage", { message, reliability: "reliable" });
+        this.term = undefined;
+        this.engineJail = undefined;
+        this.arrestAsked = undefined;
+        logLab(TAG, `escaped from ${e.factionId.toString(16)} by this game's own engine: JailEscape sent, no term kept here`);
     }
 
     private onArrest(e: ArrestEvent): void {

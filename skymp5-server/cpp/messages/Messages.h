@@ -38,6 +38,7 @@
 #include "HostStopMessage.h"
 #include "HostedActorStateMessage.h"
 #include "IngredientEffectsKnownMessage.h"
+#include "JailEscapeMessage.h"
 #include "JailTermMessage.h"
 #include "LockPromptMessage.h"
 #include "LockReportMessage.h"
@@ -178,4 +179,5 @@
   REGISTER_MESSAGE(ArrestMessage)                                             \
   REGISTER_MESSAGE(CrimeGoldMessage)                                          \
   REGISTER_MESSAGE(JailTermMessage)                                           \
-  REGISTER_MESSAGE(ScriptStateOverrideMessage)
+  REGISTER_MESSAGE(ScriptStateOverrideMessage)                                \
+  REGISTER_MESSAGE(JailEscapeMessage)

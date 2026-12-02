@@ -72,6 +72,7 @@ void EventManager::InitCustom()
   // own virtuals, Hooks.cpp)
   manager->EmplaceEvent("arrest");
   manager->EmplaceEvent("servePrisonTime");
+  manager->EmplaceEvent("escape");
   manager->EmplaceEvent("crimeGold");
   // this game's player's pickup of a world reference, from PlayerCharacter's
   // own PickUpObject (EventHandler.cpp, hooked in Hooks.cpp)

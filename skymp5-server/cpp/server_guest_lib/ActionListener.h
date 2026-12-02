@@ -315,6 +315,10 @@ public:
                         const ArrestMessage& msg);
   virtual void OnCrimeGold(const RawMessageData& rawMsgData,
                            const CrimeGoldMessage& msg);
+  // The escape a prisoner's own game ran, which ends that hold's term on the
+  // record (PartOne::OnJailEscape)
+  virtual void OnJailEscape(const RawMessageData& rawMsgData,
+                            const JailEscapeMessage& msg);
 
   // M4: a linked activation the cell's host
   // reports (a reference that is no actor activating the reference whose

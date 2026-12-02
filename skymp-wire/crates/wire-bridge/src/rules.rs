@@ -8496,6 +8496,16 @@ mod tests {
     }
 
     #[test]
+    fn the_bridge_judges_an_owners_reset_of_a_container() {
+        // a respawning container's first reset of a grant, its second, the
+        // next grant's, and a container whose base does not respawn
+        assert_eq!(contents_reset(true, 0, 3), 0);
+        assert_eq!(contents_reset(true, 3, 3), 1);
+        assert_eq!(contents_reset(true, 3, 4), 0);
+        assert_eq!(contents_reset(false, 0, 3), 2);
+    }
+
+    #[test]
     fn the_bridge_names_cast_teleports() {
         let named = new_cast_teleports(r#"[{"spell": "a86df:LostGrimoire.esp", "reach": 3000}]"#);
         assert!(named.as_ref().is_ok_and(|t| (t.teleport_reach(0xa86df, "LostGrimoire.esp") - 3000.0).abs() < 1e-3));

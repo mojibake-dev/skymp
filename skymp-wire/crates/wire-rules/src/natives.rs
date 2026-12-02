@@ -4332,6 +4332,23 @@ mod tests {
             // a cell's Reset stays its seat's own
             assert!(row("Cell", "Reset").is_some_and(|r| r.keep == Keep::Nothing));
         }
+
+        #[test]
+        fn the_hosts_reset_of_a_container_is_recorded_and_no_other_subject_or_reporter_is() {
+            let mut s = ScriptCalls::default();
+            let reset = row("ObjectReference", "Reset");
+            // the Temple's bandit chest, a container in a cell its host runs at epoch 3
+            let chest = Facts { kind: SubjectKind::DoorOrContainer, ..hosted(0x371e9) };
+            // its one parameter, the target to move to, unread
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &chest, 0)).2, RecordKind::Contents);
+            // the record is rolled by its owner's word alone
+            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { sender: GUEST, ..chest }, 0)), Some(Code::Owner));
+            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { epoch: 2, ..chest }, 0)), Some(Code::Owner));
+            // no world object, placement or actor holds contents
+            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &hosted(0x9b0fb), 0)), Some(Code::Row));
+            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { kind: SubjectKind::Record, ..hosted(0x23358) }, 0)), Some(Code::Row));
+            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &simulated(0x380b3), 0)), Some(Code::Row));
+        }
     }
 
     mod destruction_write {

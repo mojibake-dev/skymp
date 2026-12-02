@@ -2314,6 +2314,11 @@ pub const CLAIM_SCENE: u8 = 2;
 /// package on the actor walking up to the claimant's player and opening the
 /// dialogue there.
 pub const CLAIM_FORCE_GREET: u8 = 3;
+/// An ActorClaim's purpose: a crime's witness, an actor this game holds a
+/// copy of that the crime of this game's player was handed to (its process's
+/// crime to react to), to react on the claimant's game against its own
+/// player.
+pub const CLAIM_CRIME: u8 = 4;
 /// A lead's release `why` (SCHEMA_VERSION 49): the package
 /// the sender's engine started on the actor is not one of the lead's quest's
 /// own (its QNAM another quest, or none).

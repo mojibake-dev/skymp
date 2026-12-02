@@ -119,3 +119,39 @@ TEST_CASE("A guard's hello on the host's engine asks its tests of whom it "
                                                       0.f } };
   REQUIRE(BarkTarget::HelloPlayer(guard, host, figures) == 0x2000);
 }
+
+TEST_CASE("A hello's tests stay about the host's player when it stands "
+          "nearest, on a tie, or with no figure",
+          "[BarkTarget]")
+{
+  const BarkTarget::Candidate guard{ 0, 0.f, 0.f, 0.f };
+  const BarkTarget::Candidate host{ 0x1000, 100.f, 0.f, 0.f };
+  REQUIRE(BarkTarget::HelloPlayer(guard, host,
+                                  { { 0x2000, 300.f, 0.f, 0.f } }) == 0);
+  REQUIRE(BarkTarget::HelloPlayer(guard, host,
+                                  { { 0x2000, 0.f, 100.f, 0.f } }) == 0);
+  REQUIRE(BarkTarget::HelloPlayer(guard, host, {}) == 0);
+}
+
+TEST_CASE("The hello's three tests of whom it greets are calls to the "
+          "detection request, 37762 and the squared distance as 1.6.1170's "
+          "code has them",
+          "[BarkTarget]")
+{
+  // 39632 at 0x1406f16d0; the calls at 0x1406f184f, 0x1406f18d5 and
+  // 0x1406f1892, their bytes as the listing reads them; 37764 at 0x14068f9f0,
+  // 37762 at 0x14068f930, 19824 at 0x1402edc50
+  constexpr std::uintptr_t kEntry = 0x1406f16d0;
+  const std::uint8_t detect[] = { 0xe8, 0x9c, 0xe1, 0xf9, 0xff };
+  const std::uint8_t sight[] = { 0xe8, 0x56, 0xe0, 0xf9, 0xff };
+  const std::uint8_t distance[] = { 0xe8, 0xb9, 0xc3, 0xbf, 0xff };
+  const std::uintptr_t targets[] = { 0x14068f9f0, 0x14068f930, 0x1402edc50 };
+  const std::uint8_t* codes[] = { detect, sight, distance };
+  for (std::size_t i = 0; i < BarkTarget::kHelloTests.size(); ++i) {
+    REQUIRE(BarkTarget::CallsTarget(
+      codes[i], kEntry + BarkTarget::kHelloTests[i].returnOffset, targets[i]));
+  }
+  REQUIRE(BarkTarget::kHelloTests[0].callee == 37764);
+  REQUIRE(BarkTarget::kHelloTests[1].callee == 37762);
+  REQUIRE(BarkTarget::kHelloTests[2].callee == 19824);
+}

@@ -1,4 +1,5 @@
 #include "../skyrim-platform/src/platform_se/skyrim_platform/BarkTarget.h"
+#include "../skyrim-platform/src/platform_se/skyrim_platform/PlayerContext.h"
 #include <catch2/catch_all.hpp>
 #include <cstdint>
 #include <vector>
@@ -118,6 +119,20 @@ TEST_CASE("A guard's hello on the host's engine asks its tests of whom it "
   const std::vector<BarkTarget::Candidate> figures{ { 0x2000, 120.f, 0.f,
                                                       0.f } };
   REQUIRE(BarkTarget::HelloPlayer(guard, host, figures) == 0x2000);
+}
+
+TEST_CASE("A guard's greeting line picked inside his hello of a guest's "
+          "figure is about that figure: a condition naming the player, "
+          "asked with the guard acting and the host's player as the target, "
+          "is answered with the guest",
+          "[BarkTarget][PlayerContext]")
+{
+  PlayerContext::Evaluation e;
+  e.enginePlayer = kHostPlayer;
+  e.scopeFigure = BarkTarget::HelloScope(kGuestFigure, 0);
+  e.action = kGuard;
+  e.target = kHostPlayer;
+  REQUIRE(PlayerContext::Choose(e) == kGuestFigure);
 }
 
 TEST_CASE("A hello's tests stay about the host's player when it stands "

@@ -221,7 +221,10 @@ struct CommonFile {
     divergences: Vec<CommonDivergence>,
 }
 
-/// The session's own declarations and the common ones, one per client.
+/// The session's own declarations and the common ones, one per client. A
+/// session's own declaration of a message for a client stands in for the
+/// common one of that message (a client that saw fewer of the others than the
+/// common count names: one logged in after another left).
 fn declarations(s: &Session) -> Result<Vec<Divergence>, DiffError> {
     let common: CommonFile =
         serde_saphyr::from_str(COMMON_DIVERGENCES).map_err(|e| DiffError::Session(format!("divergences.yaml: {e}")))?;
@@ -229,7 +232,7 @@ fn declarations(s: &Session) -> Result<Vec<Divergence>, DiffError> {
     let names: Vec<String> = clients(s)?.into_iter().map(|(client, _)| client).collect();
     let others = i64::try_from(names.len().saturating_sub(1)).unwrap_or(i64::MAX);
     for client in names {
-        for c in &common.divergences {
+        for c in common.divergences.iter().filter(|c| !s.divergences.iter().any(|d| d.client == client && d.msg == c.msg)) {
             let wire = others.checked_mul(c.wire_per_other_client).and_then(|n| n.checked_add(c.wire));
             let Some(wire) = wire.filter(|w| {
                 *w != c.legacy && c.legacy >= 0 && c.wire >= 0 && c.wire_per_other_client >= 0 && !c.reason.trim().is_empty()
@@ -1085,6 +1088,31 @@ mod tests {
             globals_at("  c1: {profile_id: 1}\n  c2: {profile_id: 2}\n  c3: {profile_id: 3}\n"),
             vec![("c1".to_string(), 3), ("c2".to_string(), 3), ("c3".to_string(), 3)]
         );
+    }
+
+    #[test]
+    fn a_sessions_own_declaration_stands_in_for_the_common_one() {
+        // c3 is c1's character again after c1 left: each heard its own globals
+        // and c2's figure's, two, where the common count names every other
+        // client, three; c2 heard both of the others' and keeps the common count
+        let dir = std::env::temp_dir().join(format!("difftest-own-stands-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("s.yaml");
+        let own = |client: &str| format!("  - {{client: {client}, msg: {{t: 45}}, legacy: 0, wire: 2, reason: one other player online at its login}}\n");
+        std::fs::write(
+            &path,
+            format!(
+                "id: t\nclients:\n  c1: {{profile_id: 9}}\n  c2: {{profile_id: 10}}\n  c3: {{profile_id: 9, start_ms: 14000}}\nsteps:\n  - {{client: c1, move: {{dx: 1}}}}\ndivergences:\n{}{}",
+                own("c1"),
+                own("c3")
+            ),
+        )
+        .expect("write");
+        let s = load_session(&path).expect("parse");
+        let mut globals: Vec<(String, i64)> =
+            declarations(&s).expect("declarations").into_iter().filter(|d| d.msg == json!({"t": 45})).map(|d| (d.client, d.wire)).collect();
+        globals.sort();
+        assert_eq!(globals, vec![("c1".to_string(), 2), ("c2".to_string(), 3), ("c3".to_string(), 2)]);
     }
 
     #[test]

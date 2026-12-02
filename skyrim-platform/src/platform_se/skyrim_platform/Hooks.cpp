@@ -1705,7 +1705,9 @@ void OnGreetingSayEnter(GumInvocationContext* ic)
  * hello is replaced through Gum to pick, once per call on its thread, the
  * player those tests are asked of (BarkTarget::HelloPlayer: a figure nearer
  * the speaker than the engine's own player), and the three calls are
- * rewritten to pass it; the greeting hook above then speaks to that figure
+ * rewritten to pass it; the greeting hook above then speaks to that figure.
+ * The call runs in the acting scope BarkTarget::HelloScope names
+ * (PlayerContext::ScopedFigure), which the conditions hook reads
  */
 namespace {
 thread_local RE::Actor* t_helloPlayer = nullptr;
@@ -1777,7 +1779,12 @@ void HelloReplacement(RE::AIProcess* a_process, RE::Actor* a_speaker)
                    a_speaker->formID, t_helloPlayer->formID, n);
     }
   }
-  g_helloOriginal(a_process, a_speaker);
+  {
+    const PlayerContext::ScopedFigure scope(
+      BarkTarget::HelloScope(reinterpret_cast<std::uintptr_t>(t_helloPlayer),
+                             PlayerContext::t_scopeFigure));
+    g_helloOriginal(a_process, a_speaker);
+  }
   t_helloPlayer = previous;
 }
 }

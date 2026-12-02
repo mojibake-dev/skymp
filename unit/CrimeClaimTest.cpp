@@ -62,3 +62,38 @@ TEST_CASE("A shop owner the host's game runs, warning the guest at its day's "
   REQUIRE_FALSE(CrimeClaim::ClaimsWarner(false, false, true, 92));
   REQUIRE_FALSE(CrimeClaim::ClaimsWarner(true, true, true, 92));
 }
+
+TEST_CASE("A guard the host's game runs that would arrest this game's "
+          "wanted player on sight is claimed on this game",
+          "[CrimeClaim]")
+{
+  REQUIRE(CrimeClaim::ClaimsWanted(false, true, true, 48));
+}
+
+TEST_CASE("A claimed guard running his alarm package is held, so the claim "
+          "outlasts his walk-up",
+          "[CrimeClaim]")
+{
+  REQUIRE(CrimeClaim::Holds(false, false, true));
+}
+
+TEST_CASE("A guard that would not arrest this game's player on sight, one "
+          "its host never reported seeing the player, and one this game "
+          "already simulates are not claimed as a wanted player's guard",
+          "[CrimeClaim]")
+{
+  REQUIRE_FALSE(CrimeClaim::ClaimsWanted(false, false, true, 48));
+  REQUIRE_FALSE(CrimeClaim::ClaimsWanted(false, true, false, 0));
+  REQUIRE_FALSE(CrimeClaim::ClaimsWanted(false, true, true, 0));
+  REQUIRE_FALSE(CrimeClaim::ClaimsWanted(true, true, true, 48));
+}
+
+TEST_CASE("An actor holding no crime, warning nobody and running no alarm "
+          "package is not held, so its claim's quiet window runs; a crime "
+          "held or a warning run holds it as before",
+          "[CrimeClaim]")
+{
+  REQUIRE_FALSE(CrimeClaim::Holds(false, false, false));
+  REQUIRE(CrimeClaim::Holds(true, false, false));
+  REQUIRE(CrimeClaim::Holds(false, true, false));
+}

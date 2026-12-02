@@ -3618,9 +3618,14 @@ Napi::Value PuppetApi::ConsumeActivatePress(const Napi::CallbackInfo& info)
 }
 
 namespace {
-// the crime witnesses' scan (CrimeClaim.h), run on the game thread, where
-// the engine's AI writes and clears a witness's crime; its results wait here
-// for the next takeCrimeWitnesses
+// the crime witnesses' scan (CrimeClaim.h), run through SKSE's task queue,
+// which the engine drains in its "Post process" job, after the "Process
+// lists" job (ProcessLists' update, Address Library 41296, where the AI
+// clears a witness's crime and asks the arrest-on-sight test) and its
+// helpers have finished in the same frame, never alongside them; the UI task
+// queue's drain on the main thread and Skyrim Platform's game-thread queue
+// can run alongside them. Its results wait here for the next
+// takeCrimeWitnesses
 std::mutex g_crimeMutex;
 std::vector<std::uint32_t> g_crimeClaims;
 std::vector<std::uint32_t> g_crimeHolding;
@@ -3631,6 +3636,34 @@ std::atomic<bool> g_crimeScanQueued{ false };
 // (CommonLibSSE-NG include/RE/C/Crime.h:39), as the witness's reaction
 // (Address Library 39631) reads it, read from Ghidra's decompile
 constexpr std::size_t kCrimeCriminalHandle = 0xC;
+
+// the key a wanted player's guard is claimed once under (CrimeClaim::Once),
+// until his arrest-on-sight test answers no again; no crime's address is 1
+constexpr std::uintptr_t kWantedKey = 1;
+
+using ArrestOnSightFn = std::uint8_t (*)(RE::Actor*, RE::Actor*);
+
+// whether a guard would stop this game's player on sight, asked of the
+// engine's own test (Offsets::Hooks::ArrestOnSight). The one write of it a
+// guard's own check would not repeat at the same clock, the clear of the
+// player's kAttackOnNextTheft (CommonLibSSE-NG include/RE/A/Actor.h:174), a
+// one-shot every guard shares, is put back
+bool ArrestsOnSight(RE::Actor* guard, RE::PlayerCharacter* player)
+{
+  if (!REL::Module::IsAE()) {
+    return false;
+  }
+  auto& bits = player->GetActorRuntimeData().boolBits;
+  const bool attackOnNextTheft =
+    bits.all(RE::Actor::BOOL_BITS::kAttackOnNextTheft);
+  const auto test =
+    reinterpret_cast<ArrestOnSightFn>(Offsets::Hooks::ArrestOnSight.address());
+  const bool yes = test(guard, player) != 0;
+  if (attackOnNextTheft) {
+    bits.set(RE::Actor::BOOL_BITS::kAttackOnNextTheft);
+  }
+  return yes;
+}
 
 void ScanCrimeWitnesses(const std::vector<std::uint32_t>& candidates)
 {
@@ -3653,8 +3686,28 @@ void ScanCrimeWitnesses(const std::vector<std::uint32_t>& candidates)
     const RE::TESPackage* running = actor->GetCurrentPackage();
     const bool warns = running &&
       running->packData.packType == RE::PACKAGE_PROCEDURE_TYPE::kStealWarning;
-    if (!crime && !warns) {
-      g_crimeOnce.Clear(id);
+    // a guard's walk-up to the criminal: the alarm package the reaction
+    // (37554) puts on him, its procedure kAlarm (TESPackage.h:58)
+    const bool alarms = running &&
+      running->packData.packType == RE::PACKAGE_PROCEDURE_TYPE::kAlarm;
+    const bool simulated = Hosted::SimulatedHere(id);
+    if (!CrimeClaim::Holds(crime != nullptr, warns, alarms)) {
+      const bool arrests =
+        player && !simulated && ArrestsOnSight(actor, player);
+      if (!arrests) {
+        g_crimeOnce.Clear(id);
+        continue;
+      }
+      const Puppets::DetectionRead read = Puppets::ReadDetection(id);
+      if (CrimeClaim::ClaimsWanted(simulated, arrests, read.relayed.has,
+                                   read.relayed.level) &&
+          g_crimeOnce.First(id, kWantedKey)) {
+        claims.push_back(id);
+        logger::info("[verb:guest-witness] {:x} would arrest this game's "
+                     "player on sight and its host relayed seeing this "
+                     "player (level {}): claimed as a wanted player's guard",
+                     id, read.relayed.level);
+      }
       continue;
     }
     holding.push_back(id);
@@ -3666,7 +3719,6 @@ void ScanCrimeWitnesses(const std::vector<std::uint32_t>& candidates)
                   sizeof(criminal));
     }
     const Puppets::DetectionRead read = Puppets::ReadDetection(id);
-    const bool simulated = Hosted::SimulatedHere(id);
     const bool witness = crime &&
       CrimeClaim::Claims(simulated, true,
                          playerHandle != 0 && criminal == playerHandle,
@@ -3720,10 +3772,15 @@ Napi::Value PuppetApi::TakeCrimeWitnesses(const Napi::CallbackInfo& info)
     holding = g_crimeHolding;
   }
   if (!candidates.empty() && !g_crimeScanQueued.exchange(true)) {
-    g_nativeCallRequirements.gameThrQ->AddTask([candidates](Viet::Void) {
-      ScanCrimeWitnesses(candidates);
+    auto* tasks = SKSE::GetTaskInterface();
+    if (!tasks) {
       g_crimeScanQueued = false;
-    });
+    } else {
+      tasks->AddTask([candidates]() {
+        ScanCrimeWitnesses(candidates);
+        g_crimeScanQueued = false;
+      });
+    }
   }
   auto out = Napi::Object::New(info.Env());
   out.Set("claim", ToArray(info.Env(), claims));

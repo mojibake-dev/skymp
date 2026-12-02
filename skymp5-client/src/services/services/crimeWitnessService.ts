@@ -18,13 +18,14 @@ const hex = (n: number) => n.toString(16);
 // the game whose engine runs it, so a copy here that saw the crime would
 // never react. At each poll the platform scans this game's copies among the
 // high-process actors (takeCrimeWitnesses, CrimeClaim.h): one holding this
-// player's crime, whose host last relayed seeing this player, is claimed
-// once per crime through the claims' outbox; the server grants it on the
-// host's own word that it sees this player, and the word promotes it here,
-// where its engine's reaction runs against this player: the owner's warning,
-// a guard's approach and the crime's dialogue. A witness is released when it
-// holds no crime, fights nothing and is in no dialogue with this player for
-// 10 s (CrimeWitnessClaims.quietMs). A new connection forgets the claims (the
+// player's crime, or a guard whose arrest-on-sight test of this wanted player
+// answers yes, whose host last relayed seeing this player, is claimed once
+// through the claims' outbox; the server grants it on the host's own word
+// that it sees this player, and the word promotes it here, where its
+// engine's reaction runs against this player: the owner's warning, a guard's
+// approach and the crime's dialogue. A witness is released when it holds no
+// crime, runs no warning or alarm package, fights nothing and is in no
+// dialogue with this player for 10 s (CrimeWitnessClaims.quietMs). A new connection forgets the claims (the
 // server ended them at the departure).
 export class CrimeWitnessService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {

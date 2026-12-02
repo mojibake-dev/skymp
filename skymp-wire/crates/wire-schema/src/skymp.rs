@@ -3830,6 +3830,27 @@ wire_struct! {
 }
 
 wire_struct! {
+    /// MsgType 90: the escape the prisoner's own game ran (client to server):
+    /// PlayerCharacter::SetEscaping with its escaped argument (fn 40660), which
+    /// TESObjectDOOR::Activate (fn 17922) calls when the jailed player passes a
+    /// load door, and whose body runs only for a prison faction with an escape
+    /// crime value: the escape bounty through the player's own crime gold
+    /// (reported as CrimeGold), the ESJA story event and the prison state
+    /// cleared, on that game alone. The server ends the term the record holds
+    /// for that faction, the prisoner's belongings left in the faction's chest;
+    /// a report for another faction, or with no term, changes nothing. Reason
+    /// codes: `E_VAL_RANGE` (a faction of 0), `E_VAL_RATE`.
+    pub struct JailEscape {
+        /// `"t": 90`.
+        #[serde(default)]
+        pub t: MsgT<90>,
+        /// The crime faction the engine held as the player's prison faction
+        /// before the escape cleared it; never 0.
+        pub faction: u32,
+    }
+}
+
+wire_struct! {
     /// One variable a script override sets (the word wall's rule:
     /// a script variable the player's own record decides): named as the type's chain declares it (an auto property's
     /// backing variable, `::wordLearned_var`), matched without case as the VM

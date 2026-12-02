@@ -341,6 +341,10 @@ pub struct ClientGuard {
     /// and a murder and a pickpocket in seconds, a login's pass names every
     /// hold, so 16 at once, then 4 a second (UNMEASURED).
     pub crime_gold_budget: TokenBucket,
+    /// Budget for a player's escape reports (JailEscape): one per escape
+    /// through a jail's load door, minutes apart; 2 at once, then 1 a second
+    /// (UNMEASURED).
+    pub escape_budget: TokenBucket,
 }
 
 impl Default for ClientGuard {
@@ -398,6 +402,7 @@ impl Default for ClientGuard {
             push_budget: TokenBucket { tokens: 12, capacity: 12, refill_per_s: 6, last_refill_ms: 0 },
             arrest_budget: TokenBucket { tokens: 2, capacity: 2, refill_per_s: 1, last_refill_ms: 0 },
             crime_gold_budget: TokenBucket { tokens: 16, capacity: 16, refill_per_s: 4, last_refill_ms: 0 },
+            escape_budget: TokenBucket { tokens: 2, capacity: 2, refill_per_s: 1, last_refill_ms: 0 },
         }
     }
 }
@@ -982,6 +987,15 @@ fn check_owners(inv: &skymp::Inventory) -> Result<(), Reject> {
 /// game's sentence, 1 to 7 days.
 /// Whether the faction has a jail, and where, is the server's read of the
 /// records (PartOne::JailOf, `E_ARREST_NO_JAIL`).
+/// JailEscape (MsgType 90): a faction, never 0; which faction holds the
+/// prisoner's term is the server's record's to say.
+fn check_jail_escape(m: &skymp::JailEscape) -> Result<(), Reject> {
+    if m.faction == 0 {
+        return Err(Reject::Range);
+    }
+    Ok(())
+}
+
 fn check_arrest(m: &skymp::Arrest) -> Result<(), Reject> {
     if m.faction == 0 || m.days == 0 || m.days > MAX_JAIL_DAYS {
         return Err(Reject::Range);
@@ -2633,6 +2647,7 @@ pub fn validate(msg: &Message, guard: &mut ClientGuard, now_ms: u64) -> Result<(
         Message::CraftReport(_) => take(&mut guard.craft_budget, now_ms),
         Message::PushActor(_) => take(&mut guard.push_budget, now_ms),
         Message::Arrest(_) => take(&mut guard.arrest_budget, now_ms),
+        Message::JailEscape(_) => take(&mut guard.escape_budget, now_ms),
         Message::CrimeGold(_) => take(&mut guard.crime_gold_budget, now_ms),
         // ADR-068 rung 5: a seat sends its own look; a
         // figure's overlay is the server's word
@@ -2884,6 +2899,7 @@ pub fn validate_server(msg: &Message) -> Result<(), Reject> {
         Message::UpdateEquipment(m) => check_update_equipment(m),
         Message::PushActor(m) => check_push_actor(m),
         Message::Arrest(m) => check_arrest(m),
+        Message::JailEscape(m) => check_jail_escape(m),
         Message::CrimeGold(m) => check_crime_gold(m),
         Message::CraftItem(m) => check_owners(&m.data.craft_input_objects).and_then(|()| finite(msg)),
         Message::CreateActor(m) => check_create_actor(m),
@@ -4799,6 +4815,21 @@ mod tests {
         assert_eq!(validate(&report(0x28170, 7), &mut guard, 1_000), Ok(()));
         assert_eq!(validate(&report(0x28170, 7), &mut guard, 1_000), Err(Reject::Rate));
         assert_eq!(validate(&report(0x28170, 7), &mut guard, 2_000), Ok(()));
+    }
+
+    /// CrimeFactionFalkreath 0x28170 (Skyrim.esm), the prison faction an
+    /// escape from Falkreath's jail names
+    #[test]
+    fn escape_reports_name_a_faction_and_are_rate_limited() {
+        use wire_schema::skymp::JailEscape;
+        let report = |faction| Message::JailEscape(JailEscape { faction, ..Default::default() });
+        assert_eq!(validate_server(&report(0x28170)), Ok(()));
+        assert_eq!(validate_server(&report(0)), Err(Reject::Range));
+        let mut guard = ClientGuard::default();
+        assert_eq!(validate(&report(0x28170), &mut guard, 1_000), Ok(()));
+        assert_eq!(validate(&report(0x28170), &mut guard, 1_000), Ok(()));
+        assert_eq!(validate(&report(0x28170), &mut guard, 1_000), Err(Reject::Rate));
+        assert_eq!(validate(&report(0x28170), &mut guard, 2_000), Ok(()));
     }
 
     /// IronDagger 0x1397e put into Falkreath's evidence chest 0xef436, its

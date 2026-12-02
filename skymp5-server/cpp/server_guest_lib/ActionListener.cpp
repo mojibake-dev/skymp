@@ -14899,6 +14899,18 @@ void ActionListener::OnArrest(const RawMessageData& rawMsgData,
   partOne.OnArrest(*actor, msg.faction, msg.days);
 }
 
+// The escape the prisoner's own game ran (SetEscaping's escape, fn 40660): the
+// term its record holds for that faction ends (ADR-079 decision 8)
+void ActionListener::OnJailEscape(const RawMessageData& rawMsgData,
+                                  const JailEscapeMessage& msg)
+{
+  MpActor* actor = partOne.serverState.ActorByUser(rawMsgData.userId);
+  if (!actor) {
+    return;
+  }
+  partOne.OnJailEscape(*actor, msg.faction);
+}
+
 // One hold's bounty as the player's own game holds it, the server's record
 // (R0)
 void ActionListener::OnCrimeGold(const RawMessageData& rawMsgData,

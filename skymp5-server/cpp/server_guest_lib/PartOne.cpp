@@ -10630,12 +10630,21 @@ PartOne::ArrestCheck PartOne::OnArrest(MpActor& prisoner, uint32_t faction,
   }
   const auto& files = worldState.espmFiles;
   const auto record = prisoner.GetCrimeRecord();
-  if (record.jail) {
+  if (record.jail && record.jail->faction.ToFormId(files) == faction) {
     spdlog::info("[verb:jail] {:x} reported an arrest by {:x} while its term "
-                 "by {} runs; the term kept",
+                 "there runs; the term kept",
+                 prisoner.GetFormId(), faction);
+    return ArrestCheck::AlreadyJailed;
+  }
+  if (record.jail) {
+    // the engine holds one prison faction, the later arrest's (GoToPrison,
+    // fn 40655): the earlier hold's term ends, its belongings left in that
+    // hold's chest
+    spdlog::info("[verb:jail] {:x} reported an arrest by {:x} while its term "
+                 "by {} runs; the earlier term ends, its belongings left in "
+                 "its hold's chest",
                  prisoner.GetFormId(), faction,
                  record.jail->faction.ToString());
-    return ArrestCheck::AlreadyJailed;
   }
 
   const float now =
@@ -10932,49 +10941,30 @@ void TellCrimeGold(MpActor& player, uint32_t faction, uint32_t violent,
 }
 }
 
-bool PartOne::EndTermIfEscaped(MpActor& prisoner)
+bool PartOne::OnJailEscape(MpActor& prisoner, uint32_t faction)
 {
   const auto record = prisoner.GetCrimeRecord();
-  if (!record.jail || prisoner.GetArrestWindow()) {
+  const auto& files = worldState.espmFiles;
+  if (!record.jail || record.jail->faction.ToFormId(files) != faction) {
+    spdlog::warn("[verb:jail] E_ESCAPE_NO_TERM: {:x}'s game reports an escape "
+                 "from {:x}, where its record holds no term{}; nothing ended",
+                 prisoner.GetFormId(), faction,
+                 record.jail ? fmt::format(" (its term is {}'s)",
+                                           record.jail->faction.ToString())
+                             : std::string());
     return false;
   }
-  const uint32_t faction = record.jail->faction.ToFormId(worldState.espmFiles);
   const auto jail = JailOf(faction);
-  if (!jail) {
-    return false;
-  }
-  const uint32_t here =
-    prisoner.GetCellOrWorld().ToFormId(worldState.espmFiles);
-  if (here == jail->landingWorldOrCell) {
-    if (!record.jail->arrived) {
-      JailTerm term = *record.jail;
-      term.arrived = true;
-      prisoner.SetJailTerm(term);
-    }
-    return false;
-  }
-  // a prisoner never seen in its jail did not escape it (a slow load, a
-  // jump the engine never made): its term runs to its end
-  if (!record.jail->arrived) {
-    return false;
-  }
-  // out after the end is its own game's release, which ReleaseIfServed
-  // records
   const float now =
     worldState.gameTime ? worldState.gameTime().daysPassed : 0.f;
-  if (static_cast<double>(now) >= record.jail->releaseAt) {
-    return false;
-  }
-  // out of the jail before its end, by its own hand or a friend's: an
-  // escape. The term ends; its belongings stay in the chest for it to
-  // fetch, and its bounty is what its game reports (the escape's own
-  // included), never cleared here
   prisoner.SetJailTerm(std::nullopt);
-  spdlog::info("[verb:jail] {:x} out of {:x}'s jail in {:x} before its end "
-               "at day {:.3f}: escaped, the term ended, its belongings left "
-               "in {:x}",
-               prisoner.GetFormId(), faction, here, record.jail->releaseAt,
-               jail->belongingsChest);
+  pImpl->jailServedTold.erase(prisoner.GetFormId());
+  spdlog::info(
+    "[verb:jail] {:x} escaped {:x}'s jail by its own game's "
+    "escape at day {:.3f} (its end was {:.3f}): the term ended, its "
+    "belongings left in {:x}",
+    prisoner.GetFormId(), faction, now, record.jail->releaseAt,
+    jail ? jail->belongingsChest : 0);
   return true;
 }
 
@@ -11161,9 +11151,7 @@ void PartOne::TickJailsEverySecond()
       continue;
     }
     try {
-      if (!EndTermIfEscaped(*actor)) {
-        ReleaseIfServed(*actor);
-      }
+      ReleaseIfServed(*actor);
     } catch (std::exception& e) {
       // a faction or a chest the load order no longer holds (FormDesc's
       // ToFormId throws): said, and the world's own tick goes on

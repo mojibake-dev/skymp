@@ -727,13 +727,17 @@ public:
   // game's (bounty over iCrimeDaysInPrisonMod, capped at
   // iCrimeMaxNumberofDaysinJail); the record bounds it to the cap, the exe's
   // 7, so a load order whose plugin raises that setting needs the bound raised
-  // with it
+  // with it. A term running for the same faction is the same arrest again (a
+  // guard's arrest inside the jail, a relaunched game's re-arrest) and stays
+  // as it is; another faction's arrest replaces it, as the engine's own prison
+  // faction is the later arrest's (GoToPrison, fn 40655)
   enum class ArrestCheck
   {
     Recorded,
     NoJail,       // the faction names no jail that teleports
     BadSentence,  // 0 days, or past the cap
-    AlreadyJailed // a term runs; the report is the engine's again
+    AlreadyJailed // a term runs for this faction; the report is the engine's
+                  // again
   };
   static constexpr uint32_t kMaxJailDays = 7;
   static constexpr std::chrono::seconds kArrestWindow{ 60 };
@@ -778,11 +782,14 @@ public:
   // gives back what is still its own and another prisoner's stays theirs
   void OnJailChestTake(MpActor& taker, const MpObjectReference& container,
                        const Inventory::Entry& taken);
-  // A prisoner out of its jail's cell before its end, once it has stood in
-  // it (the term's arrived, noted here) and the arrest's window closed,
-  // escaped: the term ends with its belongings left in the chest and its
-  // bounty as its game reports it; whether it ended one
-  bool EndTermIfEscaped(MpActor& prisoner);
+  // The escape the prisoner's own game ran (PlayerCharacter::SetEscaping
+  // with its escaped argument, fn 40660, at a jail's load door, fn 17922;
+  // JailEscape): the term the record holds for that faction ends, its
+  // belongings left in the faction's chest and its bounty as its game reports
+  // it (the escape's included). A report naming another faction, or with no
+  // term, is refused (E_ESCAPE_NO_TERM). Being out of the cell is no escape:
+  // only the engine's own call is. Whether it ended a term
+  bool OnJailEscape(MpActor& prisoner, uint32_t faction);
   // The arrest's strip as the prisoner's game reports it during the window:
   // a put into either of the faction's chests moves that exact stack from
   // the record into the prisoner-belongings chest (conservation: only what

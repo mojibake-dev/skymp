@@ -162,5 +162,7 @@ enum class MsgType : uint8_t
   ScriptStateOverride = 89, // the state of a world object's scripts a
                             // player's own record decides, put back by name
                             // on its owner's copy
+  JailEscape = 90,          // the escape a prisoner's own game ran, which
+                            // ends that hold's term on the record
   Max
 };

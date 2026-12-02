@@ -91,7 +91,6 @@ TEST_CASE("The change form keeps a player's bounty and jail term, and older "
   term.days = 7;
   term.releaseAt = 12.5;
   term.belongings.AddItems({ Inventory::Entry(kDagger, 2) });
-  term.arrived = true;
   record.jail = term;
   changeForm.crimeRecord = record;
 
@@ -327,15 +326,13 @@ std::vector<nlohmann::json> JailTermsTold(PartOne& p)
 }
 
 // the prisoner's game's report from its jail's cell, the arrest's jump, then
-// the arrest's window closed and its arrival noted, as the jail's tick does
+// the arrest's window closed
 void ServeInCell(PartOne& p, MpActor& prisoner,
                  const PartOne::JailOfFaction& jail)
 {
   Report(p, prisoner, jail.landingWorldOrCell, jail.landingPos);
   CloseWindow(prisoner);
-  REQUIRE(!p.EndTermIfEscaped(prisoner));
   REQUIRE(prisoner.GetCrimeRecord().jail);
-  REQUIRE(prisoner.GetCrimeRecord().jail->arrived);
 }
 }
 
@@ -450,7 +447,6 @@ TEST_CASE("A served prisoner its own game moved out of the jail's cell is "
   // settle leaves it. Out after the end is no escape
   const NiPoint3 outside = jail->releasePos + NiPoint3{ 40.f, 0.f, 0.f };
   Report(p, prisoner, jail->releaseWorldOrCell, outside);
-  REQUIRE(!p.EndTermIfEscaped(prisoner));
   REQUIRE(prisoner.GetCrimeRecord().jail);
 
   // the release on the record: the term ends, its three daggers back, the
@@ -563,61 +559,15 @@ TEST_CASE("A served prisoner's login tells its other holds' bounties and "
   Leave(p);
 }
 
-TEST_CASE("A prisoner out of its jail before its end escaped: the term ends, "
-          "its belongings stay in the chest",
-          "[Jail][espm]")
-{
-  PartOne& p = GetPartOne();
-  PinnedClock clock(p, 30.f);
-  auto& prisoner = Arrive(p);
-  prisoner.AddItem(kDagger, 1);
-  Arrest(p, kFalkreath, 3);
-  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
-  Put(p, kDagger, 1, kBelongings);
-  const uint32_t inChest = chest.GetInventory().GetItemCount(kDagger);
-  CloseWindow(prisoner);
-
-  // never seen in its jail yet (a slow load, a jump not made): not an
-  // escape, the term runs
-  REQUIRE(!p.EndTermIfEscaped(prisoner));
-  REQUIRE(prisoner.GetCrimeRecord().jail);
-  REQUIRE(!prisoner.GetCrimeRecord().jail->arrived);
-
-  // in the jail's cell: serving, its arrival noted
-  const auto jail = p.JailOf(kFalkreath);
-  REQUIRE(jail.has_value());
-  LocationalData inside;
-  inside.pos = jail->landingPos;
-  inside.rot = jail->landingRot;
-  inside.cellOrWorldDesc =
-    FormDesc::FromFormId(jail->landingWorldOrCell, p.worldState.espmFiles);
-  prisoner.Teleport(inside);
-  REQUIRE(!p.EndTermIfEscaped(prisoner));
-  REQUIRE(prisoner.GetCrimeRecord().jail);
-  REQUIRE(prisoner.GetCrimeRecord().jail->arrived);
-
-  // out in Falkreath before its end: escaped
-  LocationalData outside;
-  outside.pos = kInFalkreath;
-  outside.cellOrWorldDesc =
-    FormDesc::FromFormId(kTamriel, p.worldState.espmFiles);
-  prisoner.Teleport(outside);
-  REQUIRE(p.EndTermIfEscaped(prisoner));
-  REQUIRE(!prisoner.GetCrimeRecord().jail);
-  REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChest);
-  // and a later end of the shared clock releases nothing
-  clock.Set(40.f);
-  REQUIRE(!p.ReleaseIfServed(prisoner));
-  Leave(p);
-}
-
 namespace {
 constexpr uint32_t kWhiterun = 0x267ea;
-// MsgType 90: the prisoner's own game's report that its engine ran the escape
+// JailEscape: the prisoner's own game's report that its engine ran the escape
 // (PlayerCharacter::SetEscaping with a_escaped, fn 40660), by its faction
 void Escape(PartOne& p, uint32_t faction)
 {
-  DoMessage(p, 0, nlohmann::json{ { "t", 90 }, { "faction", faction } });
+  DoMessage(
+    p, 0,
+    nlohmann::json{ { "t", MsgType::JailEscape }, { "faction", faction } });
 }
 
 // a movement report into the hold's jail's cell, which also ends the login's
@@ -1056,7 +1006,6 @@ TEST_CASE("Two prisoners of one hold share its belongings chest, and each "
   ServeInCell(p, first, *jail);
   ReportAs(p, 1, second, jail->landingWorldOrCell, jail->landingPos);
   CloseWindow(second);
-  REQUIRE(!p.EndTermIfEscaped(second));
   clock.Set(21.01f);
   REQUIRE(p.ReleaseIfServed(first));
   REQUIRE(p.ReleaseIfServed(second));
@@ -1132,7 +1081,6 @@ TEST_CASE("A prisoner's own take from its hold's belongings chest comes off "
   ServeInCell(p, first, *jail);
   ReportAs(p, 1, second, jail->landingWorldOrCell, jail->landingPos);
   CloseWindow(second);
-  REQUIRE(!p.EndTermIfEscaped(second));
 
   // the first picks its cell's lock, opens the chest and takes 100 gold
   // back, still inside the jail's cell
@@ -1140,7 +1088,6 @@ TEST_CASE("A prisoner's own take from its hold's belongings chest comes off "
   chest.SetLock(MpChangeFormREFR::Lock{});
   Report(p, first, jail->landingWorldOrCell,
          chest.GetPos() + NiPoint3{ 50.f, 0.f, 0.f });
-  REQUIRE(!p.EndTermIfEscaped(first));
   chest.Activate(first);
   REQUIRE(chest.IsContainerOccupant(&first));
   Take(p, kGold, 100, kBelongings);

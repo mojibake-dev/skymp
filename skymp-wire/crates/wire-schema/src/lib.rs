@@ -384,8 +384,11 @@ use bounded::{String, Vec};
 /// 84: ActorClaim's purpose 4, a crime's witness: an actor this game holds a
 /// copy of that the crime of its player was handed to, claimed to react on
 /// the claimant's game. An 83 peer would refuse such a claim.
-/// MsgTypes 84 to 89 (wire ids 92 to 97) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 84;
+/// 85: JailEscape (MsgType 90, wire id 98): the escape the prisoner's own
+/// game ran (SetEscaping's escape, fn 40660), so the server ends that hold's
+/// term on the record. An 84 peer has no wire id 98.
+/// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
+pub const SCHEMA_VERSION: u16 = 85;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -989,6 +992,8 @@ pub enum Message {
     JailTerm(skymp::JailTerm),
     /// 97, MsgType 89. See [`skymp::ScriptStateOverride`].
     ScriptStateOverride(skymp::ScriptStateOverride),
+    /// 98, MsgType 90. See [`skymp::JailEscape`].
+    JailEscape(skymp::JailEscape),
 }
 
 /// One row per wire id: name, SkyMP MsgType (0 for the M0 family), the byte
@@ -1026,7 +1031,7 @@ use Direction::{Both, ClientToServer as C2S, ServerToClient as S2C};
 /// transport takes from a client. No real inventory nears it (a merchant's
 /// chest holds hundreds of stacks of a few dozen bytes each), and a message
 /// past its cap is refused at its encode, whole, never truncated.
-const TABLE: [Row; 98] = [
+const TABLE: [Row; 99] = [
     row("Hello", 0, 4 * KIB, C2S),
     row("Welcome", 0, 32, S2C),
     row("Refuse", 0, 8, S2C),
@@ -1192,6 +1197,8 @@ const TABLE: [Row; 98] = [
     // 16 scripts, each with two names and 16 variables at PAPYRUS_NAME and
     // every payload field carried: 41,047 bytes at the caps
     row("ScriptStateOverride", 89, 48 * KIB, S2C),
+    // a faction at a five-byte varint
+    row("JailEscape", 90, 16, C2S),
 ];
 
 /// Wire ids in use: one past the last variant.
@@ -1199,7 +1206,7 @@ const TABLE: [Row; 98] = [
 /// assertion below
 /// pins the two together).
 pub const WIRE_IDS: u32 = 98;
-const _: () = assert!(TABLE.len() == 98, "WIRE_IDS is the table's length");
+const _: () = assert!(TABLE.len() == 99, "WIRE_IDS is the table's length");
 
 /// The wire id of the first SkyMP variant; `wire id = MsgType + SKYMP_OFFSET`.
 pub const SKYMP_OFFSET: u32 = 8;
@@ -1322,6 +1329,7 @@ impl Message {
             Message::CrimeGold(_) => 95,
             Message::JailTerm(_) => 96,
             Message::ScriptStateOverride(_) => 97,
+            Message::JailEscape(_) => 98,
         }
     }
 
@@ -1378,6 +1386,7 @@ mod tests {
         assert_eq!(Message::CrimeGold(skymp::CrimeGold::default()).name(), "CrimeGold");
         assert_eq!(Message::JailTerm(skymp::JailTerm::default()).name(), "JailTerm");
         assert_eq!(Message::ScriptStateOverride(skymp::ScriptStateOverride::default()).name(), "ScriptStateOverride");
+        assert_eq!(Message::JailEscape(skymp::JailEscape::default()).name(), "JailEscape");
         assert_eq!(
             Message::CreateActor(skymp::CreateActor::default()).name(),
             "CreateActor"
@@ -1469,7 +1478,9 @@ mod tests {
         // ScriptStateOverride, after 88: wire id 97, the server's word to an
         // object's owner
         assert_eq!(name_of_msg_type(89), Some("ScriptStateOverride"));
-        assert_eq!(name_of_msg_type(90), None);
+        // JailEscape, after 89: wire id 98, the prisoner's own game's escape
+        assert_eq!(name_of_msg_type(90), Some("JailEscape"));
+        assert_eq!(name_of_msg_type(91), None);
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).wire_id(), 90);
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).msg_type(), Some(82));
         assert_eq!(Message::OwnHeadParts(skymp::OwnHeadParts::default()).direction(), Direction::ClientToServer);
@@ -1488,6 +1499,9 @@ mod tests {
         assert_eq!(Message::ScriptStateOverride(skymp::ScriptStateOverride::default()).wire_id(), 97);
         assert_eq!(Message::ScriptStateOverride(skymp::ScriptStateOverride::default()).msg_type(), Some(89));
         assert_eq!(Message::ScriptStateOverride(skymp::ScriptStateOverride::default()).direction(), Direction::ServerToClient);
+        assert_eq!(Message::JailEscape(skymp::JailEscape::default()).wire_id(), 98);
+        assert_eq!(Message::JailEscape(skymp::JailEscape::default()).msg_type(), Some(90));
+        assert_eq!(Message::JailEscape(skymp::JailEscape::default()).direction(), Direction::ClientToServer);
         assert_eq!(Message::ScriptVariables(skymp::ScriptVariables::default()).wire_id(), 89);
         assert_eq!(Message::ScriptVariables(skymp::ScriptVariables::default()).msg_type(), Some(81));
         assert_eq!(Message::ScriptVariables(skymp::ScriptVariables::default()).direction(), Direction::Both);
@@ -1918,6 +1932,7 @@ mod tests {
             Message::Arrest(skymp::Arrest { faction: u32::MAX, days: u32::MAX, ..Default::default() }),
             Message::CrimeGold(skymp::CrimeGold { faction: u32::MAX, violent: u32::MAX, non_violent: u32::MAX, paid_gold: Some(u32::MAX), ..Default::default() }),
             Message::JailTerm(skymp::JailTerm { faction: u32::MAX, release_at: f32::MAX, served: true, ..Default::default() }),
+            Message::JailEscape(skymp::JailEscape { faction: u32::MAX, ..Default::default() }),
             // the scripts of a world object a player's record decides, at
             // their caps
             Message::ScriptStateOverride(script_state_override_at_its_caps()),

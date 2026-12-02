@@ -43,6 +43,13 @@ inline REL::Relocation<std::uintptr_t> GetHostileToActor{ REL::ID(37537) };
 // DetectionReach.h's, read from Ghidra's listing. AE only: the SE id is
 // unread, and the hook installs on AE runtimes only.
 inline REL::Relocation<std::uintptr_t> DetectionQueueProcess{ REL::ID(42742) };
+// the cell reset pass (Address Library 19084, 0x2be050 on 1.6.1170, by
+// `just addr`) and its visitor of one reference (19286, 0x2cc7f0), which the
+// pass calls once; the reset visit hook's window in the pass is
+// ResetVisit.h's, read from 1.6.1170's listing. AE only: the SE ids are
+// unread, and the hook installs on AE runtimes only.
+inline REL::Relocation<std::uintptr_t> CellResetPass{ REL::ID(19084) };
+inline REL::Relocation<std::uintptr_t> CellResetVisitor{ REL::ID(19286) };
 // TESConditionItem::IsTrue (CommonLibSSE-NG src/RE/T/TESCondition.cpp:49):
 // the conditions hook's function (PlayerContext.h)
 inline REL::Relocation<std::uintptr_t> ConditionItemIsTrue{ RELOCATION_ID(

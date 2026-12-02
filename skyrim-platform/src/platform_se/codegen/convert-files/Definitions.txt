@@ -2111,3 +2111,5 @@ export declare function applyAnimationVariablesToActor(actorFormId: number, anim
 export declare function setCollision(refrFormId: number, collision: boolean): void;
 // whether the reference collides: its collisions-disabled record flag, the bit setCollision writes, clear
 export declare function getCollision(refrFormId: number): boolean;
+// a created reference this game's view placed as the server's copy (mirror true) or let go (false): the cell reset pass leaves a marked one unvisited, so a forced pass never deletes it on this game alone
+export declare function setServerMirror(refrFormId: number, mirror: boolean): void;

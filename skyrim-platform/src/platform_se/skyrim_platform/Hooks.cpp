@@ -15,6 +15,7 @@
 #include "PapyrusTESModPlatform.h"
 #include "PlayerContext.h"
 #include "Puppets.h"
+#include "ResetVisit.h"
 #include "ScriptNatives.h"
 #include "SkyrimPlatform.h"
 #include <RE/B/BGSPerkRankArray.h>
@@ -1322,6 +1323,66 @@ void InstallHitNumberHook()
 }
 
 /**
+ * The cell reset pass's visit of one reference (ResetVisit.h; ADR-063,
+ * ADR-095). The pass (19084) calls its visitor (19286) once for each reference
+ * of the cell (+0x201), handing it a slot that holds the reference with one
+ * count the visitor owns and releases on every exit; the walk goes on to the
+ * next reference only when the visitor answers 1. That call becomes a call to
+ * ResetVisitCall, which for a created reference this game holds as the
+ * server's copy empties the slot, releases the count and answers 1, and
+ * otherwise calls the visitor with the pass's own arguments.
+ */
+namespace {
+using ResetVisitor = std::uint64_t (*)(void*, RE::TESObjectREFR**);
+ResetVisitor g_resetVisitor = nullptr;
+std::atomic<std::uint64_t> g_resetVisitsSkipped{ 0 };
+
+std::uint64_t ResetVisitCall(void* a_pass, RE::TESObjectREFR** a_slot)
+{
+  RE::TESObjectREFR* ref = a_slot ? *a_slot : nullptr;
+  if (ref && ResetVisit::Skips(ref->formID)) {
+    const std::uint64_t n = ++g_resetVisitsSkipped;
+    if (n <= 20 || n % 100 == 0) {
+      logger::info("[verb:cell-reset] the reset pass left created reference "
+                   "{:x} unvisited: this game holds it as the server's copy "
+                   "(skip {})",
+                   ref->formID, n);
+    }
+    *a_slot = nullptr;
+    ref->DecRefCount();
+    return ResetVisit::kGoOn;
+  }
+  return g_resetVisitor(a_pass, a_slot);
+}
+}
+
+void InstallResetVisitHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:cell-reset] the reset visit hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t entry = Offsets::Hooks::CellResetPass.address();
+  const auto found =
+    ResetVisit::Find(reinterpret_cast<const std::uint8_t*>(entry), entry);
+  if (!found || found->visitor != Offsets::Hooks::CellResetVisitor.address()) {
+    logger::warn("[verb:cell-reset] the cell reset pass's code is not "
+                 "1.6.1170's: the reset visit hook is not written, and a "
+                 "forced pass deletes this game's copies of the server's "
+                 "references");
+    return;
+  }
+  g_resetVisitor = reinterpret_cast<ResetVisitor>(found->visitor);
+  SKSE::GetTrampoline().write_call<5>(
+    entry + ResetVisit::kVisitorCall,
+    reinterpret_cast<std::uintptr_t>(&ResetVisitCall));
+  logger::info("[verb:cell-reset] reset visit hook installed at the cell "
+               "reset pass's call of its visitor (+{:x}): a created reference "
+               "this game holds as the server's copy is left unvisited",
+               ResetVisit::kVisitorCall);
+}
+
+/**
  * The conditions hook (PlayerContext.h; ADR-094). TESConditionItem::IsTrue's
  * one call through the condition function table (+0x6ad) is rewritten to
  * call a stub that hands ConditionCall the call's own subject, parameters
@@ -2073,6 +2134,7 @@ void Hooks::Install()
   InstallFigureNoiseHooks();
   InstallDetectionReachHook();
   InstallHitNumberHook();
+  InstallResetVisitHook();
   InstallConditionPlayerHook();
   InstallBarkHook();
   InstallGreetingHook();

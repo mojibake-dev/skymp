@@ -774,6 +774,16 @@ public:
   // cleared, the prisoner where its game put it. Whether it told or released.
   // The check runs every second for the players in the world and at a login
   bool ReleaseIfServed(MpActor& prisoner);
+  // The jail serve's skill penalty, on the server's skill record at the
+  // served term's end (fn 41568's rule, wire-rules leveling
+  // apply_jail_penalty): the hold's bounty on the record times
+  // fCrimeGoldSkillPenaltyMult passes, each zeroing the least progress above 0
+  // toward a next level; no level drops and the game shows no notice. The
+  // record goes to the prisoner's game, and the hold's bounty is cleared on
+  // the record in the same step, so it runs once a term. Nothing with leveling
+  // off, no bounty or no actor values record; an escaped term never reaches
+  // it. How many skills lost their progress
+  size_t ApplyJailSkillPenalty(MpActor& prisoner, const FormDesc& faction);
   // The prisoner's jail term as the record holds it, told to its own game
   // (JailTerm): the faction, its end on the shared clock and whether the
   // clock has passed it; whether it had a term to tell

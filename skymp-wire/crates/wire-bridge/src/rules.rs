@@ -3364,6 +3364,11 @@ mod ffi {
         /// character credited the level (skill books). Once per
         /// book per character is the caller's record.
         fn apply_book(self: &LevelingTable, skills: &[LevelingSkill], character: LevelingCharacter, skill_av: u8) -> LevelingOutcome;
+        /// A served jail term's skill penalty applied to a player's standing: the hold's `bounty`
+        /// times fCrimeGoldSkillPenaltyMult passes, each zeroing the least experience above 0
+        /// toward a next level (wire-rules leveling apply_jail_penalty, fn 41568); no level and no
+        /// character experience moves, so the outcome names no event.
+        fn apply_jail_penalty(self: &LevelingTable, skills: &[LevelingSkill], character: LevelingCharacter, bounty: u32) -> LevelingOutcome;
         /// The character experience the step from `level` to the next needs.
         fn leveling_character_threshold(level: u16) -> f32;
 
@@ -5140,6 +5145,13 @@ impl LevelingTable {
 
     fn apply_book(&self, skills: &[LevelingSkill], character: LevelingCharacter, skill_av: u8) -> LevelingOutcome {
         self.judge(skills, character, |progress, table| progress.apply_book(table, skill_av))
+    }
+
+    fn apply_jail_penalty(&self, skills: &[LevelingSkill], character: LevelingCharacter, bounty: u32) -> LevelingOutcome {
+        self.judge(skills, character, |progress, _| {
+            progress.apply_jail_penalty(bounty);
+            Ok(Vec::new())
+        })
     }
 
     /// The record's standing judged by `step`, the outcome in the bridge's shape.
@@ -8368,6 +8380,28 @@ mod tests {
         assert!(!none.accepted);
         assert_eq!(none.why, 1);
         assert!(none.skills.iter().any(|s| s.skill_av == 6 && s.level == 16));
+    }
+
+    #[test]
+    fn the_bridge_applies_a_served_terms_skill_penalty() {
+        let t = new_leveling_table();
+        let skills = vec![
+            LevelingSkill { skill_av: 6, level: 20, xp: 5.0 },
+            LevelingSkill { skill_av: 8, level: 20, xp: 2.0 },
+            LevelingSkill { skill_av: 15, level: 20, xp: 9.0 },
+        ];
+        let character = LevelingCharacter { level: 10, xp: 40.0 };
+        // a bounty of 25: two passes, Archery's 2 and then One-handed's 5; Sneak's 9 stays, no level moves
+        let outcome = t.apply_jail_penalty(&skills, character.clone(), 25);
+        assert!(outcome.accepted, "{outcome:?}");
+        assert!(outcome.events.is_empty());
+        assert!(outcome.skills.iter().any(|s| s.skill_av == 8 && s.level == 20 && s.xp == 0.0));
+        assert!(outcome.skills.iter().any(|s| s.skill_av == 6 && s.level == 20 && s.xp == 0.0));
+        assert!(outcome.skills.iter().any(|s| s.skill_av == 15 && s.level == 20 && s.xp == 9.0));
+        assert_eq!(outcome.character, character);
+        // under 10 gold: nothing
+        let none = t.apply_jail_penalty(&skills, character, 9);
+        assert!(none.skills.iter().any(|s| s.skill_av == 8 && s.xp == 2.0));
     }
 
     #[test]

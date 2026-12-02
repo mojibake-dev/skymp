@@ -62,3 +62,17 @@ TEST_CASE("A shop owner the host's game runs, warning the guest at its day's "
   REQUIRE_FALSE(CrimeClaim::ClaimsWarner(false, false, true, 92));
   REQUIRE_FALSE(CrimeClaim::ClaimsWarner(true, true, true, 92));
 }
+
+TEST_CASE("A guard the host's game runs that would arrest this game's "
+          "wanted player on sight is claimed on this game",
+          "[CrimeClaim]")
+{
+  REQUIRE(CrimeClaim::ClaimsWanted(false, true, true, 48));
+}
+
+TEST_CASE("A claimed guard running his alarm package is held, so the claim "
+          "outlasts his walk-up",
+          "[CrimeClaim]")
+{
+  REQUIRE(CrimeClaim::Holds(false, false, true));
+}

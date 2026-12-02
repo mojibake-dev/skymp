@@ -49,3 +49,16 @@ TEST_CASE("Each crime a witness holds is claimed once, and a new crime it "
   once.Clear(kGuard);
   REQUIRE(once.First(kGuard, kSecondTheft));
 }
+
+TEST_CASE("A shop owner the host's game runs, warning the guest at its day's "
+          "first theft he saw, is claimed on the guest's game so he walks up "
+          "and speaks there; unseen, or run here, he is not",
+          "[CrimeClaim]")
+{
+  // the steal warning sits on the copy here, its AI off, until the claim
+  REQUIRE(CrimeClaim::ClaimsWarner(false, true, true, 92));
+  REQUIRE_FALSE(CrimeClaim::ClaimsWarner(false, true, true, -1000));
+  REQUIRE_FALSE(CrimeClaim::ClaimsWarner(false, true, false, 92));
+  REQUIRE_FALSE(CrimeClaim::ClaimsWarner(false, false, true, 92));
+  REQUIRE_FALSE(CrimeClaim::ClaimsWarner(true, true, true, 92));
+}

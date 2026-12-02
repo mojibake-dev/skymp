@@ -3218,14 +3218,13 @@ void ActionListener::OnPutItem(const RawMessageData& rawMsgData,
     static_cast<const Inventory::ExtraData&>(msg);
   entry.SetWorn(Inventory::Worn::None);
 
-  // an arrest's strip, the prisoner's own game's, reported as its moves into
-  // the faction's chests. The engine strips in GoToPrison's own frame from
-  // wherever the player stood, and the client's inventory diff names one
-  // chest for all of them, so the reach is not asked and the chest named does
-  // not matter; the move is PartOne's, and never refused back into the
-  // prisoner's game
+  // an arrest's strip, the prisoner's own game's, reported as its engine's
+  // moves into the faction's chests, each as its own container event named
+  // its chest. The engine strips in GoToPrison from wherever the player
+  // stood, so the reach is not asked; the move is PartOne's, and never
+  // refused back into the prisoner's game
   if (actor->ArrestStripTakes(ref.GetFormId())) {
-    partOne.OnArrestStripPut(*actor, entry);
+    partOne.OnArrestStripPut(*actor, ref, entry);
     return;
   }
   // an owned stack's put into a crime faction's evidence chest is the
@@ -3283,15 +3282,6 @@ void ActionListener::OnTakeItem(const RawMessageData& rawMsgData,
   // its own engine's, never the container's
   entry.SetWorn(Inventory::Worn::None);
 
-  // the arrest seen as a take (the jail outfit the engine made shows in the
-  // client's inventory diff as a take from the chest the diff names):
-  // PartOne's, as the put above is
-  if (actor->ArrestStripTakes(ref.GetFormId())) {
-    if (!partOne.OnArrestStripTake(*actor, entry)) {
-      ref.ResyncAfterRefusedMove(*actor);
-    }
-    return;
-  }
   if (!ContainerMoveWithinReach(*actor, ref, "take")) {
     return;
   }
@@ -14896,7 +14886,13 @@ void ActionListener::OnArrest(const RawMessageData& rawMsgData,
   if (!actor) {
     return;
   }
-  partOne.OnArrest(*actor, msg.faction, msg.days);
+  std::vector<std::pair<uint32_t, int32_t>> outfit;
+  if (msg.outfit) {
+    for (const auto& item : *msg.outfit) {
+      outfit.emplace_back(item.item, item.count);
+    }
+  }
+  partOne.OnArrest(*actor, msg.faction, msg.days, outfit);
 }
 
 // One hold's bounty as the player's own game holds it, the server's record

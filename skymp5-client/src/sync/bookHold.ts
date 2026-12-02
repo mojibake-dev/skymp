@@ -116,6 +116,26 @@ export const pickupTakeEntry = <E extends { baseId: number; count: number }>(
   return { ...entry, count: -count };
 };
 
+// the move one container event of the engine's reports (the platform's
+// containerChanged, CommonLibSSE-NG TESContainerChangedEvent: one stack, its
+// base and count, between two containers): its base and count the event's,
+// put (out of the player, positive) or taken (into it, negative), the
+// stack's extras from the player's difference against the record for that
+// base on the same side, a stack whose count is the event's own first; with
+// no such difference, the base alone
+export const eventMove = <E extends { baseId: number; count: number }>(
+  diff: E[],
+  base: E,
+  numItems: number,
+  put: boolean,
+  same: (e: E) => boolean = (e) => e.baseId === base.baseId,
+): E => {
+  const n = Math.max(1, Math.floor(numItems));
+  const side = diff.filter((e) => same(e) && (put ? e.count > 0 : e.count < 0));
+  const stack = side.find((e) => Math.abs(e.count) === n) ?? side[0];
+  return { ...(stack ?? base), count: put ? n : -n };
+};
+
 // the take a pickup reports (the platform's pickUpObject event): the base
 // and count the player's inventory gained and the owner the engine marked
 // the stack with (0 for none), with the stack's other extras taken from the

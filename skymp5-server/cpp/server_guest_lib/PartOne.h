@@ -719,12 +719,17 @@ public:
   };
   std::optional<JailOfFaction> JailOf(uint32_t faction);
 
-  // The arrested player's own game's report: the faction that jailed it and
-  // the sentence its engine set. Recorded as the player's jail term, its end
-  // on the shared clock, and the arrest's window opened, in which its game's
-  // strip and jail outfit are taken (OnArrestStripPut, OnArrestStripTake;
-  // its move into the jail is recorded as any own move). The sentence is the
-  // game's (bounty over iCrimeDaysInPrisonMod, capped at
+  // The arrested player's own game's report: the faction that jailed it, the
+  // sentence its engine set and the jail outfit its engine put on it (since
+  // SCHEMA_VERSION 86). Recorded as the player's jail term, its end on the
+  // shared clock, and the arrest's window opened, in which its game's strip
+  // is taken (OnArrestStripPut; its move into the jail is recorded as any own
+  // move). The outfit is added to the prisoner, one of each item, where the
+  // faction's JOUT names it directly (InitOutfitItems adds one of each,
+  // 16155) or through a leveled list it names, at most what one roll of that
+  // list gives (LeveledListUtils::Reach, MostOf); any other item is refused
+  // by name (E_ARREST_OUTFIT). A report while a term runs adds nothing. The
+  // sentence is the game's (bounty over iCrimeDaysInPrisonMod, capped at
   // iCrimeMaxNumberofDaysinJail); the record bounds it to the cap, the exe's
   // 7, so a load order whose plugin raises that setting needs the bound raised
   // with it
@@ -737,7 +742,14 @@ public:
   };
   static constexpr uint32_t kMaxJailDays = 7;
   static constexpr std::chrono::seconds kArrestWindow{ 60 };
-  ArrestCheck OnArrest(MpActor& prisoner, uint32_t faction, uint32_t days);
+  ArrestCheck OnArrest(
+    MpActor& prisoner, uint32_t faction, uint32_t days,
+    const std::vector<std::pair<uint32_t, int32_t>>& outfit = {});
+  // The arrest's jail outfit added to the prisoner, each item as OnArrest
+  // says
+  void AddArrestOutfit(
+    MpActor& prisoner, uint32_t faction, const std::vector<uint32_t>& jout,
+    const std::vector<std::pair<uint32_t, int32_t>>& outfit);
 
   // One hold's bounty as the player's own game holds it (R0 record; its
   // engine's crime reports are its own): recorded when the faction is a
@@ -783,17 +795,16 @@ public:
   // escaped: the term ends with its belongings left in the chest and its
   // bounty as its game reports it; whether it ended one
   bool EndTermIfEscaped(MpActor& prisoner);
-  // The arrest's strip as the prisoner's game reports it during the window:
-  // a put into either of the faction's chests moves that exact stack from
-  // the record into the prisoner-belongings chest (conservation: only what
-  // the record holds, never the jail outfit) and onto the term's belongings,
-  // whichever chest the client's inventory diff named; a stack with an
-  // owner, stolen, goes into the evidence chest instead and stays there at
-  // the release (the engine's walk sorts by the owner); a take of a jail
-  // outfit item the record lacks creates it on the record once a window. A
-  // put is never refused back into its game (no refusal's resync); a take
-  // that creates nothing is resynced as any refused move
-  bool OnArrestStripPut(MpActor& prisoner, const Inventory::Entry& entry);
+  // The arrest's strip as the prisoner's game reports it during the window,
+  // each of its engine's moves as its own container event named it: a put
+  // into either of the faction's chests moves that exact stack from the
+  // record into that chest (conservation: only what the record holds), the
+  // engine's walk (16120) having chosen the chest; a put into the
+  // prisoner-belongings chest is the term's belongings too, given back at
+  // the release, and one into the stolen goods chest stays there. A put is
+  // never refused back into its game (no refusal's resync)
+  bool OnArrestStripPut(MpActor& prisoner, MpObjectReference& chest,
+                        const Inventory::Entry& entry);
   // The crime faction whose evidence chest (FACT's STOL) this container is,
   // read from the load order's FACT records; 0 for any other container
   uint32_t CrimeFactionOfEvidenceChest(uint32_t container);
@@ -808,7 +819,6 @@ public:
   // moved it already. Whether it moved
   bool OnConfiscation(MpActor& player, MpObjectReference& chest,
                       const Inventory::Entry& entry);
-  bool OnArrestStripTake(MpActor& prisoner, const Inventory::Entry& entry);
   // The player's bounty per hold, told to its game as the console's
   // Faction.SetCrimeGold and SetCrimeGoldViolent tell it (a login's), but a
   // served term's hold, whose bounty its own game's release clears; how many

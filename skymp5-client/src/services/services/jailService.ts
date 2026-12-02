@@ -1,4 +1,4 @@
-import { ArrestEvent, CrimeGoldEvent, Faction, ServePrisonTimeEvent } from "skyrimPlatform";
+import { Actor, ArrestEvent, CrimeGoldEvent, Faction, ServePrisonTimeEvent } from "skyrimPlatform";
 import { logLab, logTrace } from "../../logging";
 import { MsgType } from "../../messages";
 import { ArrestMessage } from "../messages/arrestMessage";
@@ -6,6 +6,12 @@ import { CrimeGoldMessage } from "../messages/crimeGoldMessage";
 import { JailTermMessage } from "../messages/jailTermMessage";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
+import { LastInvService } from "./lastInvService";
+import { getPcInventory } from "./remoteServer";
+import { getDiff, getInventory, keepSurplus, sameStack } from "../../sync/inventory";
+import { toWireInventory } from "../../sync/createdForms";
+import { advanceBaseline } from "../../sync/baseline";
+import { ownMoveHoldMs, ownMoveHolds } from "../../sync/ownMoves";
 
 const TAG = "verb:jail";
 // Skyrim.esm GLOB TimeScale (timeService.ts's timeScaleId)
@@ -269,13 +275,46 @@ export class JailService extends ClientListener {
 
     private onArrest(e: ArrestEvent): void {
         this.engineJail = e.factionId;
+        const outfit = this.arrestOutfit();
         const message: ArrestMessage = {
             t: MsgType.Arrest,
             faction: e.factionId,
             days: e.days,
+            ...(outfit.length > 0 ? { outfit } : {}),
         };
         this.controller.emitter.emit("sendMessage", { message, reliability: "reliable" });
-        logLab(TAG, `arrested by ${e.factionId.toString(16)} for ${e.days} day(s): Arrest sent`);
+        logLab(TAG, `arrested by ${e.factionId.toString(16)} for ${e.days} day(s): Arrest sent, its outfit ${outfit.length > 0 ? outfit.map((o) => `${o.count} of ${o.item.toString(16)}`).join(", ") : "none"}`);
+    }
+
+    // The jail outfit the engine put on the player in this arrest: GoToPrison
+    // strips (40746) and then adds the faction's JOUT items
+    // (InventoryChanges::InitOutfitItems, 16072, through 16155) before it
+    // returns, an inventory add that raises no container event, so the
+    // arrest's event finds them as the player's gains against the record, the
+    // strip's moves being losses (assumed: the update that runs this event
+    // does not run while GoToPrison runs on its Papyrus thread, so the outfit
+    // is in by then; an arrest reported with no outfit while its game wears
+    // the rags would say otherwise). Each base once, its count summed. The
+    // baseline takes them in, so no later container event reports them, and
+    // the player's record apply keeps them as the engine holds them until the
+    // server's echo (sync/ownMoves.ts)
+    private arrestOutfit(): { item: number; count: number }[] {
+        const lastInv = this.controller.lookupListener(LastInvService);
+        const record = lastInv?.lastInv ?? getPcInventory();
+        const player = this.sp.Game.getPlayer();
+        if (!record || !Array.isArray(record.entries) || !player) {
+            return [];
+        }
+        const gains = getDiff(record, toWireInventory(getInventory(player as Actor)), false).entries
+            .filter((entry) => entry.count < 0);
+        const outfit = new Map<number, number>();
+        gains.forEach((entry) => outfit.set(entry.baseId, (outfit.get(entry.baseId) ?? 0) - entry.count));
+        const until = Date.now() + ownMoveHoldMs;
+        outfit.forEach((_count, item) => ownMoveHolds.hold(0x14, item, keepSurplus, until));
+        lastInv.lastInv = { entries: advanceBaseline(record.entries, gains, sameStack) };
+        const items: { item: number; count: number }[] = [];
+        outfit.forEach((count, item) => items.push({ item, count }));
+        return items;
     }
 
     private onCrimeGold(e: CrimeGoldEvent): void {

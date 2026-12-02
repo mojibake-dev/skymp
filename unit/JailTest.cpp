@@ -243,8 +243,9 @@ void CloseWindow(MpActor& prisoner)
 }
 }
 
-TEST_CASE("An arrest records the term on the shared clock and takes its "
-          "game's strip and outfit, its move into the hold's jail its own",
+TEST_CASE("An arrest records the term on the shared clock, keeps it against "
+          "a second report and permits no jump, and its strip moves only what "
+          "the record holds into the chest its report names",
           "[Jail][espm]")
 {
   PartOne& p = GetPartOne();
@@ -291,10 +292,10 @@ TEST_CASE("An arrest records the term on the shared clock and takes its "
   REQUIRE(p.CheckJump(kPrisoner, kJailCell, 0.f, 0.f) ==
           PartOne::JumpCheck::NoPermit);
 
-  // the strip from the street, named to the stolen-goods chest as the
-  // client's diff may name it: into the belongings chest, recorded as the
-  // prisoner's own, no reach asked
-  Put(p, kDagger, 2, kStolenGoods);
+  // the strip from the street, the engine's move into the belongings chest
+  // as its container event named it: recorded as the prisoner's own, no reach
+  // asked
+  Put(p, kDagger, 2, kBelongings);
   REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held - 2);
   REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChest + 2);
   REQUIRE(prisoner.GetCrimeRecord().jail->belongings.GetItemCount(kDagger) ==
@@ -302,22 +303,10 @@ TEST_CASE("An arrest records the term on the shared clock and takes its "
   // more than the record holds moves nothing
   Put(p, kDagger, 50, kBelongings);
   REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held - 2);
-
-  // the outfit the engine made, seen as a take from the chest: created on the
-  // record once, never taken from the chest; anything else is not moved
-  Take(p, kRobes, 1, kStolenGoods);
-  REQUIRE(prisoner.GetInventory().GetItemCount(kRobes) == 1);
-  Take(p, kRobes, 1, kStolenGoods);
-  REQUIRE(prisoner.GetInventory().GetItemCount(kRobes) == 1);
+  // a take from the chest in the window is no part of the strip: the chest
+  // is not open to the prisoner, so nothing moves
   Take(p, kDagger, 1, kBelongings);
   REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held - 2);
-  // the outfit is never part of the strip, and is created once a window:
-  // put back, or disposed of, it is not made again
-  Put(p, kRobes, 1, kStolenGoods);
-  REQUIRE(prisoner.GetInventory().GetItemCount(kRobes) == 1);
-  prisoner.RemoveItem(kRobes, 1, nullptr);
-  Take(p, kRobes, 1, kStolenGoods);
-  REQUIRE(prisoner.GetInventory().GetItemCount(kRobes) == 0);
 
   Leave(p);
 }
@@ -685,8 +674,8 @@ TEST_CASE("A reported stolen stack moves the record's unmarked copy when the "
   REQUIRE(inv.RecordedCopyOf(many) == many);
 }
 
-TEST_CASE("An arrest's strip puts a stolen stack into the evidence chest, "
-          "whichever chest its diff names, and the release keeps it there",
+TEST_CASE("A stolen stack the strip puts into the evidence chest stays there "
+          "at the release, and the belongings come back",
           "[Jail][espm]")
 {
   PartOne& p = GetPartOne();
@@ -705,9 +694,10 @@ TEST_CASE("An arrest's strip puts a stolen stack into the evidence chest, "
 
   Arrest(p, kFalkreath, 1);
   REQUIRE(prisoner.GetCrimeRecord().jail);
-  // the strip's diff names one chest for all its moves: here the
-  // belongings chest for both, the engine's walk (16120) sorting by owner
-  Put(p, kDagger, 1, kBelongings, std::nullopt, kFalkreath);
+  // each move as its container event named its chest: the engine's walk
+  // (16120) took the owned dagger into the evidence chest, its move (16121)
+  // the plain one into the belongings chest
+  Put(p, kDagger, 1, kStolenGoods, std::nullopt, kFalkreath);
   Put(p, kDagger, 1, kBelongings);
   REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held);
   REQUIRE(evidence.GetInventory().GetItemCount(kDagger) == inEvidence + 1);

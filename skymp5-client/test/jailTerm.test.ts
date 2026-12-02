@@ -53,6 +53,9 @@ const service = () => {
     on: (name: string, fn: (e: any) => void) => { events[name] = fn; },
     once: () => {},
     emitter: { on: (name: string, fn: (e: any) => void) => { messages[name] = fn; }, emit: () => {} },
+    // the services the arrest's report reads (its outfit, against the record as this game last heard it): none here,
+    // so it reports no outfit
+    lookupListener: () => ({ lastInv: undefined }),
   };
   sp.storage = {};
   const s: any = new JailService(sp, controller);

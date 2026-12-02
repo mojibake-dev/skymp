@@ -65,10 +65,11 @@ const service = (record: Inventory) => {
   };
   new ContainersService(sp, controller);
   const ref = (id: number) => ({ getFormID: () => id });
-  // one engine event per stack moved, the game's inventory as it stands after it
-  const move = (from: number, to: number, after: Inventory) => {
+  // one engine event per stack moved, its base and count the stack's (TESContainerChangedEvent), the game's
+  // inventory as it stands after it
+  const move = (from: number, to: number, after: Inventory, stack: Entry) => {
     gameInventory = after;
-    (listeners["containerChanged"] ?? []).forEach((fn) => fn({ oldContainer: ref(from), newContainer: ref(to), baseObj: anything, numItems: 1 }));
+    (listeners["containerChanged"] ?? []).forEach((fn) => fn({ oldContainer: ref(from), newContainer: ref(to), baseObj: ref(stack.baseId), numItems: stack.count }));
   };
   const reports = (t: number) => sent.filter((m) => m.t === t).map((m) => `${m.baseId.toString(16)} x${m.count} ${m.target.toString(16)}`).sort();
   return { move, reports };
@@ -80,7 +81,7 @@ test("a strip's burst reports each stack the player lost once, worn and owned st
   const stacks = [ARMOR, ARROWS, RING, POTIONS];
   const { move, reports } = service({ entries: stacks });
   for (let i = 0; i < stacks.length; ++i) {
-    move(PLAYER, CHEST, { entries: [] });
+    move(PLAYER, CHEST, { entries: [] }, stacks[i]);
   }
   assert.deepEqual(reports(MsgType.PutItem), ["13911 x1 267e8", "1397d x60 267e8", "1c4e6 x1 267e8", "3eadd x3 267e8"]);
   assert.deepEqual(reports(MsgType.TakeItem), []);
@@ -90,7 +91,7 @@ test("a strip whose events land one stack at a time reports each stack once", ()
   const stacks = [ARMOR, ARROWS, RING, POTIONS];
   const { move, reports } = service({ entries: stacks });
   for (let i = 1; i <= stacks.length; ++i) {
-    move(PLAYER, CHEST, { entries: stacks.slice(i).map((e) => ({ ...e })) });
+    move(PLAYER, CHEST, { entries: stacks.slice(i).map((e) => ({ ...e })) }, stacks[i - 1]);
   }
   assert.deepEqual(reports(MsgType.PutItem), ["13911 x1 267e8", "1397d x60 267e8", "1c4e6 x1 267e8", "3eadd x3 267e8"]);
 });
@@ -99,7 +100,7 @@ test("a take-all's burst from a faction's chest reports each stack the player ga
   const taken = [ARROWS, POTIONS, { baseId: 0x12eb6, count: 1 }].map((e) => ({ ...e, ownerId: FACTION }));
   const { move, reports } = service({ entries: [] });
   for (let i = 0; i < taken.length; ++i) {
-    move(CHEST, PLAYER, { entries: taken.map((e) => ({ ...e })) });
+    move(CHEST, PLAYER, { entries: taken.map((e) => ({ ...e })) }, taken[i]);
   }
   assert.deepEqual(reports(MsgType.TakeItem), ["12eb6 x1 267e8", "1397d x60 267e8", "3eadd x3 267e8"]);
   assert.deepEqual(reports(MsgType.PutItem), []);

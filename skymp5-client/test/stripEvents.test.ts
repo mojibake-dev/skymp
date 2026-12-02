@@ -121,3 +121,12 @@ test("an arrest that strips nothing and dresses nothing reports no outfit", () =
   assert.ok(arrest);
   assert.equal(arrest.outfit, undefined);
 });
+
+test("a container event that names no form this game can report sends nothing", () => {
+  clock += 60_000;
+  const { sent, moved } = seat([{ baseId: ARROWS, count: 5 }]);
+  engine = [];
+  // a session form with no definition this game reads (a created form id, 0xff000000 and up)
+  moved(PLAYER, BELONGINGS, 0xff000123, 5);
+  assert.deepEqual(sent.filter((m) => m.t === MsgType.PutItem || m.t === MsgType.TakeItem), []);
+});

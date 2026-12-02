@@ -10612,8 +10612,9 @@ std::optional<PartOne::JailOfFaction> PartOne::JailOf(uint32_t faction)
   return jail;
 }
 
-PartOne::ArrestCheck PartOne::OnArrest(MpActor& prisoner, uint32_t faction,
-                                       uint32_t days)
+PartOne::ArrestCheck PartOne::OnArrest(
+  MpActor& prisoner, uint32_t faction, uint32_t days,
+  const std::vector<std::pair<uint32_t, int32_t>>& outfit)
 {
   const auto jail = JailOf(faction);
   if (!jail) {
@@ -10657,14 +10658,45 @@ PartOne::ArrestCheck PartOne::OnArrest(MpActor& prisoner, uint32_t faction,
 
   spdlog::info("[verb:jail] {:x} arrested by {:x} for {} days: released at "
                "day {:.3f} of the shared clock (now {:.3f}); its game's move "
-               "to {:x}, its strip into {:x} or {:x} and {} outfit item(s) "
-               "taken for {} s",
+               "to {:x}, its strip into {:x} or {:x} taken for {} s",
                prisoner.GetFormId(), faction, days, term.releaseAt, now,
                jail->landingWorldOrCell, jail->evidenceChest,
-               jail->belongingsChest, jail->outfit.size(),
-               kArrestWindow.count());
+               jail->belongingsChest, kArrestWindow.count());
+  AddArrestOutfit(prisoner, faction, jail->outfit, outfit);
   TellJailTerm(prisoner);
   return ArrestCheck::Recorded;
+}
+
+void PartOne::AddArrestOutfit(
+  MpActor& prisoner, uint32_t faction, const std::vector<uint32_t>& jout,
+  const std::vector<std::pair<uint32_t, int32_t>>& outfit)
+{
+  // the jail outfit the prisoner's engine put on it (InitOutfitItems over
+  // the faction's JOUT, 16155): one of each item the JOUT names, or of what a
+  // leveled list it names rolled, at most one roll's worth of that base
+  const auto& browser = GetEspm().GetBrowser();
+  for (const auto& [item, count] : outfit) {
+    uint32_t most = 0;
+    for (uint32_t form : jout) {
+      if (form == item) {
+        most = std::max<uint32_t>(most, 1);
+        continue;
+      }
+      const auto lookup = browser.LookupById(form);
+      most = std::max(most, LeveledListUtils::MostOf(browser, lookup, item));
+    }
+    if (count <= 0 || most == 0 || static_cast<uint32_t>(count) > most) {
+      spdlog::warn("[verb:jail] E_ARREST_OUTFIT: {:x}'s arrest by {:x} "
+                   "reports {} of {:x} as its jail outfit, which the "
+                   "faction's JOUT gives {} of; not added",
+                   prisoner.GetFormId(), faction, count, item, most);
+      continue;
+    }
+    prisoner.AddItem(item, static_cast<uint32_t>(count));
+    spdlog::info("[verb:jail] {:x} wears {} of {:x}, its arrest's jail "
+                 "outfit, which its engine made; added to the record",
+                 prisoner.GetFormId(), count, item);
+  }
 }
 
 namespace {
@@ -10783,7 +10815,7 @@ bool PartOne::OnConfiscation(MpActor& player, MpObjectReference& chest,
   return true;
 }
 
-bool PartOne::OnArrestStripPut(MpActor& prisoner,
+bool PartOne::OnArrestStripPut(MpActor& prisoner, MpObjectReference& chest,
                                const Inventory::Entry& entry)
 {
   const auto* window = prisoner.GetArrestWindow();
@@ -10791,80 +10823,40 @@ bool PartOne::OnArrestStripPut(MpActor& prisoner,
       !prisoner.GetCrimeRecord().jail) {
     return false;
   }
-  // the jail outfit is what the engine puts on after its strip, never part
-  // of it (a minted robe put back and taken again would mint without end)
-  if (std::find(window->outfit.begin(), window->outfit.end(), entry.baseId) !=
-      window->outfit.end()) {
-    spdlog::warn("[verb:jail] E_ARREST_STRIP_OUTFIT: {:x}'s strip puts {} of "
-                 "{:x}, an item of its jail outfit; not moved",
-                 prisoner.GetFormId(), entry.count, entry.baseId);
-    return false;
-  }
-  // the engine's walk (16120) sorts the strip by the stack's owner,
-  // whichever chest the client's diff names: a stolen stack into the
-  // evidence chest, kept there at the release, the rest into the belongings
-  const bool stolen = entry.ownerId.has_value() && window->evidenceChest != 0;
-  auto& form = worldState.LookupFormById(stolen ? window->evidenceChest
-                                                : window->belongingsChest);
-  MpObjectReference* chest = form ? form->AsObjectReference() : nullptr;
-  if (!chest) {
-    return false;
-  }
-  // conservation (R0): only what the record holds moves; a put it cannot
+  // the chest is the one the engine moved the stack to (its walk, 16120,
+  // took each owned stack into the stolen goods chest, its move, 16121, the
+  // rest into the belongings chest), as the stack's own container event named
+  // it; conservation (R0): only what the record holds moves; a put it cannot
   // cover is said and not sent back to the prisoner's game, whose engine
   // made its strip already
   const auto removals = StrippedStacks(prisoner.GetInventory(), entry);
   if (!removals) {
     spdlog::warn("[verb:jail] E_ARREST_STRIP_NOT_HELD: {:x}'s strip puts {} "
-                 "of {:x}, more than its record holds; not moved",
-                 prisoner.GetFormId(), entry.count, entry.baseId);
+                 "of {:x} into {:x}, more than its record holds; not moved",
+                 prisoner.GetFormId(), entry.count, entry.baseId,
+                 chest.GetFormId());
     return false;
   }
   Inventory::Entry laid = entry;
   laid.SetWorn(Inventory::Worn::None);
   prisoner.RemoveItems(*removals);
-  chest->AddItems({ laid });
-  if (stolen) {
-    spdlog::info("[verb:jail] {:x}'s strip: {} of {:x} (owner {:x}), "
-                 "stolen, into the evidence chest {:x}",
+  chest.AddItems({ laid });
+  if (chest.GetFormId() != window->belongingsChest) {
+    spdlog::info("[verb:jail] {:x}'s strip: {} of {:x}{} into the stolen "
+                 "goods chest {:x}",
                  prisoner.GetFormId(), entry.count, entry.baseId,
-                 *entry.ownerId, chest->GetFormId());
+                 entry.ownerId ? fmt::format(" (owner {:x})", *entry.ownerId)
+                               : std::string(),
+                 chest.GetFormId());
     return true;
   }
   prisoner.AddJailBelonging(laid);
-  spdlog::info("[verb:jail] {:x}'s strip: {} of {:x} into its belongings "
+  spdlog::info("[verb:jail] {:x}'s strip: {} of {:x}{} into its belongings "
                "{:x}",
                prisoner.GetFormId(), entry.count, entry.baseId,
-               chest->GetFormId());
-  return true;
-}
-
-bool PartOne::OnArrestStripTake(MpActor& prisoner,
-                                const Inventory::Entry& entry)
-{
-  auto* window = prisoner.EditArrestWindow();
-  if (!window) {
-    return false;
-  }
-  const auto has = [](const std::vector<uint32_t>& list, uint32_t id) {
-    return std::find(list.begin(), list.end(), id) != list.end();
-  };
-  if (!has(window->outfit, entry.baseId) ||
-      has(window->minted, entry.baseId) ||
-      prisoner.GetInventory().GetItemCount(entry.baseId) > 0) {
-    spdlog::debug("[verb:jail] {:x}'s take of {} of {:x} during its arrest: "
-                  "no outfit item it lacks; not moved",
-                  prisoner.GetFormId(), entry.count, entry.baseId);
-    return false;
-  }
-  // the jail outfit the engine made on the prisoner, which the client's
-  // inventory diff reports as a take from the chest it names: created on
-  // the record once a window, never taken from the chest
-  window->minted.push_back(entry.baseId);
-  prisoner.AddItem(entry.baseId, 1);
-  spdlog::info("[verb:jail] {:x} wears {:x} of its arrest's jail outfit, "
-               "which its engine made; added to the record",
-               prisoner.GetFormId(), entry.baseId);
+               entry.ownerId ? fmt::format(" (owner {:x})", *entry.ownerId)
+                             : std::string(),
+               chest.GetFormId());
   return true;
 }
 

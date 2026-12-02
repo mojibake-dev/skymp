@@ -12,7 +12,7 @@ import { PutItemMessage } from "../messages/putItemMessage";
 import { TakeItemMessage } from "../messages/takeItemMessage";
 import { SweetTaffySweetCantDropService } from "./sweetTaffySweetCantDropService";
 import { localIdToRemoteId, snippetIdToLocalId } from "../../view/worldViewMisc";
-import { grantPickup, holdBook, PICKUP_HOLD_MS, pickupTake } from "../../sync/bookHold";
+import { eventMove, grantPickup, holdBook, PICKUP_HOLD_MS, pickupTake } from "../../sync/bookHold";
 import { logLab } from "../../logging";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { SpSnippetMessage } from "../messages/spSnippetMessage";
@@ -112,22 +112,31 @@ export class ContainersService extends ClientListener {
                     lastInvService.lastInv = getPcInventory();
                 }
                 if (lastInvService.lastInv) {
-                    // compared in the wire's shape, the record's own (lastInv
-                    // is the server's inventory), so a created form moves by
-                    // its definition (sync/createdForms.ts)
-                    const newInv = toWireInventory(getInventory(this.sp.Game.getPlayer() as Actor));
-
-                    // It seems that 'ignoreWorn = false' fixes this:
-                    // https://github.com/skyrim-multiplayer/issue-tracker/issues/43
-                    // For some reason excess diff is produced when 'ignoreWorn = true'
-                    // I thought that it would be vice versa but that's how it works
-                    const ignoreWorn = false;
-                    const diff = getDiff(lastInvService.lastInv, newInv, ignoreWorn);
-
-                    printConsole('diff:');
-                    for (let i = 0; i < diff.entries.length; ++i) {
-                        printConsole(`[${i}] ${JSON.stringify(diff.entries[i])}`);
+                    // the event is one of the engine's moves: one stack, its
+                    // base and count, between the two containers it names
+                    // (an arrest's strip raises one per stack it moves,
+                    // GoToPrison's 16120 and 16121), reported as that move
+                    // alone, into or out of the container this event names,
+                    // the stack's extras from the player's difference against
+                    // the record for its base (compared in the wire's shape,
+                    // the record's own, so a created form moves by its
+                    // definition, sync/createdForms.ts; 'ignoreWorn = false',
+                    // skyrim-multiplayer/issue-tracker#43)
+                    const put = e.oldContainer.getFormID() === 0x14;
+                    const baseId = e.baseObj ? e.baseObj.getFormID() : 0;
+                    const moved = baseId ? toWireEntry({ baseId, count: Math.max(1, Math.floor(e.numItems)) }) : undefined;
+                    if (!moved) {
+                        logLab("verb:containers", `a container event of ${baseId.toString(16)} names no form this game can report; not reported`);
+                        return;
                     }
+                    const newInv = toWireInventory(getInventory(this.sp.Game.getPlayer() as Actor));
+                    const all = getDiff(lastInvService.lastInv, newInv, false).entries;
+                    const diff = {
+                        entries: [eventMove(all, moved, e.numItems, put,
+                            (x) => x.baseId === moved.baseId && sameCreated(x.createdBase, moved.createdBase))],
+                    };
+
+                    printConsole(`containerChanged: ${JSON.stringify(diff.entries[0])} ${put ? "into" : "out of"} ${(put ? e.newContainer : e.oldContainer).getFormID().toString(16)}`);
                     const msgs = diff.entries
                         .filter((entry) =>
                             // TODO: review this condition, seems to be incorrect
@@ -172,10 +181,9 @@ export class ContainersService extends ClientListener {
                         ownMoveHolds.hold(containerId, msg.baseId, put ? keepSurplus : keepDeficit, until);
                     });
 
-                    // every difference this event reported is the baseline's
-                    // now, extras and all (sync/baseline.ts), so a later event
-                    // of the same burst (one per stack the engine moved) does
-                    // not report it again
+                    // the move this event reported is the baseline's now,
+                    // extras and all (sync/baseline.ts), so the burst's other
+                    // events each report their own stack
                     if (lastInvService.lastInv) {
                         lastInvService.lastInv = { entries: advanceBaseline(lastInvService.lastInv.entries, diff.entries, sameStack) };
                     }

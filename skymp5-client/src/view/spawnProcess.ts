@@ -1,4 +1,5 @@
 import { ObjectReference, Game, Actor, MotionType } from "skyrimPlatform";
+import * as sp from "skyrimPlatform";
 import { Appearance, applyTints } from "../sync/appearance";
 import { NiPoint3 } from "../sync/movement";
 import { ObjectReferenceEx } from "../extensions/objectReferenceEx";
@@ -20,6 +21,9 @@ export class SpawnProcess {
     if (!refr || refr.getFormID() !== refrId) {
       return;
     }
+    // the copy is the server's: the cell reset pass leaves it to the record
+    // (the platform's ResetVisit.h), until its view's destroy lets it go
+    sp.setServerMirror(refrId, true);
 
     refr.setPosition(...pos).then(() => this.enable(appearance, refrId));
   }

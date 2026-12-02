@@ -333,6 +333,10 @@ declare module "skyrimPlatform" {
     // getCollision reads it (true: the reference collides)
     function setCollision(refrFormId: number, collision: boolean): void;
     function getCollision(refrFormId: number): boolean;
+    // a created reference this game's view placed as the server's copy, marked
+    // (true) or let go (false): the cell reset pass leaves a marked one
+    // unvisited (the platform's ResetVisit.h)
+    function setServerMirror(refrFormId: number, mirror: boolean): void;
     function getHighProcessActors(): number[];
     // the cells the actor's running package names as its
     // location, the game thread's latest snapshot (PuppetService's demote)

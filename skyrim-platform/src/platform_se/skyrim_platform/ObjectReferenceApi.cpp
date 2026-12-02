@@ -1,6 +1,7 @@
 #include "ObjectReferenceApi.h"
 
 #include "NullPointerException.h"
+#include "ResetVisit.h"
 
 namespace {
 RE::TESObjectREFR* GetArgObjectReference(const Napi::Value& arg)
@@ -33,4 +34,14 @@ Napi::Value ObjectReferenceApi::GetCollision(const Napi::CallbackInfo& info)
     (refr->GetFormFlags() &
      RE::TESObjectREFR::RecordFlags::kCollisionsDisabled) != 0;
   return Napi::Boolean::New(info.Env(), !disabled);
+}
+
+// A created reference this game's view placed as the server's copy, marked or
+// unmarked for the cell reset pass's visit (ResetVisit.h): the form id alone,
+// no lookup, so a copy already deleted is unmarked all the same
+Napi::Value ObjectReferenceApi::SetServerMirror(const Napi::CallbackInfo& info)
+{
+  ResetVisit::SetMirror(NapiHelper::ExtractUInt32(info[0], "refrFormId"),
+                        NapiHelper::ExtractBoolean(info[1], "mirror"));
+  return info.Env().Undefined();
 }

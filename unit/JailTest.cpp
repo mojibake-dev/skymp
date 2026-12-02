@@ -170,6 +170,22 @@ void Arrest(PartOne& p, uint32_t faction, uint32_t days)
                             { "days", days } });
 }
 
+// the arrest's report with the jail outfit its engine put on the player
+// (SCHEMA_VERSION 86): each item's base and count
+void Arrest(PartOne& p, uint32_t faction, uint32_t days,
+            const std::vector<std::pair<uint32_t, int32_t>>& outfit)
+{
+  nlohmann::json items = nlohmann::json::array();
+  for (const auto& [item, count] : outfit) {
+    items.push_back(nlohmann::json{ { "item", item }, { "count", count } });
+  }
+  DoMessage(p, 0,
+            nlohmann::json{ { "t", MsgType::Arrest },
+                            { "faction", faction },
+                            { "days", days },
+                            { "outfit", items } });
+}
+
 void Put(PartOne& p, uint32_t baseId, uint32_t count, uint32_t target,
          std::optional<float> health = std::nullopt,
          std::optional<uint32_t> owner = std::nullopt)
@@ -712,6 +728,76 @@ TEST_CASE("An arrest's strip puts a stolen stack into the evidence chest, "
     REQUIRE(!e.ownerId);
   }
   REQUIRE(evidence.GetInventory().GetItemCount(kDagger) == inEvidence + 1);
+  Leave(p);
+}
+
+TEST_CASE("An arrest's strip lands each reported put in the chest its report "
+          "names, an owned stack in the belongings chest included, and the "
+          "belongings chest's puts alone are the prisoner's belongings",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 40.f);
+  auto& prisoner = Arrive(p);
+  const uint32_t held = prisoner.GetInventory().GetItemCount(kDagger);
+  prisoner.AddItem(kDagger, 1);
+  Inventory::Entry stolen(kDagger, 1);
+  stolen.ownerId = kFalkreath;
+  prisoner.AddItems({ stolen, stolen });
+  auto& evidence = p.worldState.GetFormAt<MpObjectReference>(kStolenGoods);
+  auto& belongings = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  const uint32_t inEvidence = evidence.GetInventory().GetItemCount(kDagger);
+  const uint32_t inBelongings =
+    belongings.GetInventory().GetItemCount(kDagger);
+
+  Arrest(p, kFalkreath, 1);
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+  // each move as its own container event reported it: the engine's walk
+  // (16120) put one owned dagger into the stolen goods chest, and left one
+  // for its move into the belongings chest (16121) with the plain one
+  Put(p, kDagger, 1, kStolenGoods, std::nullopt, kFalkreath);
+  Put(p, kDagger, 1, kBelongings, std::nullopt, kFalkreath);
+  Put(p, kDagger, 1, kBelongings);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held);
+  REQUIRE(evidence.GetInventory().GetItemCount(kDagger) == inEvidence + 1);
+  REQUIRE(belongings.GetInventory().GetItemCount(kDagger) == inBelongings + 2);
+  // the belongings chest's two are the prisoner's own, the owned one among
+  // them; the stolen goods chest's is not
+  REQUIRE(prisoner.GetCrimeRecord().jail->belongings.GetItemCount(kDagger) ==
+          2);
+  Leave(p);
+}
+
+TEST_CASE(
+  "An arrest's report adds the jail outfit its faction's JOUT names "
+  "to the prisoner, one of each, and refuses an item the JOUT does not "
+  "name or a count past one",
+  "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 40.f);
+  auto& prisoner = Arrive(p);
+  const uint32_t daggers = prisoner.GetInventory().GetItemCount(kDagger);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kRobes) == 0);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kBoots) == 0);
+
+  // Falkreath's JOUT, BeggarOutfit 0x28b60, names the robes and the boots;
+  // a dagger is no part of it, and the engine adds one of each item
+  Arrest(p, kFalkreath, 1, { { kRobes, 2 }, { kBoots, 1 }, { kDagger, 1 } });
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kRobes) == 0);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kBoots) == 1);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == daggers);
+  Leave(p);
+
+  auto& again = Arrive(p);
+  Arrest(p, kFalkreath, 1, { { kRobes, 1 }, { kBoots, 1 } });
+  REQUIRE(again.GetInventory().GetItemCount(kRobes) == 1);
+  REQUIRE(again.GetInventory().GetItemCount(kBoots) == 1);
+  // a second report while the term runs adds nothing
+  Arrest(p, kFalkreath, 1, { { kRobes, 1 }, { kBoots, 1 } });
+  REQUIRE(again.GetInventory().GetItemCount(kRobes) == 1);
+  REQUIRE(again.GetInventory().GetItemCount(kBoots) == 1);
   Leave(p);
 }
 

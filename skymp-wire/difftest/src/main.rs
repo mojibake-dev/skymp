@@ -202,12 +202,17 @@ fn covers_within(want: &Value, got: &Value, path: &str, within: &BTreeMap<String
 /// The divergences every client of every session shows: `divergences.yaml`.
 const COMMON_DIVERGENCES: &str = include_str!("../divergences.yaml");
 
-/// A common divergence: a [`Divergence`] for every client.
+/// A common divergence: a [`Divergence`] for every client. `wire_per_other_client`
+/// adds that many on the wire for each other client of the session: a word each
+/// client hears once for every other player it sees (a figure's own globals at
+/// sight, MpActor::SendFigureGlobalsTo).
 #[derive(Debug, Deserialize)]
 struct CommonDivergence {
     msg: Value,
     legacy: i64,
     wire: i64,
+    #[serde(default)]
+    wire_per_other_client: i64,
     reason: String,
 }
 
@@ -221,16 +226,23 @@ fn declarations(s: &Session) -> Result<Vec<Divergence>, DiffError> {
     let common: CommonFile =
         serde_saphyr::from_str(COMMON_DIVERGENCES).map_err(|e| DiffError::Session(format!("divergences.yaml: {e}")))?;
     let mut all = s.divergences.clone();
-    for (client, _) in clients(s)? {
+    let names: Vec<String> = clients(s)?.into_iter().map(|(client, _)| client).collect();
+    let others = i64::try_from(names.len().saturating_sub(1)).unwrap_or(i64::MAX);
+    for client in names {
         for c in &common.divergences {
-            if c.legacy == c.wire || c.legacy < 0 || c.wire < 0 || c.reason.trim().is_empty() {
+            let wire = others.checked_mul(c.wire_per_other_client).and_then(|n| n.checked_add(c.wire));
+            let Some(wire) = wire.filter(|w| *w != c.legacy && c.legacy >= 0 && c.wire >= 0 && c.wire_per_other_client >= 0)
+            else {
+                return Err(DiffError::Session(format!("divergences.yaml: {} needs differing counts >= 0 and a reason", canonical(&c.msg))));
+            };
+            if c.reason.trim().is_empty() {
                 return Err(DiffError::Session(format!("divergences.yaml: {} needs differing counts >= 0 and a reason", canonical(&c.msg))));
             }
             all.push(Divergence {
                 client: client.clone(),
                 msg: c.msg.clone(),
                 legacy: c.legacy,
-                wire: c.wire,
+                wire,
                 reason: c.reason.clone(),
                 within: BTreeMap::new(),
             });

@@ -2,7 +2,8 @@ import { Actor, ContainerChangedEvent, PickUpObjectEvent, printConsole } from "s
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { MsgType } from "../../messages";
 import { getPcInventory } from "./remoteServer";
-import { getInventory, getDiff, sameStack } from "../../sync/inventory";
+import { getInventory, getDiff, sameStack, keepDeficit, keepSurplus } from "../../sync/inventory";
+import { ownMoveHoldMs, ownMoveHolds } from "../../sync/ownMoves";
 import { advanceBaseline } from "../../sync/baseline";
 import { LastInvService } from "./lastInvService";
 import { sameCreated, toWireEntry, toWireInventory } from "../../sync/createdForms";
@@ -155,6 +156,21 @@ export class ContainersService extends ClientListener {
                         message: msg,
                         reliability: "reliable"
                     }));
+
+                    // each reported stack stays as this engine holds it, on
+                    // the player and on the container, until the record has
+                    // it (sync/ownMoves.ts): a put leaves the player below
+                    // its record and the container above its own, a take the
+                    // other way round
+                    const containerId = e.oldContainer.getFormID() === 0x14
+                        ? e.newContainer.getFormID()
+                        : e.oldContainer.getFormID();
+                    const until = Date.now() + ownMoveHoldMs;
+                    msgs.forEach((msg) => {
+                        const put = msg.t === MsgType.PutItem;
+                        ownMoveHolds.hold(0x14, msg.baseId, put ? keepDeficit : keepSurplus, until);
+                        ownMoveHolds.hold(containerId, msg.baseId, put ? keepSurplus : keepDeficit, until);
+                    });
 
                     // every difference this event reported is the baseline's
                     // now, extras and all (sync/baseline.ts), so a later event

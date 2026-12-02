@@ -45,6 +45,8 @@ Module._resolveFilename = function (request: string, ...rest: unknown[]) {
   return PLATFORM_NAMES.includes(request) ? "skyrimPlatform" : resolve.call(this, request, ...rest);
 };
 require.cache["skyrimPlatform"] = { id: "skyrimPlatform", filename: "skyrimPlatform", loaded: true, exports: platform } as any;
+// the engine's read of a container, for the queue's wait for it to hold still: these chests hold still
+require("../src/sync/inventory").getInventory = () => ({ entries: [] });
 // the apply's engine half, counted: which container, with which record
 const applied: Array<{ id: number; arrows: number }> = [];
 const { ModelApplyUtils } = require("../src/view/modelApplyUtils");

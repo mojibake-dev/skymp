@@ -3,6 +3,7 @@ import { ApplyInventoryReport, Inventory, applyInventory } from "../sync/invento
 import { FormTypeEx } from "../extensions/formTypeEx";
 import { logError, logLab, logTrace } from "../logging";
 import { bookHeld } from "../sync/bookHold";
+import { ownMoveHolds } from "../sync/ownMoves";
 import { SetNodeScaleEntry, SetNodeTextureSetEntry } from "src/services/messages/createActorMessage";
 
 // For 0xff000000+ used from FormView
@@ -12,17 +13,25 @@ export class ModelApplyUtils {
   // base shares its base's list, and the engine counts a reference as that
   // list plus its own changes (TESObjectCONT::GetActivateText's "Empty" is
   // that count at 0), so the base is left as the game files hold it and the
-  // record is laid as a diff against the engine's count there. An apply that
-  // wrote something is read back and laid once more: a container's first
-  // write may make the engine lay its own leveled roll into the reference,
-  // which the second pass takes off (assumed)
-  static applyModelInventory(refr: ObjectReference, inventory: Inventory) {
+  // record is laid as a diff against the engine's count there, each stack
+  // this game reported moving in or out left as the engine holds it until the
+  // record has it (sync/ownMoves.ts). An apply that wrote something is read
+  // back and laid once more: a container's first write may make the engine
+  // lay its own leveled roll into the reference, which the second pass takes
+  // off (assumed). TESModPlatform.addItemEx queues its change for the game
+  // thread (PapyrusTESModPlatform.cpp AddItemEx), so the second pass reads
+  // the container only after this one's changes land: ContainerApplyQueue
+  // lays it (readBack) once the container holds still
+  static applyModelInventory(refr: ObjectReference, inventory: Inventory, readBackOwed = true) {
     const report: ApplyInventoryReport = { changed: new Set<number>() };
-    applyInventory(refr, inventory, false, true, false, report);
-    if (report.changed.size > 0 && !report.pending) {
-      applyInventory(refr, inventory, false, true, false);
+    applyInventory(refr, inventory, false, true, false, report, ownMoveHolds.kept(refr.getFormID(), Date.now()));
+    if (readBackOwed && report.changed.size > 0 && !report.pending) {
+      ModelApplyUtils.readBack?.(refr.getFormID(), inventory);
     }
   }
+
+  // the read-back pass's queue, which ContainerApplyQueue sets at its load
+  static readBack?: (refrId: number, inventory: Inventory) => void;
 
   static applyModelIsOpen(refr: ObjectReference, isOpen: boolean) {
     refr.setOpen(isOpen);

@@ -14,8 +14,8 @@
 #include "MpClientPluginApi.h"
 #include "PapyrusTESModPlatform.h"
 #include "PlayerContext.h"
-#include "ResetVisit.h"
 #include "Puppets.h"
+#include "ResetVisit.h"
 #include "ScriptNatives.h"
 #include "SkyrimPlatform.h"
 #include <RE/B/BGSPerkRankArray.h>
@@ -1365,8 +1365,7 @@ void InstallResetVisitHook()
   const std::uintptr_t entry = Offsets::Hooks::CellResetPass.address();
   const auto found =
     ResetVisit::Find(reinterpret_cast<const std::uint8_t*>(entry), entry);
-  if (!found ||
-      found->visitor != Offsets::Hooks::CellResetVisitor.address()) {
+  if (!found || found->visitor != Offsets::Hooks::CellResetVisitor.address()) {
     logger::warn("[verb:cell-reset] the cell reset pass's code is not "
                  "1.6.1170's: the reset visit hook is not written, and a "
                  "forced pass deletes this game's copies of the server's "

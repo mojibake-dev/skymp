@@ -169,14 +169,15 @@ TEST_CASE("A guest who lacks a word wall's word gets nothing while the wall "
   REQUIRE(override["scripts"][1]["type"] == "WordWallTriggerBleakFallsScript");
   REQUIRE(override["scripts"][1]["state"] == "Listening");
   REQUIRE(override["scripts"][1]["vars"].empty());
-  // the guest's next report and its step to the word (the armed report's
-  // replay, which teaches) send nothing more to the owner
+  // the guest's next report and its step to the word send nothing more to
+  // the owner, and teach nothing: the word is the wall script's, recorded
+  // from the host's forward (WallWordTest)
   p.Messages().clear();
   ReportWall(p, 1);
   auto& guest = p.worldState.GetFormAt<MpActor>(kGuestActor);
   guest.SetPos(kByTheWord);
   ReportWall(p, 1);
-  REQUIRE(guest.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
+  REQUIRE_FALSE(guest.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
   REQUIRE(SentAboutTheWall(p, 0).empty());
   Leave(p);
 }

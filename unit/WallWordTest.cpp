@@ -17,16 +17,13 @@ PartOne& GetPartOne();
 // The bound for a script on a reference: the reference the call's cause
 // names carries the calling script, in a cell the reporter's game has
 // loaded, with the reporter within that reference's reach (its trigger's
-// bounds, else the game's activation reach). Bleak Falls Sanctum 0x371dd's
-// wall trigger 0x709d2 (WordWallTriggerScript); Fire Breath's second word
-// Toor 0x20e18, a word that trigger's own myWord01 is not.
+// bounds, else the game's activation reach). Fire Breath's second word Toor
+// 0x20e18.
 namespace {
 using Arg = std::optional<
   std::variant<bool, double, std::string, SpSnippetObjectArgument>>;
 
 constexpr uint32_t kLearner = 0xff000fe1;
-constexpr uint32_t kSanctum = 0x371dd;
-constexpr uint32_t kTrigger = 0x709d2;
 constexpr uint32_t kToor = 0x20e18;
 // Dustman's Cairn 0x2a03a's wall trigger 0x70a02 (base 0x5095e), a wall of
 // Fire Breath's three words, its primitive a sphere of 2064.78 (XPRM), placed
@@ -37,12 +34,8 @@ constexpr uint32_t kDustmanTrigger = 0x70a02;
 constexpr uint32_t kYol = 0x20e17;
 const NiPoint3 kByDustmanTrigger{ -2673.4f, -1066.6f, -1408.8f };
 const NiPoint3 kPastDustmanReach{ -2673.4f + 3000.f, -1066.6f, -1408.8f };
-constexpr uint32_t kFus = 0x13e22; // the trigger's myWord01
-// about 100 units off the word's mark (the trigger's lookTargetWord01) and
-// 90 off the wall: where the wall's script teaches
-const NiPoint3 kByTheWord{ -7800.f, 150.f, 600.f };
 
-void Enter(PartOne& p, const NiPoint3& pos, uint32_t cell = kSanctum)
+void Enter(PartOne& p, const NiPoint3& pos, uint32_t cell)
 {
   DoConnect(p, 0);
   p.CreateActor(kLearner, pos, 0, cell);
@@ -210,17 +203,4 @@ TEST_CASE("The host's forward of a wall script's TeachWord in a guest's "
   // the act was the guest's: the host's own record is left alone
   REQUIRE_FALSE(host.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kToor));
   LeaveTwo(p);
-}
-
-TEST_CASE("A word wall report records no word: the word is the script's",
-          "[WallWord][espm]")
-{
-  PartOne& p = GetPartOne();
-  Enter(p, kByTheWord);
-  auto& learner = p.worldState.GetFormAt<MpActor>(kLearner);
-  DoMessage(p, 0,
-            nlohmann::json{ { "t", static_cast<int>(MsgType::WordWall) },
-                            { "wall", kTrigger } });
-  REQUIRE_FALSE(learner.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kFus));
-  Leave(p);
 }

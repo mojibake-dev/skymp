@@ -674,11 +674,6 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
       partOne.TellCrimeRecord(*actor);
     }
 
-    // a player armed at a word wall walks on toward its
-    // word (nobody is armed, mostly: one lookup then)
-    if (isPlayersOwn && !wordWallArms.empty()) {
-      CheckWordWallArm(rawMsgData, *actor);
-    }
     if (isPlayersOwn && !wallOverridesSent.empty()) {
       CheckWallOverrides(*actor);
     }
@@ -5321,211 +5316,36 @@ void ActionListener::OnPerkPick(const RawMessageData& rawMsgData,
   partOne.PickPerk(*actor, msg.perk);
 }
 
-namespace {
-// the point a wall's word is taught at, the trigger
-// script's lookTargetWord01 (Bleak Falls Sanctum's 0x709d4, 173 units from
-// the wall 0x709d1, read from the records). A mark is a marker the loader
-// does not hold, so its record's placement is read; a trigger that names
-// none, or one whose record is not placed, is measured from `near` (the
-// wall it names, else itself), as the reach is
-struct WordMark
+void ActionListener::ForgetWallOverrides(uint32_t actorId)
 {
-  uint32_t ref = 0;
-  NiPoint3 pos;
-};
-
-WordMark WordMarkOf(WorldState& worldState, const PartOne::WordWall& wordWall,
-                    const MpObjectReference& near)
-{
-  if (wordWall.lookTarget != 0) {
-    if (const auto placement =
-          PlacementOfRecord(worldState, wordWall.lookTarget)) {
-      return WordMark{ wordWall.lookTarget, placement->pos };
-    }
-  }
-  return WordMark{ near.GetFormId(), near.GetPos() };
-}
-}
-
-// M4: a player's game reports the word wall
-// trigger its engine fired. The wall's word is the trigger reference's own
-// (PartOne::WordOfWall), the player must stand within the activation reach of
-// it in the same cell, and the word goes into the shout record once (R0) with
-// the shout it belongs to, the seat told as the
-// console's AddShout and TeachWord tell it; every refusal is logged by name
-// and nothing of a refused report lands.
-void ActionListener::OnWordWall(const RawMessageData& rawMsgData,
-                                const WordWallMessage& msg)
-{
-  MpActor* actor = partOne.serverState.ActorByUser(rawMsgData.userId);
-  if (!actor) {
-    return;
-  }
-  const auto& form = partOne.worldState.LookupFormById(msg.wall);
-  MpObjectReference* wall = form ? form->AsObjectReference() : nullptr;
-  if (!wall) {
-    spdlog::info("[verb:word-wall] E_WORDWALL_NO_REF: {:x} reports {:x}, no "
-                 "such reference",
-                 actor->GetFormId(), msg.wall);
-    return;
-  }
-  const auto wordWall = partOne.WordOfWall(*wall);
-  if (!wordWall) {
-    spdlog::info("[verb:word-wall] E_WORDWALL_NOT_A_WALL: {:x} reports {:x}, "
-                 "which teaches no word",
-                 actor->GetFormId(), msg.wall);
-    return;
-  }
-  const uint32_t word = wordWall->word;
-  // the reach is measured to the wall the trigger's script names when it is
-  // loaded (the trigger's own bounds are the chamber), else to the trigger
-  MpObjectReference* near = wall;
-  if (wordWall->wall != 0) {
-    const auto& wallForm = partOne.worldState.LookupFormById(wordWall->wall);
-    if (auto* wallRef = wallForm ? wallForm->AsObjectReference() : nullptr) {
-      near = wallRef;
-    }
-  }
-  if (actor->GetCellOrWorld() != near->GetCellOrWorld()) {
-    spdlog::info("[verb:word-wall] E_WORDWALL_CELL: {:x} reports {:x} from "
-                 "another cell",
-                 actor->GetFormId(), msg.wall);
-    return;
-  }
-  // the engine fires the trigger's OnTrigger for a player anywhere inside its
-  // primitive (Bleak Falls Sanctum's is a sphere of radius 2,065 around the
-  // trigger, its XPRM),
-  // and the seat reports once per session, so the server's condition is the
-  // engine's: inside the trigger's primitive (the box the loader keeps for
-  // it, MpObjectReference::IsPointInsidePrimitive) when the trigger has one,
-  // else within the activation reach of the wall
-  const float distance = (actor->GetPos() - near->GetPos()).Length();
-  const bool insideTrigger =
-    wall->HasPrimitive() && wall->IsPointInsidePrimitive(actor->GetPos());
-  if (!insideTrigger) {
-    const auto reach = skymp::rules::activation_within_reach(
-      distance, ActivationTargetSize(*near));
-    if (!reach.allowed) {
-      spdlog::info("[verb:word-wall] E_WORDWALL_REACH: {:x} reports {:x} from "
-                   "{:.0f} units off the wall {:x}, the bound {:.0f}, outside "
-                   "the trigger's primitive",
-                   actor->GetFormId(), msg.wall, distance, near->GetFormId(),
-                   reach.bound);
-      return;
-    }
-  }
-  // the word is its script's (ADR-063, ADR-068): the wall's own
-  // Game.TeachWord, the player's own row, is what the record keeps, so the
-  // verb chooses no word and teaches nothing. A player who lacks the wall's
-  // first word, inside its reach, at a wall that has fired for someone, gets
-  // the wall played again for itself
-  if (!actor->HasShoutEntry(MpActor::ShoutEntry::WordKnown, word)) {
-    OverrideFiredWall(*actor, *wall);
-  }
-  spdlog::info("[verb:word-wall] {:x} at wall {:x} ({:.0f} units off the wall "
-               "{:x}): the wall's script teaches its word, the record keeps "
-               "the one it teaches",
-               actor->GetFormId(), msg.wall, distance, near->GetFormId());
-}
-
-void ActionListener::CheckWordWallArm(const RawMessageData& rawMsgData,
-                                      MpActor& actor)
-{
-  const auto it = wordWallArms.find(actor.GetFormId());
-  if (it == wordWallArms.end()) {
-    return;
-  }
-  const WordWallArm arm = it->second;
-  const auto& form = partOne.worldState.LookupFormById(arm.trigger);
-  const MpObjectReference* trigger =
-    form ? form->AsObjectReference() : nullptr;
-  // out of the chamber: the trigger's primitive when it has one, else its
-  // cell; coming back takes a new report, as the game's own entry does
-  if (!trigger || actor.GetCellOrWorld() != trigger->GetCellOrWorld() ||
-      (trigger->HasPrimitive() &&
-       !trigger->IsPointInsidePrimitive(actor.GetPos()))) {
-    wordWallArms.erase(it);
-    spdlog::info("[verb:word-wall] {:x} left wall {:x}'s trigger unarmed, "
-                 "no word taught",
-                 actor.GetFormId(), arm.trigger);
-    return;
-  }
-  const float distance = (actor.GetPos() - arm.markPos).Length();
-  if (distance >= arm.innerRadius) {
-    return;
-  }
-  // the report replayed, so one rule teaches (OnWordWall disarms then); the
-  // arm goes first, so a replay refused for any reason is not tried again
-  // on every step
-  wordWallArms.erase(it);
-  spdlog::info("[verb:word-wall] {:x} came {:.0f} units off wall {:x}'s word "
-               "mark {:x}, under {:.0f}: its armed report replayed",
-               actor.GetFormId(), distance, arm.trigger, arm.mark,
-               arm.innerRadius);
-  WordWallMessage replay;
-  replay.wall = arm.trigger;
-  OnWordWall(rawMsgData, replay);
-}
-
-void ActionListener::ForgetWordWallArm(uint32_t actorId)
-{
-  wordWallArms.erase(actorId);
   for (auto it = wallOverridesSent.begin(); it != wallOverridesSent.end();) {
     it = it->first == actorId ? wallOverridesSent.erase(it) : std::next(it);
   }
 }
 
 namespace {
-// the rule a script variable the player's own
-// record decides: the word wall's scripts, read from their pex (Skyrim -
-// Misc.bsa). WordWallTriggerScript's StartFX goes to
-// "done" and sets WordLearned, the auto property whose backing variable the
-// pex names ::wordLearned_var, in the block that teaches; its default state
-// is the empty one. Its listeners,
-// WordWallTriggerBleakFallsScript and WordWallTrigger02Script, start the
-// wall from their "Listening" state's enter and go to "done" once the word
-// is learned. For a player who lacks the word, those are the wall's
-// player-decided state.
-constexpr const char* kWordWallScript = "WordWallTriggerScript";
-constexpr const char* kWordLearnedVar = "::wordLearned_var";
-// StartWordWall adds one to iInTrigger and only StopWordWall takes one away;
-// a learner leaves through the listener's "done" state, which calls neither,
-// so a fired wall's count is one too many. Its update loop runs while the
-// count is above none
-constexpr const char* kWordWallInsideVar = "iInTrigger";
-constexpr const char* kWordWallListeningState = "Listening";
-constexpr const char* kWordWallDoneState = "done";
-
-bool SameName(const std::string& a, const char* b)
+// inside the wall's chamber: the trigger's primitive when it has one, else
+// its cell (a player whose walk-up the put-back raises)
+bool InWallChamber(const MpActor& actor, const MpObjectReference& trigger)
 {
-  return Utils::stricmp(a.data(), b) == 0;
-}
-
-bool IsWordWallListener(const std::string& type)
-{
-  return SameName(type, "WordWallTriggerBleakFallsScript") ||
-    SameName(type, "WordWallTrigger02Script");
+  return actor.GetCellOrWorld() == trigger.GetCellOrWorld() &&
+    (!trigger.HasPrimitive() ||
+     trigger.IsPointInsidePrimitive(actor.GetPos()));
 }
 }
 
 void ActionListener::OverrideFiredWall(MpActor& player,
-                                       MpObjectReference& trigger, bool again)
+                                       MpObjectReference& trigger, bool once,
+                                       bool raise, const char* why)
 {
   const auto key = std::make_pair(player.GetFormId(), trigger.GetFormId());
-  if (!again && wallOverridesSent.count(key)) {
+  if (once && wallOverridesSent.count(key)) {
     return;
   }
-  // the wall has fired for someone: its own script, as the owner's record
-  // holds it, is in "done"; a wall still listening plays itself (and one put
-  // back already needs the walk-up alone, at a new host's grant)
+  // the wall has fired for someone: its trigger's own switch-off is in the
+  // record; a wall still on plays itself
   const auto& record = trigger.GetScriptState();
-  const bool fired = record &&
-    std::any_of(record->scripts.begin(), record->scripts.end(),
-                [](const auto& script) {
-                  return SameName(script.type, kWordWallScript) &&
-                    SameName(script.state, kWordWallDoneState);
-                });
-  if (!fired && !again) {
+  if (!trigger.IsDisabled() || !record) {
     return;
   }
   // the owner: the host of the trigger's cell, whose engine runs its scripts
@@ -5543,63 +5363,64 @@ void ActionListener::OverrideFiredWall(MpActor& player,
       partOne.serverState.UserByActor(owner) == Networking::InvalidUserId) {
     return;
   }
+  // each script of the wall's record by its row of the shapes table: one
+  // standing where its row's put-back leaves goes back to the state the row
+  // names, with the row's variables, by name on the owner's copy
   ScriptStateOverrideMessage override;
   override.refrId = trigger.GetFormId();
-  for (const auto& script :
-       fired ? record->scripts : std::vector<ScriptStateObject>{}) {
-    const bool wallScript = SameName(script.type, kWordWallScript);
-    if (!wallScript && !IsWordWallListener(script.type)) {
-      continue;
+  for (const auto& script : record->scripts) {
+    rust::Vec<rust::String> properties;
+    for (const auto& name :
+         partOne.ScriptPropertyNames(trigger, script.type)) {
+      properties.push_back(rust::String(name));
     }
-    if (!SameName(script.state, kWordWallDoneState)) {
+    const auto back = partOne.GetScriptShapes().script_shape_put_back(
+      std::move(properties), script.state);
+    if (!back.found) {
       continue;
     }
     ScriptStateOverrideScript put;
     put.type = script.type;
-    put.state = wallScript ? "" : kWordWallListeningState;
-    if (wallScript) {
-      ScriptStateOverrideVar learned;
-      learned.name = kWordLearnedVar;
-      learned.k = 5;
-      learned.b = false;
-      put.vars.push_back(learned);
-      // the walk-up raised next is the one the wall's loop counts
-      ScriptStateOverrideVar inside;
-      inside.name = kWordWallInsideVar;
-      inside.k = 3;
-      inside.i = 0;
-      put.vars.push_back(inside);
+    put.state = std::string(back.to);
+    for (const auto& var : back.vars) {
+      ScriptStateOverrideVar set;
+      set.name = std::string(var.name);
+      set.k = var.k;
+      if (var.k == 3) {
+        set.i = var.i;
+      } else if (var.k == 4) {
+        set.f = var.f;
+      } else {
+        set.b = var.b;
+      }
+      put.vars.push_back(set);
     }
     override.scripts.push_back(put);
   }
-  if (!override.scripts.empty()) {
-    owner->SendToUser(override, true);
+  // nothing stands where a put-back leaves: the owner's copy plays the wall
+  // as it is
+  if (override.scripts.empty()) {
+    return;
   }
+  owner->SendToUser(override, true);
   // the player's walk-up raised on the owner's copy, the relay of a trigger
-  // entry (its own actor to the owner itself, which its client maps to 0x14)
-  RelayedActivationMessage relay;
-  relay.target = trigger.GetFormId();
-  relay.caster = player.GetFormId();
-  relay.entry = 1;
-  owner->SendToUser(relay, true);
+  // entry (its own actor to the owner itself, which its client maps to 0x14),
+  // for a player inside the trigger
+  const bool inside = InWallChamber(player, trigger);
+  if (raise && inside) {
+    RelayedActivationMessage relay;
+    relay.target = trigger.GetFormId();
+    relay.caster = player.GetFormId();
+    relay.entry = 1;
+    owner->SendToUser(relay, true);
+  }
   wallOverridesSent.insert(key);
-  spdlog::info("[verb:word-wall] {:x} lacks wall {:x}'s word, which the wall "
+  spdlog::info("[verb:word-wall] {:x} lacks a word of wall {:x}, which "
                "taught already: its {} script(s) put back on its owner {:x}'s "
-               "copy and its walk-up raised there{}",
+               "copy{} ({})",
                player.GetFormId(), trigger.GetFormId(),
                override.scripts.size(), owner->GetFormId(),
-               again ? " (the cell's new host)" : "");
-}
-
-namespace {
-// inside the wall's chamber: the trigger's primitive when it has one, else
-// its cell (CheckWordWallArm's own reach)
-bool InWallChamber(const MpActor& actor, const MpObjectReference& trigger)
-{
-  return actor.GetCellOrWorld() == trigger.GetCellOrWorld() &&
-    (!trigger.HasPrimitive() ||
-     trigger.IsPointInsidePrimitive(actor.GetPos()));
-}
+               raise && inside ? " and its walk-up raised there" : "", why);
 }
 
 void ActionListener::CheckWallOverrides(MpActor& actor)
@@ -5635,15 +5456,33 @@ void ActionListener::OnCellGranted(uint32_t cell)
     const auto at = partOne.worldState.CellOf(
       trigger->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
       trigger->GetPos());
-    const auto wordWall = partOne.WordOfWall(*trigger);
-    if (!at || *at != cell || !wordWall ||
-        actor->HasShoutEntry(MpActor::ShoutEntry::WordKnown, wordWall->word)) {
+    if (!at || *at != cell || partOne.DisabledFor(*trigger, *actor)) {
       continue;
     }
     again.emplace_back(actor, trigger);
   }
+  // the new host's own player at each fired wall its game sees in the cell
+  // (the grant's record went to it ahead of the grant, the wall's scripts as
+  // they stood)
+  const auto host = partOne.GetCellHost(cell);
+  const auto& hostForm =
+    host.hosted ? partOne.worldState.LookupFormById(host.player) : nullptr;
+  if (MpActor* owner = hostForm ? hostForm->AsActor() : nullptr) {
+    for (MpObjectReference* emitter : owner->GetEmitters()) {
+      if (!emitter || emitter->AsActor() || !emitter->IsDisabled() ||
+          !emitter->GetScriptState() ||
+          partOne.worldState.CellOf(*emitter) != cell ||
+          partOne.DisabledFor(*emitter, *owner)) {
+        continue;
+      }
+      const auto pair = std::make_pair(owner, emitter);
+      if (std::find(again.begin(), again.end(), pair) == again.end()) {
+        again.push_back(pair);
+      }
+    }
+  }
   for (auto& [actor, trigger] : again) {
-    OverrideFiredWall(*actor, *trigger, true);
+    OverrideFiredWall(*actor, *trigger, false, true, "the cell's new host");
   }
 }
 
@@ -5976,9 +5815,8 @@ void RecordRefState(PartOne& partOne, MpActor& reporter,
   // a word wall's trigger: its on and off is each player's (DisabledFor), so
   // each listener hears its own, a repeat too (a player who learned since the
   // record's Disable holds its copy on until the wall's next one)
-  const auto wordWall = subject->AsActor() || rule.deleted
-    ? std::optional<PartOne::WordWall>()
-    : partOne.WordOfWall(*subject);
+  const bool wordWall = !subject->AsActor() && !rule.deleted &&
+    !partOne.WordsOfWall(*subject).empty();
   if (rule.code == 1 && !wordWall) {
     spdlog::debug("[verb:scripts] {:x} sets {:x} {} ({}.{} from {}.{}): here "
                   "already, nothing recorded",
@@ -8897,6 +8735,15 @@ void ActionListener::OnScriptState(const RawMessageData& rawMsgData,
   const std::string view = record.event.value_or("");
   refr->SetScriptState(std::move(record));
 
+  // a word wall's record after its own switch-off (the Disable makes the
+  // trigger due for a read, so this record shows the scripts as the learn
+  // left them): the owner's own player who lacks a word of it has the wall
+  // put back on its copy, its walk-up raised from inside
+  if (refr->IsDisabled() && !partOne.DisabledFor(*refr, *sender)) {
+    OverrideFiredWall(*sender, *refr, false, true,
+                      "its own record after the wall's switch-off");
+  }
+
   // a graph state that moved goes at once to the reference's other
   // listeners, the record whole (its scripts keep every guest's copy current
   // for a later hand-off), reliable and in order behind the create word each
@@ -9195,6 +9042,16 @@ void ActionListener::OnTriggerEntry(MpActor& reporter,
     // the cell's host has no game connected: its engine cannot run the
     // script either, as the rule's own E_ENTRY_NO_HOST
     return refuse("E_ENTRY_NO_HOST", "the cell's host has no game connected");
+  }
+  // a fired word wall the presser lacks a word of is put back on the host's
+  // copy ahead of the entry, so the relayed entry plays it (once a walk-in)
+  if (entry == 1 && presser) {
+    const auto& triggerForm = partOne.worldState.LookupFormById(triggerId);
+    auto* trigger = triggerForm ? triggerForm->AsObjectReference() : nullptr;
+    if (trigger && trigger->IsDisabled() &&
+        !partOne.DisabledFor(*trigger, *presser)) {
+      OverrideFiredWall(*presser, *trigger, true, false, "its entry");
+    }
   }
   // the presser by its server id, the host's own player's too: a relay back
   // to the host names its own actor, which its client maps to 0x14

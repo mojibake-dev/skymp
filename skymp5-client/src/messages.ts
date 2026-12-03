@@ -71,7 +71,7 @@ export enum MsgType {
   SetWeather = 66, // the server's weather for the place this game is in (a cut or a blend), or a release in an interior
   PerkPick = 67, // the perk this game's Skills menu took, for the server to judge
   PerkState = 68, // the same verb: the server's whole perk set and the points left for this player
-  WordWall = 69, // the word wall trigger this game fired, its word the server's
+  // 69: WordWall, retired at the wire's SCHEMA_VERSION 87
   RelayedActivation = 70, // a linked activation the cell's host reported, for this game's engine to play
   ObjectAnimation = 71, // ADR-059 decision 3: a world object's animation event the cell's host reported, recorded and relayed
   ChangeForm = 72, // ADR-065: an owner's engine's own change form of a reference, serialized at the corpse's rest (ADR-067); the server validates, records, acks
@@ -92,5 +92,5 @@ export enum MsgType {
   CrimeGold = 87, // one hold's bounty as this game holds it, when it changes; the server's record (R0), given back at a login
   JailTerm = 88, // this game's player's jail term as the server's record holds it, its end on the shared clock: at the arrest's record, at each login while it stands, and once when the clock passes the end
   ScriptStateOverride = 89, // the state of a world object's scripts this game's own copy runs, which a player's record decides, put back by name ahead of the relayed entry that runs them for that player
-  JailEscape = 90 // the escape this game's own engine ran (SetEscaping at a jail's load door), its prison faction; the server ends that hold's term on the record
+  JailEscape = 90, // the escape this game's own engine ran (SetEscaping at a jail's load door), its prison faction; the server ends that hold's term on the record
 }

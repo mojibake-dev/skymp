@@ -156,31 +156,27 @@ public:
   virtual void OnPerkPick(const RawMessageData& rawMsgData,
                           const PerkPickMessage& msg);
 
-  // M4: the word wall trigger a player's game
-  // fired; the wall's own word into the shout record when the player stands
-  // within reach of it, told back as the console's TeachWord is
-  virtual void OnWordWall(const RawMessageData& rawMsgData,
-                          const WordWallMessage& msg);
-  // a player's own movement update at the word wall it
-  // stands armed at: under the script's innerRadius of the word's mark the
-  // report is replayed (OnWordWall teaches and disarms); outside the
-  // trigger's primitive or its cell the arm ends
-  void CheckWordWallArm(const RawMessageData& rawMsgData, MpActor& actor);
-  // the player's disconnect (PartOne): the arm ends with the connection
-  void ForgetWordWallArm(uint32_t actorId);
-  // a word wall teaches each player once: a player who lacks
-  // a wall's word at a wall that has fired gets the wall's player-decided
-  // state put back on the owner's copy, then its walk-up raised there
-  // `again`: the cell's new host hears it for a player still inside, the
-  // put-back only while the record still shows the wall fired
+  // the player's disconnect (PartOne): its walk-ins at fired walls end with
+  // the connection
+  void ForgetWallOverrides(uint32_t actorId);
+  // a word wall teaches each player once: at a fired wall (its trigger's own
+  // switch-off in the record), a player who lacks a word of it has each
+  // script of the wall's record put back on the owner's copy by the shapes
+  // table (PartOne::GetScriptShapes); `once`: once a walk-in (a guest's
+  // entry, which the trap path relays itself); `raise`: its walk-up raised
+  // there too while it stands inside the trigger (the owner's own player at
+  // its record after the switch-off, a new owner at its grant); `why` names
+  // the moment in the log line
   void OverrideFiredWall(MpActor& player, MpObjectReference& trigger,
-                         bool again = false);
+                         bool once, bool raise, const char* why);
   // a player's walk-in at a fired wall ends when it is out of the wall's
   // trigger; its next walk-in puts the wall back again
   void CheckWallOverrides(MpActor& actor);
   // a cell's grant to a new host (PartOne's host decisions, after the grant's
-  // word): each player inside a fired wall's trigger there who lacks its word
-  // has the wall put back on the new host's copy and its walk-up raised there
+  // word): each player inside a fired wall's trigger there who lacks a word
+  // of it, and the new host's own player at each fired wall its game sees
+  // there, has the wall put back on the new host's copy and its walk-up
+  // raised there from inside
   void OnCellGranted(uint32_t cell);
 
   // ADR-059 decision 3: a world object's
@@ -808,21 +804,9 @@ private:
   // sends it with the target the hit names, a new cast in the hand
   // replaces it, its stream's end drops it unsent
   std::map<std::pair<uint32_t, uint8_t>, SpellCastData> pendingCastRelays;
-  // the word wall each player stands armed at, by actor
-  // form id: its report came from inside the trigger's primitive, farther
-  // than the script's innerRadius from the word's mark (the trigger, the
-  // mark's reference and point, and that radius, as OnWordWall read them)
-  struct WordWallArm
-  {
-    uint32_t trigger = 0;
-    uint32_t mark = 0;
-    NiPoint3 markPos;
-    float innerRadius = 0.f;
-  };
-  std::unordered_map<uint32_t, WordWallArm> wordWallArms;
   // the word walls whose player-decided state each player has had
   // put back on the owner's copy (OverrideFiredWall), by actor and trigger
-  // form id, once a player and wall; ended with the arm at the disconnect
+  // form id, once a player and wall; ended at the disconnect
   std::set<std::pair<uint32_t, uint32_t>> wallOverridesSent;
 
   // TODO: inverse dependency

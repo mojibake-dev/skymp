@@ -1,13 +1,9 @@
-import {
-  Game,
-  Utility,
-  once
-} from "skyrimPlatform";
-import { SkympClient } from "./services/services/skympClient";
-import { logLab } from "./logging";
-import { buildLine } from "./sync/buildCommit";
+import { Game, Utility, once } from 'skyrimPlatform';
+import { SkympClient } from './services/services/skympClient';
+import { logLab } from './logging';
+import { buildLine } from './sync/buildCommit';
 
-import * as sp from "skyrimPlatform";
+import * as sp from 'skyrimPlatform';
 
 import { BlockPapyrusEventsService } from './services/services/blockPapyrusEventsService';
 import { EnforceLimitationsService } from './services/services/enforceLimitationsService';
@@ -15,108 +11,114 @@ import { LoadGameService } from './services/services/loadGameService';
 import { SendInputsService } from './services/services/sendInputsService';
 import { SinglePlayerService } from './services/services/singlePlayerService';
 import { SpApiInteractor } from './services/spApiInteractor';
-import { TimeService } from "./services/services/timeService";
-import { MapMarkersService } from "./services/services/mapMarkersService";
-import { IngredientEffectsService } from "./services/services/ingredientEffectsService";
-import { FavoritesService } from "./services/services/favoritesService";
-import { RaceMenuService } from "./services/services/raceMenuService";
-import { OwnLookService } from "./services/services/ownLookService";
-import { RacePermitService } from "./services/services/racePermitService";
-import { ActorValuesService } from "./services/services/actorValuesService";
-import { PlayerGlobalsService } from "./services/services/playerGlobalsService";
-import { QuestStageService } from "./services/services/questStageService";
-import { PropService } from "./services/services/propService";
-import { ScriptCallService } from "./services/services/scriptCallService";
-import { ScriptStateService } from "./services/services/scriptStateService";
-import { LockService } from "./services/services/lockService";
-import { WeatherService } from "./services/services/weatherService";
-import { PerkService } from "./services/services/perkService";
-import { FigurePerksService } from "./services/services/figurePerksService";
-import { WordWallService } from "./services/services/wordWallService";
-import { RelayedActivationService } from "./services/services/relayedActivationService";
-import { ObjectAnimationService } from "./services/services/objectAnimationService";
-import { TrapResultService } from "./services/services/trapResultService";
-import { RefStateService } from "./services/services/refStateService";
-import { AliasFillService } from "./services/services/aliasFillService";
-import { WorldGlobalService } from "./services/services/worldGlobalService";
-import { ScriptVariablesService } from "./services/services/scriptVariablesService";
-import { SkillUseService } from "./services/services/skillUseService";
-import { ArrowSyncService } from "./services/services/arrowSyncService";
-import { SpVersionCheckService } from "./services/services/spVersionCheckService";
-import { ConsoleCommandsService } from "./services/services/consoleCommandsService";
-import { LastInvService } from "./services/services/lastInvService";
-import { ActivationService } from "./services/services/activationService";
-import { CraftService } from "./services/services/craftService";
-import { DropItemService } from "./services/services/dropItemService";
-import { HitService } from "./services/services/hitService";
-import { RagdollService } from "./services/services/ragdollService";
-import { DeathService } from "./services/services/deathService";
-import { ChangeFormService } from "./services/services/changeFormService";
-import { HeadshotPredictionService } from "./services/services/headshotPredictionService";
-import { ContainersService } from "./services/services/containersService";
-import { NetworkingService } from "./services/services/networkingService";
-import { RemoteServer } from "./services/services/remoteServer";
-import { HostService } from "./services/services/hostService";
-import { LoginCellService } from "./services/services/loginCellService";
-import { PuppetService } from "./services/services/puppetService";
-import { ActorFateService } from "./services/services/actorFateService";
-import { DeathReportService } from "./services/services/deathReportService";
-import { HostedStateService } from "./services/services/hostedStateService";
-import { DamageCauseService } from "./services/services/damageCauseService";
-import { NodeOverridesService } from "./services/services/nodeOverridesService";
-import { PuppetFaceService } from "./services/services/puppetFaceService";
-import { TalkService } from "./services/services/talkService";
-import { LeadClaimService } from "./services/services/leadClaimService";
-import { SceneClaimService } from "./services/services/sceneClaimService";
-import { CrimeWitnessService } from "./services/services/crimeWitnessService";
-import { VoiceService } from "./services/services/voiceService";
-import { SpSnippetService } from "./services/services/spSnippetService";
-import { SweetTaffyDynamicPerksService } from "./services/services/sweetTaffyDynamicPerksService";
-import { SweetTaffySweetCantDropService } from "./services/services/sweetTaffySweetCantDropService";
-import { SweetTaffyStaticPerksService } from "./services/services/sweetTaffyStaticPerksService";
-import { DisableSkillAdvanceService } from "./services/services/disableSkillAdvanceService";
-import { DisableFastTravelService } from "./services/services/disableFastTravelService";
-import { DisableDifficultySelectionService } from "./services/services/disableDifficultySelectionService";
-import { SweetTaffyPlayerCombatService } from "./services/services/sweetTaffyPlayerCombatService";
-import { WorldCleanerService } from "./services/services/worldCleanerService";
-import { SummonService } from "./services/services/summonService";
-import { JailService } from "./services/services/jailService";
-import { SweetTaffySkillMenuService } from "./services/services/sweetTaffySkillMenuService";
-import { LoadOrderVerificationService } from "./services/services/loadOrderVerificationService";
-import { BrowserService } from "./services/services/browserService";
-import { AuthService } from "./services/services/authService";
-import { NetInfoService } from "./services/services/netInfoService";
-import { AnimDebugService } from "./services/services/animDebugService";
-import { TimersService } from "./services/services/timersService";
-import { PlayerBowShotService } from "./services/services/playerBowShotService";
-import { GamemodeEventSourceService } from "./services/services/gamemodeEventSourceService";
-import { GamemodeUpdateService } from "./services/services/gamemodeUpdateService";
-import { FrontHotReloadService } from "./services/services/frontHotReloadService";
-import { BlockedAnimationsService } from "./services/services/blockedAnimationsService";
-import { WorldView } from "./view/worldView";
-import { KeyboardEventsService } from "./services/services/keyboardEventsService";
-import { MagicSyncService } from "./services/services/magicSyncService";
-import { ActionSyncService } from "./services/services/actionSyncService";
-import { ShoutService } from "./services/services/shoutService";
-import { MagicEffectsService } from "./services/services/magicEffectsService";
-import { ProfilingService } from "./services/services/profilingService";
-import { SettingsService } from "./services/services/settingsService";
-import { SweetCameraEnforcementService } from "./services/services/sweetCameraEnforcementService";
-import { SweetTaffyNicknamesService } from "./services/services/sweetTaffyNicknamesService";
-import { ServerJsVerificationService } from "./services/services/serverJsVerificationService";
-import { SweetTaffyEvalService } from "./services/services/sweetTaffyEvalService";
+import { TimeService } from './services/services/timeService';
+import { MapMarkersService } from './services/services/mapMarkersService';
+import { IngredientEffectsService } from './services/services/ingredientEffectsService';
+import { FavoritesService } from './services/services/favoritesService';
+import { RaceMenuService } from './services/services/raceMenuService';
+import { OwnLookService } from './services/services/ownLookService';
+import { RacePermitService } from './services/services/racePermitService';
+import { ActorValuesService } from './services/services/actorValuesService';
+import { PlayerGlobalsService } from './services/services/playerGlobalsService';
+import { QuestStageService } from './services/services/questStageService';
+import { PropService } from './services/services/propService';
+import { ScriptCallService } from './services/services/scriptCallService';
+import { ScriptStateService } from './services/services/scriptStateService';
+import { LockService } from './services/services/lockService';
+import { WeatherService } from './services/services/weatherService';
+import { PerkService } from './services/services/perkService';
+import { FigurePerksService } from './services/services/figurePerksService';
+import { RelayedActivationService } from './services/services/relayedActivationService';
+import { ObjectAnimationService } from './services/services/objectAnimationService';
+import { TrapResultService } from './services/services/trapResultService';
+import { RefStateService } from './services/services/refStateService';
+import { AliasFillService } from './services/services/aliasFillService';
+import { WorldGlobalService } from './services/services/worldGlobalService';
+import { ScriptVariablesService } from './services/services/scriptVariablesService';
+import { SkillUseService } from './services/services/skillUseService';
+import { ArrowSyncService } from './services/services/arrowSyncService';
+import { SpVersionCheckService } from './services/services/spVersionCheckService';
+import { ConsoleCommandsService } from './services/services/consoleCommandsService';
+import { LastInvService } from './services/services/lastInvService';
+import { ActivationService } from './services/services/activationService';
+import { CraftService } from './services/services/craftService';
+import { DropItemService } from './services/services/dropItemService';
+import { HitService } from './services/services/hitService';
+import { RagdollService } from './services/services/ragdollService';
+import { DeathService } from './services/services/deathService';
+import { ChangeFormService } from './services/services/changeFormService';
+import { HeadshotPredictionService } from './services/services/headshotPredictionService';
+import { ContainersService } from './services/services/containersService';
+import { NetworkingService } from './services/services/networkingService';
+import { RemoteServer } from './services/services/remoteServer';
+import { HostService } from './services/services/hostService';
+import { LoginCellService } from './services/services/loginCellService';
+import { PuppetService } from './services/services/puppetService';
+import { ActorFateService } from './services/services/actorFateService';
+import { DeathReportService } from './services/services/deathReportService';
+import { HostedStateService } from './services/services/hostedStateService';
+import { DamageCauseService } from './services/services/damageCauseService';
+import { NodeOverridesService } from './services/services/nodeOverridesService';
+import { PuppetFaceService } from './services/services/puppetFaceService';
+import { TalkService } from './services/services/talkService';
+import { LeadClaimService } from './services/services/leadClaimService';
+import { SceneClaimService } from './services/services/sceneClaimService';
+import { CrimeWitnessService } from './services/services/crimeWitnessService';
+import { VoiceService } from './services/services/voiceService';
+import { SpSnippetService } from './services/services/spSnippetService';
+import { SweetTaffyDynamicPerksService } from './services/services/sweetTaffyDynamicPerksService';
+import { SweetTaffySweetCantDropService } from './services/services/sweetTaffySweetCantDropService';
+import { SweetTaffyStaticPerksService } from './services/services/sweetTaffyStaticPerksService';
+import { DisableSkillAdvanceService } from './services/services/disableSkillAdvanceService';
+import { DisableFastTravelService } from './services/services/disableFastTravelService';
+import { DisableDifficultySelectionService } from './services/services/disableDifficultySelectionService';
+import { SweetTaffyPlayerCombatService } from './services/services/sweetTaffyPlayerCombatService';
+import { WorldCleanerService } from './services/services/worldCleanerService';
+import { SummonService } from './services/services/summonService';
+import { JailService } from './services/services/jailService';
+import { SweetTaffySkillMenuService } from './services/services/sweetTaffySkillMenuService';
+import { LoadOrderVerificationService } from './services/services/loadOrderVerificationService';
+import { BrowserService } from './services/services/browserService';
+import { AuthService } from './services/services/authService';
+import { NetInfoService } from './services/services/netInfoService';
+import { AnimDebugService } from './services/services/animDebugService';
+import { TimersService } from './services/services/timersService';
+import { PlayerBowShotService } from './services/services/playerBowShotService';
+import { GamemodeEventSourceService } from './services/services/gamemodeEventSourceService';
+import { GamemodeUpdateService } from './services/services/gamemodeUpdateService';
+import { FrontHotReloadService } from './services/services/frontHotReloadService';
+import { BlockedAnimationsService } from './services/services/blockedAnimationsService';
+import { WorldView } from './view/worldView';
+import { KeyboardEventsService } from './services/services/keyboardEventsService';
+import { MagicSyncService } from './services/services/magicSyncService';
+import { ActionSyncService } from './services/services/actionSyncService';
+import { ShoutService } from './services/services/shoutService';
+import { MagicEffectsService } from './services/services/magicEffectsService';
+import { ProfilingService } from './services/services/profilingService';
+import { SettingsService } from './services/services/settingsService';
+import { SweetCameraEnforcementService } from './services/services/sweetCameraEnforcementService';
+import { SweetTaffyNicknamesService } from './services/services/sweetTaffyNicknamesService';
+import { ServerJsVerificationService } from './services/services/serverJsVerificationService';
+import { SweetTaffyEvalService } from './services/services/sweetTaffyEvalService';
 
-once("update", () => {
-  Utility.setINIBool("bAlwaysActive:General", true);
-  Game.setGameSettingInt("iDeathDropWeaponChance", 0);
-  Utility.setINIFloat("fAutoVanityModeDelay:Camera", 3600);
+once('update', () => {
+  Utility.setINIBool('bAlwaysActive:General', true);
+  Game.setGameSettingInt('iDeathDropWeaponChance', 0);
+  Utility.setINIFloat('fAutoVanityModeDelay:Camera', 3600);
 });
 
 // the build's marker (webpack.config.js's DefinePlugin)
 declare const __SKYMP_CLIENT_BUILD__: string;
 
 const main = () => {
-  logLab("build", buildLine(typeof __SKYMP_CLIENT_BUILD__ === "string" ? __SKYMP_CLIENT_BUILD__ : undefined));
+  logLab(
+    'build',
+    buildLine(
+      typeof __SKYMP_CLIENT_BUILD__ === 'string'
+        ? __SKYMP_CLIENT_BUILD__
+        : undefined,
+    ),
+  );
   try {
     const controller = SpApiInteractor.getControllerInstance();
 
@@ -144,7 +146,6 @@ const main = () => {
       new WeatherService(sp, controller),
       new PerkService(sp, controller),
       new FigurePerksService(sp, controller),
-      new WordWallService(sp, controller),
       new RelayedActivationService(sp, controller),
       new ObjectAnimationService(sp, controller),
       new TrapResultService(sp, controller),
@@ -216,7 +217,7 @@ const main = () => {
       new MagicEffectsService(sp, controller),
       new ProfilingService(sp, controller),
       new SweetTaffyNicknamesService(sp, controller),
-      new ServerJsVerificationService(sp, controller)
+      new ServerJsVerificationService(sp, controller),
     ];
     SpApiInteractor.setup(listeners);
   } catch (e) {
@@ -229,4 +230,4 @@ const main = () => {
 // I saw "attempt to call hooks.add while in hook context" error
 // I'm not sure if it's a C++ bug in SkyrimPlatform or an artifact of webpack+hotreload
 // But let's for now ensure that "main" executes inside tick context
-once("tick", main);
+once('tick', main);

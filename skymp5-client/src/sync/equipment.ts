@@ -429,6 +429,41 @@ export const handsTouchedBy = (eq: Equipment, changed: Set<number>): boolean => 
   return [hands.right, hands.left, hands.ammo].some((baseId) => baseId !== 0 && changed.has(baseId));
 };
 
+// The player's dress after the inventory loop's first apply that follows a
+// login's wipe. That apply lays the record's rows plain (worn flags ignored),
+// and when it reads the player before a lay's queued re-dress has landed it
+// adds a worn row back as a plain stack, held and unworn, which nothing puts
+// on again. Each worn row of the login's equipment the player holds but does
+// not wear is put on by the engine's own equip (Actor.EquipItemEx, reaching
+// ActorEquipManager::EquipObject, Address Library 38894), whatever order the
+// lays and the apply took; the hands stay applyPlayerHands'. Returns the base
+// ids it put on
+export const wearLoginDress = (ac: Actor, eq: Equipment): number[] => {
+  if (cannotDress(ac)) {
+    return [];
+  }
+  const hands = playerHandsOf(eq);
+  const handBases = [hands.right, hands.left, hands.ammo];
+  const rows = toLocalWornInventory(filterWorn(eq.inv)).inventory.entries
+    .filter((e) => !handBases.includes(e.baseId));
+  const isEquipped = (baseId: number) => {
+    const form = Game.getFormEx(baseId);
+    return !!form && ac.isEquipped(form);
+  };
+  const done: number[] = [];
+  for (const baseId of toEquipAfterDress(rows, isEquipped)) {
+    const form = Game.getFormEx(baseId);
+    if (form && ac.getItemCount(form) > 0) {
+      ac.equipItemEx(form, 0, false, false);
+      done.push(baseId);
+    }
+  }
+  if (done.length > 0) {
+    logLab("verb:the-player", `player's login dress worn again after the record's apply: ${done.map((id) => id.toString(16)).join(", ")}`);
+  }
+  return done;
+};
+
 // its read: an arrow count drift from
 // shooting re-adds the ammo and un-equips it: the ammo this player's engine
 // has equipped among the base ids an inventory apply changed, as an

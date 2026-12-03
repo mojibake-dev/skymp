@@ -152,9 +152,10 @@ export class TrapResultService extends ClientListener {
   ) {
     super();
     const self = this;
-    // Skyrim Platform's Handler takes enter AND leave (Handler.cpp wraps both;
-    // wordWallService's note): a variable, not a literal, under the published
-    // typing that declares enter alone
+    // Skyrim Platform's Handler takes enter AND leave (Handler.cpp wraps both
+    // unconditionally: without leave the add throws "Invalid argument" at the
+    // plugin's start): a variable, not a literal, under the published typing
+    // that declares enter alone
     const handler = {
       enter(ctx: SendPapyrusEventHook.Context) {
         self.heard.add(ctx.selfId);
@@ -331,9 +332,7 @@ export class TrapResultService extends ClientListener {
 
   private report(now: number) {
     this.refill(now);
-    for (const [localId, setDestroyed] of Array.from(
-      this.toReport.entries(),
-    )) {
+    for (const [localId, setDestroyed] of Array.from(this.toReport.entries())) {
       // this seat's own apply of a record: the record's step, known already
       // (a climb past it is dropped too, the class comment's UNMEASURED
       // limit)

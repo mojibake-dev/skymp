@@ -87,7 +87,6 @@
 #include "UpdateGameModeDataMessage.h"
 #include "UpdateMovementMessage.h"
 #include "UpdatePropertyMessage.h"
-#include "WordWallMessage.h"
 #include "WorldGlobalMessage.h"
 
 #define REGISTER_MESSAGES                                                     \
@@ -159,7 +158,6 @@
   REGISTER_MESSAGE(SetWeatherMessage)                                         \
   REGISTER_MESSAGE(PerkPickMessage)                                           \
   REGISTER_MESSAGE(PerkStateMessage)                                          \
-  REGISTER_MESSAGE(WordWallMessage)                                           \
   REGISTER_MESSAGE(RelayedActivationMessage)                                  \
   REGISTER_MESSAGE(ObjectAnimationMessage)                                    \
   REGISTER_MESSAGE(ChangeFormMessage)                                         \

@@ -229,7 +229,7 @@ mod tests {
             Message::SetWeather(skymp::SetWeather::default()),
             Message::PerkPick(skymp::PerkPick::default()),
             Message::PerkState(skymp::PerkState::default()),
-            Message::WordWall(skymp::WordWall::default()),
+            Message::ReservedWordWall { wall: 0 },
             Message::RelayedActivation(skymp::RelayedActivation::default()),
             Message::ObjectAnimation(skymp::ObjectAnimation::default()),
             Message::ChangeForm(skymp::ChangeForm::default()),

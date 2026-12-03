@@ -24,20 +24,22 @@
 #include <unordered_map>
 
 namespace skymp::rules {
-struct RestSettings;    // wire-bridge's (ADR-020), opaque here
-struct Fights;          // wire-bridge's (ADR-023), opaque here
-struct BondBreak;       // wire-bridge's (wire-rules bonds), opaque here
-struct CellHost;        // wire-bridge's (ADR-035), opaque here
-struct HostDecision;    // wire-bridge's (ADR-035), opaque here
-struct PlacementRow;    // wire-bridge's (wire-rules placements), opaque
-                        // here
-struct ScriptCalls;     // wire-bridge's (ADR-068), opaque here
-struct ScriptStates;    // wire-bridge's (ADR-068 rung 3), opaque here
-struct TriggerEntries;  // wire-bridge's (ADR-068 triggers), opaque here
-struct QuestRuns;       // wire-bridge's (ADR-068 rung 5), opaque here
-struct ScriptVariables; // wire-bridge's (ADR-068 rung 5), opaque here
-struct PlayerOverlays;  // wire-bridge's (ADR-068 rung 5), opaque here
-struct CreatedRefs;     // wire-bridge's (ADR-073), opaque here
+struct RestSettings;      // wire-bridge's (ADR-020), opaque here
+struct Fights;            // wire-bridge's (ADR-023), opaque here
+struct BondBreak;         // wire-bridge's (wire-rules bonds), opaque here
+struct CellHost;          // wire-bridge's (ADR-035), opaque here
+struct HostDecision;      // wire-bridge's (ADR-035), opaque here
+struct PlacementRow;      // wire-bridge's (wire-rules placements), opaque
+                          // here
+struct ScriptCalls;       // wire-bridge's (ADR-068), opaque here
+struct ScriptStates;      // wire-bridge's (ADR-068 rung 3), opaque here
+struct TriggerEntries;    // wire-bridge's (ADR-068 triggers), opaque here
+struct QuestRuns;         // wire-bridge's (ADR-068 rung 5), opaque here
+struct ScriptVariables;   // wire-bridge's (ADR-068 rung 5), opaque here
+struct PlayerOverlays;    // wire-bridge's (ADR-068 rung 5), opaque here
+struct CreatedRefs;       // wire-bridge's (ADR-073), opaque here
+struct ScriptShapesTable; // wire-bridge's (wire-rules script_shapes), opaque
+                          // here
 }
 
 using ProfileId = int32_t;
@@ -190,6 +192,11 @@ public:
   // player_globals). AtLogin: the record's values still listed. Merge: the
   // latest value wins.
   void SetPlayerGlobalsSettings(const std::string& playerGlobalsJson);
+  // The shapes table (the server's scriptShapes setting): the script shapes a
+  // world object is known by, each with the put-back of a fired object's
+  // script for a player its record says lacks what the object gives
+  void SetScriptShapesSettings(const std::string& scriptShapesJson);
+  const skymp::rules::ScriptShapesTable& GetScriptShapes() const;
   std::vector<uint32_t> PlayerGlobalsWatch() const;
   uint8_t CheckPlayerGlobals(const std::vector<PlayerGlobal>& report) const;
   std::vector<PlayerGlobal> PlayerGlobalsAtLogin(
@@ -654,29 +661,22 @@ public:
   void SetPerksEnabled(bool on);
   bool PerksEnabled() const;
 
-  // M4: what a wall trigger reference's
-  // WordWallTriggerScript names (the reference's own properties over its
-  // base's): the word it teaches (myWord01) and the wall itself (wordWall01,
-  // the reference the reach is measured to; 0 when the script names none).
-  // the mark the word is taught at (lookTargetWord01, 0
-  // when the script names none) and the distance under which it is taught
-  // (innerRadius, the script's own 300 unless the reference sets an Int:
-  // WordWallTriggerScript.pex from Skyrim - Misc.bsa and USSEP's)
-  struct WordWall
-  {
-    uint32_t word = 0;
-    uint32_t wall = 0;
-    uint32_t lookTarget = 0;
-    int32_t innerRadius = 300;
-  };
-  // none for a reference that is no word wall trigger, or whose word is no
-  // WOOP
-  std::optional<WordWall> WordOfWall(const MpObjectReference& trigger);
+  // the words of power a reference's scripts name: every object property of
+  // its attached scripts (its base's VMAD, then its own) whose value is a
+  // WOOP record, as global ids, each once. A word wall's trigger names its
+  // words so, whatever its scripts are called (ADR-063); empty for any other
+  // reference
+  std::vector<uint32_t> WordsOfWall(const MpObjectReference& ref);
+  // the property names a reference's record gives its attached script
+  // `type` (its base's VMAD entry and its own, each name once); empty for a
+  // script it does not carry
+  std::vector<std::string> ScriptPropertyNames(const MpObjectReference& ref,
+                                               const std::string& type);
   // a reference's disabled flag as `player`'s game is to hold it: a word
-  // wall's trigger that the record holds disabled (the wall's own "done"
-  // state disabled it after a learn) is disabled only for a player who knows
-  // the wall's word, since a disabled trigger raises no entry and each
-  // player's walk-up must reach the wall; every other reference, the record's
+  // wall's trigger that the record holds disabled (the wall's own switch-off
+  // after a learn) is disabled only for a player who knows every word of it,
+  // since a disabled trigger raises no entry and each player's walk-up must
+  // reach the wall; every other reference, the record's
   bool DisabledFor(const MpObjectReference& ref, const MpActor& player);
   // the shout a word of power belongs to, the SHOU whose
   // variations (its SNAM, the three words) name the word, from an index over

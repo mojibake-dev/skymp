@@ -47,8 +47,7 @@ use bounded::{String, Vec};
 /// weather for the place a player is in.
 /// 26: PerkPick and PerkState: a perk
 /// pick judged by the server, the perk set and points it holds.
-/// 27: WordWall: a word wall
-/// trigger reported by the player's game, the word the server's.
+/// 27: WordWall: retired at 87, its wire id the dead row ReservedWordWall.
 /// 28: RelayedActivation: a linked
 /// activation the cell's host reported, told to the cell's other games.
 /// 29: CreateActorProps.restricted_races and .permitted_races (the permit,
@@ -392,8 +391,11 @@ use bounded::{String, Vec};
 /// raises no container event), each base once with its count, so the record
 /// holds what the engine dressed the prisoner in. An 85 peer would misread
 /// every Arrest.
+/// 87: WordWall (MsgType 69) retired: wire id 77 is the dead row
+/// ReservedWordWall, MsgType 69 names nothing, and a client's report is
+/// refused by its direction. An 86 peer's word wall report is refused.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 86;
+pub const SCHEMA_VERSION: u16 = 87;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -957,8 +959,14 @@ pub enum Message {
     PerkPick(skymp::PerkPick),
     /// 76, MsgType 68. See [`skymp::PerkState`].
     PerkState(skymp::PerkState),
-    /// 77, MsgType 69. See [`skymp::WordWall`].
-    WordWall(skymp::WordWall),
+    /// 77: the word wall report MsgType 69 was, retired (a wall is known by
+    /// its scripts' word-of-power properties and put back from the trap
+    /// path's entry, wire-rules script_shapes); kept dead so the ids stay
+    /// (ADR-012), never sent.
+    ReservedWordWall {
+        /// The wall trigger's reference id it named.
+        wall: u32,
+    },
     /// 78, MsgType 70. See [`skymp::RelayedActivation`].
     RelayedActivation(skymp::RelayedActivation),
     /// 79, MsgType 71. See [`skymp::ObjectAnimation`].
@@ -1143,7 +1151,7 @@ const TABLE: [Row; 99] = [
     row("SetWeather", 66, 16, S2C),
     row("PerkPick", 67, 8, C2S),
     row("PerkState", 68, 4 * KIB, S2C),
-    row("WordWall", 69, 8, C2S),
+    row("ReservedWordWall", 0, 8, S2C),
     // a target, a caster and the entry byte (SCHEMA_VERSION 40;
     // 13 bytes at the longest, pinned by wire_id_matches_postcard_variant_index)
     // since SCHEMA_VERSION 60 it may carry the
@@ -1318,7 +1326,7 @@ impl Message {
             Message::SetWeather(_) => 74,
             Message::PerkPick(_) => 75,
             Message::PerkState(_) => 76,
-            Message::WordWall(_) => 77,
+            Message::ReservedWordWall { .. } => 77,
             Message::RelayedActivation(_) => 78,
             Message::ObjectAnimation(_) => 79,
             Message::ChangeForm(_) => 80,
@@ -1453,7 +1461,7 @@ mod tests {
         assert_eq!(name_of_msg_type(66), Some("SetWeather"));
         assert_eq!(name_of_msg_type(67), Some("PerkPick"));
         assert_eq!(name_of_msg_type(68), Some("PerkState"));
-        assert_eq!(name_of_msg_type(69), Some("WordWall"));
+        assert_eq!(name_of_msg_type(69), None);
         assert_eq!(name_of_msg_type(70), Some("RelayedActivation"));
         assert_eq!(name_of_msg_type(71), Some("ObjectAnimation"));
         assert_eq!(name_of_msg_type(72), Some("ChangeForm"));
@@ -1936,8 +1944,8 @@ mod tests {
             Message::SetWeather(skymp::SetWeather { place: u32::MAX, weather: u32::MAX, transition: true, ..Default::default() }),
             // a perk pick and the fullest perk set
             Message::PerkPick(skymp::PerkPick { perk: u32::MAX, ..Default::default() }),
-            // a word wall report
-            Message::WordWall(skymp::WordWall { wall: u32::MAX, ..Default::default() }),
+            // the retired word wall report's dead row
+            Message::ReservedWordWall { wall: u32::MAX },
             // an arrest and a bounty at their longest
             Message::Arrest(skymp::Arrest { faction: u32::MAX, days: u32::MAX, ..Default::default() }),
             Message::CrimeGold(skymp::CrimeGold { faction: u32::MAX, violent: u32::MAX, non_violent: u32::MAX, paid_gold: Some(u32::MAX), ..Default::default() }),

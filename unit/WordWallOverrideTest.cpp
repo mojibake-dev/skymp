@@ -55,9 +55,24 @@ void Loaded(PartOne& p, Networking::UserId user, uint32_t cell)
   p.GetActionListener().OnCellLoaded(raw, msg);
 }
 
+// the shapes table as the server's settings carry it: the wall's word script
+// and its listener, with their put-backs
+const char* kShapes = R"([
+  {"shape": "wordwall",
+   "properties": ["myWord01", "wordWall01", "lookTargetWord01"],
+   "states": ["done"],
+   "putBack": {"from": "done", "to": "",
+               "vars": [{"name": "::wordLearned_var", "bool": false},
+                        {"name": "iInTrigger", "int": 0}]}},
+  {"shape": "wordwall-listener", "properties": [],
+   "states": ["listening", "done"],
+   "putBack": {"from": "done", "to": "listening", "vars": []}}
+])";
+
 // the host (user 0) and the guest (user 1) in the sanctum, the host hosting it
 void Enter(PartOne& p)
 {
+  p.SetScriptShapesSettings(kShapes);
   DoConnect(p, 0);
   p.CreateActor(kHostActor, kFarInTheSphere, 0, kSanctum);
   p.SetUserActor(0, kHostActor);
@@ -78,6 +93,7 @@ void Leave(PartOne& p)
 {
   auto& trigger = p.worldState.GetFormAt<MpObjectReference>(kTrigger);
   trigger.SetScriptState(std::nullopt);
+  trigger.SetRefState(false, false, trigger.GetRefStateSeq().value_or(0));
   DoDisconnect(p, 0);
   DoDisconnect(p, 1);
   p.DestroyActor(kHostActor);
@@ -101,11 +117,57 @@ void RecordWall(PartOne& p, const char* state)
   p.worldState.GetFormAt<MpObjectReference>(kTrigger).SetScriptState(record);
 }
 
-void ReportWall(PartOne& p, Networking::UserId user)
+// the wall fired for someone: its scripts done in the record and its trigger
+// switched off by its own Disable
+void FiredWall(PartOne& p)
 {
-  DoMessage(p, user,
-            nlohmann::json{ { "t", static_cast<int>(MsgType::WordWall) },
-                            { "wall", kTrigger } });
+  RecordWall(p, "done");
+  auto& trigger = p.worldState.GetFormAt<MpObjectReference>(kTrigger);
+  trigger.SetRefState(true, false, trigger.GetRefStateSeq().value_or(0) + 1);
+}
+
+// the guest's game reports its own player's entry into the trigger (1) or
+// its leave (2), the trap path's entry
+void GuestMoves(PartOne& p, uint32_t entry)
+{
+  ActivateMessage msg;
+  msg.data.caster = 0x14;
+  msg.data.target = kTrigger;
+  msg.data.isSecondActivation = false;
+  msg.data.entry = entry;
+  RawMessageData raw;
+  raw.userId = 1;
+  p.GetActionListener().OnActivate(raw, msg);
+}
+
+void GuestEnters(PartOne& p)
+{
+  GuestMoves(p, 1);
+}
+
+void GuestLeaves(PartOne& p)
+{
+  GuestMoves(p, 2);
+}
+
+// the host's game reports the trigger's script record, its scripts done
+void HostRecordsFired(PartOne& p)
+{
+  ScriptStateMessage msg;
+  msg.epoch = p.GetCellHost(kSanctum).epoch;
+  msg.formId = kTrigger;
+  msg.fnv1a = 0x5eed;
+  for (const char* type :
+       { "WordWallTriggerScript", "WordWallTriggerBleakFallsScript" }) {
+    ScriptStateObject script;
+    script.type = type;
+    script.state = "done";
+    script.flags = 0x0b;
+    msg.scripts.push_back(script);
+  }
+  RawMessageData raw;
+  raw.userId = 0;
+  p.GetActionListener().OnScriptState(raw, msg);
 }
 
 // the overrides of the trigger and the relayed entries into it sent to
@@ -137,17 +199,23 @@ TEST_CASE("A guest who lacks a word wall's word gets nothing while the wall "
   PartOne& p = GetPartOne();
   Enter(p);
   // the wall's scripts still listening, or no record: the engine's own first
-  // run plays the wall, nothing is put back
+  // run plays the wall, its entry relayed and nothing put back
   RecordWall(p, "Listening");
-  ReportWall(p, 1);
-  REQUIRE(SentAboutTheWall(p, 0).empty());
+  GuestEnters(p);
+  REQUIRE(SentAboutTheWall(p, 0) ==
+          std::vector<std::string>{ "enter ff000f7b" });
+  GuestLeaves(p);
+  p.Messages().clear();
   p.worldState.GetFormAt<MpObjectReference>(kTrigger).SetScriptState(
     std::nullopt);
-  ReportWall(p, 1);
-  REQUIRE(SentAboutTheWall(p, 0).empty());
-  // the wall fired for someone: put back, then the guest's walk-up raised
-  RecordWall(p, "done");
-  ReportWall(p, 1);
+  GuestEnters(p);
+  REQUIRE(SentAboutTheWall(p, 0) ==
+          std::vector<std::string>{ "enter ff000f7b" });
+  GuestLeaves(p);
+  p.Messages().clear();
+  // the wall fired for someone: put back, then the guest's entry relayed
+  FiredWall(p);
+  GuestEnters(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
           std::vector<std::string>{ "override", "enter ff000f7b" });
   REQUIRE(SentAboutTheWall(p, 1).empty());
@@ -167,18 +235,19 @@ TEST_CASE("A guest who lacks a word wall's word gets nothing while the wall "
   REQUIRE(override["scripts"][0]["vars"][0]["k"] == 5);
   REQUIRE(override["scripts"][0]["vars"][0]["b"] == false);
   REQUIRE(override["scripts"][1]["type"] == "WordWallTriggerBleakFallsScript");
-  REQUIRE(override["scripts"][1]["state"] == "Listening");
+  REQUIRE(override["scripts"][1]["state"] == "listening");
   REQUIRE(override["scripts"][1]["vars"].empty());
-  // the guest's next report and its step to the word send nothing more to
-  // the owner, and teach nothing: the word is the wall script's, recorded
-  // from the host's forward (WallWordTest)
+  // the guest's next entry inside the same walk-in puts nothing back again,
+  // and teaches nothing: the word is the wall script's, recorded from the
+  // host's forward (WallWordTest)
+  GuestLeaves(p);
   p.Messages().clear();
-  ReportWall(p, 1);
   auto& guest = p.worldState.GetFormAt<MpActor>(kGuestActor);
   guest.SetPos(kByTheWord);
-  ReportWall(p, 1);
+  GuestEnters(p);
   REQUIRE_FALSE(guest.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
-  REQUIRE(SentAboutTheWall(p, 0).empty());
+  REQUIRE(SentAboutTheWall(p, 0) ==
+          std::vector<std::string>{ "enter ff000f7b" });
   Leave(p);
 }
 
@@ -189,8 +258,9 @@ TEST_CASE("A fired word wall put back for a later learner has its count of "
 {
   PartOne& p = GetPartOne();
   Enter(p);
-  RecordWall(p, "done");
-  ReportWall(p, 1);
+  FiredWall(p);
+  GuestEnters(p);
+  p.Tick();
   nlohmann::json override;
   for (auto& m : p.Messages()) {
     if (m.userId == 0 && m.j["t"] == kScriptStateOverride) {
@@ -223,13 +293,17 @@ TEST_CASE("At a fired word wall a guest who knows the word gets nothing, and "
 {
   PartOne& p = GetPartOne();
   Enter(p);
-  RecordWall(p, "done");
+  FiredWall(p);
   auto& guest = p.worldState.GetFormAt<MpActor>(kGuestActor);
   guest.RecordShoutEntry(MpActor::ShoutEntry::WordKnown,
                          FormDesc::FromFormId(kWord, p.worldState.espmFiles));
-  ReportWall(p, 1);
-  REQUIRE(SentAboutTheWall(p, 0).empty());
-  ReportWall(p, 0);
+  GuestEnters(p);
+  REQUIRE(SentAboutTheWall(p, 0) ==
+          std::vector<std::string>{ "enter ff000f7b" });
+  // the host's own walk-in is its engine's alone: its record after the
+  // switch-off puts its copy back, its walk-up raised from inside
+  p.Messages().clear();
+  HostRecordsFired(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
           std::vector<std::string>{ "override", "enter ff000f7a" });
   Leave(p);
@@ -416,15 +490,16 @@ TEST_CASE("A player who walks out of a fired wall's trigger before it "
 {
   PartOne& p = GetPartOne();
   Enter(p);
-  RecordWall(p, "done");
-  ReportWall(p, 1);
+  FiredWall(p);
+  GuestEnters(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
           std::vector<std::string>{ "override", "enter ff000f7b" });
-  // out of the sphere, then back in: its next report plays the wall again
+  // out of the sphere, then back in: its next entry plays the wall again
   p.Messages().clear();
   WalkTo(p, 1, kGuestActor, kOutOfTheSphere);
+  GuestLeaves(p);
   WalkTo(p, 1, kGuestActor, kFarInTheSphere);
-  ReportWall(p, 1);
+  GuestEnters(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
           std::vector<std::string>{ "override", "enter ff000f7b" });
   Leave(p);
@@ -436,8 +511,8 @@ TEST_CASE("A new host of a fired wall's cell hears the wall put back for a "
 {
   PartOne& p = GetPartOne();
   Enter(p);
-  RecordWall(p, "done");
-  ReportWall(p, 1);
+  FiredWall(p);
+  GuestEnters(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
           std::vector<std::string>{ "override", "enter ff000f7b" });
   // the host leaves; the guest, inside the trigger, is granted the cell and
@@ -449,6 +524,7 @@ TEST_CASE("A new host of a fired wall's cell hears the wall put back for a "
   REQUIRE(p.GetCellHost(kSanctum).player == kGuestActor);
   REQUIRE(SentAboutTheWall(p, 1) ==
           std::vector<std::string>{ "override", "enter ff000f7b" });
+  EnableTrigger(p);
   p.worldState.GetFormAt<MpObjectReference>(kTrigger).SetScriptState(
     std::nullopt);
   DoDisconnect(p, 1);

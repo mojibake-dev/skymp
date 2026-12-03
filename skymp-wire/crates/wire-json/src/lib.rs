@@ -74,7 +74,7 @@ macro_rules! skymp_family {
             43 MagicEffects, 44 UpdateAction, 45 PlayerGlobals, 46 ActorJump,
             47 CellLoaded, 48 HostGrant, 49 HostRelease, 50 ActorSightings,
             51 ActorFate, 52 ActorDeath, 53 HostedActorState, 54 ActorSpeech, 55 DamageCause, 56 ActorClaim, 57 QuestStage,
-            58 PropTransform, 59 PropClaim, 60 PropOwner, 61 PlacedRequest, 62 PlacedReport, 63 SkillUse, 64 LockReport, 65 LockPrompt, 66 SetWeather, 67 PerkPick, 68 PerkState, 69 WordWall, 70 RelayedActivation, 71 ObjectAnimation,
+            58 PropTransform, 59 PropClaim, 60 PropOwner, 61 PlacedRequest, 62 PlacedReport, 63 SkillUse, 64 LockReport, 65 LockPrompt, 66 SetWeather, 67 PerkPick, 68 PerkState, 70 RelayedActivation, 71 ObjectAnimation,
             72 ChangeForm, 73 ChangeFormAck, 74 ChangeFormApply, 75 ScriptCall,
             76 ScriptState, 77 ScriptStateApply, 78 DestructionStage, 79 AliasFill,
             80 WorldGlobal, 81 ScriptVariables, 82 OwnHeadParts, 83 Summon,
@@ -359,8 +359,11 @@ mod tests {
             assert_eq!(again, want, "{}", path.display());
             n += 1;
         }
-        assert!(n >= 90, "{n} fixtures");
-        assert_eq!(types.len(), 90, "every SkyMP type has fixtures");
+        // every MsgType the schema names (WordWall's 69 retired at 87)
+        let named = (1..=u8::MAX).filter(|t| wire_schema::name_of_msg_type(*t).is_some()).count();
+        assert_eq!(named, 89);
+        assert!(n >= named, "{n} fixtures");
+        assert_eq!(types.len(), named, "every SkyMP type has fixtures");
     }
 
     /// Writes the fixtures: two per SkyMP type, from arbitrary values with

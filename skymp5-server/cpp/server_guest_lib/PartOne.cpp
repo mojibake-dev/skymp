@@ -356,6 +356,11 @@ struct PartOne::Impl
   rust::Box<skymp::rules::PlayerGlobalsList> playerGlobals =
     skymp::rules::new_player_globals("[]");
 
+  // the script shapes a world object is known by, with their put-backs:
+  // server-settings.json's `scriptShapes`
+  rust::Box<skymp::rules::ScriptShapesTable> scriptShapes =
+    skymp::rules::new_script_shapes("[]");
+
   // the quests whose stages are the world's (ADR-056): server-settings.json's
   // `sharedQuests`
   rust::Box<skymp::rules::SharedQuests> sharedQuests =
@@ -1259,9 +1264,9 @@ void PartOne::HandlePacket(void* partOneInstance, Networking::UserId userId,
           this_->ForgetHeldSightings(actor->GetFormId());
           this_->pImpl->lastSquareByPlayer.erase(actor->GetFormId());
           this_->pImpl->fatedSquares.erase(actor->GetFormId());
-          // and the word wall it stood armed at
+          // and its walk-ins at fired word walls
           if (this_->pImpl->actionListener) {
-            this_->pImpl->actionListener->ForgetWordWallArm(
+            this_->pImpl->actionListener->ForgetWallOverrides(
               actor->GetFormId());
           }
           // ADR-068 rung 5: its quest words' churn counters go, and
@@ -5696,6 +5701,17 @@ bool PartOne::BreakBondsOf(uint32_t actorFormId)
   return true;
 }
 
+void PartOne::SetScriptShapesSettings(const std::string& scriptShapesJson)
+{
+  pImpl->scriptShapes = skymp::rules::new_script_shapes(scriptShapesJson);
+  spdlog::info("PartOne::SetScriptShapesSettings - {}", scriptShapesJson);
+}
+
+const skymp::rules::ScriptShapesTable& PartOne::GetScriptShapes() const
+{
+  return *pImpl->scriptShapes;
+}
+
 void PartOne::SetPlayerGlobalsSettings(const std::string& playerGlobalsJson)
 {
   pImpl->playerGlobals = skymp::rules::new_player_globals(playerGlobalsJson);
@@ -10106,23 +10122,18 @@ bool PartOne::PerksEnabled() const
   return pImpl->perksEnabled;
 }
 
-// M4: the word a wall trigger teaches, read
-// from the WordWallTriggerScript's myWord property on the trigger (the
-// reference's own value over its base ACTI's, as ScriptVariablesHolder reads
-// a script's properties) and made global through that record's lookup; none
-// for a reference that is no word wall trigger, or whose word is no WOOP
-std::optional<PartOne::WordWall> PartOne::WordOfWall(
-  const MpObjectReference& trigger)
+namespace {
+// each attached script of a reference's record, its base's VMAD first, then
+// its own; a removed script (status 3) is no script
+template <class F>
+void ForEachRecordScript(WorldState& worldState, const MpObjectReference& ref,
+                         F&& f)
 {
   if (!worldState.HasEspm()) {
-    return std::nullopt;
+    return;
   }
   auto& browser = worldState.GetEspm().GetBrowser();
   auto& cache = worldState.GetEspmCache();
-  std::optional<uint32_t> word;
-  uint32_t wallRef = 0;
-  uint32_t lookTarget = 0;
-  int32_t innerRadius = WordWall{}.innerRadius;
   const auto read = [&](const espm::LookupResult& lookup) {
     if (!lookup.rec) {
       return;
@@ -10130,56 +10141,60 @@ std::optional<PartOne::WordWall> PartOne::WordOfWall(
     espm::ScriptData scriptData;
     lookup.rec->GetScriptData(&scriptData, cache);
     for (const auto& script : scriptData.scripts) {
-      // the vanilla trigger script; a removed script (status 3) is no script
-      if (Utils::stricmp(script.scriptName.data(), "WordWallTriggerScript") !=
-            0 ||
-          script.status == 3) {
-        continue;
+      if (script.status != 3) {
+        f(lookup, script);
       }
+    }
+  };
+  read(browser.LookupById(ref.GetBaseId()));
+  if (ref.IsEspmForm()) {
+    read(browser.LookupById(ref.GetFormId()));
+  }
+}
+}
+
+std::vector<uint32_t> PartOne::WordsOfWall(const MpObjectReference& ref)
+{
+  std::vector<uint32_t> words;
+  ForEachRecordScript(
+    worldState, ref,
+    [&](const espm::LookupResult& lookup, const espm::Script& script) {
       for (const auto& property : script.properties) {
-        // the teaching distance, where the record sets
-        // one (Bleak Falls Sanctum's 0x709d2 does not)
-        if (property.type == espm::Property::Type::Int &&
-            !Utils::stricmp(property.name.data(), "innerRadius")) {
-          innerRadius = property.value.integer;
-          continue;
-        }
-        // the wall's word is the script's myWord01 (Skyrim.esm's trigger
-        // references carry it with the wall's other eight properties, the
-        // base ACTI's copy of the script the shared five: the VMAD
-        // decode of 0x709d2 and 0x5095e)
         if (property.type != espm::Property::Type::Object ||
             !property.value.formId) {
           continue;
         }
-        if (!Utils::stricmp(property.name.data(), "myWord01") ||
-            !Utils::stricmp(property.name.data(), "myWord")) {
-          word = lookup.ToGlobalId(property.value.formId);
-        } else if (!Utils::stricmp(property.name.data(), "wordWall01")) {
-          // the wall the trigger stands for: the reach is measured to it, as
-          // the trigger's own bounds are the chamber (WordWallTrigger's OBND
-          // is a box of about 4,000 units a side)
-          wallRef = lookup.ToGlobalId(property.value.formId);
-        } else if (!Utils::stricmp(property.name.data(), "lookTargetWord01")) {
-          // the mark the script measures the player to
-          // (StartFX's innerRadius test); 0x709d2's is 0x709d4
-          lookTarget = lookup.ToGlobalId(property.value.formId);
+        const uint32_t form = lookup.ToGlobalId(property.value.formId);
+        const auto value = worldState.GetEspm().GetBrowser().LookupById(form);
+        if (value.rec && value.rec->GetType() == "WOOP" &&
+            std::find(words.begin(), words.end(), form) == words.end()) {
+          words.push_back(form);
         }
       }
-    }
-  };
-  read(browser.LookupById(trigger.GetBaseId()));
-  if (trigger.IsEspmForm()) {
-    read(browser.LookupById(trigger.GetFormId()));
-  }
-  if (!word) {
-    return std::nullopt;
-  }
-  const auto lookup = browser.LookupById(*word);
-  if (!lookup.rec || !(lookup.rec->GetType() == "WOOP")) {
-    return std::nullopt;
-  }
-  return WordWall{ *word, wallRef, lookTarget, innerRadius };
+    });
+  return words;
+}
+
+std::vector<std::string> PartOne::ScriptPropertyNames(
+  const MpObjectReference& ref, const std::string& type)
+{
+  std::vector<std::string> names;
+  ForEachRecordScript(
+    worldState, ref,
+    [&](const espm::LookupResult&, const espm::Script& script) {
+      if (Utils::stricmp(script.scriptName.data(), type.data()) != 0) {
+        return;
+      }
+      for (const auto& property : script.properties) {
+        const std::string name = property.name.data();
+        if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
+              return Utils::stricmp(n.data(), name.data()) == 0;
+            })) {
+          names.push_back(name);
+        }
+      }
+    });
+  return names;
 }
 
 namespace {
@@ -10259,11 +10274,13 @@ bool PartOne::DisabledFor(const MpObjectReference& ref, const MpActor& player)
   if (!ref.IsDisabled() || ref.IsDeleted() || ref.AsActor()) {
     return ref.IsDisabled();
   }
-  const auto wordWall = WordOfWall(ref);
-  if (!wordWall) {
+  const auto words = WordsOfWall(ref);
+  if (words.empty()) {
     return true;
   }
-  return player.HasShoutEntry(MpActor::ShoutEntry::WordKnown, wordWall->word);
+  return std::all_of(words.begin(), words.end(), [&](uint32_t word) {
+    return player.HasShoutEntry(MpActor::ShoutEntry::WordKnown, word);
+  });
 }
 
 std::optional<uint32_t> PartOne::ShoutOfWord(uint32_t word)

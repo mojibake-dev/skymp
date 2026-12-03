@@ -414,6 +414,10 @@ struct RowInfo
   // the scene-start hook (Scene.Start, ForceStart),
   // judged by its hook alone
   bool sceneStart = false;
+  // the row's event is kept as its object's last animation (its keep, Last):
+  // such a row's owned latent call answered at once is a play this game's
+  // graph is owed (OweTurn)
+  bool keepsLast = false;
   // ADR-073 step 4's S5: a staged row (every derived row of the
   // generated table), counted by what it would do and run as before
   // (OnStaged), never judged by the seam's other steps
@@ -1969,6 +1973,73 @@ void ClearParked()
   std::lock_guard<std::mutex> lock(g_park.m);
   g_park.calls.clear();
   g_park.size.store(0);
+}
+
+// The turns this game's graph is owed on a world object it owns: one for
+// each latent action answered at once (OwnedObject::AnswersAtOnce) on a row
+// whose event the object keeps, which the client plays on this game's graph
+// later, in the script's order, through a PlayAnimationAndWait of its own
+// (skymp5-client's ObjectAnimationService); one fewer when a call of that
+// native the platform made on the object ends true
+// (ScriptNatives::NotePlatformLatentEnd). While any is owed the object's
+// graph stands behind its script, and OnCall answers the object's next
+// latent action at once too. An object's turns go with this game's hosting
+// of its cell (ScriptNatives::ForgetOwedTurns) and at a game load
+// (ClearOwed). Locked: OnCall runs on the VM's threads, a latent call's end
+// on the thread that returns its result; one atomic load while none is owed
+constexpr std::size_t kMaxOwed = 64;
+
+struct OwedTurns
+{
+  std::uint32_t turns = 0;
+  // the row answered last, and the object's cell when its first was owed
+  std::size_t row = 0;
+  std::uint32_t cell = 0;
+};
+
+struct
+{
+  std::unordered_map<std::uint32_t, OwedTurns> objects;
+  std::mutex m;
+  std::atomic<std::size_t> size{ 0 };
+} g_owed;
+
+// the turns owed on an object, 0 for none
+std::uint32_t OwedTurnsOn(std::uint32_t object)
+{
+  if (g_owed.size.load(std::memory_order_relaxed) == 0) {
+    return 0;
+  }
+  std::lock_guard<std::mutex> lock(g_owed.m);
+  const auto it = g_owed.objects.find(object);
+  return it == g_owed.objects.end() ? 0 : it->second.turns;
+}
+
+// one more turn owed on an object, by the row answered and the object's
+// cell; the turns owed after it, 0 when kMaxOwed objects are owed turns
+// already (the turn is not counted)
+std::uint32_t OweTurn(std::uint32_t object, std::size_t row,
+                      std::uint32_t cell)
+{
+  std::lock_guard<std::mutex> lock(g_owed.m);
+  auto it = g_owed.objects.find(object);
+  if (it == g_owed.objects.end()) {
+    if (g_owed.objects.size() >= kMaxOwed) {
+      return 0;
+    }
+    it = g_owed.objects.emplace(object, OwedTurns{}).first;
+    it->second.cell = cell;
+    g_owed.size.store(g_owed.objects.size());
+  }
+  it->second.row = row;
+  return ++it->second.turns;
+}
+
+void ClearOwed()
+{
+  std::lock_guard<std::mutex> lock(g_owed.m);
+  g_owed.objects.clear();
+  g_owed.size.store(0);
 }
 
 // a window's note (ScriptNatives::NoteContainerChange) onto its stack's
@@ -4300,13 +4371,17 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   // would hold the script past every later press. The call is answered at
   // once (true for a Bool, as a played animation answers; kCompleted, a
   // skipped latent's), its twin goes to the games that render the reference,
-  // and it is marked `answered`, so this seat shows the play on its own graph
-  // (ObjectAnimationService), the side's jump first, where the script stands
+  // and it is marked `answered`, so this seat plays it on its own graph
+  // (ObjectAnimationService), after the plays answered before it. Until
+  // those have played, the graph stands behind the script, so a call this
+  // seat's own player started is answered at once too (g_owed's count)
   const bool otherPlayersPress = scope && ActingScope::Swaps(*scope) &&
     scope->root == ActingScope::RootKind::kTrigger;
+  const bool loaded3D = ref->Is3DLoaded();
+  const std::uint32_t owedTurns = isActor ? 0 : OwedTurnsOn(ref->formID);
   const bool answered = OwnedObject::AnswersAtOnce(
-    info.latent && native.kind == NativeKind::Action, isActor,
-    ref->Is3DLoaded(), otherPlayersPress);
+    info.latent && native.kind == NativeKind::Action, isActor, loaded3D,
+    otherPlayersPress, owedTurns);
   call->answered = answered;
   QueueCall(std::move(*call));
   marks.action = native.kind == NativeKind::Action;
@@ -4315,14 +4390,24 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     marks.result = info.result;
     marks.resultTrue = true;
     marks.action = false;
+    // a row whose event the object keeps is the play the client makes on
+    // this seat's graph: one more turn owed
+    const RE::TESObjectCELL* cell = ref->GetParentCell();
+    const std::uint32_t owedNow =
+      info.keepsLast ? OweTurn(ref->formID, row, cell ? cell->formID : 0) : 0;
+    const char* why = "on a reference whose 3D this seat has not loaded";
+    if (otherPlayersPress) {
+      why = "another player's press started (this seat's graph advances "
+            "only near its own player)";
+    } else if (loaded3D) {
+      why = "this seat's own player started while its graph is owed turns "
+            "answered before it";
+    }
     logger::info("[verb:scripts] {}.{} on {:x}: an owned latent action {}, "
                  "answered at once; its twin relayed to the games that "
-                 "render it, shown on this seat's graph",
-                 native.cls, native.fn, ref->formID,
-                 otherPlayersPress
-                   ? "another player's press started (this seat's graph "
-                     "advances only near its own player)"
-                   : "on a reference whose 3D this seat has not loaded");
+                 "render it, shown on this seat's graph ({} turn(s) owed to "
+                 "it now)",
+                 native.cls, native.fn, ref->formID, why, owedNow);
   }
   return marks;
 }
@@ -4414,6 +4499,7 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
   info.deletes = columns.hook == SKYMP_NATIVE_HOOK_HELPER_DELETE;
   info.addItem = columns.hook == SKYMP_NATIVE_HOOK_LEVELED_LANDING;
   info.sceneStart = columns.hook == SKYMP_NATIVE_HOOK_SCENE_START;
+  info.keepsLast = columns.keep == SKYMP_NATIVE_KEEP_LAST;
   // the look rows: every row whose look
   // column is Also or Only (the action rows, the two trap motion rows and
   // the look-only rows), a look-only row an action row whose look is Only
@@ -5273,6 +5359,63 @@ void ScriptNatives::ClearAtLoad()
   ClearParked();
   // the spell channel: a created reference's id names the old world's
   Created::Clear();
+  // the turns owed to this game's graphs name the old world's objects
+  ClearOwed();
+}
+
+void ScriptNatives::NotePlatformLatentEnd(const char* cls, const char* fn,
+                                          std::uint32_t self, bool ended)
+{
+  if (!ended || self == 0 ||
+      g_owed.size.load(std::memory_order_relaxed) == 0) {
+    return;
+  }
+  std::uint32_t left = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_owed.m);
+    const auto it = g_owed.objects.find(self);
+    if (it == g_owed.objects.end()) {
+      return;
+    }
+    // the native answered at once on the object, by its row's own names
+    const NativeRow& native = g_natives[it->second.row];
+    if (_stricmp(native.cls, cls) != 0 || _stricmp(native.fn, fn) != 0) {
+      return;
+    }
+    left = --it->second.turns;
+    if (left == 0) {
+      g_owed.objects.erase(it);
+      g_owed.size.store(g_owed.objects.size());
+    }
+  }
+  logger::info("[verb:scripts] {}.{} on {:x}: a turn owed to this seat's "
+               "graph played to its end, {} more owed",
+               cls, fn, self, left);
+}
+
+void ScriptNatives::ForgetOwedTurns(std::uint32_t cell)
+{
+  if (g_owed.size.load(std::memory_order_relaxed) == 0) {
+    return;
+  }
+  std::size_t gone = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_owed.m);
+    for (auto it = g_owed.objects.begin(); it != g_owed.objects.end();) {
+      if (it->second.cell == cell) {
+        it = g_owed.objects.erase(it);
+        ++gone;
+      } else {
+        ++it;
+      }
+    }
+    g_owed.size.store(g_owed.objects.size());
+  }
+  if (gone > 0) {
+    logger::info("[verb:scripts] the turns owed to this seat's graph on {} "
+                 "object(s) of cell {:x} dropped: the cell is released",
+                 gone, cell);
+  }
 }
 
 ScriptNatives::FunctorWindow::FunctorWindow(std::uint32_t stackId)

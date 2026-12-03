@@ -15,6 +15,7 @@ import { localIdToRemoteId, remoteIdToLocalId, snippetIdToLocalId } from '../../
 import { logError, logLab, logTrace } from '../../logging';
 import { HELD_PLAY_MS, HeldPlays } from '../../sync/heldPlays';
 import { reapplyNow } from '../../sync/reapplyGate';
+import { PILLAR_CYCLE, turnsToFeed } from '../../sync/pillarFeed';
 
 // ADR-059 decision 3: the cell's host runs the
 // world scripts, so guests see what the host's engine SHOWS. On every seat
@@ -82,7 +83,6 @@ const PLAYER_ID = 0x14;
 // the graph's own start; a reference is known as one by the base
 // NorDefaultPuzzlePillar01 or by a Trigger0N or StartState0N it played
 const PILLAR_BASES = new Set<number>([0xaa8ce]);
-const PILLAR_CYCLE = 3;
 // one turn's animation, the script's busy window (UNMEASURED: a server
 // log puts a report 66 ms after the press
 // and the next accepted press about two seconds on)
@@ -146,6 +146,34 @@ const REAPPLY_TRIES = 3;
 const REAPPLY_RETRY_MS = 1000;
 // the re-apply's line, at most this often per reference
 const REAPPLY_LINE_MS = 10_000;
+// The turns owed to this game's own graph. A latent animation this game's
+// script ran on a world object it owns, which the seam answered at once (the
+// platform's `answered`: the object's 3D not loaded here, another player's
+// press started the script, or earlier turns still owed here), moved the
+// script on while this game's graph never played it. The graph is owed every
+// such turn, in the script's order (answeredAtOnce): each is played here
+// through the engine's own PlayAnimationAndWait with the call's own event and
+// end event and no jump before it (the graph stands where the turn before
+// left it), one in flight for an object, the next only once the one before
+// has ended (playOwed). A graph far from this game's player takes the event
+// and ends its wait once that player comes near, so the arrival needs no test
+// of its own (unmeasured: the engine's own wait on such a graph ended at the
+// arrival). A turn whose wait ends false, or whose play throws, is played
+// again OWED_RETRY_MS on and then every OWED_AGAIN_MS for as long as this
+// game hosts the object's cell and holds the reference: a turn given up would
+// leave the graph behind its script for good. The platform counts the same
+// turns, one up at each answer and one down when a PlayAnimationAndWait it
+// called on the object ends true, and answers the object's later waits at
+// once while any is owed (OwnedObject.h), so a press of this game's own
+// player never runs the script's event on a graph that stands behind it.
+// Lines: "[verb:scripts] object animation <refr> <event>: this game's graph
+// played the turn ..." at each end; "... not ended ..." and "... still in
+// flight ..." at most once in REAPPLY_LINE_MS per reference.
+const OWED_RETRY_MS = 1000;
+const OWED_AGAIN_MS = 2000;
+// the turns owed over every object, at most: past it a turn is said and not
+// kept
+const OWED_MAX = 256;
 // the game-file references a create word named in this connection, at most
 // (past it the set starts over: a relay is kept again after its reference's
 // next create word)
@@ -242,7 +270,15 @@ type LastAnimation = {
   looksShown: boolean;           // all of them played on the 3D now loaded
   actor: boolean;   // an actor's entry: its looks are its simulator's, not its cell's
   flips: number;    // HostService.ownerFlips at the looks' last owner test (pollOne)
-  answered?: boolean;  // this seat's own script's play the seam answered at once, shown once on this seat's graph (answeredAtOnce)
+};
+// the turns this game's graph is owed on one object (OWED_RETRY_MS's note)
+type OwedTurns = {
+  turns: { event: string; until: string }[];  // in the script's order; the first plays next
+  cell: number;     // the object's parent cell, read at its first step (0 before): a release of that cell drops the turns
+  flight: number;   // the play in flight by its number, 0 for none
+  since: number;    // when the play in flight began
+  tries: number;    // the first turn's plays that did not end
+  nextAt: number;   // the next play, at the earliest
 };
 // the wire's cap on a record's graph variables (cap::GRAPH_VARS, UNMEASURED):
 // past it the longest unset name goes
@@ -319,6 +355,8 @@ export class ObjectAnimationService extends ClientListener {
     // tables do
     this.controller.emitter.on('connectionAccepted', () => {
       this.lastAnimations.clear();
+      this.owed.clear();
+      this.graphSide.clear();
       this.subscribed.clear();
       this.subscribedIdx.clear();
       // the looks' first lines and their counts are each connection's
@@ -360,6 +398,7 @@ export class ObjectAnimationService extends ClientListener {
     this.controller.on('update', () => this.onUpdate());
     this.controller.on('update', () => this.pollLastAnimations());
     this.controller.on('update', () => this.retryHeldPlays());
+    this.controller.on('update', () => this.playOwed());
   }
 
   // a recorded lastAnimation arriving with a game-file reference's CreateActor
@@ -468,16 +507,20 @@ export class ObjectAnimationService extends ClientListener {
       if (!took && !pillarTrigger) {
         continue;
       }
+      // an event this game played itself is no act of the script's: its mark
+      // is read first, so a play of a turn owed to this graph (playOwed)
+      // never names the script's side
+      const selfPlayed = this.wasSelfPlayed(selfId, event);
       // every genuine hook event on a pillar is the local script's own act
       // (a TypeScript play never re-enters the hook): StartState0N at a cell
       // load puts the script on side N, its own Trigger0N moves it to N+1,
       // so the LAST side-naming event is the script's side, which a seat
       // that hosted, turned and walked out keeps in its Papyrus state;
       // a furniture's use event is no script's act
-      if (!furniture) {
+      if (!furniture && !selfPlayed) {
         this.noteScriptSide(selfId, event);
       }
-      if (this.wasSelfPlayed(selfId, event)) {
+      if (selfPlayed) {
         // the mark's hit is logged so a run says whether a replay
         // ever re-enters the hook (zero lines with a record present means
         // the marks can go)
@@ -869,18 +912,51 @@ export class ObjectAnimationService extends ClientListener {
   // for the call's extent, so the host's own pillar turns and its OnCellLoad
   // jump never reach onUpdate; ScriptCallService feeds each such call here
   // instead, so the hand-off re-sync still reads the script's last
-  // side-naming act (until rung 3's record retires the re-sync). JS state
-  // alone: safe in the scriptCalls event's context, where no native runs
-  noteScriptSide(localId: number, event: string) {
+  // side-naming act (until rung 3's record retires the re-sync). An act the
+  // seam answered at once (`answered`) never reached this game's graph: a
+  // pillar's graph stands on the side that turn starts from unless a side is
+  // known for it already, and answeredAtOnce keeps the turn as owed. Any
+  // other act reached this game's graph, which stands on the side it names.
+  // JS state alone: safe in the scriptCalls event's context, where no native
+  // runs
+  noteScriptSide(localId: number, event: string, answered = false) {
     this.scriptActs.set(localId, (this.scriptActs.get(localId) ?? 0) + 1);
-    // the script's newer act stands on the graph now: an earlier one answered
-    // with no 3D is no longer the one to show
-    const kept = this.lastAnimations.get(localId);
-    if (kept !== undefined) {
-      kept.answered = false;
-    }
     this.notePillar(localId, event);
     const side = sideOfRecord(event);
+    if (answered) {
+      const from = /^Trigger0([1-3])$/i.exec(event);
+      if (from && !this.graphSide.has(localId)) {
+        this.graphSide.set(localId, Number(from[1]));
+      }
+    } else if (side !== undefined) {
+      this.graphSide.set(localId, side);
+    }
+    if (side !== undefined) {
+      this.scriptSide.set(localId, side);
+    }
+  }
+
+  // an owned script call's animation the engine ran on this game's graph (the
+  // seam did not answer it): the graph stands where the script does, and the
+  // turns owed to it from before give way to that act (the platform's count
+  // of them stays up, which only answers more of the object's waits at once).
+  // JS state alone
+  ranOnGraph(localId: number): void {
+    this.dropOwed(localId, "its script's own act ran on this game's graph");
+  }
+
+  // ScriptStateService's, at every script record applied to the reference on
+  // this game (ApplyScriptState's success, a guest's or a grant's), with the
+  // record's view: the script stands where the record's owner's did, so a
+  // pillar's script side is the side the view names (an applied record is no
+  // animation act, and noteScriptSide never sees it), and a grant feeds that
+  // pillar no turn (turnsToFeed). JS state alone
+  noteRecordApplied(localId: number, view: string): void {
+    this.notePillar(localId, view);
+    if (this.pillars.has(localId)) {
+      this.recordApplied.add(localId);
+    }
+    const side = sideOfRecord(view);
     if (side !== undefined) {
       this.scriptSide.set(localId, side);
     }
@@ -944,7 +1020,7 @@ export class ObjectAnimationService extends ClientListener {
         logLab('verb:traps', `pillar ${id.toString(16)} at the grant of ${cell.toString(16)}: the record's event ${record} names no side, the script's side ${initial} stands`);
       }
       const target = recordSide ?? initial;
-      const turns = (((target - initial) % PILLAR_CYCLE) + PILLAR_CYCLE) % PILLAR_CYCLE;
+      const turns = turnsToFeed({ scriptSide: initial, recordSide, recordApplied: this.recordApplied.has(id) });
       void this.resync(refr, id, cell, initial, turns, record ?? 'none', target);
     });
   }
@@ -1082,46 +1158,138 @@ export class ObjectAnimationService extends ClientListener {
     }
   }
 
-  // an owned latent action this seat's own script ran that the seam answered
-  // at once (the platform's `answered`): the reference's 3D was not loaded
-  // here, or another player's press started the script, and this seat's
-  // engine advances that graph only near its own player. The script stands
-  // past the play while the graph never took it, and the pillar's own
-  // OnCellLoad turns the graph only once, from its first side. The play is
-  // kept as a relay's is and shown once by the 3D poll though this seat hosts
-  // the cell (reapplyGate), the side's jump first, so the graph stands where
-  // the script does: at once while the 3D is here (the graph takes it as it
-  // advances), else at the next 3D load. Called after noteScriptSide for the
-  // same call. JS state alone: safe in the scriptCalls event's context, where
-  // no native runs; the keep reads the reference, so it waits for the next
-  // update, and a newer act of the script's on it before then stands instead
-  answeredAtOnce(localId: number, event: string): void {
-    const acts = this.scriptActs.get(localId) ?? 0;
-    this.controller.once('update', () => {
-      if ((this.scriptActs.get(localId) ?? 0) !== acts) {
+  // an owned latent action this game's own script ran that the seam answered
+  // at once (OWED_RETRY_MS's note): the turn is kept behind the object's
+  // earlier ones, with the call's own end event, for the update to play on
+  // this game's graph. Called after noteScriptSide for the same call. JS
+  // state alone: safe in the scriptCalls event's context, where no native runs
+  answeredAtOnce(localId: number, event: string, until: string | undefined): void {
+    let kept = 0;
+    this.owed.forEach((owed) => {
+      kept += owed.turns.length;
+    });
+    if (until === undefined || kept >= OWED_MAX) {
+      logError(this, `object animation ${localId.toString(16)} ${event}: answered at once and not played on this game's graph, ${until === undefined ? 'its call names no end event' : `${kept} turns are owed already`}`);
+      return;
+    }
+    let owed = this.owed.get(localId);
+    if (owed === undefined) {
+      owed = { turns: [], cell: 0, flight: 0, since: 0, tries: 0, nextAt: 0 };
+      this.owed.set(localId, owed);
+    }
+    owed.turns.push({ event, until });
+  }
+
+  // the turns owed to this game's graph, each update: an object with no play
+  // in flight, its time come, plays its first turn; one in flight is said at
+  // most once in REAPPLY_LINE_MS. The update's context
+  private playOwed(): void {
+    if (this.owed.size === 0) {
+      return;
+    }
+    const now = Date.now();
+    this.owed.forEach((owed, id) => {
+      if (owed.flight !== 0) {
+        if (now - owed.since >= REAPPLY_LINE_MS && this.sayReapplied(id, now)) {
+          logLab('verb:scripts', `object animation ${id.toString(16)} ${owed.turns[0].event}: its turn on this game's graph still in flight after ${now - owed.since} ms, ${owed.turns.length - 1} more owed behind it`);
+        }
+        return;
+      }
+      if (now < owed.nextAt) {
         return;
       }
       try {
-        this.keepAnswered(localId, event);
+        this.playOwedTurn(id, owed, now);
       } catch (e) {
-        logError(this, `object animation ${localId.toString(16)} ${event}: its answered play's keep threw: ${e}`);
+        this.owedNotEnded(id, owed, now, `its play threw: ${e}`);
       }
     });
   }
 
-  // answeredAtOnce's keep, in an update's context
-  private keepAnswered(localId: number, event: string): void {
-    const refr = ObjectReference.from(this.sp.Game.getFormEx(localId));
+  // one object's first owed turn, played and waited out on this game's graph:
+  // the turns go with the reference or with this game's hosting of its cell,
+  // and wait for the object's 3D (a play on a reference with no 3D does
+  // nothing). The play is marked self-played like every other play of this
+  // game's, so the hook never reports it. Its end comes outside any update
+  // (owedEnded: JS state alone)
+  private playOwedTurn(id: number, owed: OwedTurns, now: number): void {
+    const refr = ObjectReference.from(this.sp.Game.getFormEx(id));
     if (!refr) {
+      this.dropOwed(id, 'its reference is gone');
       return;
     }
-    this.keep(refr, localId, event, this.newestSeq(localId), false);
-    const kept = this.lastAnimations.get(localId);
-    if (kept === undefined || kept.event !== event) {
+    if (this.controller.lookupListener(HostService).epochForActor(refr) === 0) {
+      this.dropOwed(id, 'this game no longer hosts its cell');
       return;
     }
-    kept.answered = true;
-    logLab('verb:scripts', `object animation ${localId.toString(16)} ${event}: this seat's script played it, answered at once, to be shown on this seat's graph`);
+    if (owed.cell === 0) {
+      const parent = refr.getParentCell();
+      owed.cell = parent ? parent.getFormID() : 0;
+    }
+    if (!refr.is3DLoaded()) {
+      owed.nextAt = now + REAPPLY_WAIT_MS;
+      return;
+    }
+    const turn = owed.turns[0];
+    const flight = ++this.flights;
+    this.markSelfPlayed(id, turn.event);
+    const play = refr.playAnimationAndWait(turn.event, turn.until);
+    owed.flight = flight;
+    owed.since = now;
+    play.then(
+      (ended) => this.owedEnded(id, flight, ended === true, 'its wait ended false'),
+      (e) => this.owedEnded(id, flight, false, `its wait failed: ${e}`),
+    );
+  }
+
+  // a play's end, by its number: one the object's turns no longer wait for (a
+  // release, the reference gone, the script's own act on the graph since) is
+  // nothing; a turn that ended leaves the object's turns, and a pillar's
+  // graph stands on the side it turned to; one that did not is played again.
+  // JS state alone
+  private owedEnded(id: number, flight: number, ended: boolean, why: string): void {
+    const owed = this.owed.get(id);
+    if (owed === undefined || owed.flight !== flight) {
+      return;
+    }
+    owed.flight = 0;
+    const now = Date.now();
+    if (!ended) {
+      this.owedNotEnded(id, owed, now, why);
+      return;
+    }
+    const turn = owed.turns[0];
+    owed.turns.shift();
+    const side = sideOfRecord(turn.event);
+    if (side !== undefined) {
+      this.graphSide.set(id, side);
+    }
+    logLab('verb:scripts', `object animation ${id.toString(16)} ${turn.event}: this game's graph played the turn its script made, answered at once, to its end ${turn.until} in ${now - owed.since} ms${owed.tries > 0 ? ` at try ${owed.tries + 1}` : ''}; ${owed.turns.length} more owed`);
+    owed.tries = 0;
+    owed.nextAt = 0;
+    if (owed.turns.length === 0) {
+      this.owed.delete(id);
+    }
+  }
+
+  // a turn's play that did not end: played again OWED_RETRY_MS on, then every
+  // OWED_AGAIN_MS, its line at most once in REAPPLY_LINE_MS per reference
+  private owedNotEnded(id: number, owed: OwedTurns, now: number, why: string): void {
+    owed.tries++;
+    owed.nextAt = now + (owed.tries === 1 ? OWED_RETRY_MS : OWED_AGAIN_MS);
+    if (this.sayReapplied(id, now)) {
+      logLab('verb:scripts', `object animation ${id.toString(16)} ${owed.turns[0].event}: its turn on this game's graph not ended (${why}), try ${owed.tries}; played again while this game hosts its cell`);
+    }
+  }
+
+  // an object's owed turns gone, said. JS state alone
+  private dropOwed(id: number, why: string): void {
+    const owed = this.owed.get(id);
+    if (owed === undefined) {
+      return;
+    }
+    this.owed.delete(id);
+    logLab('verb:scripts', `object animation ${id.toString(16)}: ${owed.turns.length} turn(s) owed to this game's graph dropped, ${why}`);
   }
 
   // rung 3: the object's last animation kept, the record's view (keepView, at
@@ -1653,6 +1821,15 @@ export class ObjectAnimationService extends ClientListener {
         this.forgetEntry(id, 'cell released here');
       }
     });
+    // the turns owed to this game's graphs in the cell go with its hosting,
+    // and so does what is known of the graphs' sides: another game's script
+    // drives them from here on
+    this.owed.forEach((owed, id) => {
+      if (owed.cell === cell) {
+        this.dropOwed(id, 'its cell released here');
+      }
+    });
+    this.graphSide.clear();
   }
 
   // the kept references' 3D, POLLS_PER_UPDATE of them an update in turn
@@ -1685,10 +1862,11 @@ export class ObjectAnimationService extends ClientListener {
   // one kept reference: a 3D gone takes its shown mark (and a re-apply in
   // flight) with it, formView's nodeOverridesOn3D; a 3D here that has not
   // shown the kept animation plays it, unless this seat hosts the reference's
-  // cell (its script drives the graph, and rung 3's new owner plays the
-  // record's view once before its gate opens, ScriptStateService's pass, so
-  // nothing is marked here) or a record of the reference is still being
-  // applied (its own play shows the view). The hosted test is
+  // cell (its script drives the graph, a turn of its script's that the seam
+  // answered at once is played by the turns owed to that graph, playOwed,
+  // and rung 3's new owner plays the record's view once before its gate
+  // opens, ScriptStateService's pass, so nothing is marked here) or a record
+  // of the reference is still being applied (its own play shows the view). The hosted test is
   // epochForActor's, which also finds a persistent exterior reference's host
   // through its worldspace (its parent cell is the worldspace's persistent
   // cell, where isHostedHere misses it).
@@ -1747,7 +1925,6 @@ export class ObjectAnimationService extends ClientListener {
     if (!reapplyNow({
       hostedHere: this.controller.lookupListener(HostService).epochForActor(refr) !== 0,
       viewPending: this.controller.lookupListener(ScriptStateService).viewOf(id) === 'pending',
-      answered: kept.answered === true,
     })) {
       kept.lookAt = now + REAPPLY_WAIT_MS;
       return;
@@ -1778,7 +1955,6 @@ export class ObjectAnimationService extends ClientListener {
     }
     kept.shown = true;
     kept.taken = played;
-    kept.answered = false;
     if (this.sayReapplied(id, now)) {
       logLab('verb:scripts', `object animation ${id.toString(16)} ${kept.event} re-applied at a 3D load (seq ${kept.seq}); ${played ? 'taken' : 'refused'}${kept.tries > 1 ? ` at try ${kept.tries}` : ''}${jump}`);
     }
@@ -1801,8 +1977,18 @@ export class ObjectAnimationService extends ClientListener {
   private noted: { selfId: number; event: string; took: boolean; furniture: boolean }[] = [];
   private selfPlayed = new Map<string, number>();
   private scriptSide = new Map<number, number>();
+  // the side each pillar's graph stands on here as far as this game knows:
+  // where its script's own act on this graph left it, or the turn owed to it
+  // that last ended (noteScriptSide, owedEnded); lost at a release
+  private graphSide = new Map<number, number>();
+  // the turns owed to this game's graphs by object (OWED_RETRY_MS's note),
+  // and the plays' numbers
+  private owed = new Map<number, OwedTurns>();
+  private flights = 0;
   private recordEvent = new Map<number, string>();
   private pillars = new Set<number>();
+  // the pillars a script record was applied to on this game (noteRecordApplied)
+  private recordApplied = new Set<number>();
   // R-C4: the relays each pillar took here, the queued turn's supersede test
   private pillarRelays = new Map<number, number>();
   // relayed plays the copy's graph refused, tried again until taken

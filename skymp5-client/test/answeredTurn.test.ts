@@ -1,9 +1,10 @@
 // A pillar turn the host's own script made while the pillar's 3D was away, through the services' own paths
 // (src/services/services/scriptCallService.ts: the scriptCalls handler hands an answered action to
-// ObjectAnimationService; objectAnimationService.ts: answeredAtOnce keeps the play and the 3D poll shows it on the
-// host's graph). The platform module is a stand-in loaded under its name. Its natives answer only inside an update,
-// as Skyrim Platform's do (a native called from the scriptCalls event throws, CallNativeApi.cpp); the pillar's
-// reads (its 3D, its graph's plays) are this file's.
+// ObjectAnimationService; objectAnimationService.ts: answeredAtOnce keeps the turn and the update plays it on the
+// host's graph through the engine's own PlayAnimationAndWait). The platform module is a stand-in loaded under its
+// name. Its natives answer only inside an update, as Skyrim Platform's do (a native called from the scriptCalls
+// event throws, CallNativeApi.cpp); the pillar's reads (its 3D, its graph's plays and the turns it waits out) are
+// this file's.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import type { ScriptCallService as ScriptCallServiceClass } from "../src/services/services/scriptCallService";
@@ -34,12 +35,18 @@ const native = <A extends unknown[], R>(fn: (...a: A) => R) => (...a: A): R => {
 
 let loaded = false;
 const plays: string[] = [];
+// the turns the graph was asked to play and wait out, each with its wait's end event; no case here ends one
+const waited: Array<[string, string]> = [];
 const pillar = {
   getFormID: native(() => PILLAR),
   is3DLoaded: native(() => loaded),
   playAnimation: native((event: string) => {
     plays.push(event);
     return true;
+  }),
+  playAnimationAndWait: native((event: string, until: string) => {
+    waited.push([event, until]);
+    return new Promise<boolean>(() => {});
   }),
   getParentCell: native(() => ({ getFormID: () => TEMPLE })),
   getBaseObject: native(() => ({ getFormID: () => 0xaa8ce, getType: () => 0 })),
@@ -125,22 +132,25 @@ const turnCall = (event: string, answered: boolean) => ({
 });
 const turn = (event: string) => ({ calls: [turnCall(event, true)] });
 
-test("a turn the host's script made with the pillar's 3D away plays on the host's graph when the host arrives", () => {
+test("a turn the host's script made with the pillar's 3D away is played and waited out on the host's graph when its 3D loads, with no jump before it", () => {
   const realNow = Date.now;
   let now = realNow();
   Date.now = () => now;
   try {
     loaded = false;
     plays.length = 0;
+    waited.length = 0;
     const { raise, update } = seat();
     raise("scriptCalls", turn("Trigger02"));
     update();
     assert.deepEqual(plays, []);
+    assert.deepEqual(waited, []);
     // the host walks in: the pillar's 3D loads
     now += 1000;
     loaded = true;
     update();
-    assert.deepEqual(plays, ["StartState02", "Trigger02"]);
+    assert.deepEqual(waited, [["Trigger02", "Turned02"]]);
+    assert.deepEqual(plays, []);
   } finally {
     Date.now = realNow;
   }
@@ -149,9 +159,11 @@ test("a turn the host's script made with the pillar's 3D away plays on the host'
 test("a turn the guest's press started, answered at once, gives way to the host's own turn the graph took in the same frame", () => {
   loaded = true;
   plays.length = 0;
+  waited.length = 0;
   const { raise, update } = seat();
   raise("scriptCalls", { calls: [turnCall("Trigger02", true), turnCall("Trigger03", false)] });
   update();
   update();
   assert.deepEqual(plays, []);
+  assert.deepEqual(waited, []);
 });

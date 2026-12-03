@@ -212,11 +212,16 @@ export class ScriptCallService extends ClientListener {
                 const event = ScriptCallService.graphEventOf(call);
                 if (event !== undefined) {
                     const objectAnimation = this.controller.lookupListener(ObjectAnimationService);
-                    objectAnimation.noteScriptSide(call.self, event);
-                    // the seam answered it at once: shown on this seat's
-                    // graph by the 3D poll
-                    if (call.answered === true) {
-                        objectAnimation.answeredAtOnce(call.self, event);
+                    const answered = call.answered === true;
+                    objectAnimation.noteScriptSide(call.self, event, answered);
+                    // the seam answered it at once: owed to this seat's
+                    // graph, which plays it and waits for the call's own end
+                    // event; else the engine ran it on that graph, and what
+                    // the graph was owed before gives way to it
+                    if (answered) {
+                        objectAnimation.answeredAtOnce(call.self, event, ScriptCallService.waitEndOf(call));
+                    } else {
+                        objectAnimation.ranOnGraph(call.self);
                     }
                 }
             }
@@ -692,6 +697,14 @@ export class ScriptCallService extends ClientListener {
         }
         const event = call.args[NATIVE_GRAPH_EVENT_RELAYS[native]];
         return typeof event === "string" ? event : undefined;
+    }
+
+    // a latent graph event call's own end event, the argument after its event
+    // (PlayAnimationAndWait's asEventName); undefined for a call that names
+    // none
+    private static waitEndOf(call: ScriptCall): string | undefined {
+        const until = call.latent ? call.args[NATIVE_GRAPH_EVENT_RELAYS[`${call.cls}.${call.fn}`] + 1] : undefined;
+        return typeof until === "string" ? until : undefined;
     }
 
     // an argument as a census-side line shows it: a form by its id in hex,

@@ -453,7 +453,7 @@ export interface ScriptCallsEvent {
     // the one script channel: a forward's cause, and a forward's or a question's acting player by its server id
     cause?: { kind: number; form: number; n: number };
     acting?: number;
-    // an owned latent action's call the seam answered at once (the reference's 3D not loaded on this seat, or another player's press started its script), its play to be shown on this seat's graph; absent from every other call
+    // an owned latent action's call the seam answered at once (the reference's 3D not loaded on this seat, another player's press started its script, or this seat's graph is still owed plays answered before it), its play to be shown on this seat's graph; absent from every other call
     answered?: boolean;
   }[];
 }

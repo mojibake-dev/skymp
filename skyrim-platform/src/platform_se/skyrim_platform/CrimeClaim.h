@@ -59,6 +59,30 @@ inline bool Holds(bool holdsCrime, bool runsStealWarning, bool runsAlarm)
   return holdsCrime || runsStealWarning || runsAlarm;
 }
 
+// whether this game claims a copy at its own alarm's call on it: the thief's
+// alarm hands the copy its own player's crime (the steal warning, Address
+// Library 37556; the owner's reaction, 37554; the crime handed, 39557), and a
+// copy's AI is off, so only the game that takes it can run the reaction. The
+// alarm's own detection test decided who saw (ADR-094), so no detection gate
+inline bool ClaimsAtAlarm(bool isPuppet, bool criminalIsThisPlayer)
+{
+  (void)isPuppet;
+  (void)criminalIsThisPlayer;
+  return false;
+}
+
+// whether an EndInterruptPackage (Address Library 37474) on an actor is
+// refused: a puppet this game claimed at its alarm keeps the package the
+// alarm put on it until the claim's promote, whatever ends it meanwhile (a
+// quest's alias applied at its promote task, 24011; ReferenceAlias.ForceRefTo,
+// 55288)
+inline bool RefusesInterruptEnd(bool isPuppet, bool pendingCrimeClaim)
+{
+  (void)isPuppet;
+  (void)pendingCrimeClaim;
+  return false;
+}
+
 // each crime an actor holds, claimed once: First is true for a crime (its
 // address, the engine's own object while the actor holds it) the actor was
 // not claimed for yet, and an actor that holds no crime any more is

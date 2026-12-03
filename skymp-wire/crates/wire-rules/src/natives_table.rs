@@ -204,11 +204,12 @@ pub const TABLE: &[Row] = &[
     // reference's other listeners as the same native with the object's
     // sequence. Appended so no earlier row's place moves
     Row { cls: "ObjectReference", func: "ClearDestruction", kind: Kind::State, subject: Subject::SelfRef, owner: Owner::Asked, audience: Audience::Nobody, relay: Relay::Never, keep: Keep::Record(RecordKind::Destruction), look: Look::Never, scoped: Scoped::OnActingPlayer, params: &[], hook: Hook::None, latent: false, staged: false },
-    // Its owner's reset of a container: the record rolled again from the
-    // base's lists, for a base that respawns, once per grant of its cell;
-    // every game that watches the container hears the record. Appended so
-    // no earlier row's place moves
-    Row { cls: "ObjectReference", func: "Reset", kind: Kind::State, subject: Subject::SelfRef, owner: Owner::Asked, audience: Audience::Nobody, relay: Relay::Never, keep: Keep::Record(RecordKind::Contents), look: Look::Never, scoped: Scoped::OnActingPlayer, params: &[Param::Object], hook: Hook::None, latent: true, staged: false },
+    // Its owner's reset of its reference: what the server records of it
+    // returned to what its cell's reset makes of it, once per grant of its
+    // cell (a container rolled again, a dead NPC stood, a harvest back, its
+    // script record dropped); every game that watches it hears the record.
+    // Appended so no earlier row's place moves
+    Row { cls: "ObjectReference", func: "Reset", kind: Kind::State, subject: Subject::SelfRef, owner: Owner::Asked, audience: Audience::Nobody, relay: Relay::Never, keep: Keep::Record(RecordKind::Reset), look: Look::Never, scoped: Scoped::OnActingPlayer, params: &[Param::Object], hook: Hook::None, latent: true, staged: false },
     // the derived rows, staged (ADR-073 step 4's S5): every other
     // native of FunctionsDump.txt in the dump's order, its cells the rules'
     // with any overlay entry's over them, counted on its seat as

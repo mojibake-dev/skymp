@@ -240,7 +240,7 @@ DLLEXPORT bool SKSEAPI SKSEPlugin_Load_Impl(const SKSE::LoadInterface* skse)
         // ADR-068 (rung 2's one seam): the table's natives, from the
         // VM's bindings recorded by then, and the dispatch replaced
         ScriptNatives::InstallHooks();
-        ScriptNatives::InstallContainerResetSink();
+        ScriptNatives::InstallResetPassSink();
       }
     });
 

@@ -2,7 +2,7 @@
 //! facts from its world model and asks; wire-rules decides. Plain values both
 //! ways; the movement budgets and the game clock (ADR-021) live here.
 
-use wire_rules::{activation, ai_variables, actor_looks, actor_values, alias_fills, appearance, ash, attributes, block, bonds, casts, cells, clock, console, contents, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, rest, perks, ref_state, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_forms, world_globals, world_streamer};
+use wire_rules::{activation, ai_variables, actor_looks, actor_values, alias_fills, appearance, ash, attributes, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, rest, perks, ref_state, reset, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_forms, world_globals, world_streamer};
 
 // the perk table's effect calls carry a CTDA's five parts flat, as add_condition does
 #[allow(clippy::too_many_arguments)]
@@ -635,6 +635,48 @@ mod ffi {
         verdict: u8,
         /// The record after the report.
         record: DestructionRow,
+    }
+
+    /// What the server records of a reference that its cell's reset returns
+    /// (wire-rules reset's `Held`): a container whose base respawns, a dead
+    /// actor's body (`dead`, and what keeps it down: a player's, a unique
+    /// base, placed dead, a summon), a harvested flora or a taken item, a
+    /// script record.
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    struct ResetHeld {
+        /// A container whose base respawns.
+        respawning_container: bool,
+        /// A dead actor's body.
+        dead: bool,
+        /// The body is a player's.
+        player: bool,
+        /// The body's base is unique.
+        unique: bool,
+        /// The body was placed dead by the game files.
+        placed_dead: bool,
+        /// The body is a summon's.
+        summon: bool,
+        /// A harvested flora or a taken item.
+        harvested: bool,
+        /// A script record.
+        scripted: bool,
+    }
+
+    /// An owner's Reset judged (wire-rules reset's `judge`): `verdict` 0
+    /// reset by the effects that follow, 1 reset at this grant already, 2
+    /// nothing it holds is its cell's reset's (the record stands).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    struct ResetVerdict {
+        /// 0 reset, 1 reset at this grant already, 2 kept.
+        verdict: u8,
+        /// The container's contents rolled again from its base's lists.
+        roll: bool,
+        /// The dead actor stood at its placement, rolled anew.
+        stand: bool,
+        /// The harvest or the take undone.
+        regrow: bool,
+        /// The script record dropped.
+        forget: bool,
     }
 
     /// A skill's standing as the record holds it: the skill by its ActorValue
@@ -3401,12 +3443,10 @@ mod ffi {
         /// already), 2 a native that writes no destruction (`record`
         /// unchanged).
         fn destruction_write(record: &DestructionRow, func: &str, on: bool) -> DestructionVerdict;
-        /// An owner's Reset of a container (wire-rules contents' `reset`):
-        /// its base `respawns` or not, last rolled by a reset at the grant
-        /// epoch `rolled_at` (0 for never), reported at the grant `epoch`.
-        /// 0 roll the record again from its base's lists, 1 rolled at this
-        /// grant already, 2 a base that does not respawn (the record stands).
-        fn contents_reset(respawns: bool, rolled_at: u32, epoch: u32) -> u8;
+        /// An owner's Reset of a reference (wire-rules reset's `judge`): what
+        /// the server records of it, last reset at the grant epoch
+        /// `reset_at` (0 for never), reported at the grant `epoch`.
+        fn reference_reset(held: &ResetHeld, reset_at: u32, epoch: u32) -> ResetVerdict;
         /// Sets standing in the world.
         fn live_sets(self: &Placements) -> usize;
 
@@ -4338,7 +4378,7 @@ mod ffi {
     }
 }
 
-pub use ffi::{CreatedVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, ScriptPropertyRow, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, RefStateVerdict, ScriptPlacementRow, ScriptRequestRow, ScriptSetOpen, StandingFaction, StandingRelation, StandingVerdict, WorldFormVerdict, WorldFormWrite, AiVariableValue, AiVariableVerdict, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, QuestAliasRow, StreamerElection, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge, AvBase, CellHost, CellHostRow, CellFollowRow, AliasActorFill, CellMove, HostDecision, HostKind, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, GraphVariableKept, GraphVariableSlot, LookCallRow, ServedLookRow, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, PercentHold, AvChange, BondBreak, AvLegendary, AvMerge, AvSkill, AvSnapshot, BedFacts, BlockFacts, BlockSettings, CastCheck, CastClaim, CastFacts, CastHit, CastKind, ConeFacts, ConsoleDecision, DerivedParts, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, DeathBlast, HeadshotCheck, HeadshotFacts, HostilityFacts, JumpCheck, LookAppearance, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, DestructionRow, DestructionVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PropReturn, PropSampleFacts, PropSampleVerdict, QuestStageEntry, RaceFacts, Regen, RestFacts, RestRefusal, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, SummonDue, SummonFacts, SummonRow, SummonVerdict, PerkVerdict, TeleportLook, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, ThrallRecord, ScriptProperty, AshStep, AshCall, AshPlan};
+pub use ffi::{CreatedVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, ScriptPropertyRow, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, RefStateVerdict, ScriptPlacementRow, ScriptRequestRow, ScriptSetOpen, StandingFaction, StandingRelation, StandingVerdict, WorldFormVerdict, WorldFormWrite, AiVariableValue, AiVariableVerdict, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, QuestAliasRow, StreamerElection, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge, AvBase, CellHost, CellHostRow, CellFollowRow, AliasActorFill, CellMove, HostDecision, HostKind, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, GraphVariableKept, GraphVariableSlot, LookCallRow, ServedLookRow, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, PercentHold, AvChange, BondBreak, AvLegendary, AvMerge, AvSkill, AvSnapshot, BedFacts, BlockFacts, BlockSettings, CastCheck, CastClaim, CastFacts, CastHit, CastKind, ConeFacts, ConsoleDecision, DerivedParts, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, DeathBlast, HeadshotCheck, HeadshotFacts, HostilityFacts, JumpCheck, LookAppearance, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, DestructionRow, DestructionVerdict, ResetHeld, ResetVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PropReturn, PropSampleFacts, PropSampleVerdict, QuestStageEntry, RaceFacts, Regen, RestFacts, RestRefusal, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, SummonDue, SummonFacts, SummonRow, SummonVerdict, PerkVerdict, TeleportLook, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, ThrallRecord, ScriptProperty, AshStep, AshCall, AshPlan};
 
 fn verdict(v: wire_rules::Verdict) -> Verdict {
     Verdict { allowed: v.allowed, bound: v.bound }
@@ -5111,12 +5151,19 @@ fn destruction_write(record: &DestructionRow, func: &str, on: bool) -> Destructi
     }
 }
 
-fn contents_reset(respawns: bool, rolled_at: u32, epoch: u32) -> u8 {
-    match contents::reset(respawns, rolled_at, epoch) {
-        contents::Verdict::Roll => 0,
-        contents::Verdict::Rolled => 1,
-        contents::Verdict::Kept => 2,
-    }
+fn reference_reset(held: &ResetHeld, reset_at: u32, epoch: u32) -> ResetVerdict {
+    let body = held.dead.then_some(reset::Body { player: held.player, unique: held.unique, placed_dead: held.placed_dead, summon: held.summon });
+    let judged = reset::judge(
+        reset::Held { respawning_container: held.respawning_container, body, harvested: held.harvested, scripted: held.scripted },
+        reset_at,
+        epoch,
+    );
+    let (verdict, effects) = match judged {
+        reset::Verdict::Reset(effects) => (0, effects),
+        reset::Verdict::Done => (1, reset::Effects::default()),
+        reset::Verdict::Kept => (2, reset::Effects::default()),
+    };
+    ResetVerdict { verdict, roll: effects.roll, stand: effects.stand, regrow: effects.regrow, forget: effects.forget }
 }
 
 const fn destruction_max_stage() -> u8 {
@@ -8496,13 +8543,22 @@ mod tests {
     }
 
     #[test]
-    fn the_bridge_judges_an_owners_reset_of_a_container() {
+    fn the_bridge_judges_an_owners_reset_of_a_reference() {
         // a respawning container's first reset of a grant, its second, the
         // next grant's, and a container whose base does not respawn
-        assert_eq!(contents_reset(true, 0, 3), 0);
-        assert_eq!(contents_reset(true, 3, 3), 1);
-        assert_eq!(contents_reset(true, 3, 4), 0);
-        assert_eq!(contents_reset(false, 0, 3), 2);
+        let chest = ResetHeld { respawning_container: true, ..ResetHeld::default() };
+        let rolled = ResetVerdict { verdict: 0, roll: true, stand: false, regrow: false, forget: false };
+        assert_eq!(reference_reset(&chest, 0, 3), rolled);
+        assert_eq!(reference_reset(&chest, 3, 3).verdict, 1);
+        assert_eq!(reference_reset(&chest, 3, 4), rolled);
+        assert_eq!(reference_reset(&ResetHeld::default(), 0, 3).verdict, 2);
+        // a dead NPC stands, a unique one stays; a taken item and a script
+        // record are reset together
+        let body = ResetHeld { dead: true, ..ResetHeld::default() };
+        assert!(reference_reset(&body, 0, 3).stand);
+        assert_eq!(reference_reset(&ResetHeld { unique: true, ..body }, 0, 3).verdict, 2);
+        let both = reference_reset(&ResetHeld { harvested: true, scripted: true, ..ResetHeld::default() }, 0, 3);
+        assert!(both.regrow && both.forget && !both.roll && !both.stand);
     }
 
     #[test]

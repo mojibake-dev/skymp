@@ -142,7 +142,10 @@ public:
   const bool& IsDeleted() const;
   const uint32_t& GetCount() const;
   float GetTotalItemWeight() const;
-  std::chrono::system_clock::duration GetRelootTime() const;
+  // the wall-clock reloot's time: an override, the world's setting for the
+  // base's type, or a door's own close; none for anything else, whose record
+  // returns at its cell's reset alone (ADR-095 decision 1)
+  std::optional<std::chrono::system_clock::duration> GetRelootTime() const;
   bool GetAnimationVariableBool(const char* name) const;
   bool IsPointInsidePrimitive(const NiPoint3& point) const;
   bool HasPrimitive() const;
@@ -431,7 +434,8 @@ public:
   const std::set<MpObjectReference*>& GetListeners() const;
   const std::set<MpObjectReference*>& GetEmitters() const;
 
-  // uses default reloot time if nullopt passed
+  // uses GetRelootTime if nullopt passed, and schedules nothing when that is
+  // none
   void RequestReloot(
     std::optional<std::chrono::system_clock::duration> time = std::nullopt);
   void DoReloot();

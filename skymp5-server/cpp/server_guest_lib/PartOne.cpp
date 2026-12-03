@@ -504,7 +504,6 @@ struct PartOne::Impl
   // the hits counted, as the engine's ExtraFriendHits holds the player's
   // hits on the actor it lives on (PartOne::CountFriendHit)
   std::map<std::pair<uint32_t, uint32_t>, std::vector<uint64_t>> friendHits;
-  std::chrono::steady_clock::time_point lastFateRespawnsTick;
   std::chrono::steady_clock::time_point lastJailsTick;
   // the prisoners whose game has been told its term is served since its
   // login, by form id: told once, then its own game's release
@@ -683,7 +682,6 @@ void PartOne::Tick()
   TickBondsEverySecond();
   TickPlacementsOften();
   TickCellHostsEverySecond();
-  TickFateRespawnsEverySecond();
   TickJailsEverySecond();
   worldState.Tick();
 }
@@ -4456,60 +4454,6 @@ void PartOne::TickDeaths(uint64_t nowMs)
                  "report from its host within {} ms (aggressor {:x})",
                  id, MpActor::kPendingDeathMs, actor->PendingDeathAggressor());
     actor->Kill(aggressor);
-  }
-}
-
-void PartOne::TickFateRespawnsEverySecond()
-{
-  const auto now = std::chrono::steady_clock::now();
-  if (now - pImpl->lastFateRespawnsTick < std::chrono::seconds(1)) {
-    return;
-  }
-  pImpl->lastFateRespawnsTick = now;
-  TickFateRespawns();
-}
-
-void PartOne::TickFateRespawns()
-{
-  if (worldState.fateRespawnDue.empty()) {
-    return;
-  }
-  const float day =
-    worldState.gameTime ? worldState.gameTime().daysPassed : 0.f;
-  const float hours = worldState.FateRespawnHours();
-  std::vector<uint32_t> dropped;
-  std::vector<uint32_t> due;
-  for (const auto id : worldState.fateRespawnDue) {
-    auto& form = worldState.LookupFormByIdNoLoad(id);
-    MpActor* actor = form ? form->AsActor() : nullptr;
-    if (!actor || !actor->IsDead() ||
-        !actor->GetChangeForm().fateDiedAt.has_value()) {
-      dropped.push_back(id);
-      continue;
-    }
-    // a body taken
-    // out of the world while it lay waits for its enable (MpActor::Enable
-    // puts it back on the clock, the death's stamp kept)
-    if (actor->IsDisabled()) {
-      spdlog::info("[verb:npc-fate] {:x} disabled while its body lay: its "
-                   "return waits for its enable",
-                   id);
-      dropped.push_back(id);
-      continue;
-    }
-    if (day >= *actor->GetChangeForm().fateDiedAt + hours / 24.f) {
-      due.push_back(id);
-    }
-  }
-  for (const auto id : dropped) {
-    worldState.fateRespawnDue.erase(id);
-  }
-  for (const auto id : due) {
-    worldState.fateRespawnDue.erase(id);
-    auto& form = worldState.LookupFormByIdNoLoad(id);
-    if (MpActor* actor = form ? form->AsActor() : nullptr) {
-      actor->RespawnFated();
-    }
   }
 }
 

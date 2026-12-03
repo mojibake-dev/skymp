@@ -168,6 +168,10 @@ public:
   // record, a leveled actor's placement and an NPC under npcEnabled false
   // stay skipped
   bool AttachForRecord(uint32_t formId);
+  // whether the server holds anything of a game-file reference: its form, or
+  // a saved record a later load attaches. A reference it holds nothing of has
+  // nothing a reset returns (ADR-095 decision 1), and is never loaded for one
+  bool HoldsRecord(uint32_t formId) const;
 
   void SendPapyrusEvent(MpForm* form, const char* eventName,
                         const VarValue* arguments, size_t argumentsCount);
@@ -459,14 +463,6 @@ public:
   // NPC placed at a reference (PlaceAtMe), by the same rule as the ring's
   // (PartOne::FateRollLevel with the placer as the loader)
   std::function<uint16_t(MpObjectReference&)> fateRollLevelAt;
-  // the deaths: the game-file actors whose
-  // bodies lie waiting for their deadline (MpActor::ScheduleFateRespawn);
-  // PartOne::TickFateRespawns ends them against the game clock
-  std::unordered_set<uint32_t> fateRespawnDue;
-  // the hours a body lies before its respawn: the server setting
-  // npcRespawnHours when set, else the master's GMST iHoursToRespawnCell
-  float npcRespawnHours = 0.f;
-  float FateRespawnHours();
   // ADR-048's B: a host's death report for a
   // game-file actor is taken when the server can check its cause
   // (ActionListener::OnActorDeath); false refuses every report (A: the

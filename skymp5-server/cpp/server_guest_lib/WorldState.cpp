@@ -992,6 +992,12 @@ void WorldState::SendPapyrusEvent(MpForm* form, const char* eventName,
   return vm.SendEvent(form->ToGameObject(), eventName, args, onEnter);
 }
 
+bool WorldState::HoldsRecord(uint32_t formId) const
+{
+  return forms.find(formId) != forms.end() ||
+    pImpl->changeFormsForDeferredLoad.count(formId) != 0;
+}
+
 bool WorldState::AttachForRecord(uint32_t formId)
 {
   if (forms.find(formId) != forms.end()) {
@@ -1627,28 +1633,4 @@ bool WorldState::IsPersistentReference(uint32_t formId)
     return false;
   }
   return (res.rec->GetFlags() & espm::RecordFlags::PersistentReference) != 0;
-}
-
-// the deaths: the engine's reset clock,
-// the master's GMST iHoursToRespawnCell (240 in Skyrim.esm; the executable's
-// compiled 72 stands in only for a world without the master, a static read);
-// the server setting
-// npcRespawnHours overrides it, the lab's knob. The cleared time
-// (iHoursToRespawnCellCleared, 720) waits for the quests verb: every cell
-// takes the uncleared hours.
-float WorldState::FateRespawnHours()
-{
-  if (npcRespawnHours > 0.f) {
-    return npcRespawnHours;
-  }
-  if (HasEspm()) {
-    const auto hours =
-      espm::GetData<espm::GMST>(espm::GMST::kIHoursToRespawnCell, this)
-        .intValue;
-    if (hours > 0) {
-      return static_cast<float>(hours);
-    }
-  }
-  constexpr float kCompiledHoursToRespawnCell = 72.f;
-  return kCompiledHoursToRespawnCell;
 }

@@ -10,14 +10,15 @@
 
 PartOne& GetPartOne();
 
-// A container's contents at its cell's reset (ADR-095 decision 4): the cell's
-// host's engine resets the container on its own game and reports it as its
-// owner's ObjectReference.Reset on the container (the one script channel,
-// ADR-068); the server rolls the record again from the base's lists (R0),
-// once per grant, for a base that respawns, and every game that watches the
-// container hears the record. The chest is LockTest's: Bleak Falls Temple
-// 0x371de's bandit chest 0x371e9 (TreasBanditChest 0x3ac21, whose DATA
-// flags hold kRespawn). The players stand by it.
+// A reference at its cell's reset (ADR-095 decisions 1 and 4), one clock: the
+// cell's host's engine resets the reference on its own game and reports it as
+// its owner's ObjectReference.Reset on it (the one script channel, ADR-068);
+// the server returns its record to the reset, once per grant: a container
+// whose base respawns rolled again from the base's lists (R0) and heard by
+// every game that watches it, a dead NPC stood at its placement, a taken item
+// back, a script record dropped. The chest is LockTest's: Bleak Falls Temple
+// 0x371de's bandit chest 0x371e9 (TreasBanditChest 0x3ac21, whose DATA flags
+// hold kRespawn). The players stand by it.
 namespace {
 using Arg = std::optional<
   std::variant<bool, double, std::string, SpSnippetObjectArgument>>;
@@ -128,7 +129,7 @@ MpObjectReference& Looted(PartOne& p)
 
 TEST_CASE("The cell's host's Reset of the emptied bandit chest rolls its "
           "record again from its base's lists",
-          "[ContentsReset][espm]")
+          "[ReferenceReset][espm]")
 {
   PartOne& p = GetPartOne();
   const uint32_t epoch = Enter(p);
@@ -153,7 +154,7 @@ TEST_CASE("The cell's host's Reset of the emptied bandit chest rolls its "
 }
 
 TEST_CASE("Every game that watches the chest is sent its rolled contents",
-          "[ContentsReset][espm]")
+          "[ReferenceReset][espm]")
 {
   PartOne& p = GetPartOne();
   const uint32_t epoch = Enter(p);
@@ -179,13 +180,18 @@ TEST_CASE("Every game that watches the chest is sent its rolled contents",
 
 TEST_CASE("A container whose base does not respawn is not rolled again, and "
           "one that does is rolled again once per grant",
-          "[ContentsReset]")
+          "[ReferenceReset]")
 {
-  // 0 roll, 1 rolled at this grant already, 2 a base that does not respawn
-  REQUIRE(skymp::rules::contents_reset(false, 0, 3) == 2);
-  REQUIRE(skymp::rules::contents_reset(true, 0, 3) == 0);
-  REQUIRE(skymp::rules::contents_reset(true, 3, 3) == 1);
-  REQUIRE(skymp::rules::contents_reset(true, 3, 4) == 0);
+  // 0 reset, 1 reset at this grant already, 2 nothing its cell's reset
+  // returns (a base that does not respawn)
+  skymp::rules::ResetHeld held{};
+  REQUIRE(skymp::rules::reference_reset(held, 0, 3).verdict == 2);
+  held.respawning_container = true;
+  const auto rolled = skymp::rules::reference_reset(held, 0, 3);
+  REQUIRE(rolled.verdict == 0);
+  REQUIRE(rolled.roll);
+  REQUIRE(skymp::rules::reference_reset(held, 3, 3).verdict == 1);
+  REQUIRE(skymp::rules::reference_reset(held, 3, 4).verdict == 0);
 }
 
 // ADR-095 decision 1, one clock: the host's engine's. A dead NPC stands again
@@ -193,7 +199,7 @@ TEST_CASE("A container whose base does not respawn is not rolled again, and "
 // record's death; the server schedules nothing of its own
 TEST_CASE("The cell's host's Reset of a dead actor ends its death as the "
           "host's write; a guest's changes nothing",
-          "[ContentsReset][espm]")
+          "[ReferenceReset][espm]")
 {
   PartOne& p = GetPartOne();
   p.worldState.npcSettings["Skyrim.esm"].spawnInInterior = true;
@@ -219,7 +225,7 @@ TEST_CASE("The cell's host's Reset of a dead actor ends its death as the "
 }
 
 TEST_CASE("A dead NPC is never stood up by the server's own clock",
-          "[ContentsReset][espm]")
+          "[ReferenceReset][espm]")
 {
   PartOne& p = GetPartOne();
   p.worldState.npcSettings["Skyrim.esm"].spawnInInterior = true;
@@ -240,7 +246,7 @@ TEST_CASE("A dead NPC is never stood up by the server's own clock",
 
 TEST_CASE("The cell's host's Reset of a reference drops its script-state "
           "record",
-          "[ContentsReset][espm]")
+          "[ReferenceReset][espm]")
 {
   PartOne& p = GetPartOne();
   const uint32_t epoch = Enter(p);
@@ -264,7 +270,7 @@ TEST_CASE("The cell's host's Reset of a reference drops its script-state "
 
 TEST_CASE("An emptied container, a taken item and a harvested flora are "
           "never brought back by the hour",
-          "[ContentsReset][espm]")
+          "[ReferenceReset][espm]")
 {
   PartOne& p = GetPartOne();
   auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBanditChest);
@@ -282,7 +288,7 @@ TEST_CASE("An emptied container, a taken item and a harvested flora are "
 }
 
 TEST_CASE("The cell's host's Reset of a taken item puts it back",
-          "[ContentsReset][espm]")
+          "[ReferenceReset][espm]")
 {
   PartOne& p = GetPartOne();
   const uint32_t epoch = Enter(p, kTorchCell, kTorch);
@@ -294,6 +300,21 @@ TEST_CASE("The cell's host's Reset of a taken item puts it back",
 
   Reset(p, 0, epoch, kTorch);
   REQUIRE_FALSE(torch.IsHarvested());
+
+  Leave(p);
+}
+
+TEST_CASE("A player's death still respawns the player after the server's "
+          "delay",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  auto& host = p.worldState.GetFormAt<MpActor>(kHostActor);
+  host.Kill(nullptr);
+  REQUIRE(host.IsDead());
+  // the gamemode's respawn, not a cell's reset
+  REQUIRE(host.IsRespawning());
 
   Leave(p);
 }

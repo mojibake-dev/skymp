@@ -319,12 +319,10 @@ TEST_CASE("A placement that starts dead loads as a dead record with no "
   REQUIRE(body.IsDead());
   REQUIRE(body.IsPlacedDead());
   REQUIRE_FALSE(body.IsRespawning());
-  REQUIRE(partOne.worldState.fateRespawnDue.count(kFloorBody) == 0);
   REQUIRE(body.GetChangeForm().actorValues.healthPercentage == 0.f);
   // a load's or a death word's respawn never stands it
   body.RespawnWithDelay();
   REQUIRE_FALSE(body.IsRespawning());
-  REQUIRE(partOne.worldState.fateRespawnDue.count(kFloorBody) == 0);
   REQUIRE(body.IsDead());
   partOne.DestroyActor(kFloorBody);
 }
@@ -381,12 +379,10 @@ TEST_CASE("A placement that starts dead whose ChangeForm the save holds "
   REQUIRE(body.IsDead());
   REQUIRE(body.IsPlacedDead());
   REQUIRE_FALSE(body.IsRespawning());
-  REQUIRE(p.worldState.fateRespawnDue.count(kFloorBody) == 0);
   REQUIRE(body.GetChangeForm().actorValues.healthPercentage == 0.f);
   // a load's or a death word's respawn never stands it
   body.RespawnWithDelay();
   REQUIRE_FALSE(body.IsRespawning());
-  REQUIRE(p.worldState.fateRespawnDue.count(kFloorBody) == 0);
   REQUIRE(body.IsDead());
   p.DestroyActor(kFloorBody);
 }

@@ -64,7 +64,6 @@ MpActor& Standing(PartOne& p, uint32_t refrId)
   if (actor->IsDead()) {
     actor->Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(refrId);
   return *actor;
 }
 
@@ -120,7 +119,6 @@ void StandUp(PartOne& p, MpActor& actor)
   if (actor.IsDead()) {
     actor.Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(actor.GetFormId());
 }
 
 // `user`'s state sample of `actorId` (CellHostTest's State idiom): the
@@ -180,13 +178,12 @@ TEST_CASE("A hosted NPC the record holds dead whose host samples it alive "
   State(p, 0, kPredator, 0.f);
   REQUIRE(actor.IsDead());
 
-  // from the host: the death cleared, the body's day and its due ended, the
+  // from the host: the death cleared, the body's day ended, the
   // live word to the other game
   p.Messages().clear();
   State(p, 0, kPredator, 1.f);
   REQUIRE_FALSE(actor.IsDead());
   REQUIRE_FALSE(actor.GetChangeForm().fateDiedAt.has_value());
-  REQUIRE(p.worldState.fateRespawnDue.count(kPredator) == 0);
   bool liveWord = false;
   for (auto& m : p.Messages()) {
     if (m.userId == 1 && m.j.is_object() &&
@@ -593,7 +590,6 @@ TEST_CASE("A hosted NPC dead since before this server process stands again "
   State(p, 0, kPredator, 1.f);
   REQUIRE_FALSE(actor.IsDead());
   REQUIRE_FALSE(actor.GetChangeForm().fateDiedAt.has_value());
-  REQUIRE(p.worldState.fateRespawnDue.count(kPredator) == 0);
   bool liveWord = false;
   for (auto& m : p.Messages()) {
     if (m.userId == 1 && m.j.is_object() &&
@@ -1464,10 +1460,10 @@ TEST_CASE("The body's rest: a dead actor's movement report is a body sample "
   auto& actor = HostedPredator(p, host, true);
   actor.Kill(nullptr);
   REQUIRE(actor.IsDead());
-  // the fate's day and its due as the kill left them (scheduled by the
-  // respawn path when it ran): the body sample must change neither
+  // the fate's day and the respawn as the kill left them (the day stamped
+  // by the respawn path when it ran): the body sample must change neither
   const bool dayStamped = actor.GetChangeForm().fateDiedAt.has_value();
-  const size_t due = p.worldState.fateRespawnDue.count(kPredator);
+  const bool respawning = actor.IsRespawning();
   // past the grace and with the host's dead stamp: the state a live HOSTED
   // STATE sample would stand the body from (the first case of this file)
   BackdatePastGrace(actor);
@@ -1479,7 +1475,7 @@ TEST_CASE("The body's rest: a dead actor's movement report is a body sample "
   MoveBody(p, 0, kPredator, deathPoint + NiPoint3{ 120.f, 0.f, -40.f });
   REQUIRE(actor.IsDead());
   REQUIRE(actor.GetChangeForm().fateDiedAt.has_value() == dayStamped);
-  REQUIRE(p.worldState.fateRespawnDue.count(kPredator) == due);
+  REQUIRE(actor.IsRespawning() == respawning);
   REQUIRE(LiveWordsTo(p, 1, kPredator) == 0);
   REQUIRE(actor.GetPos() == deathPoint + NiPoint3{ 120.f, 0.f, -40.f });
   REQUIRE(actor.IsBodySettling());

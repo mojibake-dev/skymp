@@ -166,9 +166,9 @@ public:
   std::optional<uint16_t> fateLevel;
 
   // the deaths: the game day a game-file
-  // actor's body fell, from the server's clock; the respawn is due
-  // WorldState::FateRespawnHours() later and a restart recomputes the
-  // deadline from it. Absent while alive. An optional field, formVersion kept.
+  // actor's body fell, from the server's clock; the body lies until its
+  // cell's reset (ADR-095 decision 1). Absent while alive. An optional
+  // field, formVersion kept.
   std::optional<float> fateDiedAt;
 
   // Used for PlayAnimation (object reference)

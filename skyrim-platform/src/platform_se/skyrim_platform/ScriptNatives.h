@@ -53,9 +53,9 @@ namespace ScriptNatives {
 // its frame and the platform's latent calls are marked (PlatformCall.h)
 void InstallHooks();
 // at kDataLoaded, after InstallHooks: the engine's reset event's sink, which
-// queues a reset container this game owns as its owner's
-// ObjectReference.Reset (ADR-095 decision 4)
-void InstallContainerResetSink();
+// queues a reset reference this game owns, of a kind a server record
+// follows, as its owner's ObjectReference.Reset (ADR-095 decisions 1 and 4)
+void InstallResetPassSink();
 // every frame from the platform's OnUpdate: the census flushed on time (a
 // quiet seat emits its last window; the review's medium finding), and the
 // acting scope's expired entries dropped (rung 5), and the

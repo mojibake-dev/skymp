@@ -983,11 +983,12 @@ pub const OVERLAY: &[Entry] = &[
         class: Class::Decided { cites: CONTENTS_RESET },
         live: true,
         note: &[
-            "Its owner's reset of a container: the record rolled again from the",
-            "base's lists, for a base that respawns, once per grant of its cell;",
-            "every game that watches the container hears the record. Appended so",
-            "no earlier row's place moves",
+            "Its owner's reset of its reference: what the server records of it",
+            "returned to what its cell's reset makes of it, once per grant of its",
+            "cell (a container rolled again, a dead NPC stood, a harvest back, its",
+            "script record dropped); every game that watches it hears the record.",
+            "Appended so no earlier row's place moves",
         ],
-        cells: &[Cell::Keep(Keep::Record(RecordKind::Contents))],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::Reset))],
     },
 ];

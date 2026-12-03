@@ -31,11 +31,17 @@ const main = async () => {
     }
   };
 
-  // the deaths: the body loaded dead is
-  // stamped at the load and lies npcRespawnHours (0.0001 h here, the
-  // settings file); the once-a-second sweep stands it up at its placement,
-  // so the wait spans one sweep
+  // the deaths: the body loaded dead lies
+  // until its cell's reset (ADR-095 decision 1): the server's ticks stand
+  // nothing
   await new Promise((resolve) => setTimeout(resolve, 2500));
+
+  assert.strictEqual(respawned, false);
+  assert.strictEqual(mp.get(crabActorId, "isDead"), true);
+
+  // the stand-up its cell's reset makes, the fate's own path (the
+  // respawnFated lever): at its placement
+  mp.set(crabActorId, "respawnFated", true);
 
   assert.strictEqual(respawned, true);
 

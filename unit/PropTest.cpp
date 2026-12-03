@@ -2422,7 +2422,6 @@ TEST_CASE("A dead NPC's body is a prop: a grab claims it, its samples move "
   REQUIRE(returned[0].player == 0);
   REQUIRE(p.PropLiveOwner(*body) == 0);
   body->Respawn(false);
-  p.worldState.fateRespawnDue.erase(kPredator);
   Leave(p);
 }
 

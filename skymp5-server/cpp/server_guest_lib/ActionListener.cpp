@@ -6177,65 +6177,104 @@ void RecordDestructionWrite(PartOne& partOne, MpActor& reporter,
                relayed);
 }
 
-// ADR-095 decision 4: an owner's reset of a container (record kind 9), the
-// cell's host's ObjectReference.Reset on it, a script's or its engine's reset
-// pass's. A container's contents are the server's record (R0), so a
-// container whose base respawns (CONT DATA's kRespawn, the flag the engine's
-// reset pass asks, fn 19804) is rolled again from its base's lists, once per
-// grant of its cell (wire-rules contents' `reset`): the record emptied, its
-// wall-clock reloot dropped, rolled, and heard by every game that watches it.
-// One a player holds open is left as it stands (ADR-067 decision 6: no
-// contents change under an open menu)
-void RecordContentsReset(PartOne& partOne, MpActor& reporter,
-                         const ScriptCallMessage& msg,
-                         const skymp::rules::ScriptCallVerdict& verdict,
-                         MpObjectReference* subject)
+// ADR-095 decisions 1 and 4: an owner's reset of its reference (record kind
+// 9), the cell's host's ObjectReference.Reset on it, a script's or its
+// engine's reset pass's. One clock, the host's engine's: what the server
+// records of the reference returns to what its cell's reset makes of it, once
+// per grant (wire-rules reset's `judge`): a container whose base respawns
+// (CONT DATA's kRespawn, the flag the engine's reset pass asks, fn 19804)
+// rolled again from its base's lists (R0) and heard by every game that
+// watches it, a dead NPC stood at its placement rolled anew, a harvested
+// flora or a taken item back, its script record dropped. A container a
+// player holds open keeps its contents (ADR-067 decision 6: no contents
+// change under an open menu)
+void RecordReset(PartOne& partOne, MpActor& reporter,
+                 const ScriptCallMessage& msg,
+                 const skymp::rules::ScriptCallVerdict& verdict,
+                 MpObjectReference* subject)
 {
   const uint32_t id = verdict.subject;
   if (!subject && partOne.worldState.AttachForRecord(id)) {
     const auto& form = partOne.worldState.LookupFormByIdNoLoad(id);
     subject = form ? form->AsObjectReference() : nullptr;
   }
-  if (!subject || subject->GetBaseType() != "CONT") {
+  if (!subject) {
     spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}): "
-                 "no container the server holds; not recorded",
+                 "no reference the server holds; not recorded",
                  reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
                  msg.handler);
     return;
   }
-  auto lookup =
-    partOne.GetEspm().GetBrowser().LookupById(subject->GetBaseId());
-  const auto* base = espm::Convert<espm::CONT>(lookup.rec);
-  const bool respawns = base &&
-    (base->GetData(partOne.worldState.GetEspmCache()).flags &
-     espm::CONT::kRespawn) != 0;
-  const uint32_t rolledAt = partOne.GetContentsResetEpoch(id);
-  const uint8_t rule =
-    skymp::rules::contents_reset(respawns, rolledAt, msg.epoch);
-  if (rule != 0) {
-    spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
-                 "at epoch {}: {}; its record stands",
-                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
-                 msg.handler, msg.epoch,
-                 rule == 1 ? "rolled at this grant already"
-                           : "its base does not respawn");
+  auto& browser = partOne.GetEspm().GetBrowser();
+  auto& cache = partOne.worldState.GetEspmCache();
+  skymp::rules::ResetHeld held{};
+  if (subject->GetBaseType() == "CONT") {
+    const auto* base =
+      espm::Convert<espm::CONT>(browser.LookupById(subject->GetBaseId()).rec);
+    held.respawning_container =
+      base && (base->GetData(cache).flags & espm::CONT::kRespawn) != 0;
+  }
+  MpActor* actor = subject->AsActor();
+  if (actor && actor->IsDead()) {
+    held.dead = true;
+    held.player = !actor->IsFateRespawned();
+    held.placed_dead = actor->IsPlacedDead();
+    held.summon = actor->IsSummon();
+    if (actor->GetBaseType() == "NPC_") {
+      held.unique =
+        espm::GetData<espm::NPC_>(actor->GetBaseId(), &partOne.worldState)
+          .isUnique;
+    }
+  }
+  held.harvested = subject->IsHarvested();
+  held.scripted = subject->GetScriptState().has_value();
+  const auto judged =
+    skymp::rules::reference_reset(held, partOne.GetResetEpoch(id), msg.epoch);
+  if (judged.verdict == 2) {
+    spdlog::debug("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
+                  "at epoch {}: nothing it holds is its cell's reset's; its "
+                  "record stands",
+                  reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                  msg.handler, msg.epoch);
     return;
   }
-  if (subject->IsOpen()) {
+  if (judged.verdict == 1) {
     spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
-                 "at epoch {}: a player holds it open; its record stands",
+                 "at epoch {}: reset at this grant already; its record "
+                 "stands",
                  reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
                  msg.handler, msg.epoch);
     return;
   }
-  partOne.SetContentsResetEpoch(id, msg.epoch);
-  subject->ResetContents();
-  spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
-               "at epoch {}: rolled again from its base's lists, {} "
-               "entries, sent to {} game(s)",
+  partOne.SetResetEpoch(id, msg.epoch);
+  std::vector<std::string> done;
+  if (judged.roll) {
+    if (subject->IsOpen()) {
+      done.push_back("a player holds it open, its contents stand");
+    } else {
+      subject->ResetContents();
+      done.push_back(fmt::format("rolled again from its base's lists, {} "
+                                 "entries, sent to {} game(s)",
+                                 subject->GetInventory().entries.size(),
+                                 subject->GetActorListeners().size()));
+    }
+  }
+  if (judged.stand && actor) {
+    actor->RespawnFated();
+    done.push_back("its body stood at its placement");
+  }
+  if (judged.regrow) {
+    subject->SetHarvested(false);
+    done.push_back("its harvest back");
+  }
+  if (judged.forget) {
+    subject->SetScriptState(std::nullopt);
+    done.push_back("its script record dropped");
+  }
+  spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) at "
+               "epoch {}: {}",
                reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
-               msg.handler, msg.epoch, subject->GetInventory().entries.size(),
-               subject->GetActorListeners().size());
+               msg.handler, msg.epoch, fmt::join(done, "; "));
 }
 
 // a call's object argument and number, as the standing's rule reads them (a
@@ -7947,6 +7986,18 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
     return;
   }
 
+  // ADR-095 decision 1: a reset of a reference the server holds nothing of
+  // returns nothing, and its form is never loaded for it (a reset pass
+  // reaches every item of its cell)
+  if (at.record == 9 && shape.subject != 0x14 &&
+      !partOne.worldState.HoldsRecord(shape.subject)) {
+    spdlog::debug("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}): "
+                  "the server holds nothing of it; not recorded",
+                  reporter->GetFormId(), msg.cls, msg.fn, shape.subject,
+                  msg.caller, msg.handler);
+    return;
+  }
+
   // ADR-068 rung 5: inside an acting scope a seat's call names the
   // acting player's figure where its script named the player, by the
   // player's actor id; such an argument is taken only when it names a
@@ -8427,9 +8478,9 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   if (verdict.record == 8) {
     return RecordDestructionWrite(partOne, *reporter, msg, verdict, subject);
   }
-  // an owner's reset of a container: its record rolled again
+  // an owner's reset of its reference: its record returned to the reset
   if (verdict.record == 9) {
-    return RecordContentsReset(partOne, *reporter, msg, verdict, subject);
+    return RecordReset(partOne, *reporter, msg, verdict, subject);
   }
   if (verdict.record == 3) {
     uint32_t worldOrCell = 0;
@@ -13105,7 +13156,7 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
   if (aggressor->IsDead()) {
     // ADR-050 decision 3: the respawn that fixes a dead
     // player's state is a player's rule; a dead NPC's late swing is dropped
-    // and its respawn stays the fate's clock
+    // and it stands again at its cell's reset alone
     spdlog::debug(fmt::format(
       "{:x} actor is dead and can't attack{}", aggressor->GetFormId(),
       aggressor->IsCreatedAsPlayer() ? ". requesting respawn in order to fix "

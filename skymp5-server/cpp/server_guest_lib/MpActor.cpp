@@ -1074,17 +1074,6 @@ void MpActor::Enable()
     return;
   }
   MpObjectReference::Enable();
-  // a dead actor
-  // back in the world resumes its return. ScheduleFateRespawn stamps the
-  // day when the death left none (it died disabled: the clock runs from
-  // now) and keeps the death's own stamp otherwise (disabled while the body
-  // lay: the sweep dropped it, the hours still count from the death)
-  if (IsDead() && IsFateRespawned()) {
-    ScheduleFateRespawn();
-    spdlog::info("[verb:npc-fate] {:x} enabled dead: its return "
-                 "scheduled",
-                 GetFormId());
-  }
 }
 
 void MpActor::Disable()
@@ -3477,7 +3466,7 @@ void MpActor::RespawnWithDelay(bool shouldTeleport)
     return;
   }
   if (IsFateRespawned()) {
-    ScheduleFateRespawn();
+    StampFateDeath();
     return;
   }
   pImpl->isRespawning = true;
@@ -3522,9 +3511,8 @@ void MpActor::Respawn(bool shouldTeleport)
   pImpl->isRespawning = false;
 
   // the deaths: every respawn passes here,
-  // the sweep's, the console's Resurrect, the lab's respawn-ref; the body's
-  // stamp and its place in the due set end with it, so the next death
-  // counts from its own day
+  // its cell's reset's, the console's Resurrect, the lab's respawn-ref; the
+  // body's stamp ends with it, so the next death counts from its own day
   // every stand-up ends the death the host's dead-sample stamp belonged to,
   // and the pending start that
   // anchored its window: a stale start from this life would anchor the next
@@ -3548,10 +3536,6 @@ void MpActor::Respawn(bool shouldTeleport)
       [&](MpChangeForm& changeForm) { changeForm.fateDiedAt.reset(); },
       Mode::NoRequestSave);
   }
-  if (auto worldState = GetParent()) {
-    worldState->fateRespawnDue.erase(GetFormId());
-  }
-
   RespawnEvent respawnEvent(this, shouldTeleport);
   respawnEvent.Fire(GetParent());
 }
@@ -3642,19 +3626,16 @@ bool MpActor::IsFateRespawned() const
   return !IsCreatedAsPlayer();
 }
 
-void MpActor::ScheduleFateRespawn()
+void MpActor::StampFateDeath()
 {
   auto worldState = GetParent();
   if (!worldState) {
     return;
   }
-  pImpl->isRespawning = true;
   // the death stamps the day once; a dead body loaded from the record (a
   // restart, MpActor::ApplyChangeForm's "respawning dead actor") passes here
-  // again with the day already held, and says so: one line for both
-  // counted "died at day" twice across a restart for one
-  // death, the clock unchanged. The load's line is its own, the death's
-  // line counts deaths alone
+  // again with the day already held, and says so: the load's line is its
+  // own, the death's line counts deaths alone
   const bool loaded = ChangeForm().fateDiedAt.has_value();
   if (!loaded) {
     const float day =
@@ -3680,16 +3661,14 @@ void MpActor::ScheduleFateRespawn()
     }
     return;
   }
-  const float hours = worldState->FateRespawnHours();
-  worldState->fateRespawnDue.insert(GetFormId());
   if (loaded) {
     spdlog::info("[verb:npc-fate] {:x} lies dead since day {:.4f} (loaded "
-                 "from the record); the body lies until day {:.4f} ({} h)",
-                 GetFormId(), diedAt, diedAt + hours / 24.f, hours);
+                 "from the record); the body lies until its cell's reset",
+                 GetFormId(), diedAt);
   } else {
     spdlog::info("[verb:npc-fate] {:x} died at day {:.4f}; the body lies "
-                 "until day {:.4f} ({} h)",
-                 GetFormId(), diedAt, diedAt + hours / 24.f, hours);
+                 "until its cell's reset",
+                 GetFormId(), diedAt);
   }
 }
 

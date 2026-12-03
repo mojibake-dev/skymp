@@ -447,13 +447,16 @@ pub enum RecordKind {
     /// the object's sequence, and served with the record. R2: recorded as
     /// the owner's script made it.
     Destruction,
-    /// An owner's reset of a container (ADR-095 decision 4, ADR-068): the
-    /// cell's host's ObjectReference.Reset, a script's or the cell's reset
-    /// pass's, rolls the container's record again from its base's lists for a
-    /// base that respawns, once per grant (wire-rules contents' `reset`). A
-    /// container's, its cell's host's at the epoch; every game that watches
-    /// it hears the record. R0: the server rolls it.
-    Contents,
+    /// An owner's reset of its reference (ADR-095 decisions 1 and 4,
+    /// ADR-068): the cell's host's ObjectReference.Reset, a script's or the
+    /// cell's reset pass's, returns what the server records of the reference
+    /// to what its cell's reset makes of it, once per grant (wire-rules
+    /// reset's `judge`): a container whose base respawns rolled again from
+    /// its base's lists (R0), a dead NPC stood at its placement, a harvested
+    /// flora or a taken item back, its script record dropped. Any reference's,
+    /// its cell's host's at the epoch (an actor's simulator's while one
+    /// simulates it); every game that watches it hears the record.
+    Reset,
 }
 
 impl RecordKind {
@@ -473,7 +476,7 @@ impl RecordKind {
             RecordKind::AiVariables => 6,
             RecordKind::WorldForm => 7,
             RecordKind::Destruction => 8,
-            RecordKind::Contents => 9,
+            RecordKind::Reset => 9,
         }
     }
 }
@@ -1675,9 +1678,6 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
             Err(refusal(Code::Row, "the subject is no actor: an AI variable row is an NPC's".to_owned()))
         }
         (RecordKind::Destruction, SubjectKind::Actor) => Err(refusal(Code::Row, "the subject is an actor: a destruction row is a world object's".to_owned())),
-        (RecordKind::Contents, SubjectKind::Actor | SubjectKind::WorldObject | SubjectKind::Record) => {
-            Err(refusal(Code::Row, "the subject is no container: a contents row is a container's".to_owned()))
-        }
         (_, SubjectKind::Actor) if facts.owner != 0 => {
             if facts.owner == facts.sender {
                 Ok(())
@@ -1686,11 +1686,11 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
             }
         }
         (RecordKind::Standing | RecordKind::AiVariables, SubjectKind::Actor) => Err(refusal(Code::Owner, format!("nobody simulates {subject:x}"))),
-        (RecordKind::RefState | RecordKind::Placement, SubjectKind::Actor) => hosts_at_epoch(facts, facts.host, facts.host_epoch, UNSIMULATED),
-        (RecordKind::RefState | RecordKind::Placement | RecordKind::Destruction, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
-            hosts_at_epoch(facts, facts.owner, facts.owner_epoch, placed)
-        }
-        (RecordKind::Contents, SubjectKind::DoorOrContainer) => hosts_at_epoch(facts, facts.owner, facts.owner_epoch, placed),
+        (RecordKind::RefState | RecordKind::Placement | RecordKind::Reset, SubjectKind::Actor) => hosts_at_epoch(facts, facts.host, facts.host_epoch, UNSIMULATED),
+        (
+            RecordKind::RefState | RecordKind::Placement | RecordKind::Destruction | RecordKind::Reset,
+            SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer,
+        ) => hosts_at_epoch(facts, facts.owner, facts.owner_epoch, placed),
         // judged above, its subject alone, and its cause alone
         (RecordKind::PlayerOwn | RecordKind::Marker, _) => Ok(()),
     }
@@ -3368,7 +3368,7 @@ mod tests {
                 // reporter's own player for a player's own)
                 assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::State, Subject::SelfRef, Audience::Nobody, Relay::Never), "{name}");
                 assert!(
-                    matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables | RecordKind::Destruction | RecordKind::Contents),
+                    matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables | RecordKind::Destruction | RecordKind::Reset),
                     "{name}"
                 );
             } else {
@@ -3518,7 +3518,7 @@ mod tests {
         // an owner's writes to its reference's destruction: SetDestroyed in
         // its old place, ClearDestruction appended
         assert_eq!(records(RecordKind::Destruction), ["SetDestroyed", "ClearDestruction"]);
-        assert_eq!(records(RecordKind::Contents), ["Reset"]);
+        assert_eq!(records(RecordKind::Reset), ["Reset"]);
         assert_eq!((row_index("ObjectReference", "SetDestroyed"), row_index("ObjectReference", "ClearDestruction")), (Some(20), Some(67)));
         // rung 4's seven are appended: every earlier row keeps its place
         assert_eq!(row_index("ObjectReference", "ApplyHavokImpulse"), Some(33));
@@ -4317,37 +4317,42 @@ mod tests {
     // 0x383a3 (PNAM MS13 0x39645), whose SF_MS13CamillaStage10Scene_000383A3
     // names BleakFallsMapMarker 0x16232 (base 0x10), by Skyrim.esm's VMAD
     // and NAME fields
-    mod contents_reset {
+    mod reference_reset {
         use super::*;
 
         #[test]
-        fn an_owners_reset_is_a_live_state_row_kept_as_the_contents_record() {
+        fn an_owners_reset_is_a_live_state_row_kept_as_the_reset_record() {
             let r = row("ObjectReference", "Reset");
             assert_eq!(
                 r.map(|r| (r.kind, r.subject, r.owner, r.relay, r.keep, r.staged)),
-                Some((Kind::State, Subject::SelfRef, Owner::Asked, Relay::Never, Keep::Record(RecordKind::Contents), false))
+                Some((Kind::State, Subject::SelfRef, Owner::Asked, Relay::Never, Keep::Record(RecordKind::Reset), false))
             );
-            assert!(r.is_some_and(|r| matches!(channel_of(r), Ok(Channel::Record(RecordKind::Contents)))));
-            assert_eq!(RecordKind::Contents.code(), 9);
+            assert!(r.is_some_and(|r| matches!(channel_of(r), Ok(Channel::Record(RecordKind::Reset)))));
+            assert_eq!(RecordKind::Reset.code(), 9);
             // a cell's Reset stays its seat's own
             assert!(row("Cell", "Reset").is_some_and(|r| r.keep == Keep::Nothing));
         }
 
         #[test]
-        fn the_hosts_reset_of_a_container_is_recorded_and_no_other_subject_or_reporter_is() {
+        fn the_hosts_reset_of_any_reference_is_recorded_and_no_other_reporters_is() {
             let mut s = ScriptCalls::default();
             let reset = row("ObjectReference", "Reset");
             // the Temple's bandit chest, a container in a cell its host runs at epoch 3
             let chest = Facts { kind: SubjectKind::DoorOrContainer, ..hosted(0x371e9) };
             // its one parameter, the target to move to, unread
-            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &chest, 0)).2, RecordKind::Contents);
-            // the record is rolled by its owner's word alone
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &chest, 0)).2, RecordKind::Reset);
+            // the record is reset by its owner's word alone
             assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { sender: GUEST, ..chest }, 0)), Some(Code::Owner));
             assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { epoch: 2, ..chest }, 0)), Some(Code::Owner));
-            // no world object, placement or actor holds contents
-            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &hosted(0x9b0fb), 0)), Some(Code::Row));
-            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { kind: SubjectKind::Record, ..hosted(0x23358) }, 0)), Some(Code::Row));
-            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &simulated(0x380b3), 0)), Some(Code::Row));
+            // a world object's, a placement's, a simulated actor's and a dead
+            // body's nobody simulates are their owners' as well: the cell's
+            // host at its epoch, or the actor's simulator
+            let body = Facts { owner: 0, dead: true, ..simulated(0x380b3) };
+            for subject in [hosted(0x9b0fb), Facts { kind: SubjectKind::Record, ..hosted(0x23358) }, simulated(0x380b3), body] {
+                assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &subject, 0)).2, RecordKind::Reset);
+                assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { sender: GUEST, ..subject }, 0)), Some(Code::Owner));
+            }
+            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { host_epoch: 2, ..body }, 0)), Some(Code::Owner));
         }
     }
 

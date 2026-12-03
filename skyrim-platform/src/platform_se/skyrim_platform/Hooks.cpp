@@ -1943,7 +1943,8 @@ void EndInterruptPackageReplacement(RE::Actor* a_actor, bool a_skipDialogue)
 {
   if (a_actor &&
       CrimeClaim::RefusesInterruptEnd(Puppets::Is(a_actor->formID),
-                                      PendingCrimeClaim(a_actor->formID))) {
+                                      PendingCrimeClaim(a_actor->formID),
+                                      false)) {
     const std::uint64_t n = ++g_endInterruptRefused;
     if (n <= 5 || n % 100 == 0) {
       logger::info("[verb:guest-witness] {:x}: an interrupt package's end "

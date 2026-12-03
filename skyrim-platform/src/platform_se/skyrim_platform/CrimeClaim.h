@@ -48,9 +48,13 @@ inline bool ClaimsAtAlarm(bool isPuppet, bool criminalIsThisPlayer)
 // refused: a puppet this game claimed at its alarm keeps the package the
 // alarm put on it until the claim's promote, whatever ends it meanwhile (a
 // quest's alias applied at its promote task, 24011; ReferenceAlias.ForceRefTo,
-// 55288)
-inline bool RefusesInterruptEnd(bool isPuppet, bool pendingCrimeClaim)
+// 55288). insideCrimePath: the call is made on a thread inside this game's
+// own crime path (Actor::StealAlarm 37422, the steal warning 37556, the crime
+// reaction 37554, the crime handed to a witness's process 39557)
+inline bool RefusesInterruptEnd(bool isPuppet, bool pendingCrimeClaim,
+                                bool insideCrimePath)
 {
+  (void)insideCrimePath;
   return isPuppet && pendingCrimeClaim;
 }
 

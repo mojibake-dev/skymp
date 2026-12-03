@@ -73,8 +73,8 @@ TEST_CASE("An interrupt package's end on a puppet pending a crime claim is "
           "refused until its promote and runs on any other actor",
           "[CrimeClaim]")
 {
-  REQUIRE(CrimeClaim::RefusesInterruptEnd(true, true));
-  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(true, false));
-  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(false, true));
-  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(false, false));
+  REQUIRE(CrimeClaim::RefusesInterruptEnd(true, true, false));
+  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(true, false, false));
+  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(false, true, false));
+  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(false, false, false));
 }

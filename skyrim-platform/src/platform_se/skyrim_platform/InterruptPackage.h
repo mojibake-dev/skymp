@@ -13,7 +13,27 @@ namespace InterruptPackage {
 template <class Procedure>
 bool Is(Procedure procedure)
 {
-  (void)procedure;
-  return false;
+  switch (procedure) {
+    case Procedure::kActivate:
+    case Procedure::kAlarm:
+    case Procedure::kFlee:
+    case Procedure::kTrespass:
+    case Procedure::kSpectator:
+    case Procedure::kReactToDead:
+    case Procedure::kDoNothing:
+    case Procedure::kInGameDialogue:
+    case Procedure::kSurface:
+    case Procedure::kAvoidPlayer:
+    case Procedure::kReactToDestroyedObject:
+    case Procedure::kReactToGrenadeOrMine:
+    case Procedure::kStealWarning:
+    case Procedure::kPickPocketWarning:
+    case Procedure::kMovementBlocked:
+    case Procedure::kVampireFeed:
+    case Procedure::kCannibal:
+      return true;
+    default:
+      return false;
+  }
 }
 }

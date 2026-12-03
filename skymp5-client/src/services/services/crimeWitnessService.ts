@@ -16,13 +16,15 @@ const hex = (n: number) => n.toString(16);
 // this game hands this
 // player's crime to every high-process actor it asks, and each reacts only on
 // the game whose engine runs it, so a copy here that saw the crime would
-// never react. At each poll the platform scans this game's copies among the
-// high-process actors (takeCrimeWitnesses, CrimeClaim.h): one holding this
-// player's crime, or a guard whose arrest-on-sight test of this wanted player
-// answers yes, whose host last relayed seeing this player, is claimed once
-// through the claims' outbox; the server grants it on the host's own word
-// that it sees this player, and the word promotes it here, where its
-// engine's reaction runs against this player: the owner's warning, a guard's
+// never react. At each poll the platform answers the copies to claim
+// (takeCrimeWitnesses, CrimeClaim.h): each one this game's alarm handed this
+// player's crime to (claimed at the alarm, the interrupt package it put there
+// held until the promote), or a guard whose arrest-on-sight test of this
+// wanted player answers yes and whose host last relayed seeing this player;
+// each is claimed once through the claims' outbox, the server grants it, and
+// the word promotes it here, where its engine runs the package the alarm put
+// on it against this player (a copy running an interrupt package is not
+// placed at its promote, hostPuppet.ts): the owner's warning, a guard's
 // approach and the crime's dialogue. A witness is released when it holds no
 // crime, runs no warning or alarm package, fights nothing and is in no
 // dialogue with this player for 10 s (CrimeWitnessClaims.quietMs). A new connection forgets the claims (the

@@ -2,6 +2,7 @@
 #include "ActRoute.h"
 #include "ActingScope.h"
 #include "CallNativeApi.h"
+#include "ContainerReset.h"
 #include "EventsApi.h"
 #include "FigureCombat.h"
 #include "FileUtils.h"
@@ -34,12 +35,14 @@
 #include <RE/O/Object.h>
 #include <RE/O/ObjectTypeInfo.h>
 #include <RE/P/PackUnpack.h>
+#include <RE/S/ScriptEventSourceHolder.h>
 #include <RE/S/Stack.h>
 #include <RE/S/StackFrame.h>
 #include <RE/T/TESForm.h>
 #include <RE/T/TESObjectCELL.h>
 #include <RE/T/TESObjectREFR.h>
 #include <RE/T/TESQuest.h>
+#include <RE/T/TESResetEvent.h>
 #include <RE/T/TypeInfo.h>
 #include <RE/V/Variable.h>
 #include <RE/V/VirtualMachine.h>
@@ -48,6 +51,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fmt/format.h>
 #include <intrin.h>
@@ -250,7 +254,8 @@ enum class RecordRow : std::uint8_t
   Marker,
   AiVariables,
   WorldForm,
-  Destruction
+  Destruction,
+  Contents
 };
 
 // ADR-068 (traps follow the interaction;
@@ -4818,6 +4823,12 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
       case 8:
         info.record = RecordRow::Destruction;
         break;
+      // an owner's reset of a container (ADR-095 decision 4), batched from
+      // the game that owns the container: a script's Reset, or the reset
+      // pass's (QueueContainerReset)
+      case 9:
+        info.record = RecordRow::Contents;
+        break;
       default:
         break;
     }
@@ -4925,7 +4936,7 @@ bool LoadRows()
         wire.kind > SKYMP_NATIVE_KIND_CREATE ||
         wire.subject > SKYMP_NATIVE_SUBJECT_ARG0_METHOD ||
         wire.keep > SKYMP_NATIVE_KEEP_LOOK ||
-        (coded ? wire.record < 1 || wire.record > 8 : wire.record != 0) ||
+        (coded ? wire.record < 1 || wire.record > 9 : wire.record != 0) ||
         wire.look > SKYMP_NATIVE_LOOK_ONLY ||
         wire.hook > SKYMP_NATIVE_HOOK_LAST ||
         wire.scoped > SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER) {
@@ -4982,6 +4993,8 @@ const char* CrossingNote(const RowInfo& info)
       return ", batched on every seat (a write to a form nobody owns)";
     case RecordRow::Destruction:
       return ", batched (an owner's destruction write row)";
+    case RecordRow::Contents:
+      return ", batched (an owner's reset of a container)";
     case RecordRow::None:
       break;
   }
@@ -6221,4 +6234,80 @@ void ScriptNatives::InstallHooks()
                     compareAddress - gameBase);
     }
   }
+}
+
+namespace {
+// the Reset row's index (ObjectReference.Reset, a live record row keeping
+// an owner's reset of a container), kRowCount when the table binds none
+std::size_t g_resetRow = kRowCount;
+
+// the engine's reset event, sent by the reset pass's visitor (19286) for
+// each reference it reset (19365, through ScriptEventSourceHolder's reset
+// source, ScriptEventSourceHolder.h:98): a container this game owns for the
+// record is queued as its owner's ObjectReference.Reset in this frame's
+// batch, its caller the reset pass, so the server rolls the container's
+// record again (ADR-095 decision 4). The platform's own "reset" event
+// (EventHandler.cpp) stays off: its sink answers kStop, which would end the
+// event for every sink after it, the VM's OnReset among them. Filtered here,
+// so nothing crosses for the pass's other references
+class ContainerResetSink final : public RE::BSTEventSink<RE::TESResetEvent>
+{
+public:
+  static ContainerResetSink* GetSingleton()
+  {
+    static ContainerResetSink sink;
+    return &sink;
+  }
+
+  RE::BSEventNotifyControl ProcessEvent(
+    const RE::TESResetEvent* a_event,
+    RE::BSTEventSource<RE::TESResetEvent>*) override
+  {
+    const RE::TESObjectREFR* ref = a_event ? a_event->object.get() : nullptr;
+    const RE::TESBoundObject* base = ref ? ref->GetBaseObject() : nullptr;
+    // a game-file container alone: a created one (0xff000000 and up) is a
+    // mirror of a server copy, whose record is the server's own
+    if (!base || ref->formID >= 0xff000000 || g_resetRow >= kRowCount) {
+      return RE::BSEventNotifyControl::kContinue;
+    }
+    if (!ContainerReset::Queues(static_cast<std::uint8_t>(base->GetFormType()),
+                                OwnedForRecord(ref, false))) {
+      return RE::BSEventNotifyControl::kContinue;
+    }
+    const RowInfo& info = g_rows[g_resetRow];
+    QueuedCall call;
+    call.row = g_resetRow;
+    call.self = ref->formID;
+    call.latent = info.latent;
+    // its one parameter, the target to move to, unread (Null)
+    call.argCount = info.params;
+    call.caller = "ResetPass";
+    call.handler = "Reset";
+    QueueCall(std::move(call));
+    return RE::BSEventNotifyControl::kContinue;
+  }
+};
+}
+
+void ScriptNatives::InstallContainerResetSink()
+{
+  for (std::size_t row = 0; row < kRowCount; ++row) {
+    if (g_rows[row].fn && g_rows[row].record == RecordRow::Contents &&
+        !std::strcmp(g_natives[row].cls, "ObjectReference") &&
+        !std::strcmp(g_natives[row].fn, "Reset")) {
+      g_resetRow = row;
+    }
+  }
+  auto* holder = RE::ScriptEventSourceHolder::GetSingleton();
+  if (!holder || g_resetRow >= kRowCount) {
+    logger::error("[verb:cell-reset] no container reset sink: {}",
+                  holder
+                    ? "the table binds no Reset row keeping a container's "
+                      "contents"
+                    : "no script event source holder");
+    return;
+  }
+  holder->AddEventSink<RE::TESResetEvent>(ContainerResetSink::GetSingleton());
+  logger::info("[verb:cell-reset] container reset sink installed: a reset "
+               "container this game owns is queued as its owner's Reset");
 }

@@ -1759,6 +1759,18 @@ void MpObjectReference::RemoveAllItems(MpObjectReference* target)
   RemoveItems(prevInv.entries, target);
 }
 
+void MpObjectReference::ResetContents()
+{
+  EditChangeForm([&](MpChangeFormREFR& changeForm) {
+    changeForm.inv = Inventory();
+    changeForm.nextRelootDatetime = 0;
+  });
+  RelootContainer();
+  SendMessageToActorListeners(
+    CreatePropertyMessage_(this, "inventory", GetInventory().ToJson().dump()),
+    true);
+}
+
 void MpObjectReference::RelootContainer()
 {
   EditChangeForm(

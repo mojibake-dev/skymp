@@ -21,6 +21,7 @@
 #include <set>
 #include <simdjson.h>
 #include <spdlog/logger.h>
+#include <unordered_map>
 
 namespace skymp::rules {
 struct RestSettings;    // wire-bridge's (ADR-020), opaque here
@@ -1699,6 +1700,19 @@ public:
   static constexpr int64_t kStaleHostMs = 4'000;
   // Who hosts `cell` (hosted false while nobody; the epoch kept).
   skymp::rules::CellHost GetCellHost(uint32_t cell) const;
+  // ADR-095 decision 4: the grant epoch at which a container's record was
+  // last rolled by its cell's reset (0 for never), the once-per-grant bound
+  // of wire-rules contents' `reset`. In memory alone: a restart's next grant
+  // rolls it again, as the engine's next reset would
+  uint32_t GetContentsResetEpoch(uint32_t refrId) const
+  {
+    const auto it = contentsResetEpochs.find(refrId);
+    return it == contentsResetEpochs.end() ? 0 : it->second;
+  }
+  void SetContentsResetEpoch(uint32_t refrId, uint32_t epoch)
+  {
+    contentsResetEpochs[refrId] = epoch;
+  }
   // `mp host`: how `cell`'s current
   // grant came, by the rule the lab reads the cell-host lines with
   // (a cell's last grant): "fresh" when it came with
@@ -1832,6 +1846,8 @@ public:
   static MessageSerializer& GetMessageSerializerInstance();
 
 private:
+  std::unordered_map<uint32_t, uint32_t> contentsResetEpochs;
+
   // the hold behind OnActorSighting: `reporter`'s sighting of `refrId` in
   // `cell`, which has no host yet (ReplayHeldSightings above)
   void HoldSighting(uint32_t reporter, uint32_t cell, uint32_t refrId,

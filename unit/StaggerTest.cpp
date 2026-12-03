@@ -87,6 +87,7 @@ void Hit(PartOne& p, bool power, bool bash)
   hit.data.aggressor = 0x14;
   hit.data.target = kVictim;
   hit.data.source = kIronSword;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   hit.data.isPowerAttack = power;
   hit.data.isBashAttack = bash;
   p.GetActionListener().OnHit(raw, hit);

@@ -578,10 +578,10 @@ private:
   void OnSpellHit(MpActor* aggressor, MpObjectReference* targetRef,
                   const HitData& hitData, float magnitudeScale = 1.f,
                   bool dualCast = false, bool reached = false);
-  // damageMult: a claimed arrow's draw power,
-  // 1 for every other hit
+  // ADR-093: the damage is the number the hitter's
+  // engine computed (hitData.damage), recorded as it came
   void OnWeaponHit(MpActor* aggressor, MpObjectReference* targetRef,
-                   HitData hitData, bool isUnarmed, float damageMult = 1.f);
+                   HitData hitData, bool isUnarmed);
 
   void GrantRested(MpActor& actor, uint64_t durationMs);
   // AddToMap on its client for each marker

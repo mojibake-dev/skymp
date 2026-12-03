@@ -634,6 +634,9 @@ declare module "skyrimPlatform" {
     function cellGridOf(cellId: number): { world: number; x?: number; y?: number } | null;
     function ownHeadParts(): { seq: number; race: number; flagged: boolean; hasOverlays: boolean; overlayCount: number; overlay: boolean; parts: number[] } | null;
     function setEngineDamageCut(on: boolean): void;
+    // ADR-093: the damage the engine handed its writer for the pair's newest weapon hit and the share of the hit it saw
+    // blocked, taken once, or null
+    function takeHitNumber(aggressorFormId: number, targetFormId: number): { damage: number; blockedShare: number } | null;
     // ADR-028: whether DamageActor's replacement went in, the player's cut of another actor's damage with it
     function isDamageActorReplaced(): boolean;
     // ADR-052: the player's activation of its crosshair pick on the game thread

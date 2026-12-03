@@ -97,6 +97,7 @@ void HitSelf(PartOne& p, MpActor& ac)
   hit.data.target = 0x14;
   hit.data.aggressor = 0x14;
   hit.data.source = kDagger;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   ac.SetLastHitTime(kActor, std::chrono::steady_clock::now() - 10s);
   p.GetActionListener().OnHit(raw, hit);
 }

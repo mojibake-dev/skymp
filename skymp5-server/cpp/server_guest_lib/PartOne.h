@@ -12,7 +12,6 @@
 #include "ServerState.h"
 #include "SpellCastData.h"
 #include "WorldState.h"
-#include "formulas/IDamageFormula.h"
 #include "libespm/Loader.h"
 #include <functional>
 #include <memory>
@@ -79,7 +78,6 @@ public:
   ~PartOne();
 
   void SetSendTarget(Networking::ISendTarget* sendTarget);
-  void SetDamageFormula(std::unique_ptr<IDamageFormula> dmgFormula);
   void AddListener(std::shared_ptr<Listener> listener);
   bool IsConnected(Networking::UserId userId) const;
   void Tick();
@@ -133,9 +131,6 @@ public:
   AnimationSystem animationSystem;
 
   PartOneSendTargetWrapper& GetSendTarget() const;
-
-  float CalculateDamage(const MpActor& aggressor, const MpActor& target,
-                        const HitData& hitData) const;
 
   // Charge a player's actor a move of `ground` units over the ground; true
   // when its budget covers it
@@ -1722,9 +1717,6 @@ public:
   // The follow switched off (server setting cellFollow false): a move into
   // an unhosted cell is refused, as it was before the follow.
   void SetFollowEnabled(bool enabled);
-
-  float CalculateDamage(const MpActor& aggressor, const MpActor& target,
-                        const SpellCastData& spellCastData) const;
 
   void NotifyGamemodeApiStateChanged(
     const GamemodeApi::State& newState) noexcept;

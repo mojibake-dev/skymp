@@ -1,4 +1,7 @@
 #pragma once
+#include "HitNumber.h"
+#include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -27,5 +30,12 @@ GetBoundNatives();
 // the seam's read-back at its first parked call
 std::pair<std::uintptr_t, std::uintptr_t> AddItemFunctorSlotWas();
 bool AddItemFunctorSlotHolds();
+
+// ADR-093: the damage the engine handed its writer for
+// the newest weapon hit of `attacker` on `victim` (form ids) in the last two
+// seconds, with the share of the hit it saw blocked, taken once
+// (HitNumber.h); nothing for no such hit or before the hook went in
+std::optional<HitNumber::Number> TakeHitNumber(std::uint32_t attacker,
+                                               std::uint32_t victim);
 
 }

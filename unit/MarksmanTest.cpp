@@ -85,7 +85,9 @@ void Shoot(PartOne& p, float power = 1.f, bool launch = false,
 
 // the shooter's arrow on the target, the weapon's cooldown long past so only
 // the shot can refuse it
-void ArrowHits(PartOne& p, MpActor& shooter)
+// an arrow of the shot hits, with the damage its shooter's engine computed
+// (its draw in it; ADR-093)
+void ArrowHits(PartOne& p, MpActor& shooter, float damage = 25.f)
 {
   shooter.SetLastHitTime(kTarget, std::chrono::steady_clock::now() - 10s);
   RawMessageData raw;
@@ -94,6 +96,7 @@ void ArrowHits(PartOne& p, MpActor& shooter)
   hit.data.aggressor = 0x14;
   hit.data.target = kTarget;
   hit.data.source = kLongBow;
+  hit.data.damage = damage;
   p.GetActionListener().OnHit(raw, hit);
 }
 
@@ -330,8 +333,7 @@ TEST_CASE("A player's arrow hits only as a recorded shot, once, against the "
   REQUIRE(target.GetChangeForm().actorValues.healthPercentage == 1.f);
 
   // the shot, then its hit, arriving together as after a resend (300 units
-  // in no time, within the rule's skew): the test's damage formula's 25 out
-  // of 250
+  // in no time, within the rule's skew): its engine's 25 out of 250
   Shoot(p);
   ArrowHits(p, shooter);
   REQUIRE(target.GetChangeForm().actorValues.healthPercentage ==
@@ -345,7 +347,9 @@ TEST_CASE("A player's arrow hits only as a recorded shot, once, against the "
   Leave(p);
 }
 
-TEST_CASE("A player's arrow hits at its shot's draw power", "[Marksman][espm]")
+TEST_CASE("A player's arrow at half draw takes its engine's number, which "
+          "holds the draw",
+          "[Marksman][espm]")
 {
   PartOne& p = GetPartOne();
   auto& shooter = Range(p, true);
@@ -354,9 +358,9 @@ TEST_CASE("A player's arrow hits at its shot's draw power", "[Marksman][espm]")
   record.bases = { { 24, 250.f } };
   REQUIRE(target.SetActorValueRecord(record));
 
-  // a half draw: half the test's damage formula's 25 out of 250
+  // a half draw: the engine's 12.5 out of 250, the server scaling nothing
   Shoot(p, 0.5f);
-  ArrowHits(p, shooter);
+  ArrowHits(p, shooter, 12.5f);
   REQUIRE(target.GetChangeForm().actorValues.healthPercentage ==
           Catch::Approx(0.95f));
 

@@ -7,10 +7,12 @@
 # both stacks take it, the items being in its inventory). At 3 s c1 shoots
 # (PlayerBowShot with its aim): both stacks take an arrow; the fixed one also
 # tells c2 the shot to draw (ArrowShot). At 3.2 s the arrow hits c2: both
-# stacks take the hit, the fixed one with the arrow's damage (8) on the bow's
-# (6), so the health c2 is told differs. At 4.2 s c1 claims a second hit
-# from the same arrow, past the bow's 0.77 s hit cooldown (its DNAM speed
-# 1.0): the legacy server takes it, the fixed one refuses it (E_HIT_NO_SHOT).
+# stacks take the hit, the fixed one with the damage c1's game computed for
+# it (ADR-093), the bow's 6 and the arrow's 8 at the full draw, 12.992, the
+# legacy one with the bow's alone, so the health c2 is told differs. At 4.2 s
+# c1 claims a second hit from the same arrow, with the same number, past the
+# bow's 0.77 s hit cooldown (its DNAM speed 1.0): the legacy server takes it,
+# the fixed one refuses it (E_HIT_NO_SHOT).
 # At 4.5 s c1 shoots from a HuntingBow (0x13985, 80261) it does not hold: the
 # legacy server takes an arrow for it, the fixed one refuses the shot
 # (E_SHOT_EQUIPMENT). c2 steps again at 3.5 s of its own (5 s of c1's), so
@@ -28,8 +30,8 @@ steps:
   - {client: c1, at_ms: 2300, send: {t: 12, data: {t: 12, commandName: additem, args: [20, 80253, 10]}}}
   - {client: c1, at_ms: 2600, send: {t: 5, idx: 2, data: {inv: {entries: [{baseId: 243042, count: 1, worn: true}, {baseId: 80253, count: 10, worn: true}]}, numChanges: 1}}}
   - {client: c1, at_ms: 3000, send: {t: 22, idx: 2, weaponId: 243042, ammoId: 80253, power: 1, isSunGazing: false, aimAngle: 0.125, aimHeading: 1.5, hasLaunch: false, originX: 0, originY: 0, originZ: 0, launchAngleX: 0, launchAngleZ: 0}}
-  - {client: c1, at_ms: 3200, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 243042, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0}}}
-  - {client: c1, at_ms: 4200, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 243042, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0}}}
+  - {client: c1, at_ms: 3200, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 243042, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0, damage: 12.992}}}
+  - {client: c1, at_ms: 4200, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 243042, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0, damage: 12.992}}}
   - {client: c1, at_ms: 4500, send: {t: 22, idx: 2, weaponId: 80261, ammoId: 80253, power: 1, isSunGazing: false, aimAngle: 0.125, aimHeading: 1.5, hasLaunch: false, originX: 0, originY: 0, originZ: 0, launchAngleX: 0, launchAngleZ: 0}}
   - {client: c2, at_ms: 0, move: {dx: 50}}
   - {client: c2, at_ms: 3500, move: {dx: 60}}
@@ -68,7 +70,7 @@ divergences:
     msg: {t: 16, data: {health: 0.8700799942016602}}
     legacy: 0
     wire: 1
-    reason: the fixed server's one hit counts the bow's damage and the arrow's (6 and 8), 13 percent
+    reason: the fixed server's one hit takes c1's game's number, the bow's damage and the arrow's at the full draw (6 and 8, 12.992), 13 percent
   - client: c1
     msg: {t: 28, inventory: {entries: [{baseId: 10, count: 10}, {baseId: 15, count: 140}, {baseId: 77382, count: 1}, {baseId: 77385, count: 1}, {baseId: 77387, count: 1}, {baseId: 77389, count: 1}, {baseId: 77494, count: 1}, {baseId: 77495, count: 1}, {baseId: 79760, count: 1}, {baseId: 80253, count: 31}, {baseId: 80254, count: 1}, {baseId: 120044, count: 2}, {baseId: 236362, count: 2}, {baseId: 243042, count: 2}, {baseId: 256733, count: 5}, {baseId: 256736, count: 5}, {baseId: 256741, count: 5}, {baseId: 256810, count: 1}, {baseId: 256819, count: 1}, {baseId: 1017598, count: 1}]}}
     legacy: 1

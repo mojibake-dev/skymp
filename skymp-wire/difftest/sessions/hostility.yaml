@@ -1,7 +1,9 @@
 # difftest hostility (M1, ADR-023): c1
 # and c2 are new characters (profiles 9 and 10, actors 0xff000002 and
 # 0xff000003: see melee-reach); c2 steps 50 units off the spawn and c1 hits
-# it bare-handed twice, 2 s apart. Both servers take both hits. The fixed
+# it bare-handed twice, 2 s apart, each hit carrying the damage c1's game
+# computed (ADR-093), 3.712, the legacy server's own for it, so the health
+# c2 is told agrees. Both servers take both hits. The fixed
 # server tells c2's game once that c1 is hostile: an SpSnippet calling
 # Actor.StartCombat on c1's form, aimed at c2's own player (0x14 on that
 # client). The second hit is the same fight. The legacy server tells nobody.
@@ -12,8 +14,8 @@ clients:
   c1: {profile_id: 9}
   c2: {profile_id: 10}
 steps:
-  - {client: c1, at_ms: 3500, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 500, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0}}}
-  - {client: c1, at_ms: 5500, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 500, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0}}}
+  - {client: c1, at_ms: 3500, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 500, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0, damage: 3.712}}}
+  - {client: c1, at_ms: 5500, send: {t: 17, data: {aggressor: 20, target: 4278190083, source: 500, isBashAttack: false, isHitBlocked: false, isPowerAttack: false, isSneakAttack: false, projectile: 0, damage: 3.712}}}
   - {client: c2, at_ms: 0, move: {dx: 50}}
   - {client: c2, at_ms: 3500, move: {dx: 60}}
   - {client: c2, at_ms: 6500, move: {dx: 61}}

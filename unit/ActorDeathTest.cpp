@@ -944,6 +944,7 @@ void HitBy(PartOne& p, Networking::UserId user, uint32_t target)
   hit.data.aggressor = 0x14;
   hit.data.target = target;
   hit.data.source = 0x1f4; // bare hands, Skyrim.esm's Unarmed (HitTest's)
+  hit.data.damage = 25.f;  // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
 }
 }

@@ -1,0 +1,15 @@
+{
+  "data": {
+    "aggressor": 20,
+    "blockedShare": 0.25,
+    "damage": 16.5,
+    "isBashAttack": false,
+    "isHitBlocked": true,
+    "isPowerAttack": false,
+    "isSneakAttack": false,
+    "projectile": 0,
+    "source": 80254,
+    "target": 4278190083
+  },
+  "t": 17
+}

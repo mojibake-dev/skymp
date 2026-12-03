@@ -101,6 +101,7 @@ void Hits(PartOne& p, MpActor& shooter, uint32_t source)
   hit.data.aggressor = 0x14;
   hit.data.target = kVictim;
   hit.data.source = source;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
 }
 

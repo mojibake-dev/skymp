@@ -3679,21 +3679,15 @@ void InstallNativeFunctionCtorHook() noexcept
  * answer for an invulnerable one (nothing written, not dead), and calls the
  * original for every other actor. The hit event, the impact, the blood and
  * the stagger come earlier in the chain and are untouched. A figure is
- * known by the mark skymp5-client puts on every one at spawn,
- * attackDamageMult 0 (view/formView.ts), on a dynamic form id. The code
- * assumes the replacement's calling convention is
- * the function's (Windows x64: this in RCX, the float second argument in
- * XMM1, R8, R9B), and the figure's own hit reactions stay.
+ * known by its base, the Player record, on a dynamic form id
+ * (IsPlayerFigure, ScriptNatives.cpp). The replacement's calling convention
+ * is taken as the function's (Windows x64: this in RCX, the float second
+ * argument in XMM1, R8, R9B), and the figure's own hit reactions as staying.
  */
 namespace {
 bool IsFigureVictim(RE::Actor* actor)
 {
-  if (!actor || actor->formID < 0xFF000000) {
-    return false;
-  }
-  auto owner = actor->AsActorValueOwner();
-  return owner &&
-    owner->GetActorValue(RE::ActorValue::kAttackDamageMult) == 0.f;
+  return actor && IsPlayerFigure(*actor);
 }
 
 using DamageActorFn = bool (*)(RE::Actor* victim, float damage,
@@ -3725,6 +3719,13 @@ bool DamageActorReplacement(RE::Actor* victim, float damage,
   // spell placed, an owner that no longer resolves), is assumed.
   // Not under the NPC rules' lever below: the player's cut always held
   if (victim && victim->formID == 0x14 && attacker && attacker != victim) {
+    return false;
+  }
+  // ADR-093: a puppet here (an actor another game simulates) or another
+  // player's figure registers no hit on this game, its own game does, so its
+  // engine's damage is dropped whatever the victim
+  if (attacker && attacker != victim &&
+      (Puppets::Is(attacker->formID) || IsFigureVictim(attacker))) {
     return false;
   }
   // ADR-050 decision 2, deaths by the engine:

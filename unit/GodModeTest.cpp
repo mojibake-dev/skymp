@@ -84,6 +84,7 @@ void ArrowHits(PartOne& p, MpActor& shooter)
   hit.data.aggressor = 0x14;
   hit.data.target = kGod;
   hit.data.source = kLongBow;
+  hit.data.damage = 25.f; // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
 }
 

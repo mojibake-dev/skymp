@@ -319,6 +319,7 @@ TEST_CASE("A guest's hit on a scripted world object reaches the cell's host "
   hit.data.aggressor = 0x14;
   hit.data.target = kWeb;
   hit.data.source = 0x1f4; // bare hands, Skyrim.esm's Unarmed
+  hit.data.damage = 25.f;  // the hitter's engine's number (ADR-093)
   p.GetActionListener().OnHit(raw, hit);
   const auto toHost = EventsTo(p, 0, RelayedActivationMessage::kEventHit);
   REQUIRE(toHost.size() == 1);
@@ -344,6 +345,7 @@ TEST_CASE("A guest's melee hit on a scripted world object reaches the cell's "
   hit.data.aggressor = 0x14;
   hit.data.target = kWeb;
   hit.data.source = 0x1f4; // bare hands, Skyrim.esm's Unarmed
+  hit.data.damage = 25.f;  // the hitter's engine's number (ADR-093)
   hit.data.projectile = 0; // a swing, as the client reports one
   p.GetActionListener().OnHit(raw, hit);
   const auto toHost = EventsTo(p, 0, RelayedActivationMessage::kEventHit);

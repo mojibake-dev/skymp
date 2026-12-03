@@ -1062,6 +1062,9 @@ pub fn subject_of(row: &Row, self_id: u32, args: &[Arg]) -> Option<u32> {
             Some(Arg::Object(id)) => nameable(*id),
             _ => None,
         },
+        // a player's own row on no object (Game.TeachWord): its subject is
+        // the reporter's own player, whose act it is
+        Subject::Nothing if row.keep == Keep::Record(RecordKind::PlayerOwn) => Some(OWN_PLAYER),
         Subject::Nothing => None,
     }
 }
@@ -3270,10 +3273,10 @@ mod tests {
         // form nobody owns (a faction's relation, an actor base's essential
         // flag), appended, and ClearDestruction, an owner's write to its
         // reference's destruction, after them
-        assert_eq!(live().count(), 68);
+        assert_eq!(live().count(), 69);
         let own: Vec<(&str, &str)> = live().filter(|r| r.keep == Keep::Record(RecordKind::PlayerOwn)).map(|r| (r.cls, r.func)).collect();
         assert_eq!(own, crate::player_own::rows().collect::<Vec<_>>());
-        assert_eq!(own.len(), 9);
+        assert_eq!(own.len(), 10);
         assert!(own.iter().all(|(c, f)| crate::player_own::Row::of(c, f).is_some_and(|r| r.class() == *c)));
         assert_eq!((row_index("ObjectReference", "AddItem"), row_index("ObjectReference", "RemoveItem")), (Some(6), Some(7)));
         assert_eq!(row_index("Actor", "SetRace"), Some(43));
@@ -3316,6 +3319,10 @@ mod tests {
                 Kind::Local => Owner::Player,
                 Kind::Create => Owner::Creator,
                 Kind::Action | Kind::State if r.keep == Keep::Record(RecordKind::Placement) => Owner::Creator,
+                // a static native on no object kept as the player's own
+                // record (Game.TeachWord): its act is its player's, no
+                // subject to ask of
+                Kind::State if r.subject == Subject::Nothing && r.keep == Keep::Record(RecordKind::PlayerOwn) => Owner::Player,
                 Kind::Action | Kind::State => Owner::Asked,
             };
             assert_eq!(r.owner, owner, "{name}");
@@ -3352,7 +3359,10 @@ mod tests {
                 // record it is the owner step asks (record_owner: the cell's
                 // host for the ref state, the simulator for the standing, the
                 // reporter's own player for a player's own)
-                assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::State, Subject::SelfRef, Audience::Nobody, Relay::Never), "{name}");
+                // (a player's own static native on no object, Game.TeachWord,
+                // is its player's with no self: the subject Nothing)
+                let subject = if kind == RecordKind::PlayerOwn && r.subject == Subject::Nothing { Subject::Nothing } else { Subject::SelfRef };
+                assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::State, subject, Audience::Nobody, Relay::Never), "{name}");
                 assert!(
                     matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables | RecordKind::Destruction),
                     "{name}"
@@ -3402,9 +3412,10 @@ mod tests {
         );
         // the flip's nineteen state rows, the traps' three, the standing's six,
         // rung 5's seven player's own, the AI variables' SetActorValue and
-        // ClearDestruction, an owner's write to its reference's destruction;
-        // the two scene starts are creations, judged as state rows (channel_of)
-        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 37);
+        // ClearDestruction, an owner's write to its reference's destruction,
+        // and Game.TeachWord, the player's own word; the two scene starts are
+        // creations, judged as state rows (channel_of)
+        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 38);
         let creations: Vec<String> = live().filter(|r| r.kind == Kind::Create).map(|r| format!("{}.{}", r.cls, r.func)).collect();
         assert_eq!(creations, ["Scene.Start", "Scene.ForceStart"]);
         assert_eq!((row_index("Scene", "Start"), row_index("Scene", "ForceStart")), (Some(50), Some(51)));
@@ -3539,8 +3550,8 @@ mod tests {
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
         assert_eq!(TABLE.len(), 1411);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1343);
-        assert_eq!(TABLE.iter().position(|r| r.staged), Some(68));
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1342);
+        assert_eq!(TABLE.iter().position(|r| r.staged), Some(69));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());
         let mut longest = 0usize;
@@ -3560,12 +3571,10 @@ mod tests {
             assert_eq!(row_index(cls, func), None, "{cls}.{func}");
         }
         assert_eq!(INDEX.iter().filter(|&&x| x == NO_ROW).count(), INDEX.len().saturating_sub(TABLE.len()));
-        // Game.TeachWord, staged: the word wall's grant, refused by its row
-        // with no rate spent on the record budget
+        // Game.TeachWord, live: the word a script teaches, the player's own
+        // record (wall_word below)
         let teach = row("Game", "TeachWord");
-        assert_eq!(teach.map(|r| (r.kind, r.owner, r.staged)), Some((Kind::State, Owner::Player, true)));
-        let refused = teach.and_then(|r| channel_of(r).err());
-        assert!(refused.is_some_and(|r| r.code == Code::Row && r.why.starts_with("a staged row")));
+        assert_eq!(teach.map(|r| (r.kind, r.owner, r.staged)), Some((Kind::State, Owner::Player, false)));
         let mut s = ScriptCalls::default();
         assert_eq!(code(&s.judge(row("Actor", "SetGhost"), &[Arg::Bool], &hosted(PILLAR), 0)), Some(Code::Row));
         // a staged action row is never relayed (ObjectReference.PlayGamebryoAnimation)
@@ -4301,6 +4310,20 @@ mod tests {
     // 0x383a3 (PNAM MS13 0x39645), whose SF_MS13CamillaStage10Scene_000383A3
     // names BleakFallsMapMarker 0x16232 (base 0x10), by Skyrim.esm's VMAD
     // and NAME fields
+    mod wall_word {
+        use super::*;
+
+        #[test]
+        fn a_scripts_teachword_is_a_live_row_kept_as_the_players_own_record() {
+            let r = row("Game", "TeachWord");
+            assert_eq!(r.map(|r| (r.keep, r.staged)), Some((Keep::Record(RecordKind::PlayerOwn), false)));
+            assert!(r.is_some_and(|r| matches!(channel_of(r), Ok(Channel::Record(RecordKind::PlayerOwn)))));
+            // on no object: its subject is the reporter's own player, whatever self the call names
+            assert_eq!(r.and_then(|r| subject_of(r, 0x14, &[Arg::Object(0x20e18)])), Some(0x14));
+            assert_eq!(r.and_then(|r| subject_of(r, 0x20e18, &[Arg::Object(0x20e18)])), Some(0x14));
+        }
+    }
+
     mod destruction_write {
         use super::*;
 

@@ -1750,8 +1750,8 @@ mod tests {
         // to its reference's destruction, the last), every other native after
         // them staged (S5), the dump's whole
         assert_eq!(table.len(), 1411);
-        assert_eq!(table.iter().position(|r| r.staged), Some(68));
-        assert!(table.iter().skip(68).all(|r| r.staged));
+        assert_eq!(table.iter().position(|r| r.staged), Some(69));
+        assert!(table.iter().skip(69).all(|r| r.staged));
         assert_eq!(index_of(&rows), natives::INDEX.to_vec());
         // every live row is a decided entry's, or a stopgap's whose only cell
         // is a hook naming its own deleting condition (the scene starts,
@@ -1822,6 +1822,7 @@ mod tests {
             ("Faction", &["SetAlly", "SetEnemy", "SetReaction"][..], "world"),
             ("ActorBase", &["SetEssential"][..], "world"),
             ("ObjectReference", &["SetDestroyed", "ClearDestruction"][..], "destruction"),
+            ("Game", &["TeachWord"][..], "own"),
         ] {
             families.extend(funcs.iter().map(|f| format!("\"{cls}.{f}\": \"{family}\"")));
         }

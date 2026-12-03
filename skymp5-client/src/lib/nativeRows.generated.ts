@@ -45,6 +45,7 @@ export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "stand
   "Faction.SetReaction": "world",
   "ActorBase.SetEssential": "world",
   "ObjectReference.ClearDestruction": "destruction",
+  "Game.TeachWord": "own",
 };
 
 // the look rows as a relay names them (class.function in lower case): every

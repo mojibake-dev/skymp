@@ -526,11 +526,15 @@ mod tests {
         for (cls, func) in [("Weather", "ReleaseOverride"), ("utility", "Wait"), ("Game", "GetPlayer")] {
             assert_eq!(scoped(cls, func), Some(SKYMP_NATIVE_SCOPED_RUNS), "{cls}.{func}");
         }
-        assert_eq!(
-            rows.iter().filter(|r| r.staged == 0 && r.scoped == SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE).count(),
-            0,
-            "no live row is scoped to the acting seat"
-        );
+        // the one live row scoped to the acting seat: a wall's word, which the
+        // host's engine skips in a guest's acting scope and forwards, and
+        // the server records for that guest (ADR-068 rung 5)
+        let live_acting: Vec<(&str, &str)> = rows
+            .iter()
+            .filter(|r| r.staged == 0 && r.scoped == SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE)
+            .map(|r| (text(r.cls), text(r.func)))
+            .collect();
+        assert_eq!(live_acting, [("Game", "TeachWord")], "the live rows scoped to the acting seat");
         // the install line's relay words, as NativeRows.inc spelled them
         let relays: Vec<&str> = rows.iter().map(|r| text(r.relay)).collect();
         assert_eq!(

@@ -3277,6 +3277,85 @@ TEST_CASE("A guest's force-greet claim on a hosted NPC, beyond activation "
   p.DestroyActor(kC2);
 }
 
+// the host's own force-greet claim is sent at the force-greet's start, before
+// its state report names the package (the report still names the package the
+// actor ran before, Whiterun's gate guard's sit package 0xd198a); the claim
+// is the host's report of the package, and the actor greets one player at a
+// time (ADR-063: one owner)
+TEST_CASE("The host's force-greet claim at its force-greet's start, its last "
+          "report naming another package, holds the actor and records the "
+          "package; a guest's force-greet claim after it is refused",
+          "[CellHost][Talk][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
+  REQUIRE(actor);
+  const NiPoint3 kAt = actor->GetPos();
+  const auto cell = p.worldState.CellOf(*actor);
+  REQUIRE(cell.has_value());
+  // the host beside the actor, the guest 300 units off: a force-greet's
+  // claim has no reach (the gate guard's force-greet, PACK 0xd198b, greets
+  // within 500 of its player)
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 300.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+  p.TickCellHosts(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count()));
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  constexpr uint32_t kSit = 0xd198a;
+  constexpr uint32_t kForceGreet = 0xd198b;
+  actor->SetHostedState(0, kSit);
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  const auto claim = [&](Networking::UserId user, bool want,
+                         uint32_t package) {
+    RawMessageData raw;
+    raw.userId = user;
+    raw.unparsed = unparsed;
+    raw.unparsedLength = sizeof(unparsed);
+    ActorClaimMessage msg;
+    msg.idx = actor->GetIdx();
+    msg.claim = want;
+    msg.purpose = 3;
+    msg.package = package;
+    p.GetActionListener().OnActorClaim(raw, msg);
+  };
+
+  // the host's claim at its own force-greet's start: held, the package its
+  // report
+  claim(0, true, kForceGreet);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  REQUIRE(actor->GetHostedPackage() == kForceGreet);
+
+  // the host's next report names the force-greet; the guest's claim on the
+  // actor greeting the host's player is refused, and the host runs him
+  actor->SetHostedState(0, kForceGreet);
+  p.Messages().clear();
+  claim(1, true, kForceGreet);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  REQUIRE(PropertiesSentTo(p, 1).empty());
+
+  // the host's release at the dialogue's end: a guest's claim is granted
+  claim(0, false, kForceGreet);
+  claim(1, true, kForceGreet);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  claim(1, false, kForceGreet);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  actor->SetHostedState(0, 0);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}
+
 // ADR-073 step 5a (R-C2): the game
 // running a quest's own package on the quest's alias actor claims her for
 // the quest's lead, and a scene's starter its actors. Skyrim.esm as read on

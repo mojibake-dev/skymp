@@ -1,5 +1,6 @@
 #include "FridaHooks.h"
 #include "ActingScope.h"
+#include "AdmittedScripts.h"
 #include "ChangeForm.h"
 #include "EventsApi.h"
 #include "Fates.h"
@@ -114,56 +115,13 @@ void LoadAdmittedScripts()
                  "no plugin's scripts admitted");
     return;
   }
-  std::string line;
-  size_t plugins = 0;
-  size_t hostRows = 0;
-  while (std::getline(file, line)) {
-    if (line.empty() || line[0] == '#') {
-      continue;
-    }
-    auto colon = line.find(": ");
-    if (colon == std::string::npos) {
-      continue;
-    }
-    std::string plugin = LowerAscii(line.substr(0, colon).c_str());
-    while (!plugin.empty() &&
-           (plugin.back() == ' ' || plugin.back() == '\t')) {
-      plugin.pop_back();
-    }
-    // "<plugin> host: ..." was ADR-059's host-scoped row, retired by ADR-062
-    // decision 1 (in a cell this game hosts every world script runs, named
-    // or not): an older layer file's row is skipped, its names admitted
-    // nowhere
-    if (plugin.size() > 5 &&
-        plugin.compare(plugin.size() - 5, 5, " host") == 0) {
-      ++hostRows;
-      continue;
-    }
-    ++plugins;
-    std::string rest = line.substr(colon + 2);
-    size_t pos = 0;
-    while (pos < rest.size()) {
-      auto end = rest.find(' ', pos);
-      if (end == std::string::npos) {
-        end = rest.size();
-      }
-      if (end > pos) {
-        auto name = rest.substr(pos, end - pos);
-        while (!name.empty() && (name.back() == '\r' || name.back() == '\t')) {
-          name.pop_back();
-        }
-        if (!name.empty()) {
-          g_admittedScripts.insert(LowerAscii(name.c_str()));
-        }
-      }
-      pos = end + 1;
-    }
-  }
+  auto table = AdmittedScriptsTable::Parse(file);
+  g_admittedScripts = std::move(table.admitted);
   logger::info(
     "[verb:papyrus-events] {} script class name(s) admitted from {} "
     "plugin line(s) in Data/Platform/papyrus-scripts.txt, {} host-scoped "
     "row(s) skipped (ADR-062 decision 1)",
-    g_admittedScripts.size(), plugins, hostRows);
+    g_admittedScripts.size(), table.plugins, table.hostRows);
 }
 
 // A script passes if it, or any class it extends, is SkyUI's (SKI_*) or is

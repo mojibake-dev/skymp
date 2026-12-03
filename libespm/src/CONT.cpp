@@ -16,6 +16,8 @@ CONT::Data CONT::GetData(
         result.editorId = data;
       else if (!std::memcmp(type, "FULL", 4))
         result.fullName = data;
+      else if (!std::memcmp(type, "DATA", 4) && dataSize >= 1)
+        result.flags = static_cast<uint8_t>(data[0]);
     },
     compressedFieldsCache);
   result.objects = utils::GetContainerObjects(this, compressedFieldsCache);

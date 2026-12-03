@@ -61,6 +61,25 @@ TEST_CASE("Loads Container", "[espm]")
   REQUIRE(barrelData.objects[1].formId == 0x10cd5e);
 }
 
+// The Temple's bandit chest's base TreasBanditChest 0x3ac21 respawns, and the
+// jail's belongings chest's base EvidenceChestPlayerInventory 0x108d36 does
+// not
+TEST_CASE("A container's DATA says whether it respawns", "[espm]")
+{
+  auto& br = GetEspmLoader().GetBrowser();
+  espm::CompressedFieldsCache cache;
+  const auto flags = [&](uint32_t base) {
+    auto found = br.LookupById(base);
+    REQUIRE(found.rec);
+    REQUIRE(found.rec->GetType() == "CONT");
+    return reinterpret_cast<const espm::CONT*>(found.rec)
+      ->GetData(cache)
+      .flags;
+  };
+  REQUIRE((flags(0x3ac21) & espm::CONT::kRespawn) != 0);
+  REQUIRE((flags(0x108d36) & espm::CONT::kRespawn) == 0);
+}
+
 TEST_CASE("Loads Tree", "[espm]")
 {
   auto& br = GetEspmLoader().GetBrowser();

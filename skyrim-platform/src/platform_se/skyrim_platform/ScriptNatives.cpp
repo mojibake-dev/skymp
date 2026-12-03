@@ -3,6 +3,7 @@
 #include "ActingScope.h"
 #include "CallNativeApi.h"
 #include "EventsApi.h"
+#include "FigureCombat.h"
 #include "FileUtils.h"
 #include "FridaHookHandler.h"
 #include "FridaHooks.h"
@@ -12,9 +13,12 @@
 #include "MpClientPluginApi.h"
 #include "OwnedObject.h"
 #include "PlatformCall.h"
+#include "PlayerContext.h"
 #include "Puppets.h"
 #include "PushRoute.h"
 #include "QuestCause.h"
+#include "ScopeArm.h"
+#include "ScriptState.h"
 #include "Settings.h"
 #include "SkyrimPlatform.h"
 #include "TrapFamily.h"
@@ -229,7 +233,14 @@ std::array<NativeRow, kRowCount> g_natives{};
 // (OnCall's everyone branch, as an alias row is) with its self the marker,
 // its argument and its caller, and run here as before; the server judges its
 // cause and its marker and records it for every player the quest is shown
-// to
+// to. Record kind 7 is the other everyone record: a script's write to a form
+// nobody owns (Faction.SetAlly, SetEnemy and SetReaction,
+// ActorBase.SetEssential), batched the same way from the game whose script
+// made it, its self the faction or the base, and run here as before; the
+// server keeps it as the world's and every other game applies it. Record
+// kind 8 is an owner's write to its reference's destruction (SetDestroyed,
+// ClearDestruction): a state row batched from the game that owns the
+// reference, as a ref state row is, and run here as before
 enum class RecordRow : std::uint8_t
 {
   None,
@@ -237,7 +248,9 @@ enum class RecordRow : std::uint8_t
   Standing,
   PlayerOwn,
   Marker,
-  AiVariables
+  AiVariables,
+  WorldForm,
+  Destruction
 };
 
 // ADR-068 (traps follow the interaction;
@@ -398,6 +411,19 @@ struct RowInfo
   // hook, None for every other row
   bool getPlayer = false;
   QuestRow quest = QuestRow::None;
+  // the acting-activation hook (ObjectReference.Activate): the scope carried
+  // to the activated reference (CarryScope)
+  bool actingActivation = false;
+  // the acting-listen hook (Form.RegisterForAnimationEvent and its
+  // unregistration): a registration on the acting player's figure, sent for
+  // that player's own game to make too (OnActingListen)
+  bool actingListen = false;
+  // the figure-combat hook (Actor.IsInCombat): another player's figure
+  // answered from this game's combat groups (OnFigureCombat)
+  bool figureCombat = false;
+  // the acting-global hook: GlobalVariable.GetValue, answered with the acting
+  // player's value of a player's own global (OnActingGlobal)
+  bool globalGet = false;
   // the acting-inventory hook
   // (ObjectReference.GetItemCount)
   bool itemCount = false;
@@ -592,6 +618,8 @@ enum StagedPlain : std::size_t
   kStagedUnresolved,
   kStagedFigurePush,
   kStagedActingLook,
+  kStagedFigureCombat,
+  kStagedActingGlobal,
   kStagedActForwarded,
   kStagedActSkipped,
   kStagedPlains
@@ -604,6 +632,8 @@ constexpr const char* kStagedPlainName[kStagedPlains] = {
   "staged (unresolved)",
   "staged skipped (a push its pusher's own game throws)",
   "staged answered (a look its player's own game answers)",
+  "staged answered (a figure's combat this game's groups hold)",
+  "staged answered (a global its acting player's figure carries)",
   "staged forwarded (an act its acting player's own game runs)",
   "staged skipped (an act its acting player's own game made)"
 };
@@ -1627,6 +1657,10 @@ struct Marks
   bool resultTrue = false;
   RE::BSScript::TypeInfo::RawType result =
     RE::BSScript::TypeInfo::RawType::kNone;
+  // the acting scope's figure for the conditions the native's body
+  // evaluates (PlayerContext.h's t_scopeFigure, set for the original's
+  // call), null outside a scope that swaps
+  RE::Actor* conditionFigure = nullptr;
   // rung 5's acting scope (ActingScope.h): Game.GetPlayer's result written
   // over with the scope's figure once the original answers kCompleted
   // (SwapReturn), the scope beside it, and, when its line is due, the
@@ -1639,9 +1673,15 @@ struct Marks
   std::uint32_t countItem = 0;
   // the acting look (OnActingLook): Actor.HasLOS on the acting player's
   // figure, its body skipped and its result the look that player's own game
-  // answered (ActingScope::Looks)
+  // answered (ActingScope::Looks); or Actor.IsInCombat on another player's
+  // figure, its result this game's combat groups' (OnFigureCombat)
   bool swapLook = false;
   bool lookAnswer = false;
+  // GlobalVariable.GetValue of a player's own global inside another
+  // player's acting scope, its body skipped and its result that player's
+  // value (OnActingGlobal)
+  bool swapFloat = false;
+  float floatAnswer = 0.f;
   ActingScope::Scope scope{};
   bool line = false;
   std::string caller;
@@ -1982,7 +2022,9 @@ void ClearParked()
 // later, in the script's order, through a PlayAnimationAndWait of its own
 // (skymp5-client's ObjectAnimationService); one fewer when a call of that
 // native the platform made on the object ends true
-// (ScriptNatives::NotePlatformLatentEnd). While any is owed the object's
+// (ScriptNatives::NotePlatformLatentEnd), and as many fewer as
+// OwnedObject::OwedAfter says when the client settles turns with no play
+// (ScriptNatives::SettleOwedTurns). While any is owed the object's
 // graph stands behind its script, and OnCall answers the object's next
 // latent action at once too. An object's turns go with this game's hosting
 // of its cell (ScriptNatives::ForgetOwedTurns) and at a game load
@@ -2651,6 +2693,66 @@ void PropagateScope(std::size_t row, const RowInfo& info,
                  "scope requested for it (chained)",
                  g_natives[row].cls, g_natives[row].fn, quest,
                  StageText(stage), ScopeText(scope), stack->stackID);
+  }
+}
+
+// whether an ObjectReference.Activate's frame makes `figure` use the call's
+// subject: its first argument, the activator, is that figure, and its
+// second, abDefaultProcessingOnly, is true (the engine's own use with no
+// script event). A frame in no page, or arguments of another kind, is no
+// such call
+bool UsesAsFigure(const RowInfo& info, const RE::BSScript::StackFrame* top,
+                  RE::BSScript::IObjectHandlePolicy* policy,
+                  std::uint32_t figure)
+{
+  const std::uint32_t page =
+    info.params > 1 ? top->GetPageForFrame() : kNoPage;
+  if (page == kNoPage) {
+    return false;
+  }
+  const RE::BSScript::Variable& only = top->GetStackFrameVariable(1, page);
+  if (!only.IsBool() || !only.GetBool()) {
+    return false;
+  }
+  const RE::TESObjectREFR* activator =
+    RefOfObject(policy, ObjectOf(top->GetStackFrameVariable(0, page)), false);
+  return activator && activator->formID == figure;
+}
+
+// the scope's carry onto an activation (ScopeArm::Carries): an
+// ObjectReference.Activate a scoped stack calls on a reference this game
+// owns arms that reference for the scope's player, its joins capped at the
+// reference's own attached scripts, as a relayed press arms its target
+// (ScriptState.cpp, ArmActivationImpl), so the OnActivate the call raises,
+// rooted at the activated reference, reads the scope's player as the calling
+// script did. The scope's root is inherited unchanged. abDefaultProcessingOnly
+// is the call's second argument, read as PropagateScope reads a stage; a
+// frame in no page carries nothing
+void CarryScope(std::size_t row, const RowInfo& info,
+                const RE::BSScript::Stack* stack,
+                const RE::BSScript::StackFrame* top, RE::TESObjectREFR* ref,
+                bool actor, const ActingScope::Scope& scope)
+{
+  const std::uint32_t page =
+    info.params > 1 ? top->GetPageForFrame() : kNoPage;
+  if (page == kNoPage) {
+    return;
+  }
+  const RE::BSScript::Variable& only = top->GetStackFrameVariable(1, page);
+  if (!only.IsBool()) {
+    return;
+  }
+  const std::uint32_t scripts = actor ? 0 : ScriptState::ScriptsOn(ref);
+  if (!ScopeArm::Carries(only.GetBool(), actor, scripts)) {
+    return;
+  }
+  ActingScope::Arm(ref->formID, scope.player, ActingScope::kArmMs, scope.root,
+                   scripts);
+  if (ActingScope::LineDue(scope.seq, ActingScope::Line::kChain)) {
+    logger::info("[verb:quests] {}.{} on {:x} inside {}, stack {}: the scope "
+                 "armed over its {} script(s) (carried)",
+                 g_natives[row].cls, g_natives[row].fn, ref->formID,
+                 ScopeText(scope), stack->stackID, scripts);
   }
 }
 
@@ -3365,6 +3467,201 @@ Marks OnAct(std::size_t row, const RowInfo& info,
   return marks;
 }
 
+// This game's combat groups as a figure's question reads them: each group's
+// member count and whether it holds the figure as a target
+// (CombatManager::combatGroups and ::lock, CommonLibSSE-NG
+// include/RE/C/CombatManager.h:33-34; CombatGroup::targets, ::members and
+// ::lock, include/RE/C/CombatGroup.h:75-76 and :108; CombatTarget's
+// targetHandle, CombatGroup.h:26). The manager is read under its read lock
+// and each group under its own, the order the engine's own count takes
+// them in. The array holds size() groups among its used slots, an emptied
+// slot null, so the walk ends at the last group and reads no slot past it
+std::vector<FigureCombat::Group> CombatGroupsFor(RE::Actor& figure)
+{
+  std::vector<FigureCombat::Group> out;
+  RE::CombatManager* manager = RE::CombatManager::GetSingleton();
+  if (!manager) {
+    return out;
+  }
+  const std::uint32_t handle = figure.GetHandle().native_handle();
+  RE::BSReadLockGuard all{ manager->lock };
+  const auto& groups = manager->combatGroups;
+  std::uint32_t seen = 0;
+  for (auto it = groups.begin(); it != groups.end() && seen < groups.size();
+       ++it) {
+    RE::CombatGroup* group = *it;
+    if (!group) {
+      continue;
+    }
+    ++seen;
+    RE::BSReadLockGuard one{ group->lock };
+    FigureCombat::Group read;
+    read.members = group->members.size();
+    for (const RE::CombatTarget& target : group->targets) {
+      if (target.targetHandle.native_handle() == handle) {
+        read.targetsFigure = true;
+        break;
+      }
+    }
+    out.push_back(read);
+  }
+  return out;
+}
+
+// The figure-combat hook: Actor.IsInCombat whose self is another player's
+// figure. The engine's own test reads the actor's combat controller
+// (Actor::IsInCombat, include/RE/A/Actor.h:425), which a figure never has.
+// When FigureCombat::Answers says so the body is skipped and the call
+// answered by the engine's rule for a player, asked of the figure here:
+// FigureCombat::Holding over this game's combat groups. A frame that is
+// not the native's own and any other self run the engine's own test
+bool OnFigureCombat(std::size_t row, const RowInfo& info,
+                    const RE::BSScript::IFunction* fn,
+                    const RE::BSScript::Stack* stack, Marks& marks)
+{
+  if (!stack) {
+    return false;
+  }
+  const RE::BSScript::StackFrame* top = stack->top;
+  if (!top || top->owningFunction.get() != fn) {
+    return false;
+  }
+  auto* vm = VM::GetSingleton();
+  auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+  RE::TESObjectREFR* self = RefOfObject(policy, ObjectOf(top->self), false);
+  RE::Actor* figure = self ? self->As<RE::Actor>() : nullptr;
+  if (!figure || !FigureCombat::Answers(IsPlayerFigure(*figure))) {
+    return false;
+  }
+  const std::uint32_t holding =
+    FigureCombat::Holding(CombatGroupsFor(*figure));
+  marks.skip = true;
+  marks.result = info.result;
+  marks.swapLook = true;
+  marks.lookAnswer = holding > 0;
+  CountStagedPlain(row, kStagedFigureCombat);
+  if (SelfLineDue(g_skipLines[row], figure->formID)) {
+    logger::info("[verb:scripts] Actor.IsInCombat on another player's "
+                 "figure {:x}: answered {} ({} of this game's combat "
+                 "group(s) with members hold it as a target)",
+                 figure->formID, holding > 0 ? "yes" : "no", holding);
+  }
+  return true;
+}
+
+// The acting-global hook: a script's read of a global (ActRoute.h,
+// ReadsActingPlayers). Inside another player's acting scope a read of a
+// player's own global (setPlayerGlobals' set) is answered with that player's
+// value, held for its figure here (ActingScope::FigureGlobals,
+// setFigureGlobals): the body is skipped and the call returns the value. A
+// read outside such a scope, of any other global, by a frame that is not the
+// native's own, or for a figure whose values have not reached this game yet
+// runs here as written and answers this game's own
+bool OnActingGlobal(std::size_t row, const RowInfo& info,
+                    const RE::BSScript::IFunction* fn,
+                    const RE::BSScript::Stack* stack,
+                    const ActingScope::Scope& scope, Marks& marks)
+{
+  if (!stack) {
+    return false;
+  }
+  const RE::BSScript::StackFrame* top = stack->top;
+  if (!top || top->owningFunction.get() != fn) {
+    return false;
+  }
+  const std::uint32_t global = EveryoneSelfId(top->self);
+  if (!ActRoute::ReadsActingPlayers(
+        ActingScope::Swaps(scope),
+        global != 0 && ActingScope::PlayerGlobals::Is(global))) {
+    return false;
+  }
+  const auto value =
+    ActingScope::FigureGlobals::Get(scope.player.figure, global);
+  if (!value) {
+    if (SelfLineDue(g_skipLines[row], global)) {
+      logger::info("[verb:player-globals] GlobalVariable.GetValue on {:x}, "
+                   "a player's own global, inside acting player {:x}'s "
+                   "scope: its figure {:x} holds no value of it here yet, "
+                   "read as this game's own",
+                   global, scope.player.serverId, scope.player.figure);
+    }
+    return false;
+  }
+  marks.skip = true;
+  marks.result = info.result;
+  marks.swapFloat = true;
+  marks.floatAnswer = *value;
+  CountStagedPlain(row, kStagedActingGlobal);
+  if (SelfLineDue(g_skipLines[row], global)) {
+    logger::info("[verb:player-globals] GlobalVariable.GetValue on {:x}, a "
+                 "player's own global, inside acting player {:x}'s scope: "
+                 "answered {} from its figure {:x}",
+                 global, scope.player.serverId, *value, scope.player.figure);
+  }
+  return true;
+}
+
+// The acting-listen hook: a registration for an animation event (or its
+// unregistration) whose sender, the call's first argument, is the acting
+// player's figure, made by a script this game runs for that player. The
+// call runs here as written, on the figure's graph. The event itself is
+// raised by the player's own game's graph, so the call is queued as a
+// forward too when ActRoute::ForwardsListen says so, with its acting player
+// and cause and the registering reference as its self, for the server to
+// have that game make it on its own player. A frame that is not the
+// native's own, a sender that is not the figure and a registering form that
+// is no game-file reference forward nothing
+void OnActingListen(std::size_t row, const RowInfo& info,
+                    const RE::BSScript::IFunction* fn,
+                    const RE::BSScript::Stack* stack,
+                    const std::optional<ActingScope::Scope>& scope)
+{
+  if (!stack || !scope || scope->player.figure == 0 ||
+      !ActRoute::ForwardsListen(ActingScope::Swaps(*scope),
+                                scope->root ==
+                                  ActingScope::RootKind::kTrigger)) {
+    return;
+  }
+  const RE::BSScript::StackFrame* top = stack->top;
+  if (!top || top->owningFunction.get() != fn) {
+    return;
+  }
+  const std::uint32_t page =
+    info.params > 0 ? top->GetPageForFrame() : kNoPage;
+  if (page == kNoPage) {
+    return;
+  }
+  auto* vm = VM::GetSingleton();
+  auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+  const RE::TESObjectREFR* sender =
+    RefOfObject(policy, ObjectOf(top->GetStackFrameVariable(0, page)), false);
+  if (!sender || sender->formID != scope->player.figure) {
+    return;
+  }
+  const RE::TESObjectREFR* self =
+    RefOfObject(policy, ObjectOf(top->self), false);
+  if (!self || self->formID == 0 || self->formID >= 0xff000000) {
+    return;
+  }
+  std::optional<QueuedCall> call =
+    CallFromFrame(row, info, stack, top, page, self->formID);
+  if (!call) {
+    return;
+  }
+  call->forward = true;
+  call->cause = CauseOf(stack, scope, policy);
+  call->acting = scope->player.serverId;
+  QueueCall(std::move(*call));
+  CountStagedPlain(row, kStagedActForwarded);
+  if (SelfLineDue(g_skipLines[row], self->formID)) {
+    logger::info("[verb:scripts] {}.{} on {:x}: a registration on acting "
+                 "player {:x}'s figure, made here and forwarded for that "
+                 "player's own game to make on its own player",
+                 g_natives[row].cls, g_natives[row].fn, self->formID,
+                 scope->player.serverId);
+  }
+}
+
 Marks OnStaged(std::size_t row, const RowInfo& info,
                const RE::BSScript::IFunction* fn,
                const RE::BSScript::Stack* stack,
@@ -3387,6 +3684,16 @@ Marks OnStaged(std::size_t row, const RowInfo& info,
   const bool actingSeatAlone = actRoute != ActRoute::Route::kRun;
   if (info.actingLook && scope && ActingScope::Swaps(*scope) &&
       OnActingLook(row, info, fn, stack, *scope, marks)) {
+    return marks;
+  }
+  if (info.actingListen) {
+    OnActingListen(row, info, fn, stack, scope);
+  }
+  if (info.figureCombat && OnFigureCombat(row, info, fn, stack, marks)) {
+    return marks;
+  }
+  if (info.globalGet && scope &&
+      OnActingGlobal(row, info, fn, stack, *scope, marks)) {
     return marks;
   }
   if (native.kind == NativeKind::Local && !actingSeatAlone) {
@@ -3724,6 +4031,11 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   const std::uint32_t swapped = scope && ActingScope::Swaps(*scope)
     ? SwapPlayer(fn, stack, *scope, absentSelf)
     : 0;
+  // a condition the native's body evaluates on the player is about the
+  // acting player too (the conditions hook, PlayerContext.h)
+  if (scope && ActingScope::Swaps(*scope)) {
+    marks.conditionFigure = FigureOf(scope->player);
+  }
   // a self naming the player with the figure absent here: the frame left
   // alone, the body skipped, the native's declared return's empty result
   // left in its place (the lever's path, SetEmptyResult; FIX FIRST 2)
@@ -3939,8 +4251,11 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     // ADR-073 step 4's S6: a quest's map marker row is batched on
     // every seat that runs it, its self the marker (a reference's plain
     // handle, EveryoneSelfId's id), and run here as before; a self that
-    // names no form is counted " (unresolved)" and never crosses
-    if (info.record == RecordRow::Marker) {
+    // names no form is counted " (unresolved)" and never crosses. A write
+    // to a form nobody owns is batched the same way, its self the faction
+    // or the actor base
+    if (info.record == RecordRow::Marker ||
+        info.record == RecordRow::WorldForm) {
       if (selfId == 0) {
         Count(row, kCountUnresolved);
         return marks;
@@ -3962,21 +4277,30 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     }
     // inside another player's acting scope
     // a player's own global (setPlayerGlobals) is never written here: the
-    // body is skipped, the row's empty result returned (SetValue's None),
-    // counted " (acting)"; the acting player's own seat runs the call
-    // natively and its PlayerGlobals report carries the value
+    // body is skipped, the row's empty result returned (SetValue's None).
+    // Where the write goes is the act's route (ActRoute.h): from a press or
+    // an entry this game runs for that player, whose own game never ran the
+    // script, it is forwarded for that game to make with the value this
+    // script computed; from a stage or a word that game set, that game ran
+    // the call itself and its PlayerGlobals report carries the value
     if (scope && ActingScope::Swaps(*scope) && info.globalSet &&
         ActingScope::PlayerGlobals::Is(selfId)) {
-      marks.skip = true;
-      marks.result = info.result;
-      Count(row, kCountActing);
+      ActRoute::Facts ownGlobal;
+      ownGlobal.ownGlobal = true;
+      ownGlobal.otherPlayerActs = true;
+      ownGlobal.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+      const ActRoute::Route route = ActRoute::Of(ownGlobal);
       if (ActingScope::LineDue(scope->seq, ActingScope::Line::kSkip)) {
         logger::info("[verb:quests] GlobalVariable.SetValue on {:x}, a "
                      "player's own global, skipped inside acting player "
-                     "{:x}'s scope, stack {}",
-                     selfId, scope->player.serverId, stack->stackID);
+                     "{:x}'s scope{}, stack {}",
+                     selfId, scope->player.serverId,
+                     route == ActRoute::Route::kForward
+                       ? " and forwarded to that player's own game"
+                       : "",
+                     stack->stackID);
       }
-      return marks;
+      return OnAct(row, info, stack, top, scope, route, selfId, selfId, marks);
     }
     CountSelf(row, selfId);
     return marks;
@@ -4025,6 +4349,23 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
         route != ActRoute::Route::kRun) {
       return OnAct(row, info, stack, top, scope, route, 0x14, ref->formID,
                    marks);
+    }
+  }
+  // the acting player's own use of a reference (ActRoute.h's
+  // usesAsActingPlayer): ObjectReference.Activate with default processing
+  // only whose activator is the scope's figure. The engine's use of the
+  // subject by that player's body is that player's own game's (ADR-063), so
+  // the route is an act's, the call's self the subject it names
+  if (info.actingActivation && scope && scope->player.figure != 0 &&
+      UsesAsFigure(info, top, policy, scope->player.figure)) {
+    ActRoute::Facts use;
+    use.usesAsActingPlayer = true;
+    use.otherPlayerActs = ActingScope::Swaps(*scope);
+    use.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+    if (const ActRoute::Route route = ActRoute::Of(use);
+        route != ActRoute::Route::kRun) {
+      return OnAct(row, info, stack, top, scope, route, ref->formID,
+                   ref->formID, marks);
     }
   }
   const bool isActor = ref->GetFormType() == RE::FormType::ActorCharacter;
@@ -4319,6 +4660,9 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   // Since rung 3 (ADR-068, the script record) every other
   // state row's call also crosses as a touch (QueueTouch): the owner's mark
   // that the self's or the calling script's state may have changed
+  if (scope && info.actingActivation) {
+    CarryScope(row, info, stack, top, ref, isActor, *scope);
+  }
   const bool batched = info.batchedState &&
     (info.record != RecordRow::PlayerOwn || ref->formID == 0x14);
   if (native.kind == NativeKind::State && !batched) {
@@ -4464,6 +4808,16 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
       case 6:
         info.record = RecordRow::AiVariables;
         break;
+      // a script's write to a form nobody owns, batched from every seat
+      // that runs it as the quest marker's is
+      case 7:
+        info.record = RecordRow::WorldForm;
+        break;
+      // an owner's write to its reference's destruction, batched from the
+      // game that owns the reference
+      case 8:
+        info.record = RecordRow::Destruction;
+        break;
       default:
         break;
     }
@@ -4501,6 +4855,10 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
   info.globalSet = columns.hook == SKYMP_NATIVE_HOOK_PLAYER_GLOBAL;
   info.pushFigure = columns.hook == SKYMP_NATIVE_HOOK_PUSH_FIGURE;
   info.actingLook = columns.hook == SKYMP_NATIVE_HOOK_ACTING_LOOK;
+  info.actingActivation = columns.hook == SKYMP_NATIVE_HOOK_ACTING_ACTIVATION;
+  info.actingListen = columns.hook == SKYMP_NATIVE_HOOK_ACTING_LISTEN;
+  info.figureCombat = columns.hook == SKYMP_NATIVE_HOOK_FIGURE_COMBAT;
+  info.globalGet = columns.hook == SKYMP_NATIVE_HOOK_ACTING_GLOBAL;
   info.placeAtMe = columns.hook == SKYMP_NATIVE_HOOK_EFFECT_HELPER;
   info.deletes = columns.hook == SKYMP_NATIVE_HOOK_HELPER_DELETE;
   info.addItem = columns.hook == SKYMP_NATIVE_HOOK_LEVELED_LANDING;
@@ -4567,7 +4925,7 @@ bool LoadRows()
         wire.kind > SKYMP_NATIVE_KIND_CREATE ||
         wire.subject > SKYMP_NATIVE_SUBJECT_ARG0_METHOD ||
         wire.keep > SKYMP_NATIVE_KEEP_LOOK ||
-        (coded ? wire.record < 1 || wire.record > 6 : wire.record != 0) ||
+        (coded ? wire.record < 1 || wire.record > 8 : wire.record != 0) ||
         wire.look > SKYMP_NATIVE_LOOK_ONLY ||
         wire.hook > SKYMP_NATIVE_HOOK_LAST ||
         wire.scoped > SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER) {
@@ -4620,6 +4978,10 @@ const char* CrossingNote(const RowInfo& info)
       return ", batched on every seat (a quest's map marker record)";
     case RecordRow::AiVariables:
       return ", batched (an NPC's AI variables record row)";
+    case RecordRow::WorldForm:
+      return ", batched on every seat (a write to a form nobody owns)";
+    case RecordRow::Destruction:
+      return ", batched (an owner's destruction write row)";
     case RecordRow::None:
       break;
   }
@@ -5236,6 +5598,9 @@ RE::BSScript::IFunction::CallResult NativeCallReplacement(
     if (marks.swapLook) {
       stack->returnValue.SetBool(marks.lookAnswer);
     }
+    if (marks.swapFloat) {
+      stack->returnValue.SetFloat(marks.floatAnswer);
+    }
     if (marks.resultTrue &&
         marks.result == RE::BSScript::TypeInfo::RawType::kBool) {
       stack->returnValue.SetBool(true);
@@ -5246,6 +5611,8 @@ RE::BSScript::IFunction::CallResult NativeCallReplacement(
   // through this frame; an unwind that skips it (SEH, longjmp) is the
   // stranded-level guard's
   const PlatformCall::CallLevel level(marks.platform, marks.action, sp);
+  const PlayerContext::ScopedFigure figure(
+    reinterpret_cast<std::uintptr_t>(marks.conditionFigure));
   const RE::BSScript::IFunction::CallResult result =
     g_nativeCallOriginal(self, stack, logger, vm, arg4);
   // rung 5's return swap: GetPlayer's own result is in returnValue by now
@@ -5400,6 +5767,34 @@ void ScriptNatives::NotePlatformLatentEnd(const char* cls, const char* fn,
   logger::info("[verb:scripts] {}.{} on {:x}: a turn owed to this seat's "
                "graph played to its end, {} more owed",
                cls, fn, self, left);
+}
+
+std::uint32_t ScriptNatives::SettleOwedTurns(std::uint32_t object,
+                                             std::uint32_t turns)
+{
+  if (object == 0 || g_owed.size.load(std::memory_order_relaxed) == 0) {
+    return 0;
+  }
+  std::uint32_t before = 0;
+  std::uint32_t left = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_owed.m);
+    const auto it = g_owed.objects.find(object);
+    if (it == g_owed.objects.end()) {
+      return 0;
+    }
+    before = it->second.turns;
+    left = OwnedObject::OwedAfter(before, turns);
+    it->second.turns = left;
+    if (left == 0) {
+      g_owed.objects.erase(it);
+      g_owed.size.store(g_owed.objects.size());
+    }
+  }
+  logger::info("[verb:scripts] {:x}: {} of the {} turn(s) owed to this "
+               "seat's graph settled with no play, {} more owed",
+               object, before - left, before, left);
+  return left;
 }
 
 void ScriptNatives::ForgetOwedTurns(std::uint32_t cell)

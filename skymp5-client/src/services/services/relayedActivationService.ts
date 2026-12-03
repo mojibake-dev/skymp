@@ -8,7 +8,7 @@ import { PuppetService } from './puppetService';
 import { HostService } from './hostService';
 import { RemoteServer } from './remoteServer';
 import { ScriptStateService } from './scriptStateService';
-import { ScriptEvent, eventAnswerOf, relayDropLine, scriptEventLine, scriptEventOf } from '../../sync/relayedEvent';
+import { ScriptEvent, eventAnswerOf, eventNative, relayDropLine, scriptEventLine, scriptEventOf } from '../../sync/relayedEvent';
 
 const TAG = 'verb:traps';
 // this game's own player
@@ -183,7 +183,10 @@ export class RelayedActivationService extends ClientListener {
     this.controller.once('update', () => {
       const trigger = ObjectReference.from(this.sp.Game.getFormEx(remoteIdToLocalId(target)));
       const cell = trigger?.getParentCell()?.getFormID() ?? 0;
-      this.controller.lookupListener(ScriptStateService).afterHosting(cell, () => this.playEntry(target, caster, entry));
+      // a script override of the trigger the server sent ahead of this entry
+      // (the state a player's own record decides) is applied first
+      const scripts = this.controller.lookupListener(ScriptStateService);
+      scripts.afterHosting(cell, () => scripts.afterOverride(remoteIdToLocalId(target), () => this.playEntry(target, caster, entry)));
     });
   }
 
@@ -281,12 +284,25 @@ export class RelayedActivationService extends ClientListener {
     // an event's form and projectile as this game names them, None for none
     // or one not here
     const form = (formId: number) => (formId === 0 ? null : this.sp.Game.getFormEx(remoteIdToLocalId(formId)));
+    const native = eventNative(ev);
     let raw: unknown;
     try {
-      raw = this.sp.callNative('TESModPlatform', 'SendObjectEvent', undefined, target, ev.code, caster, form(ev.source), form(ev.projectile), ev.count, ev.flags);
+      // OnAnimationEvent goes by its own native, which takes the event's name
+      raw = native === 'SendHeardAnimation'
+        ? this.sp.callNative('TESModPlatform', native, undefined, target, caster, ev.heard ?? '')
+        : this.sp.callNative('TESModPlatform', native, undefined, target, ev.code, caster, form(ev.source), form(ev.projectile), ev.count, ev.flags);
     } catch (e) {
       const text = String(e);
       if (text.indexOf('Native function not found') !== -1) {
+        // an older platform without the heard event's native still sends the
+        // other five
+        if (native === 'SendHeardAnimation') {
+          if (!this.heardMissingSaid) {
+            this.heardMissingSaid = true;
+            logLab(TAG, `SendHeardAnimation unavailable on this platform (${text}); relayed animation events are not sent`);
+          }
+          return;
+        }
         this.sendEventMissing = true;
         logLab(TAG, `SendObjectEvent unavailable on this platform (${text}); relayed script events are not sent`);
         return;
@@ -475,6 +491,7 @@ export class RelayedActivationService extends ClientListener {
   // SendObjectEvent
   private pressActingMissing = false;
   private sendEventMissing = false;
+  private heardMissingSaid = false;
   // an older platform without setActingPlayer (rung 5)
   private actingMissing = false;
 }

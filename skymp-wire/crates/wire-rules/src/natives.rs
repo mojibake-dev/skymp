@@ -242,7 +242,9 @@ pub enum Relay {
     Same,
     /// A non-latent twin (6.11 item 2: a receiver never runs a latent native,
     /// so no guest stack waits) with the call's arguments at `args`, in that
-    /// order.
+    /// order: the twin's own, then any the latent call has beyond them, which
+    /// name what its wait ends on (PlayAnimationAndWait's end event). The
+    /// receiver runs the twin with its own and may wait for that end itself.
     Twin {
         /// The twin's class.
         cls: &'static str,
@@ -425,12 +427,33 @@ pub enum RecordKind {
     /// value the call names runs on the simulator alone, as before. R2:
     /// recorded as the simulator's engine set it.
     AiVariables,
+    /// A script's write to a form nobody owns (ADR-068, ADR-063): a
+    /// faction's relation to another faction (Faction.SetAlly, SetEnemy and
+    /// SetReaction) and an actor base's essential flag
+    /// (ActorBase.SetEssential), everyone rows the game whose script made
+    /// the write reports, judged by [`world_form_owner`] (the subject a
+    /// record of the row's own class by the server's master-file facts) and
+    /// by wire-rules world_forms into the world's record, the writes that
+    /// still stand in their order, relayed to every other game as the same
+    /// native and served at every login. R2: recorded as reported, the
+    /// forms' classes and the record's size consistency bounds.
+    WorldForm,
+    /// An owner's write to its reference's destruction (ADR-068, ADR-063):
+    /// SetDestroyed sets or lifts the destroyed flag and ClearDestruction
+    /// takes the stage to none (wire-rules destruction's `write`), the
+    /// record DestructionStage 78's reports only move forward. A world
+    /// object's, its cell's host's at the epoch as the ref state's is;
+    /// relayed to the reference's other listeners as the same native with
+    /// the object's sequence, and served with the record. R2: recorded as
+    /// the owner's script made it.
+    Destruction,
 }
 
 impl RecordKind {
     /// The bridge's number for the kind: 1 the ref state, 2 the standing, 3
     /// a placement, 4 a player's own, 5 a quest's map marker, 6 an NPC's AI
-    /// variables; 0 is no record.
+    /// variables, 7 a write to a form nobody owns, 8 an owner's write to a
+    /// reference's destruction; 0 is no record.
     #[must_use]
     pub fn code(self) -> u8 {
         match self {
@@ -440,6 +463,8 @@ impl RecordKind {
             RecordKind::PlayerOwn => 4,
             RecordKind::Marker => 5,
             RecordKind::AiVariables => 6,
+            RecordKind::WorldForm => 7,
+            RecordKind::Destruction => 8,
         }
     }
 }
@@ -494,7 +519,8 @@ pub enum Hook {
     /// Quest.Stop: as [`Hook::QuestStage`], for the stop.
     QuestStop,
     /// GlobalVariable.SetValue: never written on a player's own global inside
-    /// another player's acting scope.
+    /// another player's acting scope; from a press or an entry the call is
+    /// forwarded for that player's own game to make ([`act`]).
     PlayerGlobal,
     /// ObjectReference.PlaceAtMe: a helper's placement inside this seat's own
     /// player's effect.
@@ -522,11 +548,34 @@ pub enum Hook {
     /// it through the server as a question on ScriptCall and answered on
     /// the same message; a staged row's, read by the platform's OnStaged.
     ActingLook,
+    /// ObjectReference.Activate called inside an acting scope with its
+    /// script events (abDefaultProcessingOnly false): the scope is carried
+    /// to the activated reference, whose OnActivate handlers run for the
+    /// scope's player as a relayed press's do.
+    ActingActivation,
+    /// Form.RegisterForAnimationEvent and UnregisterForAnimationEvent on the
+    /// acting player's figure inside another player's acting scope: run
+    /// where the script runs, and forwarded too, for that player's own game
+    /// to make on its own player, whose graph is the one that raises the
+    /// event; a staged row's, read by the platform's OnStaged.
+    ActingListen,
+    /// Actor.IsInCombat on another player's figure: answered by the engine's
+    /// rule for a player, asked of the figure on this game (a combat group
+    /// with members holds it as a target), in place of the actor's own
+    /// combat controller, which a figure never has; a staged row's, read by
+    /// the platform's OnStaged. Nothing is sent.
+    FigureCombat,
+    /// GlobalVariable.GetValue on a player's own global inside another
+    /// player's acting scope: answered with the acting player's value, which
+    /// reaches this game with that player's figure (PlayerGlobals' `actor`),
+    /// in place of this game's own; a staged row's, read by the platform's
+    /// OnStaged. Nothing is sent.
+    ActingGlobal,
 }
 
 impl Hook {
     /// Every code, in the order of its number.
-    pub const ALL: [Hook; 18] = [
+    pub const ALL: [Hook; 22] = [
         Hook::None,
         Hook::DeathReport,
         Hook::TrapDestroyed,
@@ -545,6 +594,10 @@ impl Hook {
         Hook::ActingInventory,
         Hook::PushFigure,
         Hook::ActingLook,
+        Hook::ActingActivation,
+        Hook::ActingListen,
+        Hook::FigureCombat,
+        Hook::ActingGlobal,
     ];
 
     /// The code's number, skymp_wire.h's `SKYMP_NATIVE_HOOK_*`.
@@ -569,6 +622,10 @@ impl Hook {
             Hook::ActingInventory => 15,
             Hook::PushFigure => 16,
             Hook::ActingLook => 17,
+            Hook::ActingActivation => 18,
+            Hook::ActingListen => 19,
+            Hook::FigureCombat => 20,
+            Hook::ActingGlobal => 21,
         }
     }
 
@@ -594,6 +651,10 @@ impl Hook {
             Hook::ActingInventory => "acting-inventory",
             Hook::PushFigure => "push-figure",
             Hook::ActingLook => "acting-look",
+            Hook::ActingActivation => "acting-activation",
+            Hook::ActingListen => "acting-listen",
+            Hook::FigureCombat => "figure-combat",
+            Hook::ActingGlobal => "acting-global",
         }
     }
 
@@ -611,6 +672,9 @@ impl Hook {
             Hook::LeveledLanding => "papyrus-events",
             Hook::PushFigure => "push",
             Hook::ActingLook => "player-look",
+            Hook::ActingActivation | Hook::ActingListen => "forward",
+            Hook::FigureCombat => "the-player",
+            Hook::ActingGlobal => "player-globals",
         }
     }
 
@@ -630,7 +694,7 @@ impl Hook {
             Hook::QuestStage => "Quest.SetCurrentStageID carries the acting scope to the stage it sets and marks its cause: a stopgap (ADR-073 decision 5 (c)), replaced by ADR-073 decision 2 (c)'s quest record (the server's record of the quest's stages and run words) carrying the stage's cause as decision 11's cause key; deletes when step 1's quest record and the forward take the cause from the record alone",
             Hook::QuestStart => "Quest.Start carries the acting scope to the start and marks its cause: as the quest-stage hook, a stopgap (ADR-073 decision 5 (c)) with the same replacing rule and deleting condition",
             Hook::QuestStop => "Quest.Stop carries the acting scope to the stop and marks its cause: as the quest-stage hook, a stopgap (ADR-073 decision 5 (c)) with the same replacing rule and deleting condition",
-            Hook::PlayerGlobal => "GlobalVariable.SetValue is skipped on a player's own global (playerGlobals) inside another player's acting scope: a stopgap (ADR-073 decision 5 (c)), replaced by the acting-seat rule keyed on a global ADR-073 makes derived (playerGlobals from every reader); deletes when playerGlobals is derived and the scoped column carries it",
+            Hook::PlayerGlobal => "GlobalVariable.SetValue is skipped on a player's own global (playerGlobals) inside another player's acting scope, and forwarded to that player's own game from a press or an entry: a stopgap (ADR-073 decision 5 (c)), replaced by the acting-seat rule keyed on a global ADR-073 makes derived (playerGlobals from every reader); deletes when playerGlobals is derived and the scoped column carries it",
             Hook::EffectHelper => "ObjectReference.PlaceAtMe of an activator, a static or a light inside this seat's own player's effect places a local helper: a declared R3 set (ADR-073 decision 5 (a): an effect's local helpers, ADR-073's R3 list), its natives named by this hook until decision 13's spell channel types a spell's placement; deletes with spellPlacedObjects when that channel lands",
             Hook::HelperDelete => "ObjectReference.Delete on a local helper lets it go: the effect-helper hook's declared R3 set (ADR-073 decision 5 (a)), deleting with it",
             Hook::LeveledLanding => "ObjectReference.AddItem of a leveled list on the seat's own player is parked until its AddItemFunctor lands the roll (the leveled roll's landing): a stopgap (ADR-073 decision 5 (c)), replaced by step 7's observe point (decision 10: the player's inventory change form carries what landed); deletes when the player's inventory travels by its change form",
@@ -638,6 +702,10 @@ impl Hook {
             Hook::ActingInventory => "ObjectReference.GetItemCount on the acting player's figure inside another player's acting scope answers the server's record of that player's inventory, carried in by the relayed press (ADR-063: one owner per inventory, no figure inventory): a stopgap (ADR-073 decision 5 (c)), replaced by step 7's observe point (decision 10: the player's inventory travels by its change form, every seat reading the one record); deletes when a figure's inventory reads take the player's record from that change form",
             Hook::PushFigure => "ObjectReference.PushActorAway onto another player's figure (an actor with a dynamic form id on base 0x7, the server's IsCreatedAsPlayer) runs on the seat whose own player pushes and is skipped on every other, and a push onto a seat's own player by another player's figure is skipped there, so the pusher's own game throws its copy and claims the body for the flight while every other screen follows that throw's live-body stream until its rest hands the body back (a player's body is its pusher's for the throw, as its gripper's for a grip): a stopgap (ADR-073 decision 5 (c)), replaced by the row's subject the pushed actor (Subject::Arg0Method) with its owner asked (decision 6), a player's figure answered by its pusher's seat for the throw and a knocked NPC by the seat whose cause moved it; deletes when owner_of answers a knock's cause seat and the row is unstaged with its target the subject",
             Hook::ActingLook => "Actor.HasLOS on the acting player's figure inside another player's acting scope answers that player's own game's look at the target (the engine's test refuses a subject that is not its own player when the target is no actor): the seam asks that game through the server (a question on ScriptCall) and keeps its answers (ScriptCall's answer, setPlayerLook), and answers false while none stands; ADR-073 decision 5 (a), a player's own camera (R3), its own game's",
+            Hook::ActingActivation => "ObjectReference.Activate called with its script events (abDefaultProcessingOnly false) inside an acting scope arms the activated reference for the scope's player, so the OnActivate it raises there runs for that player as a relayed press's does (ADR-086: the one script channel): a stopgap (ADR-073 decision 5 (c)), replaced by the singleton sink evidence the acting-return hook waits for (a script's read of the player, by its sink, wherever the script's stack is rooted); deletes with the acting-return hook",
+            Hook::ActingListen => "Form.RegisterForAnimationEvent and UnregisterForAnimationEvent on the acting player's figure inside another player's acting scope run where the script runs and are forwarded too, so that player's own game registers the same reference on its own player, whose graph raises the event (ADR-086: the one script channel; ADR-063: a player's body is its own game's): a stopgap (ADR-073 decision 5 (c)), replaced by the singleton sink evidence the acting-return hook waits for (a script's registration on the player, by its sink); deletes with the acting-return hook",
+            Hook::FigureCombat => "Actor.IsInCombat on another player's figure (an actor with a dynamic form id on base 0x7, the server's IsCreatedAsPlayer) answers the engine's rule for a player, asked of the figure on this game: a combat group with members holds it as a target. The engine's own test reads the actor's combat controller, which a figure never has, so a script asking whether that player is in combat was answered no in a fight. The game that runs the fighting actors computes the answer (R2) and nothing is sent (ADR-063, ADR-086): a stopgap (ADR-073 decision 5 (c)), replaced by one rule that answers every player test asked of a figure, a condition's as a script's; deletes when that rule answers a figure's combat state",
+            Hook::ActingGlobal => "GlobalVariable.GetValue on a player's own global (playerGlobals) inside another player's acting scope answers that player's value, held with its figure on this game (PlayerGlobals' actor): a stopgap (ADR-073 decision 5 (c)), replaced by the acting-seat rule keyed on a global ADR-073 makes derived; deletes with the player-global hook",
         }
     }
 }
@@ -1130,6 +1198,15 @@ pub struct Facts {
     /// Enabled one it records no stop of; a quest the scope classes the
     /// player's (a quest marker's facts; false otherwise).
     pub cause_live: bool,
+    /// The subject is a record of the row's own class by the server's
+    /// master-file facts: a FACT for a Faction row, an NPC_ for an ActorBase
+    /// row (gathered for a [`RecordKind::WorldForm`] row alone; false
+    /// otherwise).
+    pub world_form: bool,
+    /// The subject is one of the players' own globals by the server's list
+    /// (wire-rules player_globals), read for a forwarded write of one
+    /// ([`Hook::PlayerGlobal`]); false otherwise.
+    pub own_global: bool,
     /// The call's acting player (ScriptCall's `acting`), 0 for none.
     pub acting: u32,
     /// The acting player is a connected player other than the reporter.
@@ -1142,6 +1219,14 @@ pub struct Facts {
     /// The cause is a quest stage the server relays to every seat, the
     /// subject's owner among them, whose own run of the stage makes the call.
     pub origin_relayed: bool,
+    /// The call is ObjectReference.Activate with default processing only
+    /// whose activator is the acting player, by the core's read of its two
+    /// arguments: the engine's own use of the subject by that player.
+    pub acting_use: bool,
+    /// How long ago the reporter's own player pressed the subject, as the
+    /// core noted the press it relayed to the subject's owner, milliseconds;
+    /// none for no press it still holds. Read for a shown frame alone.
+    pub pressed_ago_ms: Option<u64>,
 }
 
 /// What started a script call (ScriptCall's `cause`): its kind (1 a quest
@@ -1333,6 +1418,10 @@ enum Channel {
     /// player makes ([`Scoped::ActingSeatAlone`]), run on that player's own
     /// game.
     Act,
+    /// A shown frame ([`ScriptCalls::shape_shown`]): the graph state a
+    /// game's own copy held after a relayed animation, sent to the object's
+    /// owner.
+    Shown,
 }
 
 /// The channel a forwarded call of `row` leaves by ("forward, never
@@ -1353,6 +1442,16 @@ fn forward_channel_of(row: &Row, names_player: bool) -> Result<Channel, Refusal>
     }
     // a call on the acting player, run on that player's own game
     if row.scoped == Scoped::OnActingPlayer && names_player {
+        return Ok(Channel::Act);
+    }
+    // a registration on the acting player's figure, made on that player's
+    // own game too
+    if row.hook == Hook::ActingListen {
+        return Ok(Channel::Act);
+    }
+    // a write of a player's own global the sender's script made for the
+    // acting player: that player's value, set on that player's own game
+    if row.hook == Hook::PlayerGlobal {
         return Ok(Channel::Act);
     }
     // an act on the player, run on the acting player's own game; a quit is
@@ -1557,6 +1656,8 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
     }
     let placed = if facts.kind == SubjectKind::Record { BY_RECORD } else { "" };
     match (kind, facts.kind) {
+        // a form nobody owns is no reference of the server's: its class is asked
+        (RecordKind::WorldForm, _) => world_form_owner(subject, facts),
         (_, SubjectKind::Unknown) => Err(refusal(Code::Owner, "the server holds no such reference".to_owned())),
         (RecordKind::Standing, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             Err(refusal(Code::Row, "the subject is no actor: a standing row is an NPC's".to_owned()))
@@ -1564,6 +1665,7 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         (RecordKind::AiVariables, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             Err(refusal(Code::Row, "the subject is no actor: an AI variable row is an NPC's".to_owned()))
         }
+        (RecordKind::Destruction, SubjectKind::Actor) => Err(refusal(Code::Row, "the subject is an actor: a destruction row is a world object's".to_owned())),
         (_, SubjectKind::Actor) if facts.owner != 0 => {
             if facts.owner == facts.sender {
                 Ok(())
@@ -1573,12 +1675,29 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         }
         (RecordKind::Standing | RecordKind::AiVariables, SubjectKind::Actor) => Err(refusal(Code::Owner, format!("nobody simulates {subject:x}"))),
         (RecordKind::RefState | RecordKind::Placement, SubjectKind::Actor) => hosts_at_epoch(facts, facts.host, facts.host_epoch, UNSIMULATED),
-        (RecordKind::RefState | RecordKind::Placement, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
+        (RecordKind::RefState | RecordKind::Placement | RecordKind::Destruction, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) => {
             hosts_at_epoch(facts, facts.owner, facts.owner_epoch, placed)
         }
         // judged above, its subject alone, and its cause alone
         (RecordKind::PlayerOwn | RecordKind::Marker, _) => Ok(()),
     }
+}
+
+/// The owner step on a write to a form nobody owns
+/// ([`RecordKind::WorldForm`]): the record's arm of [`record_owner`], which
+/// takes any reporter, since the form is no game's and the script that
+/// wrote it ran on the reporter's. The subject is a record of the row's own
+/// class by the server's master-file facts ([`Facts::world_form`]: a FACT
+/// for a Faction row, an NPC_ for an ActorBase row, else
+/// `E_SCRIPTCALL_ROW`). No epoch, host or cause is read. The write itself
+/// (its other faction, its value, the record's size) is wire-rules
+/// world_forms' to judge. R2: the class is a consistency bound, the write
+/// the reporter's word.
+fn world_form_owner(subject: u32, facts: &Facts) -> Result<(), Refusal> {
+    if !facts.world_form {
+        return Err(refusal(Code::Row, format!("{subject:x} is no record of the native's class by the master files: the write is a faction's or an actor base's")));
+    }
+    Ok(())
 }
 
 /// The owner step on a quest's map marker ([`RecordKind::Marker`], ADR-073
@@ -1831,8 +1950,18 @@ fn question_accept(row: Row, facts: &Facts) -> Verdict {
 /// subject for a method on a form (an image space modifier, a faction), on
 /// the acting player's actor for a method on the player (its game names it
 /// 0x14), and as a static otherwise, every argument, no sequence and
-/// nothing kept.
+/// nothing kept. A write of a player's own global
+/// ([`Hook::PlayerGlobal`], GlobalVariable.SetValue forwarded from a press or
+/// an entry the sender ran for the acting player) is such an act on the
+/// global: that player's own game sets it and reports it as its own
+/// (PlayerGlobals), which is how the record hears it.
 fn act(row: Row, subject: u32, facts: &Facts) -> Verdict {
+    // a global's write is another game's to make only for one of the
+    // players' own globals (the server's list): any other global is each
+    // game's own, or the world's
+    if row.hook == Hook::PlayerGlobal && !facts.own_global {
+        return refuse(Code::Row, format!("{subject:x} is no player's own global: its write stays on the game that made it"));
+    }
     if facts.acting == 0 || !facts.acting_other {
         return refuse(Code::Owner, format!("an act for {:x}: no other connected player acts", facts.acting));
     }
@@ -1852,6 +1981,88 @@ fn act(row: Row, subject: u32, facts: &Facts) -> Verdict {
         relay_args: EVERY_ARG.get(..row.params.len()).unwrap_or(&[]),
         relay_self,
         audience: Audience::Acting,
+        keep: Keep::Nothing,
+        graph_event_arg: None,
+        variable_kind: None,
+        look: false,
+        figure_args: false,
+    })
+}
+
+/// The owner step on the acting player's own use of a reference: an
+/// ObjectReference.Activate with default processing only whose activator is
+/// the acting player, called by a script the reporter runs for that player
+/// and skipped there (a mining furniture's seat of the player who pressed
+/// its vein). The acting player is a connected player other than the
+/// reporter, and the subject a world object. Accepted for the acting player
+/// ([`Audience::Acting`]) with the subject as its self and every argument,
+/// no sequence, kept nowhere: the core runs it as that player's own
+/// activation of the reference, the path the player's own press of a
+/// furniture takes, and hands no game the native.
+fn use_by(row: Row, subject: u32, facts: &Facts) -> Verdict {
+    if facts.acting == 0 || !facts.acting_other {
+        return refuse(Code::Owner, format!("a use for {:x}: no other connected player acts", facts.acting));
+    }
+    if facts.kind != SubjectKind::WorldObject {
+        return refuse(Code::Row, "a use is of a world object: a door's, a container's and an actor's activations are the server's own paths".to_owned());
+    }
+    Verdict::Accept(Accept {
+        subject,
+        seq: 0,
+        relay_cls: row.cls,
+        relay_fn: row.func,
+        relay_args: EVERY_ARG.get(..row.params.len()).unwrap_or(&[]),
+        relay_self: subject,
+        audience: Audience::Acting,
+        keep: Keep::Nothing,
+        graph_event_arg: None,
+        variable_kind: None,
+        look: false,
+        figure_args: false,
+    })
+}
+
+/// How long after a player's press of a world object a relayed animation of
+/// it is that press's answer, milliseconds: the press reaches the owner, its
+/// script runs and reports, the relay comes back, and the presser's copy
+/// plays it to its end before its frame is read.
+pub const PRESS_FRAME_MS: u64 = 10_000;
+
+/// The owner step on a shown frame: the subject is a world object another
+/// seat owns, and the reporter's own player pressed it within
+/// [`PRESS_FRAME_MS`], so the relayed animation its copy played answers its
+/// own press, which the owner answered at once without playing it. Sent to
+/// the owner alone ([`Audience::Host`]) as the same native with every
+/// argument, at the subject's sequence as it stands (a frame is no call and
+/// takes none), kept nowhere. R2: the frame is the reporter's word about its
+/// own copy, which the server cannot read.
+fn shown(row: Row, subject: u32, facts: &Facts, seq: u32) -> Verdict {
+    match facts.kind {
+        SubjectKind::WorldObject => {}
+        SubjectKind::Unknown => return refuse(Code::Owner, "the server holds no such reference".to_owned()),
+        SubjectKind::Actor | SubjectKind::DoorOrContainer | SubjectKind::Record => {
+            return refuse(Code::Row, "a frame is a world object's: an actor's, a door's, a container's and a placement's looks travel their own ways".to_owned());
+        }
+    }
+    if facts.owner == 0 {
+        return refuse(Code::Owner, format!("nobody owns {subject:x}: a frame is for its owner's graph"));
+    }
+    if facts.owner == facts.sender {
+        return refuse(Code::Owner, format!("the reporter owns {subject:x}: its own graph is the object's"));
+    }
+    match facts.pressed_ago_ms {
+        Some(ago) if ago <= PRESS_FRAME_MS => {}
+        Some(ago) => return refuse(Code::Owner, format!("the reporter pressed {subject:x} {ago} ms ago, past {PRESS_FRAME_MS}: the animation answers no press of its own")),
+        None => return refuse(Code::Owner, format!("the reporter did not press {subject:x}: a frame is its presser's")),
+    }
+    Verdict::Accept(Accept {
+        subject,
+        seq,
+        relay_cls: row.cls,
+        relay_fn: row.func,
+        relay_args: EVERY_ARG.get(..row.params.len()).unwrap_or(&[]),
+        relay_self: subject,
+        audience: Audience::Host,
         keep: Keep::Nothing,
         graph_event_arg: None,
         variable_kind: None,
@@ -1946,6 +2157,22 @@ impl ScriptCalls {
         Ok(shaped)
     }
 
+    /// The shape step on a shown frame (ScriptCall's `graph`): the call names
+    /// an animation the table keeps as its subject's last ([`Keep::Last`]),
+    /// the relay the reporter's own copy played, on an object that is not
+    /// the reporter's own player; from the actions' budget.
+    pub fn shape_shown(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64) -> Result<Shaped, Refusal> {
+        if row.is_some_and(|r| r.kind != Kind::Action || !matches!(r.keep, Keep::Last)) {
+            return Err(refusal(Code::Row, "a frame beside no animation: the row is not one the table keeps as its subject's last animation".to_owned()));
+        }
+        if self_id == OWN_PLAYER {
+            return Err(refusal(Code::Args, "a frame of the reporter's own player: a frame is a world object's".to_owned()));
+        }
+        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, false)?;
+        shaped.channel = Channel::Shown;
+        Ok(shaped)
+    }
+
     fn shape_with(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64, forward: bool) -> Result<Shaped, Refusal> {
         let record = !forward && row.is_some_and(|r| matches!(r.keep, Keep::Record(_)) && !r.staged);
         let (budgets, burst, per_second, whose) =
@@ -2011,13 +2238,14 @@ impl ScriptCalls {
             Channel::Question => return self.question(row, facts, now_ms),
             Channel::Answer => return answer(row, facts),
             Channel::Act => return act(row, subject, facts),
+            Channel::Shown => return shown(row, subject, facts, self.seq_of(subject)),
             Channel::Evidence => return keep_evidence(subject, facts),
             Channel::Record(kind) => {
                 return match record_owner(subject, kind, facts) {
                     // a player's own row and a quest's marker take no
                     // object's sequence: the one is each reporter's own
                     // player, the other a map's, which no receiver orders
-                    Ok(()) if matches!(kind, RecordKind::PlayerOwn | RecordKind::Marker) => Verdict::Record { subject, seq: 0, kind },
+                    Ok(()) if matches!(kind, RecordKind::PlayerOwn | RecordKind::Marker | RecordKind::WorldForm) => Verdict::Record { subject, seq: 0, kind },
                     Ok(()) => Verdict::Record { subject, seq: self.next_seq(subject), kind },
                     Err(refused) => Verdict::Refuse(refused),
                 };
@@ -2135,6 +2363,11 @@ impl ScriptCalls {
         }
         if facts.owner == 0 {
             return refuse(Code::Owner, format!("nobody owns {subject:x}: a forward waits for a seat that hosts its cell"));
+        }
+        // the acting player's own use of a reference, which the reporter's
+        // script called for that player and skipped: no owner's to run
+        if row.hook == Hook::ActingActivation && facts.acting_use {
+            return use_by(row, subject, facts);
         }
         if facts.owner == facts.sender {
             return refuse(Code::Owner, format!("the reporter owns {subject:x}: its own call runs on its own game"));
@@ -2287,7 +2520,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -2339,6 +2572,72 @@ mod tests {
         }
     }
 
+    // a guest pressed Bleak Falls Temple's iron vein; the host's script
+    // handed the press to the mining furniture, whose script seats the
+    // player with self.Activate(akActionRef, True). The host's platform
+    // skipped it on the guest's figure and forwards it: the guest's own use
+    #[test]
+    fn a_seat_of_the_acting_player_is_that_players_own_use_of_the_furniture() {
+        const FURNITURE: u32 = 0x10d4bf;
+        let activate = row("ObjectReference", "Activate");
+        let args = [Arg::Object(u64::from(GUEST)), Arg::Bool];
+        let seat = Facts { acting: GUEST, acting_other: true, acting_use: true, ..hosted(FURNITURE) };
+        let mut s = ScriptCalls::default();
+        let a = accepted(&forwarded(&mut s, activate, &args, &seat));
+        assert_eq!((a.subject, a.relay_self, a.seq), (FURNITURE, FURNITURE, 0));
+        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "Activate", &[0u8, 1][..]));
+        assert_eq!((a.audience, a.keep, a.look, a.figure_args), (Audience::Acting, Keep::Nothing, false, false));
+        // with no other connected player acting, and of a door, it is no use
+        assert_eq!(code(&forwarded(&mut s, activate, &args, &Facts { acting_other: false, ..seat })), Some(Code::Owner));
+        assert_eq!(code(&forwarded(&mut s, activate, &args, &Facts { acting: 0, ..seat })), Some(Code::Owner));
+        assert_eq!(code(&forwarded(&mut s, activate, &args, &Facts { kind: SubjectKind::DoorOrContainer, ..seat })), Some(Code::Row));
+        // any other Activate the owner's own script made runs on its own
+        // game, as before, and no other row takes the use
+        assert_eq!(code(&forwarded(&mut s, activate, &args, &Facts { acting_use: false, ..seat })), Some(Code::Owner));
+        assert_eq!(code(&forwarded(&mut s, row("ObjectReference", "Lock"), &[Arg::Bool, Arg::Bool], &seat)), Some(Code::Owner));
+    }
+
+    fn shown_by(s: &mut ScriptCalls, row: Option<&Row>, args: &[Arg], facts: &Facts) -> Verdict {
+        match s.shape_shown(row, args, facts.sender, facts.self_id, 0) {
+            Ok(shaped) => s.owner(shaped, facts),
+            Err(r) => Verdict::Refuse(r),
+        }
+    }
+
+    // SCHEMA_VERSION 80: a guest pressed Bleak Falls Temple's first pillar,
+    // the host's script turned it and answered its wait at once, and the
+    // guest's own copy played the relayed turn. The guest's frame of that
+    // copy goes to the host alone at the pillar's sequence as it stands
+    #[test]
+    fn a_pressers_frame_of_a_relayed_animation_goes_to_the_objects_owner_alone() {
+        const PILLAR: u32 = 0xaa8cb;
+        let play = row("ObjectReference", "PlayAnimation");
+        let args = [Arg::String];
+        let pressed = Facts { sender: GUEST, epoch: 0, pressed_ago_ms: Some(1700), ..hosted(PILLAR) };
+        let mut s = ScriptCalls::default();
+        // the host's own report of the turn took the pillar's first sequence
+        assert_eq!(accepted(&s.judge(row("ObjectReference", "PlayAnimationAndWait"), &[Arg::String, Arg::String], &hosted(PILLAR), 0)).seq, 1);
+        let a = accepted(&shown_by(&mut s, play, &args, &pressed));
+        assert_eq!((a.subject, a.relay_self, a.seq), (PILLAR, PILLAR, 1));
+        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "PlayAnimation", &[0u8][..]));
+        assert_eq!((a.audience, a.keep, a.look, a.figure_args), (Audience::Host, Keep::Nothing, false, false));
+        // a frame is no call: the pillar's sequence stands
+        assert_eq!(s.seq_of(PILLAR), 1);
+        // from a game whose player did not press it, or pressed it long ago
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { pressed_ago_ms: None, ..pressed })), Some(Code::Owner));
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { pressed_ago_ms: Some(PRESS_FRAME_MS + 1), ..pressed })), Some(Code::Owner));
+        // the owner's own graph is the object's; nobody owning it; no such
+        // reference; an actor's animation is its stream's
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { sender: HOST, ..pressed })), Some(Code::Owner));
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { owner: 0, ..pressed })), Some(Code::Owner));
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { kind: SubjectKind::Unknown, ..pressed })), Some(Code::Owner));
+        assert_eq!(code(&shown_by(&mut s, play, &args, &Facts { kind: SubjectKind::Actor, ..pressed })), Some(Code::Row));
+        // a frame rides an animation the table keeps as the last, nothing else
+        assert_eq!(refused_by(s.shape_shown(row("ObjectReference", "Lock"), &[Arg::Bool, Arg::Bool], GUEST, PILLAR, 0)), Some(Code::Row));
+        assert_eq!(code(&shown_by(&mut s, row("ObjectReference", "Lock"), &[Arg::Bool, Arg::Bool], &pressed)), Some(Code::Row));
+        assert_eq!(refused_by(s.shape_shown(play, &args, GUEST, OWN_PLAYER, 0)), Some(Code::Args));
+    }
+
     #[test]
     fn a_guests_forwarded_state_call_goes_to_the_subjects_owner_alone() {
         const GATE: u32 = 0x1b1f1;
@@ -2373,6 +2672,29 @@ mod tests {
         }
         // the arguments are the row's
         assert_eq!(code(&forwarded(&mut s, lock, &[Arg::Bool], &gate)), Some(Code::Args));
+    }
+
+    // the mining furniture's script, run on the host for the guest who
+    // pressed its vein, registers for "AddToInventory" on Game.GetPlayer(),
+    // the guest's figure there. The registration is the guest's own game's
+    // to make too: its player's graph is the one that raises the event
+    #[test]
+    fn a_registration_on_the_acting_players_figure_goes_to_that_players_own_game() {
+        const FURNITURE: u32 = 0x10d4bf;
+        let args = [Arg::Object(u64::from(GUEST)), Arg::String];
+        let listens = Facts { acting: GUEST, acting_other: true, ..hosted(FURNITURE) };
+        let mut s = ScriptCalls::default();
+        for name in ["RegisterForAnimationEvent", "UnregisterForAnimationEvent"] {
+            let a = accepted(&forwarded(&mut s, row("Form", name), &args, &listens));
+            assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.relay_args), (Audience::Acting, FURNITURE, "Form", name, &[0u8, 1][..]), "{name}");
+            assert_eq!((a.seq, a.keep, a.figure_args), (0, Keep::Nothing, false), "{name}");
+        }
+        // no other connected player acting: nobody's game to make it on
+        assert_eq!(code(&forwarded(&mut s, row("Form", "RegisterForAnimationEvent"), &args, &Facts { acting_other: false, ..listens })), Some(Code::Owner));
+        // never as the script's own report: the row stays local where it runs
+        assert_eq!(code(&s.judge(row("Form", "RegisterForAnimationEvent"), &args, &listens, 0)), Some(Code::Row));
+        // a registration on another class of script stays its seat's own
+        assert_eq!(refused_by(s.shape_forward(row("Alias", "RegisterForAnimationEvent"), &args, HOST, FURNITURE, 0)), Some(Code::Row));
     }
 
     // the one script channel: the host's word wall script asks whether the
@@ -2430,6 +2752,27 @@ mod tests {
         assert!(matches!(forward(&mut s, &Facts { origin_relayed: true, origin: Origin { n: 20, ..stage }, ..gate }, 0), Verdict::Folded { .. }));
         // no cause read: delivered as before
         assert!(matches!(forward(&mut s, &Facts { origin: Origin::default(), ..gate }, 700), Verdict::Accept(_)));
+    }
+
+    // the wall's count of its shout's words is the walker's own: the write
+    // the host's script made for the guest goes to the guest's own game
+    #[test]
+    fn a_write_of_a_players_own_global_goes_to_the_acting_players_own_game() {
+        const COUNT: u32 = 0x7096d;
+        let set = row("GlobalVariable", "SetValue");
+        let mut s = ScriptCalls::default();
+        let acting = Facts { kind: SubjectKind::Unknown, acting: GUEST, acting_other: true, own_global: true, ..hosted(COUNT) };
+        let a = accepted(&forwarded(&mut s, set, &[Arg::Number], &acting));
+        assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.seq, a.keep), (Audience::Acting, COUNT, "GlobalVariable", "SetValue", 0, Keep::Nothing));
+        assert_eq!(a.relay_args, &[0]);
+        // a global that is no player's own is never another game's to write
+        assert_eq!(code(&forwarded(&mut s, set, &[Arg::Number], &Facts { own_global: false, ..acting })), Some(Code::Row));
+        // nobody else acts: nobody to send it to
+        assert_eq!(code(&forwarded(&mut s, set, &[Arg::Number], &Facts { acting_other: false, ..acting })), Some(Code::Owner));
+        // the row's own argument
+        assert_eq!(code(&forwarded(&mut s, set, &[], &acting)), Some(Code::Args));
+        // reported and not forwarded, the write stays its seat's own
+        assert_eq!(code(&s.judge(set, &[Arg::Number], &acting, 0)), Some(Code::Row));
     }
 
     // the channel's OUT half: the host runs the word wall's script for the
@@ -2535,10 +2878,13 @@ mod tests {
 
     #[test]
     fn a_latent_row_is_relayed_as_its_twin() {
-        // PlayAnimationAndWait("Trigger02", "Turned02") as PlayAnimation("Trigger02")
+        // PlayAnimationAndWait("Trigger02", "Turned02") as PlayAnimation
+        // with "Trigger02", the twin's own argument, and then "Turned02", the
+        // event the wait ends on, for a receiver that waits for the end
+        // itself
         let mut s = ScriptCalls::default();
         let a = accepted(&s.judge(row("ObjectReference", "PlayAnimationAndWait"), &[Arg::String, Arg::String], &hosted(PILLAR), 0));
-        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "PlayAnimation", &[0u8][..]));
+        assert_eq!((a.relay_cls, a.relay_fn, a.relay_args), ("ObjectReference", "PlayAnimation", &[0u8, 1][..]));
         assert_eq!((a.keep, a.graph_event_arg, a.seq), (Keep::Last, Some(0), 1));
         // the names compare without case, as Papyrus's do
         assert!(matches!(s.judge(row("objectreference", "playanimationandwait"), &[Arg::String, Arg::String], &hosted(PILLAR), 0), Verdict::Accept(_)));
@@ -2920,8 +3266,11 @@ mod tests {
         // GetItemCount (its acting-inventory hook): "62 of
         // 62 table rows bound". The flip's AddItem and
         // RemoveItem stay in place as the player's own inventory, so nine rows are
-        // the player's own, in player_own's order
-        assert_eq!(live().count(), 63);
+        // the player's own, in player_own's order; then the four writes to a
+        // form nobody owns (a faction's relation, an actor base's essential
+        // flag), appended, and ClearDestruction, an owner's write to its
+        // reference's destruction, after them
+        assert_eq!(live().count(), 68);
         let own: Vec<(&str, &str)> = live().filter(|r| r.keep == Keep::Record(RecordKind::PlayerOwn)).map(|r| (r.cls, r.func)).collect();
         assert_eq!(own, crate::player_own::rows().collect::<Vec<_>>());
         assert_eq!(own.len(), 9);
@@ -2992,6 +3341,11 @@ mod tests {
                 // AddToMap), one Bool its travel flag
                 assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::Everyone, Subject::SelfRef, Audience::Everyone, Relay::Never), "{name}");
                 assert_eq!(r.params, &[Param::Bool], "{name}");
+            } else if r.keep == Keep::Record(RecordKind::WorldForm) {
+                // a write to a form nobody owns is an everyone row on its
+                // self, the faction or the actor base, never relayed as an
+                // action (the core relays the record's own write)
+                assert_eq!((r.kind, r.subject, r.owner, r.audience, r.relay), (Kind::Everyone, Subject::SelfRef, Owner::Nobody, Audience::Everyone, Relay::Never), "{name}");
             } else if let Keep::Record(kind) = r.keep {
                 // a row kept as its subject's record is a state row on its
                 // self, heard by nobody as an action, never relayed; whose
@@ -2999,7 +3353,10 @@ mod tests {
                 // host for the ref state, the simulator for the standing, the
                 // reporter's own player for a player's own)
                 assert_eq!((r.kind, r.subject, r.audience, r.relay), (Kind::State, Subject::SelfRef, Audience::Nobody, Relay::Never), "{name}");
-                assert!(matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables), "{name}");
+                assert!(
+                    matches!(kind, RecordKind::RefState | RecordKind::Standing | RecordKind::Placement | RecordKind::PlayerOwn | RecordKind::AiVariables | RecordKind::Destruction),
+                    "{name}"
+                );
             } else {
                 assert_eq!((r.relay, r.keep), (Relay::Never, Keep::Nothing), "{name}");
             }
@@ -3027,11 +3384,27 @@ mod tests {
             }
         }
         let everyone: Vec<String> = live().filter(|r| r.kind == Kind::Everyone).map(|r| format!("{}.{}", r.cls, r.func)).collect();
-        assert_eq!(everyone, ["Quest.SetCurrentStageID", "Quest.Start", "Quest.Stop", "GlobalVariable.SetValue", "ReferenceAlias.ForceRefTo", "ReferenceAlias.Clear", "ObjectReference.AddToMap"]);
+        assert_eq!(
+            everyone,
+            [
+                "Quest.SetCurrentStageID",
+                "Quest.Start",
+                "Quest.Stop",
+                "GlobalVariable.SetValue",
+                "ReferenceAlias.ForceRefTo",
+                "ReferenceAlias.Clear",
+                "ObjectReference.AddToMap",
+                "Faction.SetAlly",
+                "Faction.SetEnemy",
+                "Faction.SetReaction",
+                "ActorBase.SetEssential"
+            ]
+        );
         // the flip's nineteen state rows, the traps' three, the standing's six,
-        // rung 5's seven player's own and the AI variables' SetActorValue; the
-        // two scene starts are creations, judged as state rows (channel_of)
-        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 36);
+        // rung 5's seven player's own, the AI variables' SetActorValue and
+        // ClearDestruction, an owner's write to its reference's destruction;
+        // the two scene starts are creations, judged as state rows (channel_of)
+        assert_eq!(live().filter(|r| r.kind == Kind::State).count(), 37);
         let creations: Vec<String> = live().filter(|r| r.kind == Kind::Create).map(|r| format!("{}.{}", r.cls, r.func)).collect();
         assert_eq!(creations, ["Scene.Start", "Scene.ForceStart"]);
         assert_eq!((row_index("Scene", "Start"), row_index("Scene", "ForceStart")), (Some(50), Some(51)));
@@ -3057,6 +3430,7 @@ mod tests {
         assert_eq!(hooked(Hook::EffectHelper), ["ObjectReference.PlaceAtMe"]);
         assert_eq!(hooked(Hook::HelperDelete), ["ObjectReference.Delete"]);
         assert_eq!(hooked(Hook::LeveledLanding), ["ObjectReference.AddItem"]);
+        assert_eq!(hooked(Hook::ActingActivation), ["ObjectReference.Activate"]);
         // the look hook rides a staged row, as the push figure's does
         let staged_hooked = |hook: Hook| -> Vec<String> { TABLE.iter().filter(|r| r.hook == hook).map(|r| format!("{}.{}", r.cls, r.func)).collect() };
         assert_eq!(staged_hooked(Hook::ActingLook), ["Actor.HasLOS"]);
@@ -3064,7 +3438,20 @@ mod tests {
         // the two hooks on staged rows, both read by the platform's OnStaged:
         // the acting look and the push figure
         let staged_hooked: Vec<String> = TABLE.iter().filter(|r| r.staged && r.hook != Hook::None).map(|r| format!("{}.{}", r.cls, r.func)).collect();
-        assert_eq!(staged_hooked, ["Actor.HasLOS", "ObjectReference.PushActorAway"]);
+        assert_eq!(
+            staged_hooked,
+            ["Actor.HasLOS", "Actor.IsInCombat", "Form.RegisterForAnimationEvent", "Form.UnregisterForAnimationEvent", "GlobalVariable.GetValue", "ObjectReference.PushActorAway"]
+        );
+        // a global's read is answered where the script runs: the row stays
+        // local, never relayed and never forwarded
+        let read = row("GlobalVariable", "GetValue");
+        assert!(read.is_some_and(|r| r.hook == Hook::ActingGlobal && r.staged && r.kind == Kind::Local));
+        assert_eq!(refused_by(ScriptCalls::default().shape_forward(read, &[], 0xff00_0000, 0x7096d, 0)), Some(Code::Row));
+        // a figure's combat state is read where the script runs: the row
+        // stays local, never relayed and never forwarded
+        let combat = row("Actor", "IsInCombat");
+        assert!(combat.is_some_and(|r| r.hook == Hook::FigureCombat && r.staged && r.kind == Kind::Local));
+        assert_eq!(refused_by(ScriptCalls::default().shape_forward(combat, &[], 0xff00_0000, 0xff00_0001, 0)), Some(Code::Row));
         for (i, hook) in Hook::ALL.iter().enumerate() {
             assert_eq!(usize::from(hook.code()), i, "{hook:?}");
             assert_eq!((hook.name().is_empty(), hook.verb().is_empty(), hook.line().is_empty()), (*hook == Hook::None, *hook == Hook::None, *hook == Hook::None), "{hook:?}");
@@ -3110,6 +3497,13 @@ mod tests {
         assert_eq!(records(RecordKind::AiVariables), ["SetActorValue"]);
         assert_eq!(row_index("Actor", "SetActorValue"), Some(62));
         assert_eq!(RecordKind::AiVariables.code(), 6);
+        // a script's writes to forms nobody owns, appended after it
+        assert_eq!(records(RecordKind::WorldForm), ["SetAlly", "SetEnemy", "SetReaction", "SetEssential"]);
+        assert_eq!((row_index("Faction", "SetAlly"), row_index("ActorBase", "SetEssential")), (Some(63), Some(66)));
+        // an owner's writes to its reference's destruction: SetDestroyed in
+        // its old place, ClearDestruction appended
+        assert_eq!(records(RecordKind::Destruction), ["SetDestroyed", "ClearDestruction"]);
+        assert_eq!((row_index("ObjectReference", "SetDestroyed"), row_index("ObjectReference", "ClearDestruction")), (Some(20), Some(67)));
         // rung 4's seven are appended: every earlier row keeps its place
         assert_eq!(row_index("ObjectReference", "ApplyHavokImpulse"), Some(33));
         assert_eq!(row_index("Actor", "SetFactionRank"), Some(34));
@@ -3145,8 +3539,8 @@ mod tests {
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
         assert_eq!(TABLE.len(), 1411);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1348);
-        assert_eq!(TABLE.iter().position(|r| r.staged), Some(63));
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1343);
+        assert_eq!(TABLE.iter().position(|r| r.staged), Some(68));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());
         let mut longest = 0usize;
@@ -3205,7 +3599,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
     }
 
     #[test]
@@ -3430,7 +3824,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
     }
 
     #[test]
@@ -3617,10 +4011,8 @@ mod tests {
         assert_eq!(recorded(&s.judge(set_av, &variable, &Facts { epoch: 0, ..simulated(DRAUGR) }, 0)), (DRAUGR, 1, RecordKind::AiVariables));
         assert_eq!(code(&s.judge(set_av, &variable, &simulated(0x14), 0)), Some(Code::Row));
         assert_eq!(code(&s.judge(set_av, &variable, &Facts { sender: GUEST, ..simulated(DRAUGR) }, 0)), Some(Code::Owner));
-        match s.judge(set_av, &variable, &unsimulated(AMBUSH), 0) {
-            Verdict::Refuse(r) => assert_eq!((r.code, r.why), (Code::Owner, "nobody simulates 380ba".to_owned())),
-            other => panic!("not refused: {other:?}"),
-        }
+        let unsimulated_actor = s.judge(set_av, &variable, &unsimulated(AMBUSH), 0);
+        assert!(matches!(&unsimulated_actor, Verdict::Refuse(r) if r.code == Code::Owner && r.why == "nobody simulates 380ba"), "{unsimulated_actor:?}");
         // a world object has no AI variables
         for kind in [SubjectKind::WorldObject, SubjectKind::Record, SubjectKind::DoorOrContainer] {
             assert_eq!(code(&s.judge(set_av, &variable, &Facts { kind, ..hosted(COBWEB) }, 0)), Some(Code::Row), "{kind:?}");
@@ -3705,7 +4097,7 @@ mod tests {
             // the twin's relay and its arguments, as the action's own channel
             let wait = row("ObjectReference", "PlayAnimationAndWait");
             let w = accepted(&s.judge(wait, &[Arg::String, Arg::String], &guest_by(PLATE), 0));
-            assert_eq!((w.look, w.relay_fn, w.relay_args, w.seq), (true, "PlayAnimation", &[0u8][..], 2));
+            assert_eq!((w.look, w.relay_fn, w.relay_args, w.seq), (true, "PlayAnimation", &[0u8, 1][..], 2));
             // a variable row's look keeps no variable either
             let blend = row("ObjectReference", "SetAnimationVariableFloat");
             let v = accepted(&s.judge(blend, &[Arg::String, Arg::Number], &guest_by(PLATE), 0));
@@ -3909,6 +4301,157 @@ mod tests {
     // 0x383a3 (PNAM MS13 0x39645), whose SF_MS13CamillaStage10Scene_000383A3
     // names BleakFallsMapMarker 0x16232 (base 0x10), by Skyrim.esm's VMAD
     // and NAME fields
+    mod destruction_write {
+        use super::*;
+
+        // an ore vein, a world object in a cell its host runs at epoch 3
+        const VEIN: u32 = 0x10d4c0;
+
+        #[test]
+        fn the_two_rows_are_live_state_rows_kept_as_the_destruction_record() {
+            let set = row("ObjectReference", "SetDestroyed");
+            let clear = row("ObjectReference", "ClearDestruction");
+            for r in [set, clear] {
+                assert_eq!(
+                    r.map(|r| (r.kind, r.subject, r.owner, r.relay, r.keep, r.staged, r.latent)),
+                    Some((Kind::State, Subject::SelfRef, Owner::Asked, Relay::Never, Keep::Record(RecordKind::Destruction), false, false))
+                );
+                assert!(r.is_some_and(|r| matches!(channel_of(r), Ok(Channel::Record(RecordKind::Destruction)))));
+            }
+            // a trap family's SetDestroyed still reaches the trap result by its hook
+            assert_eq!((set.map(|r| r.hook), clear.map(|r| r.hook)), (Some(Hook::TrapDestroyed), Some(Hook::None)));
+            assert_eq!(RecordKind::Destruction.code(), 8);
+            // Reset is no row of the record: it stays its seat's own
+            assert!(row("ObjectReference", "Reset").is_some_and(|r| r.staged && r.keep == Keep::Nothing));
+        }
+
+        #[test]
+        fn the_hosts_write_is_recorded_with_the_objects_next_sequence() {
+            let mut s = ScriptCalls::default();
+            let set = row("ObjectReference", "SetDestroyed");
+            let clear = row("ObjectReference", "ClearDestruction");
+            // the vein's reset on its cell's host: the object's first two numbers
+            assert_eq!(recorded(&s.judge(clear, &[], &hosted(VEIN), 0)), (VEIN, 1, RecordKind::Destruction));
+            assert_eq!(recorded(&s.judge(set, &[Arg::Bool], &hosted(VEIN), 0)), (VEIN, 2, RecordKind::Destruction));
+            // a placement the server holds by its record alone, and a door: the cell's host's too
+            let by_record = Facts { kind: SubjectKind::Record, ..hosted(VEIN) };
+            assert_eq!(recorded(&s.judge(clear, &[], &by_record, 0)).2, RecordKind::Destruction);
+            let door = Facts { kind: SubjectKind::DoorOrContainer, ..hosted(VEIN) };
+            assert_eq!(recorded(&s.judge(set, &[Arg::Bool], &door, 0)).2, RecordKind::Destruction);
+            // each row's own arguments
+            assert_eq!(code(&s.judge(clear, &[Arg::Bool], &hosted(VEIN), 0)), Some(Code::Args));
+            assert_eq!(code(&s.judge(set, &[], &hosted(VEIN), 0)), Some(Code::Args));
+            assert_eq!(code(&s.judge(set, &[Arg::Number], &hosted(VEIN), 0)), Some(Code::Args));
+        }
+
+        #[test]
+        fn a_guests_write_and_a_write_on_an_actor_are_refused() {
+            let mut s = ScriptCalls::default();
+            let set = row("ObjectReference", "SetDestroyed");
+            let clear = row("ObjectReference", "ClearDestruction");
+            let f = hosted(VEIN);
+            // the record moves back by its owner's word alone
+            assert_eq!(code(&s.judge(clear, &[], &Facts { sender: GUEST, ..f }, 0)), Some(Code::Owner));
+            assert_eq!(code(&s.judge(set, &[Arg::Bool], &Facts { sender: GUEST, ..f }, 0)), Some(Code::Owner));
+            // nobody hosts the cell, or the report names an older grant
+            assert_eq!(code(&s.judge(clear, &[], &Facts { owner: 0, ..f }, 0)), Some(Code::Owner));
+            assert_eq!(code(&s.judge(clear, &[], &Facts { epoch: 2, ..f }, 0)), Some(Code::Owner));
+            // an actor has no destruction record, whoever simulates it
+            assert_eq!(code(&s.judge(set, &[Arg::Bool], &simulated(DRAUGR), 0)), Some(Code::Row));
+            assert_eq!(code(&s.judge(clear, &[], &unsimulated(DRAUGR), 0)), Some(Code::Row));
+            // the reporter's own player is no record row's
+            assert_eq!(code(&s.judge(set, &[Arg::Bool], &Facts { kind: SubjectKind::Actor, ..hosted(0x14) }, 0)), Some(Code::Row));
+            // nothing was recorded: the vein's next write is its first
+            assert_eq!(recorded(&s.judge(clear, &[], &f, 0)), (VEIN, 1, RecordKind::Destruction));
+        }
+    }
+
+    mod world_form {
+        use super::*;
+
+        // Winterhold's jail faction and the player's; Thonar's base
+        const JAIL: u32 = 0xea8;
+        const THONAR: u32 = 0x133ba;
+
+        // a call on a record of the row's own class by the master files:
+        // the server holds no reference of it
+        fn fits(self_id: u32) -> Facts {
+            Facts { kind: SubjectKind::Unknown, owner: 0, world_form: true, ..hosted(self_id) }
+        }
+
+        fn rows() -> [(&'static str, &'static str, Vec<Arg>); 4] {
+            [
+                ("Faction", "SetAlly", vec![Arg::Object(0xdb1), Arg::Bool, Arg::Bool]),
+                ("Faction", "SetEnemy", vec![Arg::Object(0xdb1), Arg::Bool, Arg::Bool]),
+                ("Faction", "SetReaction", vec![Arg::Object(0xdb1), Arg::Number]),
+                ("ActorBase", "SetEssential", vec![Arg::Bool]),
+            ]
+        }
+
+        #[test]
+        fn the_four_rows_are_live_everyone_rows_kept_as_the_worlds_record() {
+            for (cls, func, _) in rows() {
+                let r = row(cls, func);
+                assert_eq!(
+                    r.map(|r| (r.kind, r.subject, r.owner, r.audience, r.relay, r.keep, r.staged)),
+                    Some((Kind::Everyone, Subject::SelfRef, Owner::Nobody, Audience::Everyone, Relay::Never, Keep::Record(RecordKind::WorldForm), false)),
+                    "{cls}.{func}"
+                );
+                assert!(r.is_some_and(|r| matches!(channel_of(r), Ok(Channel::Record(RecordKind::WorldForm)))), "{cls}.{func}");
+            }
+            assert_eq!(RecordKind::WorldForm.code(), 7);
+            // a base's protected flag is no row of this record: it stays its seat's
+            assert!(row("ActorBase", "SetProtected").is_some_and(|r| r.staged && r.keep == Keep::Nothing));
+        }
+
+        #[test]
+        fn a_write_from_any_game_is_recorded_with_no_sequence() {
+            let mut s = ScriptCalls::default();
+            for (cls, func, args) in rows() {
+                let subject = if cls == "ActorBase" { THONAR } else { JAIL };
+                assert_eq!(s.judge(row(cls, func), &args, &fits(subject), 0), Verdict::Record { subject, seq: 0, kind: RecordKind::WorldForm }, "{cls}.{func}");
+                // a guest's game, at any epoch: the form is no game's
+                let guest = Facts { sender: GUEST, epoch: 9, ..fits(subject) };
+                assert_eq!(s.judge(row(cls, func), &args, &guest, 0), Verdict::Record { subject, seq: 0, kind: RecordKind::WorldForm }, "{cls}.{func}");
+            }
+            assert_eq!((s.seq_of(JAIL), s.seq_of(THONAR)), (0, 0));
+        }
+
+        #[test]
+        fn a_subject_that_is_no_record_of_the_rows_class_is_refused() {
+            let mut s = ScriptCalls::default();
+            let ally = row("Faction", "SetAlly");
+            let args = [Arg::Object(0xdb1), Arg::Bool, Arg::Bool];
+            let why = |v: Verdict| match v {
+                Verdict::Refuse(r) => Some((r.code, r.why)),
+                _ => None,
+            };
+            assert_eq!(
+                why(s.judge(ally, &args, &Facts { world_form: false, own_global: false, ..fits(THONAR) }, 0)),
+                Some((Code::Row, "133ba is no record of the native's class by the master files: the write is a faction's or an actor base's".to_owned()))
+            );
+            assert_eq!(why(s.judge(ally, &args, &fits(JAIL), 0)), None);
+            // the reporter's own player is no faction; the shape is the row's
+            assert_eq!(code(&s.judge(ally, &args, &Facts { kind: SubjectKind::Actor, ..fits(0x14) }, 0)), Some(Code::Row));
+            assert_eq!(code(&s.judge(ally, &[Arg::Object(0xdb1)], &fits(JAIL), 0)), Some(Code::Args));
+            assert_eq!(code(&s.judge(row("ActorBase", "SetEssential"), &[Arg::Number], &fits(THONAR), 0)), Some(Code::Args));
+            // never forwarded: nobody owns the form to forward it to
+            assert_eq!(refused_by(s.shape_forward(ally, &args, GUEST, JAIL, 0)), Some(Code::Row));
+        }
+
+        #[test]
+        fn writes_spend_the_record_rows_budget() {
+            let mut s = ScriptCalls::default();
+            let essential = row("ActorBase", "SetEssential");
+            let f = fits(THONAR);
+            for _ in 0..BURST_RECORD {
+                assert!(matches!(s.judge(essential, &[Arg::Bool], &f, 0), Verdict::Record { .. }));
+            }
+            assert_eq!(code(&s.judge(essential, &[Arg::Bool], &f, 0)), Some(Code::Rate));
+            assert!(matches!(s.judge(essential, &[Arg::Bool], &f, 1000), Verdict::Record { .. }));
+        }
+    }
+
     mod quest_marker {
         use super::*;
         use proptest::prelude::*;

@@ -345,10 +345,37 @@
 #define SKYMP_NATIVE_HOOK_ACTING_LOOK 17
 
 /**
+ * Hook: ObjectReference.Activate with its script events inside an acting
+ * scope, the scope carried to the activated reference's OnActivate.
+ */
+#define SKYMP_NATIVE_HOOK_ACTING_ACTIVATION 18
+
+/**
+ * Hook: a registration for an animation event on the acting player's figure
+ * inside another player's acting scope, forwarded for that player's own
+ * game to make on its own player (Form.RegisterForAnimationEvent,
+ * UnregisterForAnimationEvent).
+ */
+#define SKYMP_NATIVE_HOOK_ACTING_LISTEN 19
+
+/**
+ * Hook: Actor.IsInCombat on another player's figure, answered from this
+ * game's combat groups (one with members holds the figure as a target).
+ */
+#define SKYMP_NATIVE_HOOK_FIGURE_COMBAT 20
+
+/**
+ * Hook: GlobalVariable.GetValue on a player's own global inside another
+ * player's acting scope, answered with that player's value as its figure
+ * carries it on this game.
+ */
+#define SKYMP_NATIVE_HOOK_ACTING_GLOBAL 21
+
+/**
  * The largest hook code: a row with a larger one is a table this build does
  * not read.
  */
-#define SKYMP_NATIVE_HOOK_LAST 17
+#define SKYMP_NATIVE_HOOK_LAST 21
 
 /**
  * The callback `Tick` calls once per event: packet type, content and its
@@ -399,7 +426,9 @@ typedef struct SkympNativeRow {
   uint8_t keep;
   /**
    * For a record keep, its record kind's code (1 the ref state, 2 the
-   * standing, 3 a placement, 4 a player's own, 5 a quest's map marker);
+   * standing, 3 a placement, 4 a player's own, 5 a quest's map marker, 6
+   * an NPC's AI variables, 7 a write to a form nobody owns, 8 an owner's
+   * write to a reference's destruction);
    * for a look keep, its look's code (1 a shader's Play, 2 its
    * Stop, 3 a visual effect's Play, 4 its Stop, 5 an eye texture); 0 for
    * any other keep.

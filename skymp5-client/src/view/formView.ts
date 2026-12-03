@@ -617,6 +617,11 @@ export class FormView {
     // effect's own Finish deletes it at its end)
     const wasSummonBind = this.ownLocalBound;
     this.ownLocalBound = false;
+    // a copy this view placed is the engine's to clean again from here (the
+    // platform's ResetVisit.h); a bound summon was never marked
+    if (refrId >= 0xff000000 && !wasSummonBind) {
+      sp.setServerMirror(refrId, false);
+    }
     once("update", () => {
       if (refrId && refrId < 0xff000000 && lost) {
         // an actor from the game files was
@@ -1291,7 +1296,7 @@ export class FormView {
             .map((e) => e.baseId);
           applyBodyInventory(refr, model.inventory, worn);
         } else {
-          ModelApplyUtils.applyModelInventory(refr, model.inventory, true);
+          ModelApplyUtils.applyModelInventory(refr, model.inventory);
         }
         model.inventory = undefined;
         if (liveChest) {

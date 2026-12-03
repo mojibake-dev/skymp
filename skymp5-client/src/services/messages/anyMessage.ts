@@ -72,7 +72,10 @@ import { SummonMessage } from "./summonMessage";
 import { CraftReportMessage } from "./craftReportMessage";
 import { PushActorMessage } from "./pushActorMessage";
 import { ArrestMessage } from "./arrestMessage";
+import { JailEscapeMessage } from "./jailEscapeMessage";
 import { CrimeGoldMessage } from "./crimeGoldMessage";
+import { JailTermMessage } from "./jailTermMessage";
+import { ScriptStateOverrideMessage } from "./scriptStateOverrideMessage";
 import { RelayedActivationMessage } from "./relayedActivationMessage";
 import { ObjectAnimationMessage } from "./objectAnimationMessage";
 import { SkillUseMessage } from "./skillUseMessage";
@@ -168,6 +171,9 @@ export type AnyMessage = ActivateMessage
     | PushActorMessage
     | ArrestMessage
     | CrimeGoldMessage
+    | JailTermMessage
+    | ScriptStateOverrideMessage
+    | JailEscapeMessage
     | SpSnippetMessage
     | UpdateGamemodeDataMessage
     | UpdatePropertyMessage

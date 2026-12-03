@@ -1,6 +1,7 @@
 import { Actor, ContainerChangedEvent, DeathEvent } from "skyrimPlatform";
 import { MsgType } from "../../messages";
 import { logLab, logTrace } from "../../logging";
+import { corpseCopyWait } from "../../sync/corpseCopy";
 import { NiPoint3 } from "../../sync/movement";
 import { CorpseFacts, HOLD_MS, corpsePass, outlivesHold } from "../../sync/corpseLay";
 import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
@@ -205,6 +206,7 @@ type HeldRecord = {
     heldLogged: boolean;
     followLogged?: boolean; // physics rung 5: "held until this seat's follow of its stream rests" said
     menuHeld?: boolean;    // the last attempt waited for this seat's open ContainerMenu (said once; holdMs paused)
+    loadHeld?: boolean;    // the last attempt waited for the dead copy's 3D here (said once; holdMs paused)
     killedHereAt: number;  // deathService's kill of the copy, in flight (the task queue) or landed
     bindKill: boolean;     // that kill was the bind's (applies on the owner's own seat too)
     queuedAt: number;      // the apply queued to the main thread's task (ApplyChangeForm answered {queued}); 0 when none
@@ -617,6 +619,17 @@ export class ChangeFormService extends ClientListener {
             }
             return;
         }
+        // the native lays a record only on a copy with its 3D: a dead copy
+        // out of range waits for its 3D rather than spend a try the native
+        // refuses (five refused tries gave a record up until its next serve)
+        if (pass === "lay" && refr && ac && corpseCopyWait({ dead: ac.isDead(), loaded3D: refr.is3DLoaded() }) === "3d") {
+            if (!rec.loadHeld) {
+                rec.loadHeld = true;
+                logLab("verb:npc-fate", `corpse ${hex} record held until its copy's 3D loads here`);
+            }
+            return;
+        }
+        rec.loadHeld = false;
         if (pass !== "lay" || !refr) {
             return;
         }
@@ -810,7 +823,7 @@ export class ChangeFormService extends ClientListener {
                 if (rec.applied || rec.queuedAt > 0) {
                     return;
                 }
-                if (outlivesHold(now - rec.receivedAt, rec.menuHeld === true)) {
+                if (outlivesHold(now - rec.receivedAt, rec.menuHeld === true || rec.loadHeld === true)) {
                     this.records.delete(formId);
                     logLab("verb:npc-fate", `corpse ${formId.toString(16)} record dropped: held ${now - rec.receivedAt} ms, the copy never died here`);
                     return;

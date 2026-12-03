@@ -12,6 +12,9 @@ export interface ActorValuesMessage {
     threshold: number; // experience the next level needs
     level: number;
     legendary: LegendarySkill[];
+    // the player whose values these are (its server id), when the server sends another player's: its figure on this
+    // game takes its skills' bases (ADR-094); absent from this game and for its own player
+    actor?: number;
 }
 
 export interface ActorValueBase {

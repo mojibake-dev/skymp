@@ -209,11 +209,13 @@ DLLEXPORT bool SKSEAPI SKSEPlugin_Load_Impl(const SKSE::LoadInterface* skse)
   logger::info("Loading plugin.");
 
   SKSE::Init(skse);
-  // the call hooks' 14-byte jumps (Hooks.cpp: the console's print, the quit's
-  // shutdown, the hearing gate, the hearing stub's sites, the reach stub's
-  // site and the hit number's; a jump to one destination is written once) and
-  // the stubs' own 17 bytes each, with room for more hook sites
-  SKSE::AllocTrampoline(256);
+  // the call hooks' 14-byte jumps (Hooks.cpp: the frame update, the console's
+  // print, the quit's shutdown, the hearing gate, and one jump to each stub;
+  // a jump to one destination is written once) and the stubs themselves: the
+  // hearing, reach and hit number stubs' 17 bytes, the sight stub's 20 and
+  // the conditions stub's 53. 250 bytes in all; the reset visit's call adds
+  // one 14-byte jump, and 512 leaves room for more hook sites
+  SKSE::AllocTrampoline(512);
 
   const auto papyrusInterface = SKSE::GetPapyrusInterface();
   if (!papyrusInterface) {

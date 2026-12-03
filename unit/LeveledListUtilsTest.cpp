@@ -222,30 +222,33 @@ TEST_CASE("Evaluate LvlMudcrab template", "[espm]")
   auto& br = GetEspmLoader().GetBrowser();
   auto mudcrab = br.LookupById(LvlMudcrab);
 
-  std::map<uint32_t, uint32_t> countByFormId;
+  // its template LCharMudcrab (LVLN 2183e) has LVLF 0, no "all levels", and
+  // the entries e4010 at level 1, e4011 at 1, e4010 at 1 and e4011 at 5: a
+  // pick takes only the entries at the highest level at or under the roll's
+  // (fn 14750), so level 5 rolls e4011 alone, and level 1 rolls its three
+  // level-1 entries, e4010 twice as often as e4011
+  const auto roll = [&](int level) {
+    std::map<uint32_t, uint32_t> countByFormId;
+    for (int i = 0; i < 30'000; i++) {
+      auto chain = LeveledListUtils::EvaluateTemplateChain(br, mudcrab, level);
+      REQUIRE(chain.size() == 2);
+      REQUIRE(chain[0] == 0x8cacc);
+      ++countByFormId[chain[1]];
+    }
+    return countByFormId;
+  };
 
-  for (int i = 0; i < 100'000; i++) {
-    constexpr int kPcLevel = 5;
-    auto chain =
-      LeveledListUtils::EvaluateTemplateChain(br, mudcrab, kPcLevel);
-    REQUIRE(chain.size() == 2);
-    REQUIRE(chain[0] == 0x8cacc);
-    ++countByFormId[chain[1]];
-  }
+  const auto atFive = roll(5);
+  REQUIRE(atFive.size() == 1);
+  REQUIRE(atFive.count(0xe4011) == 1);
 
-  // formId e4010 level 1
-  // formId e4010 level 1
-  // formId e4011 level 1
-  // formId e4011 level 5
-  // So with level 5 should be 50/50
-
-  REQUIRE(countByFormId.size() == 2);
-
-  int64_t countA = static_cast<int64_t>(countByFormId.begin()->second);
-  int64_t countB = static_cast<int64_t>((--countByFormId.end())->second);
-
-  // usually diff is less than 100, but we don't want to fail tests randomly
-  REQUIRE(std::abs(countA - countB) < 2000);
+  auto atOne = roll(1);
+  REQUIRE(atOne.size() == 2);
+  const auto e4010 = static_cast<int64_t>(atOne[0xe4010]);
+  const auto e4011 = static_cast<int64_t>(atOne[0xe4011]);
+  // usually within a few hundred of 2:1, but we don't want to fail tests
+  // randomly
+  REQUIRE(std::abs(e4010 - 2 * e4011) < 3000);
 }
 
 // the bandits' own weapon

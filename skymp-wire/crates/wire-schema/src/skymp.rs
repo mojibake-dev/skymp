@@ -502,6 +502,11 @@ wire_struct! {
         /// rotationSpeed.z, the value the actor's graph reads as TurnDelta.
         /// Absent when the sender has no movement-step sample of the actor.
         pub turn_rate: Option<f32>,
+        /// Set while the sender's engine has the actor's collisions disabled
+        /// (the reference's kCollisionsDisabled record flag, tcl's noclip),
+        /// whose movement step then skips the character controller and the
+        /// actor does not fall; absent otherwise.
+        pub collisions_disabled: Option<bool>,
     }
 }
 
@@ -1196,8 +1201,13 @@ wire_struct! {
     /// recorded values, which the client's game sets. Client to server: the
     /// watched globals whose values changed since its last report (R2:
     /// recorded unvalidated), naming none to watch. Idempotent: the latest
-    /// value wins per global. Reason codes: `E_VAL_RANGE` (a global given
-    /// twice, or a client's report naming globals to watch),
+    /// value wins per global. Server to client also, with `actor`: another
+    /// player's recorded values, sent to every game that sees that player's
+    /// figure, at its first sight and at each change, naming none to watch
+    /// and set on no global: the receiving game answers them to a script it
+    /// runs for that player. Reason codes: `E_VAL_RANGE` (a global given
+    /// twice, a client's report naming globals to watch or an actor, an
+    /// actor that is no player's id or one beside globals to watch),
     /// `E_VAL_NONFINITE`, `E_VAL_RATE` (client to server).
     pub struct PlayerGlobals {
         /// `"t": 45`.
@@ -1208,6 +1218,12 @@ wire_struct! {
         pub watch: Vec<u32, { cap::PLAYER_GLOBALS }>,
         /// Values, each global once.
         pub values: Vec<GlobalEntry, { cap::PLAYER_GLOBALS }>,
+        /// Since SCHEMA_VERSION 82.
+        /// The player whose values these are, by server id (0xff000000 and
+        /// up), when the server sends another player's: that player's figure
+        /// on the receiving game holds them. Absent from a client and for
+        /// the receiver's own player.
+        pub actor: Option<u32>,
     }
 }
 
@@ -1265,12 +1281,12 @@ wire_struct! {
     /// that called Quest.Start, Quest.Stop or SetStage (absent when no
     /// script call made it). Both the seat's own word (R2): the server
     /// refuses a run word whose cause is the seat's own (`E_QUEST_CAUSE`,
-    /// logged by name with the reported cause and root); keeps a run word of
-    /// a quest a Story Manager quest node names to its seat while
-    /// `questStoryInstances` is "seat" (neither recorded nor relayed,
-    /// its stages still crossing; wire-rules quest_runs' `Code::Instance`,
-    /// printed as one plain "kept to its seat" line a minute per seat and
-    /// quest, no E_ code); and records no stage report it
+    /// logged by name with the reported cause and root); keeps a run word or
+    /// a stage of a Story Manager instance with an alias its conditions pick
+    /// to its seat while `questStoryInstances` is "seat" (ADR-073 decision
+    /// 14: neither recorded nor relayed; wire-rules quest_runs'
+    /// `Code::Instance`, printed as one plain "kept to its seat" line a
+    /// minute per seat and quest, no E_ code); and records no stage report it
     /// judges a start (a start-up stage, which only the record can tell)
     /// whose cause is the seat's own, in one plain line a minute per seat.
     /// Reason codes besides: `E_VAL_RANGE` (a cause other than 1
@@ -1608,6 +1624,13 @@ wire_struct! {
         /// player's figure): kept for the seat's scripts, nothing run.
         /// Absent otherwise.
         pub answer: Option<SnippetArg>,
+        /// Since SCHEMA_VERSION 80: on a relayed animation sent to its
+        /// object's owner, the animation graph state another game's copy
+        /// held after playing it (ScriptCall's `graph`), with `seq` the
+        /// object's sequence at the send: the owner, whose own graph did not
+        /// play the animation, restores the frame in place of a play.
+        /// Absent on every other snippet, and only with `seq`.
+        pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
     }
 }
 
@@ -1878,6 +1901,12 @@ wire_struct! {
         pub level: u16,
         /// Skills made legendary.
         pub legendary: Vec<LegendarySkill, { cap::SKILLS }>,
+        /// Since SCHEMA_VERSION 78.
+        /// The player whose values these are, by server id (0xff000000 and
+        /// up), when the server sends another player's: that player's figure
+        /// on the receiving game takes its skills' bases (ADR-094). Absent
+        /// from a client and for the receiver's own player.
+        pub actor: Option<u32>,
     }
 }
 
@@ -1945,7 +1974,13 @@ wire_struct! {
     /// `epoch`, one counter per cell that goes up at every grant and is kept
     /// while the cell is unhosted, so a grant or a report from an older
     /// epoch is dropped (a fencing token). Idempotent per (cell, epoch).
-    /// Reason codes: `E_VAL_RANGE` (a cell or an epoch of 0).
+    /// With `left_hour`, the first grant after the cell stood unhosted: the
+    /// hour its last host left it, which the receiving game hands its engine
+    /// as the cell's detach time before the engine's own reset pass; the
+    /// engine decides whether the cell is due.
+    /// Reason codes: `E_VAL_RANGE` (a cell or an epoch of 0; a left hour of 0,
+    /// which the engine reads as no detach time, or of 0xFFFFFFFF, its mark
+    /// for a forced reset).
     pub struct HostGrant {
         /// `"t": 48`.
         #[serde(default)]
@@ -1954,6 +1989,11 @@ wire_struct! {
         pub cell: u32,
         /// The grant's epoch, 1 at a cell's first grant.
         pub epoch: u32,
+        /// Since SCHEMA_VERSION 83.
+        /// The Calendar hour (whole game hours of the clock's days passed)
+        /// at which the cell's last host left it. Absent at a cell's first
+        /// grant, at a hand-off between hosts, and once it has been sent.
+        pub left_hour: Option<u32>,
     }
 }
 
@@ -2166,7 +2206,23 @@ wire_struct! {
         /// subscriber, whose seats play each effect's hit shader and hit
         /// effect art on their puppet of the actor.
         pub effects: Option<Vec<u32, { cap::MAGIC_EFFECTS }>>,
-        /// Since SCHEMA_VERSION 73.
+        /// Since SCHEMA_VERSION 71.
+        /// The actor's detection of each player whose figure the host's
+        /// engine holds a level of (Actor::RequestDetectionLevel,
+        /// CommonLibSSE-NG include/RE/A/Actor.h:619; another player's figure
+        /// counts as the player in the host's CalculateDetection), ascending
+        /// by player, each once, at most cap::PLAYERS_DETECTED. Present when
+        /// a player's entry came or went, or a level crossed into or out of
+        /// sight (above 0) or moved by ten since the sender's last report,
+        /// absent otherwise (the receiver keeps the last). Absolute, so safe
+        /// to receive twice. The server relays it to the actor's other
+        /// listeners, reliable, and records nothing (R2: the host's engine
+        /// computes it, unvalidated beyond this shape); a guest's engine
+        /// answers its puppet's detection of its own player with its entry,
+        /// so a theft in that actor's view finds a witness in the guest's own
+        /// StealAlarm.
+        pub detects: Option<Vec<PlayerDetection, { cap::PLAYERS_DETECTED }>>,
+        /// Since SCHEMA_VERSION 77.
         /// The actor's sit state on the sender's engine (SIT_SLEEP_STATE,
         /// CommonLibSSE-NG include/RE/A/ActorState.h:65; Papyrus
         /// GetSitState), 0 to 8: 4 (kWantToStand) and 8 (kWantToWake) a
@@ -2179,6 +2235,19 @@ wire_struct! {
         /// leaving its furniture waits for its stand (ADR-063, wire-rules
         /// cells::EXIT_HOLD_MS). Not relayed.
         pub sit_state: Option<u8>,
+    }
+}
+
+wire_struct! {
+    /// One player's detection by a hosted actor, as HostedActorState
+    /// carries it.
+    pub struct PlayerDetection {
+        /// The player's actor as the server knows it, 0xff000000 and up.
+        pub player: u32,
+        /// The level the host's engine holds of that player's figure: -1000
+        /// for none (the engine's level for a detector with no state), seen
+        /// above 0; -1000 to 1000.
+        pub level: i32,
     }
 }
 
@@ -2241,6 +2310,15 @@ pub const CLAIM_LEAD: u8 = 1;
 /// An ActorClaim's purpose: a scene the sender's seat started (the stage's
 /// cause seat for a scene a fragment starts).
 pub const CLAIM_SCENE: u8 = 2;
+/// An ActorClaim's purpose: a force-greet, the engine's own ForceGreet
+/// package on the actor walking up to the claimant's player and opening the
+/// dialogue there.
+pub const CLAIM_FORCE_GREET: u8 = 3;
+/// An ActorClaim's purpose: a crime's witness, an actor this game holds a
+/// copy of that the crime of this game's player was handed to (its process's
+/// crime to react to), to react on the claimant's game against its own
+/// player.
+pub const CLAIM_CRIME: u8 = 4;
 /// A lead's release `why` (SCHEMA_VERSION 49): the package
 /// the sender's engine started on the actor is not one of the lead's quest's
 /// own (its QNAM another quest, or none).
@@ -2273,11 +2351,24 @@ wire_struct! {
     /// release may say `why`: absent or 0 a release,
     /// [`CLAIM_WHY_PACKAGE`] or [`CLAIM_WHY_UNLOADED`] the sender's game no
     /// longer running the actor, its own report (R2), which the server
-    /// records as the lead's end. Reason codes besides: `E_VAL_RANGE` (a
-    /// purpose above 2; a lead without its quest or package, or with a
-    /// scene; a scene without its quest or scene, or with a package; a talk
-    /// with any of the three; any of them 0 or at or above 0xff000000; a
-    /// `why` above 2, or on a claim, a talk or a scene).
+    /// records as the lead's end. Since SCHEMA_VERSION 76
+    /// [`CLAIM_FORCE_GREET`] with `package`: the actor's ForceGreet package,
+    /// as its host's engine reports it running (HostedActorState's
+    /// `package`), to run on the claimant's game for its own player; the
+    /// server grants it with a talk's gates but the reach, the package having
+    /// to be the one its host reports. Since SCHEMA_VERSION 84
+    /// [`CLAIM_CRIME`] with no form: a crime's witness, a copy on the
+    /// claimant's game holding the crime of the claimant's player to react
+    /// to, to react on the claimant's game; the server grants it when the
+    /// actor's host last reported a level above 0 of the claimant in its
+    /// HostedActorState `detects`, in the claimant's cell or world, and
+    /// holds it as a talk. Reason codes besides: `E_VAL_RANGE` (a
+    /// purpose above 4; a lead without its quest or package, or with a
+    /// scene; a scene without its quest or scene, or with a package; a
+    /// force-greet without its package, or with a quest or a scene; a talk
+    /// or a crime's witness with any of the three; any of them 0 or at or
+    /// above 0xff000000; a `why` above 2, or on a claim, a talk, a scene, a
+    /// force-greet or a crime's witness).
     pub struct ActorClaim {
         /// `"t": 56`.
         #[serde(default)]
@@ -2287,13 +2378,15 @@ wire_struct! {
         /// True asks for the actor, false releases it.
         pub claim: bool,
         /// Since SCHEMA_VERSION 47: [`CLAIM_TALK`], [`CLAIM_LEAD`] or
-        /// [`CLAIM_SCENE`]; absent means a talk.
+        /// [`CLAIM_SCENE`], since 76 [`CLAIM_FORCE_GREET`] and since 84
+        /// [`CLAIM_CRIME`]; absent means a talk.
         pub purpose: Option<u8>,
         /// Since SCHEMA_VERSION 47: a lead's or a scene's QUST, its form id in
         /// the load order both ends share.
         pub quest: Option<u32>,
         /// Since SCHEMA_VERSION 47: a lead's PACK, the package the sender's
-        /// engine runs on the actor (TESPackage's ownerQuest the quest).
+        /// engine runs on the actor (TESPackage's ownerQuest the quest); since
+        /// 76 a force-greet's, the package the actor's host reports.
         pub package: Option<u32>,
         /// Since SCHEMA_VERSION 47: a scene's SCEN.
         pub scene: Option<u32>,
@@ -2640,6 +2733,13 @@ wire_struct! {
         pub perks: Vec<u32, { cap::PERKS }>,
         /// The points left to spend.
         pub points: u16,
+        /// Since SCHEMA_VERSION 78.
+        /// The player whose perks these are, by server id (0xff000000 and
+        /// up), when they are another player's: that player's figure on the
+        /// receiving game holds them (ADR-094); `points` is then 0 and not
+        /// read. Absent for the receiver's own player. The whole set, so safe
+        /// to receive twice.
+        pub actor: Option<u32>,
     }
 }
 
@@ -2703,7 +2803,7 @@ wire_struct! {
         /// act another seat made on an object the receiver owns, sent to
         /// the object's scripts alone, never the engine's default
         /// processing: [`SCRIPT_EVENT_ACTIVATE`] to
-        /// [`SCRIPT_EVENT_EFFECT_APPLY`]; absent on an activation and on an
+        /// [`SCRIPT_EVENT_ANIMATION`]; absent on an activation and on an
         /// entry.
         pub event: Option<u8>,
         /// The event's form: OnHit's source (a weapon or a spell, absent for
@@ -2717,6 +2817,11 @@ wire_struct! {
         /// OnHit's flags: [`HIT_POWER`], [`HIT_SNEAK`], [`HIT_BASH`],
         /// [`HIT_BLOCKED`].
         pub flags: Option<u8>,
+        /// Since SCHEMA_VERSION 79: OnAnimationEvent's asEventName
+        /// ([`SCRIPT_EVENT_ANIMATION`]), the graph event of the caster the
+        /// target's script registered for; never empty. Absent on every
+        /// other event.
+        pub name: Option<String<{ cap::ANIM_EVENT }>>,
     }
 }
 
@@ -2730,6 +2835,9 @@ pub const SCRIPT_EVENT_ITEM_ADDED: u8 = 3;
 pub const SCRIPT_EVENT_ITEM_REMOVED: u8 = 4;
 /// OnMagicEffectApply: the caster the caster.
 pub const SCRIPT_EVENT_EFFECT_APPLY: u8 = 5;
+/// OnAnimationEvent (SCHEMA_VERSION 79): the caster the akSource whose graph
+/// raised the event, a player's figure on the receiver; `name` the event.
+pub const SCRIPT_EVENT_ANIMATION: u8 = 6;
 /// OnHit's abPowerAttack.
 pub const HIT_POWER: u8 = 1;
 /// OnHit's abSneakAttack.
@@ -2756,6 +2864,15 @@ wire_struct! {
         pub refr: u32,
         /// The behavior graph event name; never empty.
         pub event: String<{ cap::ANIM_EVENT }>,
+        /// Since SCHEMA_VERSION 79: true on a client's report of an event
+        /// its own player's graph raised that `refr`'s script registered
+        /// for (Form.RegisterForAnimationEvent on that player, made by the
+        /// script's owner for the player and served to its game). The
+        /// reporter's game does not run the script: the server sends the
+        /// event to the script's owner as RelayedActivation's
+        /// [`SCRIPT_EVENT_ANIMATION`], and no copy plays it. Absent on every
+        /// other animation, never false, and never sent by the server.
+        pub heard: Option<bool>,
     }
 }
 
@@ -2994,6 +3111,17 @@ wire_struct! {
         /// watch's first read, at each change and after each ask; the server
         /// sends it to the seats that asked. Absent on every other call.
         pub answer: Option<SnippetArg>,
+        /// Since SCHEMA_VERSION 80: on a call a game reports for a relayed
+        /// animation its own copy played, on a world object another seat
+        /// owns that the sender's own player pressed (`self_id` the object,
+        /// the pair and the arguments the relay's own): the copy's
+        /// animation graph state after the play, lowercase hex of the
+        /// engine's frame (ScriptState's `graph`). The owner answered that
+        /// press at once and its own graph never played it; the server sends
+        /// the frame to the owner alone. R2, the sender's word about its own
+        /// copy. Absent on every other call, and never beside `forward`,
+        /// `cause`, `acting`, `answer`, a landing or a creation's result.
+        pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
     }
 }
 
@@ -3631,9 +3759,12 @@ wire_struct! {
     /// the jail term and its end on the shared clock, and takes the strip
     /// into the faction's two chests and its jail outfit for the arrest's
     /// window (the jail read from the faction's record, not from this
-    /// message). Safe to receive twice: a term running keeps itself. Reason
-    /// codes: `E_VAL_RANGE` (a faction of 0, a sentence outside 1 to 7
-    /// days), `E_VAL_RATE`.
+    /// message). Safe to receive twice: a term running keeps itself, and a
+    /// second report's outfit adds nothing the record holds already. Reason
+    /// codes: `E_VAL_RANGE` (a faction of 0, a sentence outside 1 to 7 days,
+    /// an outfit item outside the load order's forms, a negative count or a
+    /// base named twice), `E_VAL_ZERO_DELTA` (an outfit count of 0),
+    /// `E_VAL_RATE`.
     pub struct Arrest {
         /// `"t": 86`.
         #[serde(default)]
@@ -3644,6 +3775,16 @@ wire_struct! {
         /// iCrimeDaysInPrisonMod, 1 to iCrimeMaxNumberofDaysinJail (the
         /// exe's 7).
         pub days: u32,
+        /// Since SCHEMA_VERSION 86: the jail outfit the engine put on the
+        /// player in this arrest (the faction's JOUT through
+        /// InventoryChanges::InitOutfitItems, an inventory add that raises no
+        /// container event): what the player's inventory gained against the
+        /// record when the arrest's event reached the client, each base
+        /// once, its count above zero. Absent on an arrest that strips
+        /// nothing (a relaunch's, Winterhold's). R2, the seat's word: the
+        /// server records each base its faction's JOUT names (directly or
+        /// through a leveled list it names) and refuses the rest.
+        pub outfit: Option<Vec<ItemDelta, { cap::ARREST_OUTFIT }>>,
     }
 }
 
@@ -3671,6 +3812,117 @@ wire_struct! {
         /// (SCHEMA_VERSION 67): R1, at most the faction's recorded bounty
         /// and the gold the record holds; never 0.
         pub paid_gold: Option<u32>,
+    }
+}
+
+wire_struct! {
+    /// MsgType 88: a player's jail term as the server's record holds it,
+    /// told to that player's own game alone. Server to client, reliable. The
+    /// term's end is a time on the shared clock (R0), which runs while the
+    /// player is away, so the game learns it from the record rather than
+    /// from its own clock: at the arrest's record, at every login while the
+    /// term stands, and once when the shared clock passes the end. The game
+    /// keeps the newest; its jail bed's answer reads the time left from it,
+    /// and a served term starts the release on that game once it is in the
+    /// world. No message ends a term: the game's own release or escape does,
+    /// and the server records the move out. Safe to receive twice: the game
+    /// keeps the newest, and a served term releases once. Reason codes: `E_VAL_RANGE` (a
+    /// faction of 0, an end below 0), `E_VAL_NONFINITE`.
+    pub struct JailTerm {
+        /// `"t": 88`.
+        #[serde(default)]
+        pub t: MsgT<88>,
+        /// The crime faction that jailed the player; never 0.
+        pub faction: u32,
+        /// The shared clock's days passed (GameDaysPassed) at which the
+        /// sentence ends; finite, at least 0.
+        pub release_at: f32,
+        /// Whether the shared clock has passed the end.
+        pub served: bool,
+    }
+}
+
+wire_struct! {
+    /// MsgType 90: the escape the prisoner's own game ran (client to server):
+    /// PlayerCharacter::SetEscaping with its escaped argument (fn 40660), which
+    /// TESObjectDOOR::Activate (fn 17922) calls when the jailed player passes a
+    /// load door, and whose body runs only for a prison faction with an escape
+    /// crime value: the escape bounty through the player's own crime gold
+    /// (reported as CrimeGold), the ESJA story event and the prison state
+    /// cleared, on that game alone. The server ends the term the record holds
+    /// for that faction, the prisoner's belongings left in the faction's chest;
+    /// a report for another faction, or with no term, changes nothing. Reason
+    /// codes: `E_VAL_RANGE` (a faction of 0), `E_VAL_RATE`.
+    pub struct JailEscape {
+        /// `"t": 90`.
+        #[serde(default)]
+        pub t: MsgT<90>,
+        /// The crime faction the engine held as the player's prison faction
+        /// before the escape cleared it; never 0.
+        pub faction: u32,
+    }
+}
+
+wire_struct! {
+    /// One variable a script override sets (the word wall's rule:
+    /// a script variable the player's own record decides): named as the type's chain declares it (an auto property's
+    /// backing variable, `::wordLearned_var`), matched without case as the VM
+    /// finds a variable by name, `k` rung 3's folded kinds an override sets
+    /// (3 an int, 4 a float, 5 a bool) and that kind's one field.
+    pub struct ScriptOverrideVar {
+        /// The variable; never empty, no NUL.
+        pub name: String<{ cap::PAPYRUS_NAME }>,
+        /// The kind, 3 to 5.
+        pub k: u8,
+        /// An int's value (k 3).
+        pub i: Option<i32>,
+        /// A float's value (k 4); finite.
+        pub f: Option<f32>,
+        /// A bool's value (k 5).
+        pub b: Option<bool>,
+    }
+}
+
+wire_struct! {
+    /// One attached script an override names: its type, the state it goes
+    /// back to ("" the empty state) and the variables it sets.
+    pub struct ScriptOverrideScript {
+        /// The script type; never empty, no NUL.
+        #[serde(rename = "type")]
+        pub cls: String<{ cap::PAPYRUS_NAME }>,
+        /// The state to set; "" for the empty state; no NUL.
+        pub state: String<{ cap::PAPYRUS_NAME }>,
+        /// The variables to set, each name once.
+        pub vars: Vec<ScriptOverrideVar, { cap::SCRIPT_OVERRIDE_VARS }>,
+    }
+}
+
+wire_struct! {
+    /// MsgType 89: the state of a world object's scripts that a player's own
+    /// record decides, put back on the copy the object's owner runs (a word
+    /// wall teaches each player once). Server to the owner's
+    /// game alone, reliable, R0: the server decides it from the player's
+    /// record (a word wall's learned flag and its scripts' states, for a
+    /// player who lacks the wall's word at a wall that has fired), and the
+    /// owner's game writes it by name over its copy (the platform's script
+    /// state read and apply), before the relayed entry that follows it on the
+    /// same channel runs the scripts for that player. A script the copy does
+    /// not carry, or a variable or state its chain does not declare, is left
+    /// as it is. Safe to receive twice: it sets values, it adds nothing.
+    /// Reason codes: `E_VAL_RANGE` (a reference of 0 or 0xff000000 and up, no
+    /// script, a type empty or carrying a NUL, a state carrying a NUL, a
+    /// variable empty or carrying a NUL, a type twice, a variable twice in a
+    /// script, a kind outside 3 to 5 or a payload not exactly its kind's),
+    /// `E_VAL_NONFINITE`.
+    pub struct ScriptStateOverride {
+        /// `"t": 89`.
+        #[serde(default)]
+        pub t: MsgT<89>,
+        /// The world object whose scripts are set, a reference of the load
+        /// order both ends share; never 0 nor 0xff000000 and up.
+        pub refr_id: u32,
+        /// The scripts, each type once; at least one.
+        pub scripts: Vec<ScriptOverrideScript, { cap::SCRIPT_OBJECTS }>,
     }
 }
 

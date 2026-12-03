@@ -50,7 +50,6 @@ CrimeRecord Bounty()
   term.days = 7;
   term.releaseAt = 12.5;
   term.belongings.AddItems({ EnchantedSword(kOwnerFaction) });
-  term.arrived = true;
   record.jail = term;
   return record;
 }

@@ -1992,6 +1992,17 @@ RE::BSFixedString TESModPlatform::ArmActivation(IVM* vm, StackID stackId,
   return RE::BSFixedString(ScriptState::ArmActivation(refr, actionRef));
 }
 
+// the one script channel's sixth event, OnAnimationEvent (ScriptState.h)
+RE::BSFixedString TESModPlatform::SendHeardAnimation(IVM* vm, StackID stackId,
+                                                     RE::StaticFunctionTag*,
+                                                     RE::TESObjectREFR* refr,
+                                                     RE::TESObjectREFR* source,
+                                                     std::string_view name)
+{
+  return RE::BSFixedString(
+    ScriptState::SendHeardAnimation(refr, source, name));
+}
+
 // the one script channel's events (ScriptState.h)
 RE::BSFixedString TESModPlatform::SendObjectEvent(
   IVM* vm, StackID stackId, RE::StaticFunctionTag*, RE::TESObjectREFR* refr,
@@ -2488,6 +2499,13 @@ bool TESModPlatform::Register(IVM* vm)
                                      RE::TESObjectREFR*, RE::TESForm*,
                                      RE::TESForm*, std::int32_t, std::int32_t>(
       "SendObjectEvent", "TESModPlatform", SendObjectEvent));
+
+  vm->BindNativeMethod(
+    new RE::BSScript::NativeFunction<true, decltype(SendHeardAnimation),
+                                     RE::BSFixedString, RE::StaticFunctionTag*,
+                                     RE::TESObjectREFR*, RE::TESObjectREFR*,
+                                     std::string_view>(
+      "SendHeardAnimation", "TESModPlatform", SendHeardAnimation));
 
   vm->BindNativeMethod(
     new RE::BSScript::NativeFunction<true, decltype(ReplayHeldEntries),

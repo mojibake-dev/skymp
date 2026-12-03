@@ -3,6 +3,7 @@ import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { MsgType } from "../../messages";
 import { getInventory } from "../../sync/inventory";
+import { toWireInventory } from "../../sync/createdForms";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { SpSnippetMessage } from "../messages/spSnippetMessage";
 
@@ -14,6 +15,7 @@ import { HostService } from "./hostService";
 import { FIRED_MS, RelayedActivationService } from "./relayedActivationService";
 import { logError, logLab, logTrace } from "../../logging";
 import { notePickupAsked } from "../../sync/bookHold";
+import { notePress } from "../../sync/shownFrame";
 import { FormTypeEx } from "../../extensions/formTypeEx";
 
 // a reference as the lab's lines name it: its server id (a game-file
@@ -83,9 +85,12 @@ export class ActivationService extends ClientListener {
         // empty: a take never left as a TakeItem while a put, with no activation in
         // its window, did. The baseline is the player's own activation's alone.
         // Assumed to hold for a take under a busy cell's activations.
+        // In the wire's shape, as containersService compares it (a created
+        // potion by its template and definition, never the engine's session
+        // id)
         if (caster === 0x14) {
             const lastInvService = this.controller.lookupListener(LastInvService);
-            lastInvService.lastInv = getInventory(this.sp.Game.getPlayer() as Actor);
+            lastInvService.lastInv = toWireInventory(getInventory(this.sp.Game.getPlayer() as Actor));
         }
 
         if (!target || !caster) {
@@ -247,6 +252,13 @@ export class ActivationService extends ClientListener {
         const localTarget = e.target.getFormID();
         if (e.caster && e.caster.getFormID() === 0x14 && targetBase && FormTypeEx.isItem(targetBase.getType()) && localTarget < 0xff000000) {
             notePickupAsked(localTarget, targetBase.getFormID(), Date.now());
+        }
+        // the player's own press of a game-file reference is noted: an
+        // animation of it relayed back within a moment answers this press,
+        // and this game's copy's graph state after it is sent for the
+        // object's owner (shownFrame.ts)
+        if (e.caster && e.caster.getFormID() === 0x14 && localTarget < 0xff000000) {
+            notePress(localTarget, Date.now());
         }
 
         this.controller.emitter.emit("sendMessage", {

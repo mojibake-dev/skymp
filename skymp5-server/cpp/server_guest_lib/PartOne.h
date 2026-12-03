@@ -288,6 +288,26 @@ public:
   std::vector<PlayerGlobal> GetWorldGlobals();
   bool SetWorldGlobals(std::vector<PlayerGlobal> globals);
 
+  // A script's writes to forms nobody owns (a faction's relation to
+  // another faction, an actor base's essential flag; wire-rules
+  // world_forms), the ones that still stand in their order, on the world's
+  // journal: kept across a restart and served to every login. A read makes
+  // no journal; a write returns false when nothing changed.
+  std::vector<MpChangeFormREFR::WorldFormWrite> GetWorldForms();
+  bool SetWorldForms(std::vector<MpChangeFormREFR::WorldFormWrite> writes);
+
+  // A cell's reset is its host's engine's (ADR-063): the server only
+  // remembers the Calendar hour at which each cell's last host left it, on
+  // the world's journal, and the first grant after it carries the hour once
+  // (HostGrant's leftHour); the new host's game hands it to its engine as
+  // the cell's detach time and the engine's own reset pass decides. A read
+  // makes no journal. NoteCellLeft stamps the clock's hour for a cell that
+  // went unhosted; TakeCellLeftHour answers the kept hour for a grant and
+  // forgets it, none for a cell with no hour kept.
+  std::vector<MpChangeFormREFR::CellLeftHour> GetCellLeftHours();
+  void NoteCellLeft(uint32_t cell);
+  std::optional<uint32_t> TakeCellLeftHour(uint32_t cell);
+
   // ADR-073 step 4's S6: a world quest's map markers, the ones its
   // scripts revealed (ObjectReference.AddToMap's record), on the journal
   // beside its stages, so every player is shown them at its login beside its
@@ -340,11 +360,12 @@ public:
   // ADR-068 rung 5: server-settings.json's `questStoryInstances`, its value's
   // JSON text
   // ("seat", the default, or "world"); a bad value stops the server here,
-  // named. With the game files every quest a Story Manager quest node names
-  // (libespm SMQN, its NNAMs) goes to wire-rules quest_runs, whose judge
-  // keeps such a quest's runs per seat under "seat" (its Code::Instance, a
-  // plain line in OnQuestStage) and whose login serves none of them; its
-  // stages still cross. One line names the nodes and quests read
+  // named. With the game files every quest the Story Manager starts on an
+  // event (its QUST ENAM) with an alias its conditions pick goes to
+  // wire-rules quest_runs, whose judge keeps such a quest's runs and stages
+  // per seat under "seat" (its Code::Instance, a plain line in OnQuestStage)
+  // and whose login serves none of its runs; an instance whose aliases are
+  // all fixed is judged by its cause. One line counts the quests read
   void SetQuestStoryInstancesSettings(const std::string& settingJson);
   // server-settings.json's
   // `questPlayerAliasCause`, its value's JSON
@@ -364,6 +385,12 @@ public:
   // (the first, and how many more), empty for none or without the game
   // files: the nodes the line keeping such a quest's run to its seat names
   std::string StoryNodesOf(const FormDesc& quest);
+  // the aliases of a Story Manager instance's cast its conditions pick, by
+  // name, ", " between them: empty for an instance whose aliases are all
+  // fixed, a quest the Story Manager starts on no event, or without the game
+  // files (ADR-073 decision 14: a picked alias keeps the instance's runs and
+  // stages to each seat)
+  std::string StoryPickedOf(const FormDesc& quest);
   // the quests the class marks the player's, measured in either mode; and
   // the ones composed in (empty while the scope does not act)
   const std::vector<FormDesc>& QuestScopeMarked() const;
@@ -644,6 +671,12 @@ public:
   // none for a reference that is no word wall trigger, or whose word is no
   // WOOP
   std::optional<WordWall> WordOfWall(const MpObjectReference& trigger);
+  // a reference's disabled flag as `player`'s game is to hold it: a word
+  // wall's trigger that the record holds disabled (the wall's own "done"
+  // state disabled it after a learn) is disabled only for a player who knows
+  // the wall's word, since a disabled trigger raises no entry and each
+  // player's walk-up must reach the wall; every other reference, the record's
+  bool DisabledFor(const MpObjectReference& ref, const MpActor& player);
   // the shout a word of power belongs to, the SHOU whose
   // variations (its SNAM, the three words) name the word, from an index over
   // the load order's SHOU records built at the first ask; none for a word no
@@ -686,25 +719,41 @@ public:
   };
   std::optional<JailOfFaction> JailOf(uint32_t faction);
 
-  // The arrested player's own game's report: the faction that jailed it and
-  // the sentence its engine set. Recorded as the player's jail term, its end
-  // on the shared clock, and the arrest's window opened, in which its game's
-  // strip and jail outfit are taken (OnArrestStripPut, OnArrestStripTake;
-  // its move into the jail is recorded as any own move). The sentence is the
-  // game's (bounty over iCrimeDaysInPrisonMod, capped at
+  // The arrested player's own game's report: the faction that jailed it, the
+  // sentence its engine set and the jail outfit its engine put on it (since
+  // SCHEMA_VERSION 86). Recorded as the player's jail term, its end on the
+  // shared clock, and the arrest's window opened, in which its game's strip
+  // is taken (OnArrestStripPut; its move into the jail is recorded as any own
+  // move). The outfit is added to the prisoner, one of each item, where the
+  // faction's JOUT names it directly (InitOutfitItems adds one of each,
+  // 16155) or through a leveled list it names, at most what one roll of that
+  // list gives (LeveledListUtils::Reach, MostOf); any other item is refused
+  // by name (E_ARREST_OUTFIT). A report while a term runs adds nothing. The
+  // sentence is the game's (bounty over iCrimeDaysInPrisonMod, capped at
   // iCrimeMaxNumberofDaysinJail); the record bounds it to the cap, the exe's
   // 7, so a load order whose plugin raises that setting needs the bound raised
-  // with it
+  // with it. A term running for the same faction is the same arrest again (a
+  // guard's arrest inside the jail, a relaunched game's re-arrest) and stays
+  // as it is; another faction's arrest replaces it, as the engine's own prison
+  // faction is the later arrest's (GoToPrison, fn 40655)
   enum class ArrestCheck
   {
     Recorded,
     NoJail,       // the faction names no jail that teleports
     BadSentence,  // 0 days, or past the cap
-    AlreadyJailed // a term runs; the report is the engine's again
+    AlreadyJailed // a term runs for this faction; the report is the engine's
+                  // again
   };
   static constexpr uint32_t kMaxJailDays = 7;
   static constexpr std::chrono::seconds kArrestWindow{ 60 };
-  ArrestCheck OnArrest(MpActor& prisoner, uint32_t faction, uint32_t days);
+  ArrestCheck OnArrest(
+    MpActor& prisoner, uint32_t faction, uint32_t days,
+    const std::vector<std::pair<uint32_t, int32_t>>& outfit = {});
+  // The arrest's jail outfit added to the prisoner, each item as OnArrest
+  // says
+  void AddArrestOutfit(
+    MpActor& prisoner, uint32_t faction, const std::vector<uint32_t>& jout,
+    const std::vector<std::pair<uint32_t, int32_t>>& outfit);
 
   // One hold's bounty as the player's own game holds it (R0 record; its
   // engine's crime reports are its own): recorded when the faction is a
@@ -716,32 +765,72 @@ public:
                    uint32_t nonViolent,
                    std::optional<uint32_t> paidGold = std::nullopt);
 
-  // The release of a prisoner whose sentence's end the shared clock passed:
-  // its own belongings back from the faction's chest (the rows its strip
-  // put there, never the chest's whole contents, which hold every prisoner
-  // of the hold's), the term and the hold's bounty cleared, the player
-  // placed at the release's spot by the server, its game told its bounty. The
-  // check runs every second for the players in the world and at a login
+  // The release of a prisoner whose sentence's end the shared clock passed.
+  // The release is the prisoner's own game's (the engine's move out to the
+  // far side of the jail's door): while the prisoner is in the jail's cell
+  // its game is told the term is served, once since its login; once its own
+  // game has moved it out, the term ends on the record, its own belongings
+  // back from the faction's chest (GiveBackBelongings) and the hold's bounty
+  // cleared, the prisoner where its game put it. Whether it told or released.
+  // The check runs every second for the players in the world and at a login
   bool ReleaseIfServed(MpActor& prisoner);
-  // A prisoner out of its jail's cell before its end, once it has stood in
-  // it (the term's arrived, noted here) and the arrest's window closed,
-  // escaped: the term ends with its belongings left in the chest and its
-  // bounty as its game reports it; whether it ended one
-  bool EndTermIfEscaped(MpActor& prisoner);
-  // The arrest's strip as the prisoner's game reports it during the window:
-  // a put into either of the faction's chests moves that exact stack from
-  // the record into the prisoner-belongings chest (conservation: only what
-  // the record holds, never the jail outfit) and onto the term's belongings,
-  // whichever chest the client's inventory diff named; a stack with an
-  // owner, stolen, goes into the evidence chest instead and stays there at
-  // the release (the engine's walk sorts by the owner); a take of a jail
-  // outfit item the record lacks creates it on the record once a window. A
-  // put is never refused back into its game (no refusal's resync); a take
-  // that creates nothing is resynced as any refused move
-  bool OnArrestStripPut(MpActor& prisoner, const Inventory::Entry& entry);
+  // The jail serve's skill penalty, on the server's skill record at the
+  // served term's end (fn 41568's rule, wire-rules leveling
+  // apply_jail_penalty): the hold's bounty on the record times
+  // fCrimeGoldSkillPenaltyMult passes, each zeroing the least progress above 0
+  // toward a next level; no level drops and the game shows no notice. The
+  // record goes to the prisoner's game, and the hold's bounty is cleared on
+  // the record in the same step, so it runs once a term. Nothing with leveling
+  // off, no bounty or no actor values record; an escaped term never reaches
+  // it. How many skills lost their progress
+  size_t ApplyJailSkillPenalty(MpActor& prisoner, const FormDesc& faction);
+  // The prisoner's jail term as the record holds it, told to its own game
+  // (JailTerm): the faction, its end on the shared clock and whether the
+  // clock has passed it; whether it had a term to tell
+  bool TellJailTerm(MpActor& prisoner);
+  // A login's first movement: a served term released on the record when the
+  // prisoner's game already has it out of the cell, told served otherwise,
+  // and a running term told as it stands
+  void TellJailTermAtLogin(MpActor& prisoner);
+  // The prisoner's own belongings back from the faction's prisoner-
+  // belongings chest: the rows its strip put there (term.belongings), never
+  // the chest's whole contents, which hold every prisoner of the hold's; how
+  // many items came back
+  size_t GiveBackBelongings(MpActor& prisoner, const JailTerm& term,
+                            const std::optional<JailOfFaction>& jail);
+  // A take that moved from a container: when the container is a crime
+  // faction's prisoner-belongings chest, what was taken comes off the
+  // taker's own belongings first (MpActor::TakeJailBelonging), then off the
+  // other prisoners' whose belongings the chest keeps, the earliest term
+  // first: a take by a player whose stack it was not makes the stack the
+  // taker's. The engine's stolen mark of the take (16059, the chest's
+  // faction) is no part of the match
+  void OnJailChestTake(MpActor& taker, const MpObjectReference& container,
+                       const Inventory::Entry& taken);
+  // The escape the prisoner's own game ran (PlayerCharacter::SetEscaping
+  // with its escaped argument, fn 40660, at a jail's load door, fn 17922;
+  // JailEscape): the term the record holds for that faction ends, its
+  // belongings left in the faction's chest and its bounty as its game reports
+  // it (the escape's included). A report naming another faction, or with no
+  // term, is refused (E_ESCAPE_NO_TERM). Being out of the cell is no escape:
+  // only the engine's own call is. Whether it ended a term
+  bool OnJailEscape(MpActor& prisoner, uint32_t faction);
+  // The arrest's strip as the prisoner's game reports it during the window,
+  // each of its engine's moves as its own container event named it: a put
+  // into either of the faction's chests moves that exact stack from the
+  // record into that chest (conservation: only what the record holds), the
+  // engine's walk (16120) having chosen the chest; a put into the
+  // prisoner-belongings chest is the term's belongings too, given back at
+  // the release, and one into the stolen goods chest stays there. A put is
+  // never refused back into its game (no refusal's resync)
+  bool OnArrestStripPut(MpActor& prisoner, MpObjectReference& chest,
+                        const Inventory::Entry& entry);
   // The crime faction whose evidence chest (FACT's STOL) this container is,
   // read from the load order's FACT records; 0 for any other container
   uint32_t CrimeFactionOfEvidenceChest(uint32_t container);
+  // The crime faction whose prisoner-belongings chest (FACT's PLCN) this
+  // container is; 0 for any other container
+  uint32_t CrimeFactionOfBelongingsChest(uint32_t container);
   // The engine's confiscation (its walk 16120, at a fine paid with
   // removeStolen as at an arrest's strip): every stack its game marks with
   // an owner moves into the faction's evidence chest, from wherever the
@@ -753,10 +842,10 @@ public:
   // moved it already. Whether it moved
   bool OnConfiscation(MpActor& player, MpObjectReference& chest,
                       const Inventory::Entry& entry);
-  bool OnArrestStripTake(MpActor& prisoner, const Inventory::Entry& entry);
   // The player's bounty per hold, told to its game as the console's
-  // Faction.SetCrimeGold and SetCrimeGoldViolent tell it (a login's); how
-  // many holds
+  // Faction.SetCrimeGold and SetCrimeGoldViolent tell it (a login's), but a
+  // served term's hold, whose bounty its own game's release clears; how many
+  // holds were told
   size_t TellCrimeRecord(MpActor& player);
   bool PickPerk(MpActor& actor, uint32_t perk);
   bool ApplySkillUse(MpActor& actor, uint8_t skillAv, float amount);

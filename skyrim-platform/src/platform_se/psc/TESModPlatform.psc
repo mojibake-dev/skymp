@@ -172,6 +172,11 @@ String Function SendTriggerEvent(ObjectReference trigger, String name, ObjectRef
 ; presser (a JSON string: formId, armed, scripts, reason)
 String Function ArmActivation(ObjectReference refr, ObjectReference actionRef) global native
 String Function SendObjectEvent(ObjectReference refr, Int event, ObjectReference actionRef, Form source, Form projectile, Int count, Int flags) global native
+; the channel's sixth event, OnAnimationEvent(akSource, asEventName): an
+; animation event another player's own game heard from its player's graph,
+; which this game's script on refr registered for on that player's figure
+; (a JSON string, as SendObjectEvent's)
+String Function SendHeardAnimation(ObjectReference refr, ObjectReference source, String name) global native
 
 ; ADR-068: the presser rule's held entries (an
 ; NPC's enter to a world trigger blanked at this seat's own load, its owner

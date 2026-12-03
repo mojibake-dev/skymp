@@ -323,7 +323,10 @@ TEST_CASE("PlayAnimationAndWait is relayed as its twin PlayAnimation",
   REQUIRE(relayed[0]["class"] == "ObjectReference");
   REQUIRE(relayed[0]["function"] == "PlayAnimation");
   REQUIRE(relayed[0]["selfId"] == kPortcullis);
-  REQUIRE(relayed[0]["arguments"] == nlohmann::json::array({ "Trigger02" }));
+  // the twin's own argument, then the event the latent call's wait ends on,
+  // for a receiver that waits for that end with its own engine
+  REQUIRE(relayed[0]["arguments"] ==
+          nlohmann::json::array({ "Trigger02", "Turned02" }));
   REQUIRE(relayed[0]["seq"] == 1);
   REQUIRE(LastAnimation(p, kPortcullis) ==
           std::optional<std::string>("Trigger02"));
@@ -441,6 +444,231 @@ void Forward(PartOne& p, Networking::UserId user, uint32_t selfId,
   RawMessageData raw;
   raw.userId = user;
   p.GetActionListener().OnScriptCall(raw, msg);
+}
+
+TEST_CASE("A host-run script's seat of the acting player at a mining "
+          "furniture is run by the server as that player's own use: the "
+          "player occupies it and its own game alone is told to sit",
+          "[ScriptCall][espm]")
+{
+  constexpr uint32_t kMiningFurniture = 0x10d4bf;
+  PartOne& p = GetPartOne();
+  auto& furniture =
+    p.worldState.GetFormAt<MpObjectReference>(kMiningFurniture);
+  Enter(p, furniture.GetPos() + NiPoint3{ 60.f, 0.f, 0.f });
+  const auto told = [&](Networking::UserId user) {
+    size_t n = 0;
+    for (auto& m : p.Messages()) {
+      const auto* open = dynamic_cast<OpenContainerMessage*>(m.message.get());
+      if (m.userId == user && open && open->target == kMiningFurniture) {
+        ++n;
+      }
+    }
+    return n;
+  };
+  // the host's game runs the furniture's script for the guest who pressed
+  // the vein; its self.Activate(akActionRef, True) is skipped on the guest's
+  // figure there and forwarded with the guest as the acting player
+  ScriptCallMessage msg;
+  msg.epoch = 0;
+  msg.selfId = kMiningFurniture;
+  msg.cls = "ObjectReference";
+  msg.fn = "Activate";
+  msg.args = { FormArg(kGuestActor, "Actor"), Arg(true) };
+  msg.caller = "MineOreFurnitureScript";
+  msg.handler = "OnActivate";
+  msg.forward = true;
+  msg.acting = kGuestActor;
+  RawMessageData raw;
+  raw.userId = 0;
+  {
+    LogCapture log;
+    p.GetActionListener().OnScriptCall(raw, msg);
+    REQUIRE(log.Count("E_SCRIPTCALL") == 0);
+    REQUIRE(log.Count("run by the server as that player's own use") == 1);
+  }
+  REQUIRE(furniture.GetOccupant() ==
+          &p.worldState.GetFormAt<MpActor>(kGuestActor));
+  REQUIRE(told(1) == 1);
+  REQUIRE(told(0) == 0);
+  // no game is handed the native to run
+  REQUIRE(SnippetsTo(p, 0).empty());
+  REQUIRE(SnippetsTo(p, 1).empty());
+  p.Messages().clear();
+
+  // the same call with its script events is the owner's own, refused as any
+  // call of its own object is, and seats nobody
+  msg.args = { FormArg(kGuestActor, "Actor"), Arg(false) };
+  {
+    LogCapture log;
+    p.GetActionListener().OnScriptCall(raw, msg);
+    REQUIRE(log.Count("E_SCRIPTCALL_OWNER") == 1);
+  }
+  REQUIRE(told(1) == 0);
+  Leave(p);
+}
+
+TEST_CASE("A registration for an animation event on the acting player is "
+          "served to that player's own game, and the event that game then "
+          "hears reaches the furniture's owner as OnAnimationEvent, from "
+          "that player alone and for that event alone",
+          "[ScriptCall][espm]")
+{
+  constexpr uint32_t kMiningFurniture = 0x10d4bf;
+  PartOne& p = GetPartOne();
+  auto& furniture =
+    p.worldState.GetFormAt<MpObjectReference>(kMiningFurniture);
+  Enter(p, furniture.GetPos() + NiPoint3{ 60.f, 0.f, 0.f });
+  // a game's report of an event its own player's graph raised
+  const auto hear = [&](Networking::UserId user, const char* event) {
+    ObjectAnimationMessage msg;
+    msg.refr = kMiningFurniture;
+    msg.event = event;
+    msg.heard = true;
+    RawMessageData raw;
+    raw.userId = user;
+    p.GetActionListener().OnObjectAnimation(raw, msg);
+  };
+  // the script events and the plain animations sent to a user so far
+  const auto events = [&](Networking::UserId user) {
+    std::vector<RelayedActivationMessage> out;
+    for (auto& m : p.Messages()) {
+      const auto* relayed =
+        dynamic_cast<RelayedActivationMessage*>(m.message.get());
+      if (m.userId == user && relayed && relayed->event) {
+        out.push_back(*relayed);
+      }
+    }
+    return out;
+  };
+  const auto animations = [&] {
+    size_t n = 0;
+    for (auto& m : p.Messages()) {
+      n += dynamic_cast<ObjectAnimationMessage*>(m.message.get()) ? 1 : 0;
+    }
+    return n;
+  };
+
+  // before the script registered anything, the event is nobody's to report
+  {
+    LogCapture log;
+    hear(1, "AddToInventory");
+    REQUIRE(log.Count("E_OBJANIM_NOT_REGISTERED") == 1);
+  }
+  REQUIRE(events(0).empty());
+
+  // the furniture's script, run on the host for the guest, registers for
+  // the event on Game.GetPlayer(), the guest; the host's platform forwards
+  // it, and the guest's own game alone is told to register on its player
+  ScriptCallMessage listen;
+  listen.epoch = 0;
+  listen.selfId = kMiningFurniture;
+  listen.cls = "Form";
+  listen.fn = "RegisterForAnimationEvent";
+  listen.args = { FormArg(kGuestActor, "Actor"), Text("AddToInventory") };
+  listen.caller = "MineOreFurnitureScript";
+  listen.handler = "RegisterForEvents";
+  listen.forward = true;
+  listen.acting = kGuestActor;
+  RawMessageData host;
+  host.userId = 0;
+  {
+    LogCapture log;
+    p.GetActionListener().OnScriptCall(host, listen);
+    REQUIRE(log.Count("E_SCRIPTCALL") == 0);
+  }
+  const auto served = SnippetsTo(p, 1);
+  REQUIRE(served.size() == 1);
+  REQUIRE(served[0]["class"] == "Form");
+  REQUIRE(served[0]["function"] == "RegisterForAnimationEvent");
+  REQUIRE(served[0]["selfId"] == kMiningFurniture);
+  REQUIRE(served[0]["arguments"][0]["formId"] == 0x14);
+  REQUIRE(served[0]["arguments"][1] == "AddToInventory");
+  REQUIRE(SnippetsTo(p, 0).empty());
+  p.Messages().clear();
+
+  // the guest mines and its game hears the event: the host alone gets it,
+  // as OnAnimationEvent with the guest as its source; no copy plays it
+  hear(1, "addtoinventory");
+  const auto toHost = events(0);
+  REQUIRE(toHost.size() == 1);
+  REQUIRE(toHost[0].event ==
+          std::optional<uint32_t>(RelayedActivationMessage::kEventAnimation));
+  REQUIRE(toHost[0].target == kMiningFurniture);
+  REQUIRE(toHost[0].caster == kGuestActor);
+  REQUIRE(toHost[0].name == std::optional<std::string>("addtoinventory"));
+  REQUIRE(events(1).empty());
+  REQUIRE(animations() == 0);
+  p.Messages().clear();
+
+  // an event the script did not register for, and the same event from the
+  // host's game, are refused
+  {
+    LogCapture log;
+    hear(1, "IdleFurnitureExit");
+    hear(0, "AddToInventory");
+    REQUIRE(log.Count("E_OBJANIM_NOT_REGISTERED") == 2);
+  }
+  REQUIRE(events(0).empty());
+
+  // the script unregisters: the guest's game is told, and the event is
+  // nobody's again
+  listen.fn = "UnregisterForAnimationEvent";
+  p.GetActionListener().OnScriptCall(host, listen);
+  REQUIRE(SnippetsTo(p, 1).size() == 1);
+  p.Messages().clear();
+  {
+    LogCapture log;
+    hear(1, "AddToInventory");
+    REQUIRE(log.Count("E_OBJANIM_NOT_REGISTERED") == 1);
+  }
+  REQUIRE(events(0).empty());
+  Leave(p);
+}
+
+TEST_CASE("A heard animation event counts in its reference's window: the "
+          "ninth in a second is dropped",
+          "[ScriptCall][espm]")
+{
+  constexpr uint32_t kMiningFurniture = 0x10d4bf;
+  PartOne& p = GetPartOne();
+  auto& furniture =
+    p.worldState.GetFormAt<MpObjectReference>(kMiningFurniture);
+  Enter(p, furniture.GetPos() + NiPoint3{ 60.f, 0.f, 0.f });
+  ScriptCallMessage listen;
+  listen.epoch = 0;
+  listen.selfId = kMiningFurniture;
+  listen.cls = "Form";
+  listen.fn = "RegisterForAnimationEvent";
+  listen.args = { FormArg(kGuestActor, "Actor"), Text("AddToInventory") };
+  listen.caller = "MineOreFurnitureScript";
+  listen.handler = "RegisterForEvents";
+  listen.forward = true;
+  listen.acting = kGuestActor;
+  RawMessageData host;
+  host.userId = 0;
+  p.GetActionListener().OnScriptCall(host, listen);
+  p.Messages().clear();
+
+  ObjectAnimationMessage msg;
+  msg.refr = kMiningFurniture;
+  msg.event = "AddToInventory";
+  msg.heard = true;
+  RawMessageData guest;
+  guest.userId = 1;
+  LogCapture log;
+  for (int i = 0; i < 9; ++i) {
+    p.GetActionListener().OnObjectAnimation(guest, msg);
+  }
+  size_t raised = 0;
+  for (auto& m : p.Messages()) {
+    const auto* relayed =
+      dynamic_cast<RelayedActivationMessage*>(m.message.get());
+    raised += m.userId == 0 && relayed && relayed->event ? 1 : 0;
+  }
+  REQUIRE(raised == 8);
+  REQUIRE(log.Count("E_OBJANIM_RATE") == 1);
+  Leave(p);
 }
 
 TEST_CASE("A guest's forwarded state call on a container the host's game "
@@ -711,6 +939,40 @@ TEST_CASE("An act on the guest's player a script the host runs for it goes "
   REQUIRE(toGuest[0]["function"] == "SetPlayerResistingArrest");
   REQUIRE(toGuest[0]["selfId"] == 0x14);
   REQUIRE(SnippetsTo(p, 0).empty());
+  Leave(p);
+}
+
+TEST_CASE("The wall's rise of the walker's count of a shout's words, "
+          "forwarded by the host, is served to the walker's own game alone "
+          "on the global; a global that is no player's own is refused",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  // the shout's count WWUnrelentingForce 0x7096d is a player's own
+  p.SetPlayerGlobalsSettings(R"(["7096d:Skyrim.esm"])");
+  Enter(p);
+  Act(p, 0, 0x7096d, "GlobalVariable", "SetValue", { Arg(1.0) }, kGuestActor);
+  auto toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["class"] == "GlobalVariable");
+  REQUIRE(toGuest[0]["function"] == "SetValue");
+  REQUIRE(toGuest[0]["selfId"] == 0x7096d);
+  REQUIRE(toGuest[0]["arguments"][0] == 1.0);
+  REQUIRE(toGuest[0]["acting"] == 0x14);
+  REQUIRE(SnippetsTo(p, 0).empty());
+
+  // the game hour 0x38 is no player's own: its write stays on the game that
+  // made it
+  p.Messages().clear();
+  {
+    LogCapture log;
+    Act(p, 0, 0x38, "GlobalVariable", "SetValue", { Arg(9.0) }, kGuestActor);
+    REQUIRE(log.Count("E_SCRIPTCALL_ROW") == 1);
+    REQUIRE(log.Count("38 is no player's own global") == 1);
+  }
+  REQUIRE(SnippetsTo(p, 1).empty());
+  REQUIRE(SnippetsTo(p, 0).empty());
+  p.SetPlayerGlobalsSettings("[]");
   Leave(p);
 }
 

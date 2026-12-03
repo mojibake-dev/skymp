@@ -2,6 +2,9 @@
 #include "ActingScope.h"
 #include "CallNativeApi.h"
 #include "ChangeForm.h"
+#include "CrimeClaim.h"
+#include "FigurePerks.h"
+#include "ForceGreet.h"
 #include "FridaHooks.h"
 #include "Hooks.h"
 #include "Hosted.h"
@@ -15,23 +18,33 @@
 #include "game/Offsets.h"
 #include <RE/A/ActivateHandler.h>
 #include <RE/A/ActiveEffect.h>
+#include <RE/B/BGSEntryPointPerkEntry.h>
+#include <RE/B/BGSPackageDataLocation.h>
+#include <RE/B/BGSPerk.h>
+#include <RE/B/BGSProcedureTreeBranch.h>
+#include <RE/B/BGSProcedureTreeProcedure.h>
 #include <RE/B/BSXFlags.h>
 #include <RE/B/bhkCharacterController.h>
 #include <RE/B/bhkWorld.h>
 #include <RE/C/Calendar.h>
 #include <RE/C/ContainerMenu.h>
+#include <RE/C/Crime.h>
 #include <RE/C/CrosshairPickData.h>
 #include <RE/D/DialogueMenu.h>
 #include <RE/E/EffectSetting.h>
 #include <RE/E/ExtraTeleport.h>
+#include <RE/I/IProcedureTreeItem.h>
 #include <RE/I/InterfaceStrings.h>
 #include <RE/M/MagicSystem.h>
 #include <RE/M/MagicTarget.h>
 #include <RE/M/Main.h>
 #include <RE/M/MenuTopicManager.h>
+#include <RE/P/PackageLocation.h>
 #include <RE/P/PlayerControls.h>
+#include <RE/T/TESCustomPackageData.h>
 #include <RE/T/TESFaction.h>
 #include <RE/T/TESObjectCELL.h>
+#include <RE/T/TESPackage.h>
 #include <RE/T/TESTopic.h>
 #include <RE/T/TESTopicInfo.h>
 #include <RE/T/TESWorldSpace.h>
@@ -43,6 +56,7 @@
 #include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <fmt/format.h>
 #include <functional>
 #include <limits>
@@ -69,8 +83,12 @@ struct
   std::unordered_map<uint32_t, Puppets::Locomotion> stepped;
   bool movementSampled = false;
   std::vector<uint32_t> highActors;
+  std::vector<Puppets::FigureAt> figures;
   // the package destination cells by actor (Puppets.h)
   std::unordered_map<uint32_t, std::vector<uint32_t>> packageCells;
+  // each puppet's detection of this game's
+  // player as its host relayed it (Puppets::SetDetection)
+  std::unordered_map<uint32_t, PuppetDetection::Relayed> detection;
   std::recursive_mutex m;
 } g_puppets;
 
@@ -229,7 +247,48 @@ void Puppets::Set(uint32_t formId, bool puppet)
   } else {
     g_puppets.ids.erase(formId);
     g_puppets.locomotion.erase(formId);
+    g_puppets.detection.erase(formId);
   }
+}
+
+void Puppets::SetDetection(uint32_t formId, std::optional<int32_t> level)
+{
+  std::lock_guard l(g_puppets.m);
+  if (!level) {
+    g_puppets.detection.erase(formId);
+    return;
+  }
+  PuppetDetection::Relayed relayed;
+  relayed.has = true;
+  relayed.level = *level;
+  g_puppets.detection[formId] = relayed;
+}
+
+std::vector<int32_t> Puppets::RelayedLevels()
+{
+  std::lock_guard l(g_puppets.m);
+  std::vector<int32_t> out;
+  out.reserve(g_puppets.detection.size());
+  for (const auto& [formId, relayed] : g_puppets.detection) {
+    if (relayed.has && g_puppets.ids.count(formId) != 0) {
+      out.push_back(relayed.level);
+    }
+  }
+  return out;
+}
+
+Puppets::DetectionRead Puppets::ReadDetection(uint32_t formId)
+{
+  std::lock_guard l(g_puppets.m);
+  DetectionRead out;
+  out.isPuppet = g_puppets.ids.count(formId) != 0;
+  if (out.isPuppet) {
+    const auto it = g_puppets.detection.find(formId);
+    if (it != g_puppets.detection.end()) {
+      out.relayed = it->second;
+    }
+  }
+  return out;
 }
 
 size_t Puppets::Count()
@@ -308,6 +367,18 @@ std::vector<uint32_t> Puppets::GetHighActors()
   return g_puppets.highActors;
 }
 
+void Puppets::SetFigures(std::vector<FigureAt> figures)
+{
+  std::lock_guard l(g_puppets.m);
+  g_puppets.figures = std::move(figures);
+}
+
+std::vector<Puppets::FigureAt> Puppets::GetFigures()
+{
+  std::lock_guard l(g_puppets.m);
+  return g_puppets.figures;
+}
+
 void Puppets::SetPackageCells(
   std::unordered_map<uint32_t, std::vector<uint32_t>> cells)
 {
@@ -336,6 +407,9 @@ Napi::Value PuppetApi::SetPuppet(const Napi::CallbackInfo& info)
   // thread waits for this tick, and a cell load holding that lock would
   // hold both (the gate's hang at a landing, under reading)
   Puppets::Set(actorFormId, puppet);
+  if (puppet) {
+    Hooks::DropDeferredForceGreet(actorFormId);
+  }
   g_nativeCallRequirements.gameThrQ->AddTask(
     [actorFormId, puppet](Viet::Void) {
       auto* pActor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
@@ -477,6 +551,62 @@ Napi::Value PuppetApi::GetActorLocomotion(const Napi::CallbackInfo& info)
   return res;
 }
 
+// setPuppetDetection(actorFormId, level): a
+// puppet's detection of this game's player as its host relayed it, which the
+// engine's RequestDetectionLevel answers for that puppet and this game's
+// player from then on (FridaHooks.cpp); null forgets it (the engine's own
+// answer again). Registry only, no game call. true when the actor is a puppet
+// here
+Napi::Value PuppetApi::SetPuppetDetection(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  std::optional<int32_t> level;
+  if (info.Length() > 1 && !info[1].IsUndefined() && !info[1].IsNull()) {
+    const double v = NapiHelper::ExtractDouble(info[1], "level");
+    if (std::isfinite(v)) {
+      level = static_cast<int32_t>(std::clamp(v, -1000.0, 1000.0));
+    }
+  }
+  Puppets::SetDetection(actorFormId, level);
+  return Napi::Boolean::New(info.Env(), Puppets::Is(actorFormId));
+}
+
+// getDetectionLevels(detectorFormIds, targetFormIds):
+// each detector's detection level of each target as this
+// game's engine holds it (Actor::RequestDetectionLevel, CommonLibSSE-NG
+// include/RE/A/Actor.h:619), row by detector, so one call reads a poll's
+// worth; -1000 where either id is no actor here. Called in the update, as the
+// engine's own readers outside its detection job are. The code assumes that
+// read beside the job is as safe as Papyrus's IsDetectedBy's
+Napi::Value PuppetApi::GetDetectionLevels(const Napi::CallbackInfo& info)
+{
+  const auto readIds = [&](size_t at, const char* name) {
+    std::vector<uint32_t> ids;
+    if (info.Length() > at && info[at].IsArray()) {
+      auto arr = info[at].As<Napi::Array>();
+      for (uint32_t i = 0; i < arr.Length(); ++i) {
+        ids.push_back(NapiHelper::ExtractUInt32(arr.Get(i), name));
+      }
+    }
+    return ids;
+  };
+  const auto detectors = readIds(0, "detectorFormIds");
+  const auto targets = readIds(1, "targetFormIds");
+  auto out = Napi::Array::New(info.Env(), detectors.size() * targets.size());
+  uint32_t k = 0;
+  for (uint32_t d : detectors) {
+    auto* detector = RE::TESForm::LookupByID<RE::Actor>(d);
+    for (uint32_t t : targets) {
+      auto* target = RE::TESForm::LookupByID<RE::Actor>(t);
+      const int32_t level = detector && target && detector != target
+        ? detector->RequestDetectionLevel(target)
+        : PuppetDetection::kUndetected;
+      out.Set(k++, Napi::Number::New(info.Env(), level));
+    }
+  }
+  return out;
+}
+
 // ADR-050: the hosted set the action hook
 // reads (Hosted.h), fed by skymp5-client's HostService at every flip of the
 // server's word per actor; the JS thread alone, no game call. The count is
@@ -491,6 +621,92 @@ Napi::Value PuppetApi::SetHosted(const Napi::CallbackInfo& info)
   Hosted::Set(actorFormId, hosted);
   logger::info("[verb:npc-stream] setHosted({:x}, {}): hosted set {}",
                actorFormId, hosted, Hosted::Count());
+  // a force-greet the hook refused before this word (ForceGreet::Deferred):
+  // the engine picks the actor's package again on the game thread, as a
+  // promote does, so its force-greet starts on the game that now runs it
+  if (hosted && Hooks::TakeDeferredForceGreet(actorFormId)) {
+    g_nativeCallRequirements.gameThrQ->AddTask([actorFormId](Viet::Void) {
+      auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+      if (!actor || actor->IsDead() || !Hosted::SimulatedHere(actorFormId)) {
+        return;
+      }
+      actor->EvaluatePackage(false, false);
+      logger::info("[verb:npc-talk] a force-greet by {:x} refused before "
+                   "this game took it: its package evaluated at the take",
+                   actorFormId);
+    });
+  }
+  return Napi::Boolean::New(info.Env(), true);
+}
+
+Napi::Value PuppetApi::SetFigurePerks(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  if (actorFormId == 0 || actorFormId == 0x14 || info.Length() < 2 ||
+      !info[1].IsArray()) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  std::vector<uint32_t> perks;
+  auto arr = info[1].As<Napi::Array>();
+  for (uint32_t i = 0; i < arr.Length(); ++i) {
+    perks.push_back(NapiHelper::ExtractUInt32(arr.Get(i), "perks"));
+  }
+  const bool fresh =
+    info.Length() > 2 && NapiHelper::ExtractBoolean(info[2], "fresh");
+  const auto change = Hooks::NoteFigurePerks(actorFormId, perks, fresh);
+  g_nativeCallRequirements.gameThrQ->AddTask(
+    [actorFormId, perks, change](Viet::Void) {
+      // the held list follows the id whether or not an actor holds it now
+      Hooks::HoldFigurePerks(actorFormId, perks);
+      auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+      if (!actor) {
+        return;
+      }
+      // each entry of rank 0 (a perk's first rank, every rank a vanilla
+      // perk has) by its type and entry point
+      size_t applied = 0, left = 0;
+      const auto each = [&](uint32_t perkId, bool add) {
+        auto* perk = RE::TESForm::LookupByID<RE::BGSPerk>(perkId);
+        if (!perk) {
+          return;
+        }
+        for (auto* entry : perk->perkEntries) {
+          if (!entry || entry->GetRank() != 0) {
+            continue;
+          }
+          const auto type = static_cast<int>(entry->GetType());
+          std::uint32_t point = 0;
+          if (type == FigurePerks::kEntryPoint) {
+            point = static_cast<std::uint32_t>(
+              static_cast<RE::BGSEntryPointPerkEntry*>(entry)
+                ->entryData.entryPoint.get());
+          }
+          if (!FigurePerks::Applies(type, point)) {
+            ++left;
+            continue;
+          }
+          if (add) {
+            entry->ApplyPerkEntry(actor);
+          } else {
+            entry->RemovePerkEntry(actor);
+          }
+          ++applied;
+        }
+      };
+      for (uint32_t id : change.remove) {
+        each(id, false);
+      }
+      for (uint32_t id : change.add) {
+        each(id, true);
+      }
+      logger::info(
+        "[verb:the-player] figure {:x} holds its player's {} "
+        "perk(s): {} added, {} removed, {} entries applied or "
+        "removed, {} left to its player's own game; its Sneak {}",
+        actorFormId, perks.size(), change.add.size(), change.remove.size(),
+        applied, left,
+        actor->AsActorValueOwner()->GetActorValue(RE::ActorValue::kSneak));
+    });
   return Napi::Boolean::New(info.Env(), true);
 }
 
@@ -498,6 +714,19 @@ Napi::Value PuppetApi::IsHosted(const Napi::CallbackInfo& info)
 {
   const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
   return Napi::Boolean::New(info.Env(), Hosted::Is(actorFormId));
+}
+
+// the turns owed to this game's graph on an object it owns
+// (ScriptNatives.cpp's count), lowered by the ones skymp5-client's
+// ObjectAnimationService settled with a jump of the graph to their last side
+// in place of their plays; setHosted's shape, the JS thread alone, no game
+// call
+Napi::Value PuppetApi::SettleOwedTurns(const Napi::CallbackInfo& info)
+{
+  const auto formId = NapiHelper::ExtractUInt32(info[0], "formId");
+  const auto turns = NapiHelper::ExtractUInt32(info[1], "turns");
+  return Napi::Number::New(info.Env(),
+                           ScriptNatives::SettleOwedTurns(formId, turns));
 }
 
 // ADR-068 rung 5 (the acting scope, ActingScope.h, read 12: an export, not a
@@ -768,6 +997,37 @@ Napi::Value PuppetApi::SetPlayerGlobals(const Napi::CallbackInfo& info)
   logger::info("[verb:quests] setPlayerGlobals: {} global(s) a scoped stack "
                "never writes here",
                ActingScope::PlayerGlobals::Count());
+  return Napi::Boolean::New(info.Env(), true);
+}
+
+// Another player's own globals for its figure here (ActingScope.h,
+// FigureGlobals): the values skymp5-client holds for that player, one for
+// each global the players keep, replaced whole at each call; inside that
+// player's acting scope the seam answers a GlobalVariable.GetValue of one
+// from them. setPlayerGlobals' shape: the JS thread alone, no game call,
+// logged for the lab
+Napi::Value PuppetApi::SetFigureGlobals(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  const auto globals = NapiHelper::ExtractArray(info[1], "globalFormIds");
+  const auto values = NapiHelper::ExtractArray(info[2], "values");
+  const uint32_t n = globals.Length();
+  if (actorFormId == 0 || actorFormId == 0x14 || values.Length() != n) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  std::vector<std::pair<uint32_t, float>> pairs;
+  pairs.reserve(n);
+  for (uint32_t i = 0; i < n; ++i) {
+    const std::string at = "[" + std::to_string(i) + "]";
+    pairs.emplace_back(
+      NapiHelper::ExtractUInt32(globals.Get(i),
+                                ("globalFormIds" + at).c_str()),
+      NapiHelper::ExtractFloat(values.Get(i), ("values" + at).c_str()));
+  }
+  ActingScope::FigureGlobals::Set(actorFormId, pairs);
+  logger::info("[verb:player-globals] setFigureGlobals: figure {:x} holds "
+               "its player's {} own global(s); {} figure(s) held",
+               actorFormId, pairs.size(), ActingScope::FigureGlobals::Count());
   return Napi::Boolean::New(info.Env(), true);
 }
 
@@ -3358,6 +3618,269 @@ Napi::Value PuppetApi::ConsumeActivatePress(const Napi::CallbackInfo& info)
 }
 
 namespace {
+// the crime witnesses' scan (CrimeClaim.h), run through SKSE's task queue,
+// which the engine drains in its "Post process" job, after the "Process
+// lists" job (ProcessLists' update, Address Library 41296, where the AI
+// clears a witness's crime and asks the arrest-on-sight test) and its
+// helpers have finished in the same frame, never alongside them; the UI task
+// queue's drain on the main thread and Skyrim Platform's game-thread queue
+// can run alongside them. Its results wait here for the next
+// takeCrimeWitnesses
+std::mutex g_crimeMutex;
+std::vector<std::uint32_t> g_crimeClaims;
+std::vector<std::uint32_t> g_crimeHolding;
+CrimeClaim::Once g_crimeOnce;
+std::atomic<bool> g_crimeScanQueued{ false };
+
+// a crime's criminal: its handle at +0xC, the upper half of Crime's unk08
+// (CommonLibSSE-NG include/RE/C/Crime.h:39), as the witness's reaction
+// (Address Library 39631) reads it, read from Ghidra's decompile
+constexpr std::size_t kCrimeCriminalHandle = 0xC;
+
+// the key a wanted player's guard is claimed once under (CrimeClaim::Once),
+// until his arrest-on-sight test answers no again; no crime's address is 1
+constexpr std::uintptr_t kWantedKey = 1;
+
+using ArrestOnSightFn = std::uint8_t (*)(RE::Actor*, RE::Actor*);
+
+// whether a guard would stop this game's player on sight, asked of the
+// engine's own test (Offsets::Hooks::ArrestOnSight). The one write of it a
+// guard's own check would not repeat at the same clock, the clear of the
+// player's kAttackOnNextTheft (CommonLibSSE-NG include/RE/A/Actor.h:174), a
+// one-shot every guard shares, is put back
+bool ArrestsOnSight(RE::Actor* guard, RE::PlayerCharacter* player)
+{
+  if (!REL::Module::IsAE()) {
+    return false;
+  }
+  auto& bits = player->GetActorRuntimeData().boolBits;
+  const bool attackOnNextTheft =
+    bits.all(RE::Actor::BOOL_BITS::kAttackOnNextTheft);
+  const auto test =
+    reinterpret_cast<ArrestOnSightFn>(Offsets::Hooks::ArrestOnSight.address());
+  const bool yes = test(guard, player) != 0;
+  if (attackOnNextTheft) {
+    bits.set(RE::Actor::BOOL_BITS::kAttackOnNextTheft);
+  }
+  return yes;
+}
+
+void ScanCrimeWitnesses(const std::vector<std::uint32_t>& candidates)
+{
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  const std::uint32_t playerHandle =
+    player ? player->CreateRefHandle().native_handle() : 0;
+  std::vector<std::uint32_t> claims;
+  std::vector<std::uint32_t> holding;
+  for (const std::uint32_t id : candidates) {
+    auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+    if (!actor) {
+      continue;
+    }
+    auto& runtime = actor->GetActorRuntimeData();
+    auto* high =
+      runtime.currentProcess ? runtime.currentProcess->high : nullptr;
+    const RE::Crime* crime = high ? high->crimeToReactTo : nullptr;
+    // the owner's steal warning: the running package (AIProcess's
+    // GetRunningPackage, an interrupt package first) of kStealWarning's type
+    const RE::TESPackage* running = actor->GetCurrentPackage();
+    const bool warns = running &&
+      running->packData.packType == RE::PACKAGE_PROCEDURE_TYPE::kStealWarning;
+    // a guard's walk-up to the criminal: the alarm package the reaction
+    // (37554) puts on him, its procedure kAlarm (TESPackage.h:58)
+    const bool alarms = running &&
+      running->packData.packType == RE::PACKAGE_PROCEDURE_TYPE::kAlarm;
+    const bool simulated = Hosted::SimulatedHere(id);
+    if (!CrimeClaim::Holds(crime != nullptr, warns, alarms)) {
+      const bool arrests =
+        player && !simulated && ArrestsOnSight(actor, player);
+      if (!arrests) {
+        g_crimeOnce.Clear(id);
+        continue;
+      }
+      const Puppets::DetectionRead read = Puppets::ReadDetection(id);
+      if (CrimeClaim::ClaimsWanted(simulated, arrests, read.relayed.has,
+                                   read.relayed.level) &&
+          g_crimeOnce.First(id, kWantedKey)) {
+        claims.push_back(id);
+        logger::info("[verb:guest-witness] {:x} would arrest this game's "
+                     "player on sight and its host relayed seeing this "
+                     "player (level {}): claimed as a wanted player's guard",
+                     id, read.relayed.level);
+      }
+      continue;
+    }
+    holding.push_back(id);
+    std::uint32_t criminal = 0;
+    if (crime) {
+      std::memcpy(&criminal,
+                  reinterpret_cast<const std::uint8_t*>(crime) +
+                    kCrimeCriminalHandle,
+                  sizeof(criminal));
+    }
+    const Puppets::DetectionRead read = Puppets::ReadDetection(id);
+    const bool witness = crime &&
+      CrimeClaim::Claims(simulated, true,
+                         playerHandle != 0 && criminal == playerHandle,
+                         read.relayed.has, read.relayed.level);
+    const bool warner = !witness && warns &&
+      CrimeClaim::ClaimsWarner(simulated, true, read.relayed.has,
+                               read.relayed.level);
+    const std::uintptr_t key = witness
+      ? reinterpret_cast<std::uintptr_t>(crime)
+      : reinterpret_cast<std::uintptr_t>(running);
+    if ((witness || warner) && g_crimeOnce.First(id, key)) {
+      claims.push_back(id);
+      logger::info("[verb:guest-witness] {:x} {} and its host relayed seeing "
+                   "this player (level {}): claimed as the crime's witness",
+                   id,
+                   witness ? "holds this game's player's crime"
+                           : "warns this game's player of a theft",
+                   read.relayed.level);
+    }
+  }
+  std::lock_guard lock(g_crimeMutex);
+  g_crimeClaims.insert(g_crimeClaims.end(), claims.begin(), claims.end());
+  g_crimeHolding = std::move(holding);
+}
+
+Napi::Array ToArray(Napi::Env env, const std::vector<std::uint32_t>& ids)
+{
+  auto array = Napi::Array::New(env, ids.size());
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    array.Set(static_cast<uint32_t>(i), Napi::Number::New(env, ids[i]));
+  }
+  return array;
+}
+}
+
+Napi::Value PuppetApi::TakeCrimeWitnesses(const Napi::CallbackInfo& info)
+{
+  std::vector<std::uint32_t> candidates;
+  if (info.Length() > 0 && info[0].IsArray()) {
+    auto arr = info[0].As<Napi::Array>();
+    for (uint32_t i = 0; i < arr.Length(); ++i) {
+      candidates.push_back(
+        NapiHelper::ExtractUInt32(arr.Get(i), "candidateFormIds"));
+    }
+  }
+  std::vector<std::uint32_t> claims;
+  std::vector<std::uint32_t> holding;
+  {
+    std::lock_guard lock(g_crimeMutex);
+    claims.swap(g_crimeClaims);
+    holding = g_crimeHolding;
+  }
+  if (!candidates.empty() && !g_crimeScanQueued.exchange(true)) {
+    auto* tasks = SKSE::GetTaskInterface();
+    if (!tasks) {
+      g_crimeScanQueued = false;
+    } else {
+      tasks->AddTask([candidates]() {
+        ScanCrimeWitnesses(candidates);
+        g_crimeScanQueued = false;
+      });
+    }
+  }
+  auto out = Napi::Object::New(info.Env());
+  out.Set("claim", ToArray(info.Env(), claims));
+  out.Set("holding", ToArray(info.Env(), holding));
+  return out;
+}
+
+Napi::Value PuppetApi::TakeForceGreetStarts(const Napi::CallbackInfo& info)
+{
+  const std::vector<std::uint32_t> starts = Hooks::TakeForceGreetStarts();
+  auto array = Napi::Array::New(info.Env(), starts.size());
+  for (std::size_t i = 0; i < starts.size(); ++i) {
+    array.Set(static_cast<uint32_t>(i),
+              Napi::Number::New(info.Env(), starts[i]));
+  }
+  return array;
+}
+
+namespace {
+// whether a package's procedure tree item, or one under it, is a ForceGreet
+// procedure (BGSProcedureTreeProcedure's procedure whose vtable is
+// VTABLE_BGSProcedureForceGreet, CommonLibSSE-NG Offsets_VTABLE.h), reading
+// a branch's or a sequence's items (BGSProcedureTreeBranch::conditions) to a
+// bounded depth
+bool HoldsForceGreet(RE::IProcedureTreeItem* a_item, int a_depth)
+{
+  if (!a_item || a_depth > 16) {
+    return false;
+  }
+  if (auto* leaf = skyrim_cast<RE::BGSProcedureTreeProcedure*>(a_item)) {
+    static const REL::Relocation<std::uintptr_t> forceGreet{
+      RE::VTABLE_BGSProcedureForceGreet[0]
+    };
+    return leaf->procedure &&
+      *reinterpret_cast<const std::uintptr_t*>(leaf->procedure) ==
+      forceGreet.address();
+  }
+  if (auto* branch = skyrim_cast<RE::BGSProcedureTreeBranch*>(a_item)) {
+    for (auto* child : branch->conditions) {
+      if (HoldsForceGreet(child, a_depth + 1)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// whether a package's place is near the player: a PackageLocation near a
+// reference (CommonLibSSE-NG include/RE/P/PackageLocation.h) whose reference,
+// by its object or its handle, is the player
+bool NearPlayer(const RE::PackageLocation& a_place)
+{
+  if (a_place.locType != RE::PackageLocation::Type::kNearReference) {
+    return false;
+  }
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  if (!player) {
+    return false;
+  }
+  if (a_place.data.object == player) {
+    return true;
+  }
+  const auto ref = a_place.data.refHandle.get();
+  return ref && ref.get() == player;
+}
+}
+
+// the package's record read on the calling thread: a package's data, its
+// procedure tree (its template's when it holds none) and its location
+// inputs are set at the master files' load and never written after
+Napi::Value PuppetApi::ForceGreetReach(const Napi::CallbackInfo& info)
+{
+  const auto packageId = NapiHelper::ExtractUInt32(info[0], "packageId");
+  std::uint32_t reach = 0;
+  auto* package = RE::TESForm::LookupByID<RE::TESPackage>(packageId);
+  auto* custom =
+    package ? skyrim_cast<RE::TESCustomPackageData*>(package->data) : nullptr;
+  if (custom) {
+    RE::IProcedureTreeItem* tree = custom->procedureTree;
+    if (!tree && custom->templateParent) {
+      auto* parent =
+        skyrim_cast<RE::TESCustomPackageData*>(custom->templateParent->data);
+      tree = parent ? parent->procedureTree : nullptr;
+    }
+    std::vector<ForceGreet::Location> places;
+    for (std::uint16_t i = 0; custom->data.data && i < custom->data.dataSize;
+         ++i) {
+      auto* input =
+        skyrim_cast<RE::BGSPackageDataLocation*>(custom->data.data[i]);
+      if (input && input->pointer) {
+        places.push_back(ForceGreet::Location{ NearPlayer(*input->pointer),
+                                               input->pointer->rad });
+      }
+    }
+    reach = ForceGreet::Reach(HoldsForceGreet(tree, 0), places);
+  }
+  return Napi::Number::New(info.Env(), reach);
+}
+
+namespace {
 // ownership (ADR-063, ADR-073 decision 1):
 // the host's engine runs the actor's effects and draws their looks, so the
 // host reads which of them a watcher must draw on its puppet. Each entry of
@@ -4152,6 +4675,127 @@ Napi::Value PuppetApi::CellGridOf(const Napi::CallbackInfo& info)
     obj.Set("y", Napi::Number::New(info.Env(), it->second.y));
   }
   return obj;
+}
+
+namespace {
+using CellSetDetachTimeFn = void (*)(RE::TESObjectCELL*, std::uint32_t, bool);
+using CellResetPassFn = bool (*)(RE::TESObjectCELL*);
+using CellHoursTestFn = bool (*)(std::uint32_t, std::uint32_t, bool);
+using ZoneMayResetFn = bool (*)(RE::BGSEncounterZone*);
+using CellBehindZoneFn = bool (*)(RE::BGSEncounterZone*, RE::TESObjectCELL*);
+
+// On the game's main thread: the engine is asked whether the cell is due,
+// and only on its yes is the cell given the hour and passed. The pass
+// itself resets every actor of the cell whether or not the cell is due
+// (each loses its 3D and is sent the reset event, the player among them),
+// which a cell's load from the files hides and an attached cell does not,
+// so a cell that is not due is never passed. The answer is the engine's
+// own, by the two ways its pass takes: for a cell with no encounter zone
+// its hours test, with the cleared flag of the cell's location
+// (TESObjectCELL::GetLocation, BGSLocation::IsCleared); for a cell in a
+// zone the zone's two answers, after the zone is given the hour where its
+// own detach time is older (a game that never left the zone holds none, and
+// its zone then answers due for any hour). The zone is the attached cell's
+// loaded data's (CommonLibSSE-NG include/RE/T/TESObjectCELL.h:103 and
+// :237), its detach time the first of its game data's three times
+// (include/RE/B/BGSEncounterZone.h:34-36, :79)
+void ResetCellOnMainThread(uint32_t cellId, uint32_t hour)
+{
+  auto* cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(cellId);
+  if (!cell || !cell->IsAttached()) {
+    logger::info("[verb:cell-reset] cell {:x} is not attached here: its left "
+                 "hour {} is given to nobody",
+                 cellId, hour);
+    return;
+  }
+  const auto* calendar = RE::Calendar::GetSingleton();
+  if (!calendar) {
+    logger::warn("[verb:cell-reset] cell {:x}: no Calendar to judge its left "
+                 "hour {} by, not passed",
+                 cellId, hour);
+    return;
+  }
+  const auto now = static_cast<uint32_t>(calendar->GetHoursPassed());
+  REL::Relocation<CellSetDetachTimeFn> setDetachTime{
+    Offsets::CellReset::SetDetachTime
+  };
+  const auto* loaded = cell->GetRuntimeData().loadedData;
+  auto* zone = loaded ? loaded->encounterZone : nullptr;
+  const uint32_t zoneId = zone ? zone->GetFormID() : 0u;
+  bool due = false;
+  if (zone) {
+    if (zone->gameData.detachTime < hour) {
+      zone->gameData.detachTime = hour;
+    }
+    // the second answer reads the cell's own detach time
+    setDetachTime(cell, hour, false);
+    REL::Relocation<ZoneMayResetFn> zoneMayReset{
+      Offsets::CellReset::ZoneMayReset
+    };
+    REL::Relocation<CellBehindZoneFn> cellBehindZone{
+      Offsets::CellReset::CellBehindZone
+    };
+    due = zoneMayReset(zone) && cellBehindZone(zone, cell);
+    if (!due) {
+      setDetachTime(cell, 0, false);
+    }
+  } else {
+    const auto* location = cell->GetLocation();
+    REL::Relocation<CellHoursTestFn> hoursTest{
+      Offsets::CellReset::HoursTest
+    };
+    due = hoursTest(now, hour, location && location->IsCleared());
+    if (due) {
+      setDetachTime(cell, hour, false);
+    }
+  }
+  if (!due) {
+    logger::info("[verb:cell-reset] cell {:x} was left at hour {} and it is "
+                 "hour {}: not due by the engine's own answer (zone {:x}), "
+                 "not passed",
+                 cellId, hour, now, zoneId);
+    return;
+  }
+  REL::Relocation<CellResetPassFn> resetPass{ Offsets::CellReset::ResetPass };
+  const bool answered = resetPass(cell);
+  const auto* main = RE::Main::GetSingleton();
+  logger::info("[verb:cell-reset] cell {:x} was left at hour {} and it is "
+               "hour {}: due by the engine's own answer (zone {:x}), given "
+               "the hour and passed: answered {}; thread {} main {}",
+               cellId, hour, now, zoneId, answered,
+               static_cast<uint32_t>(::GetCurrentThreadId()),
+               main ? main->threadID : 0u);
+}
+}
+
+Napi::Value PuppetApi::ResetCellIfDue(const Napi::CallbackInfo& info)
+{
+  const auto cellId = NapiHelper::ExtractUInt32(info[0], "cellFormId");
+  const auto hour = NapiHelper::ExtractUInt32(info[1], "leftHour");
+  if (cellId == 0 || hour == 0 || hour == 0xFFFFFFFFu) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  auto* tasks = SKSE::GetTaskInterface();
+  if (!tasks) {
+    static bool said = false;
+    if (!said) {
+      said = true;
+      logger::warn("[verb:cell-reset] resetCellIfDue({:x}, {}): no SKSE task "
+                   "interface, no cell is passed",
+                   cellId, hour);
+    }
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  tasks->AddUITask([cellId, hour]() {
+    try {
+      ResetCellOnMainThread(cellId, hour);
+    } catch (const std::exception& e) {
+      logger::error("[verb:cell-reset] resetCellIfDue({:x}, {}) threw on the "
+                    "main thread: {}",
+                    cellId, hour, e.what());
+    }
+  });
+  return Napi::Boolean::New(info.Env(), true);
 }
 
 Napi::Value PuppetApi::LinkedDoorOf(const Napi::CallbackInfo& info)

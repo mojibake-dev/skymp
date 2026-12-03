@@ -1,4 +1,5 @@
-import { ObjectReference, Actor, Game, TESModPlatform, Debug, setPuppetLocomotion, printConsole, settings, getBodyClass, readBodies, once } from "skyrimPlatform";
+import { ObjectReference, Actor, Game, TESModPlatform, Debug, setPuppetLocomotion, printConsole, settings, getBodyClass, readBodies, once, setCollision } from "skyrimPlatform";
+import { CollisionHolds } from "./collisionHold";
 import { puppetGazeHeld } from "./puppetGaze";
 import { RespawnNeededError } from "../lib/errors";
 import { Movement, RunMode, AnimationVariables, Transform, NiPoint3 } from "./movement";
@@ -11,8 +12,12 @@ import { logLab } from "../logging";
 import { puppetTurn } from "./puppetTurn";
 import { puppetStaleMs } from "./puppetFresh";
 import { farMovementMs } from "./movementSettings";
+import { lookDraws } from "./lookDraw";
 
 const sqr = (x: number) => x * x;
+
+// the copies whose collisions their records disabled (sync/collisionHold.ts)
+const collisionHolds = new CollisionHolds();
 
 // `settle`: the view's periodic re-apply of an unchanged record (no new sample
 // from the actor's game), which brings a standing figure or puppet back to
@@ -35,6 +40,12 @@ export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: bo
   // a hosted one)
   const figure = isMyClone !== true && puppet !== true && refr.getFormID() >= 0xff000000;
   translateTo(refr, m, settle === true, figure);
+  // a copy of another game's actor holds that engine's collisions-disabled
+  // flag while its record carries it, so its own step holds it where the
+  // record put it (this seat's clone is its own player's, untouched)
+  if (isMyClone !== true) {
+    collisionHolds.apply(refr.getFormID(), m.collisionsDisabled === true, setCollision);
+  }
 
   const ac = Actor.from(refr);
   if (!ac) {
@@ -332,7 +343,7 @@ const weapDrawnAsked = new Map<number, { drawn: boolean; at: number }>();
 // said sheathed
 const weapDrawnSaid = new Map<number, { drawn: boolean; asks: number }>();
 
-const sayWeapDrawn = (ac: Actor, id: number, wanted: boolean, before: boolean, how: "skipped" | "asked" | "event"): void => {
+const sayWeapDrawn = (ac: Actor, id: number, wanted: boolean, before: boolean, how: "skipped" | "asked" | "event" | "redraw"): void => {
   const said = weapDrawnSaid.get(id);
   const fresh = !said || said.drawn !== wanted;
   const asks = (fresh || !said ? 0 : said.asks) + (how === "skipped" ? 0 : 1);
@@ -343,13 +354,30 @@ const sayWeapDrawn = (ac: Actor, id: number, wanted: boolean, before: boolean, h
   const state = (drawn: boolean) => (drawn ? "drawn" : "sheathed");
   const what = how === "skipped" ? "not asked, the engine reports it already"
     : how === "event" ? `asked as the graph event WeapEquip (${asks} for this state)`
-      : `asked through setWeaponDrawnMode (${asks} for this state)`;
+      : how === "redraw" ? "its look's rebuild found it drawn: asked sheathed through setWeaponDrawnMode, then drawn again"
+        : `asked through setWeaponDrawnMode (${asks} for this state)`;
   logLab("verb:movement", `weap-drawn ${id.toString(16)}: wanted ${state(wanted)}, the engine before ${state(before)}, 3D ${ac.is3DLoaded()}: ${what}`);
 };
 
 export const applyWeapDrawn = (ac: Actor, isWeapDrawn: boolean): void => {
   const before = ac.isWeaponDrawn();
   const id = ac.getFormID();
+  // a figure's look and its 3D rebuild (sync/lookDraw.ts): nothing while its
+  // look is due or the rebuild settles; a figure the rebuild found drawn is
+  // asked sheathed through the native, so a later apply, the engine then
+  // reporting sheathed, draws it again; never WeapEquip, which a drawn
+  // figure's graph does not take
+  const afterLook = lookDraws.after(id, isWeapDrawn, Date.now(), before);
+  if (afterLook === "wait") {
+    return;
+  }
+  if (afterLook === "redraw") {
+    weapDrawnAsked.set(id, { drawn: false, at: Date.now() });
+    weapDrawnSaid.delete(id);
+    sayWeapDrawn(ac, id, true, before, "redraw");
+    TESModPlatform.setWeaponDrawnMode(ac, 0);
+    return;
+  }
   if (before === isWeapDrawn) {
     sayWeapDrawn(ac, id, isWeapDrawn, before, "skipped");
     return;

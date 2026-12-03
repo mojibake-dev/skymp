@@ -24,6 +24,9 @@ export interface AnimationVariables {
   // degrees per second as the sender's engine stepped the actor (the
   // graph's TurnDelta); absent without a movement-step sample (puppetTurn.ts)
   turnRate?: number;
+  // set while the actor's engine has its collisions disabled (tcl's noclip),
+  // absent otherwise (sync/collisionHold.ts)
+  collisionsDisabled?: boolean;
 }
 
 // `placed`, this game's own mark, never on the wire: the server vouched for

@@ -1,5 +1,30 @@
 import { Actor } from "skyrimPlatform";
 
+// the eighteen skills' actor value names (CommonLibSSE-NG ActorValues.h, 6 to
+// 23), as ActorValueInfo.getActorValueInfoByName and Actor.SetActorValue take
+// them
+export const FIRST_SKILL_AV = 6;
+export const SKILL_NAMES = [
+  'OneHanded',
+  'TwoHanded',
+  'Marksman',
+  'Block',
+  'Smithing',
+  'HeavyArmor',
+  'LightArmor',
+  'Pickpocket',
+  'Lockpicking',
+  'Sneak',
+  'Alchemy',
+  'Speechcraft',
+  'Alteration',
+  'Conjuration',
+  'Destruction',
+  'Illusion',
+  'Restoration',
+  'Enchanting',
+];
+
 export interface ActorValues {
   health: number;
   stamina: number;

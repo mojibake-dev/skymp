@@ -27,6 +27,7 @@
 #include "DestructionStageMessage.h"
 #include "HostGrantMessage.h"
 #include "HostReleaseMessage.h"
+#include "JailTermMessage.h"
 #include "PerkStateMessage.h"
 #include "PlacedRequestMessage.h"
 #include "PropOwnerMessage.h"
@@ -69,6 +70,7 @@
 #include "libespm/PROJ.h"
 #include "libespm/QUST.h"
 #include "libespm/REFR.h"
+#include "libespm/RecordHeaderAccess.h"
 #include "libespm/SCEN.h"
 #include "libespm/SHOU.h"
 #include "libespm/SMQN.h"
@@ -268,6 +270,9 @@ struct PartOne::Impl
   // once from the load order's FACT records at the first ask
   // (CrimeFactionOfEvidenceChest)
   std::optional<std::unordered_map<uint32_t, uint32_t>> evidenceChests;
+  // each crime faction's prisoner-belongings chest (FACT's PLCN), the chest
+  // to its faction
+  std::optional<std::unordered_map<uint32_t, uint32_t>> belongingsChests;
 
   // every player actor's ground speed budget (the rule is Rust's, ADR-020)
   rust::Box<skymp::rules::MovementBudgets> movementBudgets =
@@ -501,6 +506,9 @@ struct PartOne::Impl
   std::map<std::pair<uint32_t, uint32_t>, std::vector<uint64_t>> friendHits;
   std::chrono::steady_clock::time_point lastFateRespawnsTick;
   std::chrono::steady_clock::time_point lastJailsTick;
+  // the prisoners whose game has been told its term is served since its
+  // login, by form id: told once, then its own game's release
+  std::unordered_set<uint32_t> jailServedTold;
 
   // the cell host table (ADR-035) and each
   // player's last grid square (worldOrCell, floor x, floor y), so its reach
@@ -1584,7 +1592,7 @@ void ServeReferenceRecords(PartOne& partOne,
       served.destroyed = destruction->destroyed;
     }
     if (refStateSeq) {
-      served.disabled = emitter.IsDisabled();
+      served.disabled = partOne.DisabledFor(emitter, listener);
       served.deleted = emitter.IsDeleted();
       served.seq = *refStateSeq;
     }
@@ -1599,9 +1607,8 @@ void ServeReferenceRecords(PartOne& partOne,
     if (refStateSeq) {
       spdlog::info("[verb:scripts] ref state {:x} (disabled {}, deleted {}, "
                    "seq {}) served to {:x} {}",
-                   emitter.GetFormId(), emitter.IsDisabled(),
-                   emitter.IsDeleted(), *refStateSeq, listener.GetFormId(),
-                   when);
+                   emitter.GetFormId(), *served.disabled, emitter.IsDeleted(),
+                   *refStateSeq, listener.GetFormId(), when);
     }
   }
   if (!emitterAsActor && emitter.GetScriptState()) {
@@ -2218,6 +2225,14 @@ void PartOne::Init()
         // stored look's), with the held overlay head parts
         presetMessage.preset = RaceMenuPresetForOthers(*emitterAsActor);
         sendTarget->Send(listenerUserId, presetMessage, true);
+      }
+      // and its perks and actor values, so the figure holds them (ADR-094)
+      emitterAsActor->SendFigureStateTo(*listenerAsActor);
+      // and its own globals, for the scripts the listener's game runs for
+      // it; with no global listed as the players' own, no player has any
+      if (emitterAsActor->IsCreatedAsPlayer() &&
+          !PlayerGlobalsWatch().empty()) {
+        emitterAsActor->SendFigureGlobalsTo(*listenerAsActor);
       }
     }
   };
@@ -3387,10 +3402,16 @@ void ApplyHostDecisions(PartOne& partOne,
         HostGrantMessage grant;
         grant.cell = d.cell;
         grant.epoch = d.epoch;
+        // the hour the cell's last host left it, once: its reset is the new
+        // host's engine's to judge
+        grant.leftHour = partOne.TakeCellLeftHour(d.cell);
         partOne.GetSendTarget().Send(partOne.serverState.UserByActor(host),
                                      grant, true);
         FlipHostedFlags(partOne, *host, d.cell, host);
         partOne.ReplayHeldSightings(d.cell, *host);
+        // a fired word wall in the cell, put back for a player inside who
+        // lacks its word, is put back on the new host's copy too
+        partOne.GetActionListener().OnCellGranted(d.cell);
         // the C-entry: the trigger enters held while nobody hosted
         // the cell, judged again now, after the grant's word on the same
         // ordered channel; the host's client plays a relayed entry only once
@@ -3425,6 +3446,7 @@ void ApplyHostDecisions(PartOne& partOne,
                      "its record (epoch {} kept)",
                      d.cell, d.epoch);
         partOne.NoteCellHostDecision(PartOne::CellHostNote::Unhosted, d.cell);
+        partOne.NoteCellLeft(d.cell);
         break;
       case skymp::rules::HostKind::ClaimEnded:
       case skymp::rules::HostKind::ClaimGone: {
@@ -6254,16 +6276,28 @@ std::vector<skymp::rules::QuestStageEntry> QuestEntries(
   return entries;
 }
 
-// ADR-068 rung 5: every quest a Story Manager quest node of
-// the game files names (libespm SMQN.h, its NNAMs: CommonLibSSE-NG
-// include/RE/B/BGSStoryManagerQuestNode.h:48), each with the first node that
-// names it ("<editor id> <hex id>") and how many do, and the nodes read,
-// once per set of game files (QuestScopeFactsOf's shape: built whole before
-// it is kept). A node is read in the last file's version
-// (GetDistinctRecordsByType), and one that file deletes or marks ignored
-// names nothing (the node's RecordFlags, kDeleted 1 << 5 and kIgnored
-// 1 << 12, BGSStoryManagerQuestNode.h:29-30)
+// ADR-073 decision 14: a Story Manager instance is a quest the Story Manager
+// starts on an event, its QUST ENAM (CommonLibSSE-NG
+// include/RE/T/TESQuest.h:264, TESQuest::eventID), read in the last file's
+// version (GetDistinctRecordsByType); one that file deletes or marks ignored
+// is none (RecordFlags kDeleted 1 << 5 and kIgnored 1 << 12). Its cast is
+// condition-picked when an alias holds none of the fills that fix it (a
+// forced reference ALFR or location ALFL, a unique actor ALUA, the event's
+// data ALFE, a reference in another alias's location ALFA, a created object
+// ALCO, another quest's alias ALEQ) and is no "fill type none" alias (FNAM
+// 0x800): the engine picks such an alias by its conditions, on each game. The
+// nodes that name a quest (libespm SMQN.h, its NNAMs: CommonLibSSE-NG
+// include/RE/B/BGSStoryManagerQuestNode.h:48), each named "<editor id> <hex
+// id>" or "<hex id>", are read for the lines. Built once per set of game
+// files (QuestScopeFactsOf's shape: built whole before it is kept)
 struct StoryQuest
+{
+  FormDesc quest;
+  std::string event;
+  std::vector<std::string> picked;
+};
+
+struct StoryNamed
 {
   FormDesc quest;
   std::string firstNode;
@@ -6273,10 +6307,25 @@ struct StoryQuest
 struct StoryIndex
 {
   std::vector<StoryQuest> quests;
+  std::vector<StoryNamed> named;
   size_t nodes = 0;
 };
 
 constexpr uint32_t kStoryNodeSkipped = (1u << 5) | (1u << 12);
+
+// a fill is read by its field's presence: ALFA and ALEA name an alias by its
+// id, which may be 0
+bool IsAliasFill(const char* type)
+{
+  static constexpr const char* kFills[] = { "ALFR", "ALFL", "ALUA", "ALFE",
+                                            "ALFA", "ALCO", "ALEQ" };
+  for (const char* fill : kFills) {
+    if (!std::memcmp(type, fill, 4)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const StoryIndex& StoryIndexOf(WorldState& worldState)
 {
@@ -6289,6 +6338,61 @@ const StoryIndex& StoryIndexOf(WorldState& worldState)
   auto& browser = worldState.GetEspm().GetBrowser();
   auto& cache = worldState.GetEspmCache();
   for (const auto& lookup :
+       browser.GetDistinctRecordsByType(espm::QUST::kType)) {
+    const auto* quest = espm::Convert<espm::QUST>(lookup.rec);
+    if (!quest || (lookup.rec->GetFlags() & kStoryNodeSkipped) != 0) {
+      continue;
+    }
+    // the event, and each alias (ALST or ALLS to ALED) with its name, its
+    // flags and whether a fill fixes it
+    struct AliasRead
+    {
+      std::string name;
+      uint32_t flags = 0;
+      bool fixed = false;
+    };
+    std::string event;
+    std::vector<AliasRead> aliases;
+    bool inAlias = false;
+    espm::RecordHeaderAccess::IterateFields(
+      lookup.rec,
+      [&](const char* type, uint32_t size, const char* data) {
+        if (!std::memcmp(type, "ENAM", 4) && size >= 4 && event.empty()) {
+          event.assign(data, 4);
+        } else if (!std::memcmp(type, "ALST", 4) ||
+                   !std::memcmp(type, "ALLS", 4)) {
+          aliases.emplace_back();
+          inAlias = true;
+        } else if (!std::memcmp(type, "ALED", 4)) {
+          inAlias = false;
+        } else if (inAlias && !std::memcmp(type, "ALID", 4)) {
+          aliases.back().name.assign(data, strnlen(data, size));
+        } else if (inAlias && !std::memcmp(type, "FNAM", 4) && size >= 4) {
+          std::memcpy(&aliases.back().flags, data, 4);
+        } else if (inAlias && IsAliasFill(type)) {
+          aliases.back().fixed = true;
+        }
+      },
+      cache);
+    if (event.empty() || event == std::string(4, '\0')) {
+      continue;
+    }
+    StoryQuest entry;
+    try {
+      entry.quest = FormDesc::FromFormId(
+        lookup.ToGlobalId(lookup.rec->GetId()), worldState.espmFiles);
+    } catch (const std::exception&) {
+      continue;
+    }
+    entry.event = event;
+    for (const auto& alias : aliases) {
+      if (!alias.fixed && (alias.flags & espm::QUST::Alias::NoFillType) == 0) {
+        entry.picked.push_back(alias.name);
+      }
+    }
+    index.quests.push_back(std::move(entry));
+  }
+  for (const auto& lookup :
        browser.GetDistinctRecordsByType(espm::SMQN::kType)) {
     const auto* node = espm::Convert<espm::SMQN>(lookup.rec);
     if (!node || (lookup.rec->GetFlags() & kStoryNodeSkipped) != 0) {
@@ -6296,9 +6400,10 @@ const StoryIndex& StoryIndexOf(WorldState& worldState)
     }
     ++index.nodes;
     const char* editorId = lookup.rec->GetEditorId(cache);
-    const std::string name =
-      fmt::format("{} {:x}", editorId ? editorId : "",
-                  lookup.ToGlobalId(lookup.rec->GetId()));
+    const uint32_t nodeId = lookup.ToGlobalId(lookup.rec->GetId());
+    const std::string name = editorId && *editorId
+      ? fmt::format("{} {:x}", editorId, nodeId)
+      : fmt::format("{:x}", nodeId);
     for (const uint32_t raw : node->GetData(cache).quests) {
       if (raw == 0) {
         continue;
@@ -6311,10 +6416,10 @@ const StoryIndex& StoryIndexOf(WorldState& worldState)
         continue;
       }
       const auto at = std::find_if(
-        index.quests.begin(), index.quests.end(),
-        [&](const StoryQuest& q) { return SameForm(q.quest, quest); });
-      if (at == index.quests.end()) {
-        index.quests.push_back({ quest, name, 1 });
+        index.named.begin(), index.named.end(),
+        [&](const StoryNamed& q) { return SameForm(q.quest, quest); });
+      if (at == index.named.end()) {
+        index.named.push_back({ quest, name, 1 });
       } else {
         ++at->nodes;
       }
@@ -6428,23 +6533,25 @@ void PartOne::ComposeStoryQuests()
     return; // AttachEspm composes once the game files are here
   }
   const auto& index = StoryIndexOf(worldState);
-  std::vector<FormDesc> quests;
-  quests.reserve(index.quests.size());
+  std::vector<FormDesc> kept;
   for (const auto& q : index.quests) {
-    quests.push_back(q.quest);
+    if (!q.picked.empty()) {
+      kept.push_back(q.quest);
+    }
   }
-  const auto entries = QuestEntries(quests);
+  const auto entries = QuestEntries(kept);
   pImpl->questRuns->quest_runs_set_story(
     rust::Slice<const skymp::rules::QuestStageEntry>(entries.data(),
                                                      entries.size()),
     pImpl->questStoryWorld);
-  spdlog::info("[verb:quest-stage] the Story Manager's {} quest node(s) "
-               "name {} quest(s) (SMQN NNAM): {} (questStoryInstances "
-               "{})",
-               index.nodes, quests.size(),
-               pImpl->questStoryWorld
-                 ? "judged by their cause like any other quest"
-                 : "their runs are each seat's own, their stages cross",
+  spdlog::info("[verb:quest-stage] {} quest(s) the Story Manager starts on an "
+               "event (QUST ENAM; {} quest node(s) read): {} with an alias "
+               "their conditions pick, {}; {} with every alias fixed, judged "
+               "by their cause (questStoryInstances {}, ADR-073 decision 14)",
+               index.quests.size(), index.nodes, kept.size(),
+               pImpl->questStoryWorld ? "judged by their cause too"
+                                      : "each seat's own in runs and stages",
+               index.quests.size() - kept.size(),
                pImpl->questStoryWorld ? "world" : "seat");
 }
 
@@ -6453,11 +6560,28 @@ std::string PartOne::StoryNodesOf(const FormDesc& quest)
   if (!HasEspm()) {
     return std::string();
   }
-  for (const auto& q : StoryIndexOf(worldState).quests) {
+  for (const auto& q : StoryIndexOf(worldState).named) {
     if (SameForm(q.quest, quest)) {
       return q.nodes > 1
         ? fmt::format("{} and {} more", q.firstNode, q.nodes - 1)
         : q.firstNode;
+    }
+  }
+  return std::string();
+}
+
+std::string PartOne::StoryPickedOf(const FormDesc& quest)
+{
+  if (!HasEspm()) {
+    return std::string();
+  }
+  for (const auto& q : StoryIndexOf(worldState).quests) {
+    if (SameForm(q.quest, quest)) {
+      std::string out;
+      for (const auto& name : q.picked) {
+        out += (out.empty() ? "" : ", ") + name;
+      }
+      return out;
     }
   }
   return std::string();
@@ -7511,6 +7635,101 @@ std::vector<PlayerGlobal> PartOne::GetWorldGlobals()
 bool PartOne::SetWorldGlobals(std::vector<PlayerGlobal> globals)
 {
   return WorldJournal().SetWorldGlobals(std::move(globals));
+}
+
+std::vector<MpChangeFormREFR::WorldFormWrite> PartOne::GetWorldForms()
+{
+  // a read makes no journal (GetAliasFills says why)
+  if (!worldState.LookupFormById(kWorldJournalRefId)) {
+    return {};
+  }
+  return WorldJournal().GetWorldForms();
+}
+
+bool PartOne::SetWorldForms(
+  std::vector<MpChangeFormREFR::WorldFormWrite> writes)
+{
+  // an empty write to a world with no journal makes none
+  if (writes.empty() && !worldState.LookupFormById(kWorldJournalRefId)) {
+    return false;
+  }
+  return WorldJournal().SetWorldForms(std::move(writes));
+}
+
+std::vector<MpChangeFormREFR::CellLeftHour> PartOne::GetCellLeftHours()
+{
+  // a read makes no journal (GetAliasFills says why)
+  if (!worldState.LookupFormById(kWorldJournalRefId)) {
+    return {};
+  }
+  return WorldJournal().GetCellLeftHours();
+}
+
+namespace {
+// the most cells an hour is kept for: every cell of the game's worldspaces
+// and interiors a server's players have left is far below it, and past it a
+// new cell's hour is not kept, said by its name
+constexpr size_t kCellLeftHoursMax = 32768;
+}
+
+void PartOne::NoteCellLeft(uint32_t cell)
+{
+  FormDesc desc;
+  try {
+    desc = FormDesc::FromFormId(cell, worldState.espmFiles);
+  } catch (const std::exception&) {
+    // a cell of no plugin in the load order: nothing to name it by
+    return;
+  }
+  // the world state's clock, the one every game-time stamp reads
+  const float daysPassed =
+    worldState.gameTime ? worldState.gameTime().daysPassed : 0.f;
+  const uint32_t hour = skymp::rules::calendar_hour(daysPassed);
+  auto hours = GetCellLeftHours();
+  const auto kept =
+    std::find_if(hours.begin(), hours.end(),
+                 [&](const auto& entry) { return entry.cell == desc; });
+  if (kept != hours.end()) {
+    kept->hour = hour;
+  } else if (hours.size() >= kCellLeftHoursMax) {
+    spdlog::warn("[verb:cell-reset] E_CELLRESET_FULL: {} cells' left hours "
+                 "kept, the most; cell {:x}'s is not",
+                 hours.size(), cell);
+    return;
+  } else {
+    hours.push_back({ desc, hour });
+  }
+  WorldJournal().SetCellLeftHours(std::move(hours));
+  spdlog::info("[verb:cell-reset] cell {:x} left by its last host at hour "
+               "{}: kept for its next host's engine",
+               cell, hour);
+}
+
+std::optional<uint32_t> PartOne::TakeCellLeftHour(uint32_t cell)
+{
+  auto hours = GetCellLeftHours();
+  if (hours.empty()) {
+    return std::nullopt;
+  }
+  FormDesc desc;
+  try {
+    desc = FormDesc::FromFormId(cell, worldState.espmFiles);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  const auto kept =
+    std::find_if(hours.begin(), hours.end(),
+                 [&](const auto& entry) { return entry.cell == desc; });
+  if (kept == hours.end()) {
+    return std::nullopt;
+  }
+  const uint32_t hour = kept->hour;
+  hours.erase(kept);
+  WorldJournal().SetCellLeftHours(std::move(hours));
+  spdlog::info("[verb:cell-reset] cell {:x}'s left hour {} goes with its "
+               "grant: its reset is its new host's engine's to judge",
+               cell, hour);
+  return hour;
 }
 
 std::vector<MpChangeFormREFR::QuestRun> PartOne::GetQuestRuns()
@@ -10091,6 +10310,18 @@ const std::unordered_map<uint32_t, uint32_t>& ShoutOfWordIndexOf(
 }
 }
 
+bool PartOne::DisabledFor(const MpObjectReference& ref, const MpActor& player)
+{
+  if (!ref.IsDisabled() || ref.IsDeleted() || ref.AsActor()) {
+    return ref.IsDisabled();
+  }
+  const auto wordWall = WordOfWall(ref);
+  if (!wordWall) {
+    return true;
+  }
+  return player.HasShoutEntry(MpActor::ShoutEntry::WordKnown, wordWall->word);
+}
+
 std::optional<uint32_t> PartOne::ShoutOfWord(uint32_t word)
 {
   if (!worldState.HasEspm()) {
@@ -10384,8 +10615,9 @@ std::optional<PartOne::JailOfFaction> PartOne::JailOf(uint32_t faction)
   return jail;
 }
 
-PartOne::ArrestCheck PartOne::OnArrest(MpActor& prisoner, uint32_t faction,
-                                       uint32_t days)
+PartOne::ArrestCheck PartOne::OnArrest(
+  MpActor& prisoner, uint32_t faction, uint32_t days,
+  const std::vector<std::pair<uint32_t, int32_t>>& outfit)
 {
   const auto jail = JailOf(faction);
   if (!jail) {
@@ -10402,12 +10634,21 @@ PartOne::ArrestCheck PartOne::OnArrest(MpActor& prisoner, uint32_t faction,
   }
   const auto& files = worldState.espmFiles;
   const auto record = prisoner.GetCrimeRecord();
-  if (record.jail) {
+  if (record.jail && record.jail->faction.ToFormId(files) == faction) {
     spdlog::info("[verb:jail] {:x} reported an arrest by {:x} while its term "
-                 "by {} runs; the term kept",
+                 "there runs; the term kept",
+                 prisoner.GetFormId(), faction);
+    return ArrestCheck::AlreadyJailed;
+  }
+  if (record.jail) {
+    // the engine holds one prison faction, the later arrest's (GoToPrison,
+    // fn 40655): the earlier hold's term ends, its belongings left in that
+    // hold's chest
+    spdlog::info("[verb:jail] {:x} reported an arrest by {:x} while its term "
+                 "by {} runs; the earlier term ends, its belongings left in "
+                 "its hold's chest",
                  prisoner.GetFormId(), faction,
                  record.jail->faction.ToString());
-    return ArrestCheck::AlreadyJailed;
   }
 
   const float now =
@@ -10429,13 +10670,45 @@ PartOne::ArrestCheck PartOne::OnArrest(MpActor& prisoner, uint32_t faction,
 
   spdlog::info("[verb:jail] {:x} arrested by {:x} for {} days: released at "
                "day {:.3f} of the shared clock (now {:.3f}); its game's move "
-               "to {:x}, its strip into {:x} or {:x} and {} outfit item(s) "
-               "taken for {} s",
+               "to {:x}, its strip into {:x} or {:x} taken for {} s",
                prisoner.GetFormId(), faction, days, term.releaseAt, now,
                jail->landingWorldOrCell, jail->evidenceChest,
-               jail->belongingsChest, jail->outfit.size(),
-               kArrestWindow.count());
+               jail->belongingsChest, kArrestWindow.count());
+  AddArrestOutfit(prisoner, faction, jail->outfit, outfit);
+  TellJailTerm(prisoner);
   return ArrestCheck::Recorded;
+}
+
+void PartOne::AddArrestOutfit(
+  MpActor& prisoner, uint32_t faction, const std::vector<uint32_t>& jout,
+  const std::vector<std::pair<uint32_t, int32_t>>& outfit)
+{
+  // the jail outfit the prisoner's engine put on it (InitOutfitItems over
+  // the faction's JOUT, 16155): one of each item the JOUT names, or of what a
+  // leveled list it names rolled, at most one roll's worth of that base
+  const auto& browser = GetEspm().GetBrowser();
+  for (const auto& [item, count] : outfit) {
+    uint32_t most = 0;
+    for (uint32_t form : jout) {
+      if (form == item) {
+        most = std::max<uint32_t>(most, 1);
+        continue;
+      }
+      const auto lookup = browser.LookupById(form);
+      most = std::max(most, LeveledListUtils::MostOf(browser, lookup, item));
+    }
+    if (count <= 0 || most == 0 || static_cast<uint32_t>(count) > most) {
+      spdlog::warn("[verb:jail] E_ARREST_OUTFIT: {:x}'s arrest by {:x} "
+                   "reports {} of {:x} as its jail outfit, which the "
+                   "faction's JOUT gives {} of; not added",
+                   prisoner.GetFormId(), faction, count, item, most);
+      continue;
+    }
+    prisoner.AddItem(item, static_cast<uint32_t>(count));
+    spdlog::info("[verb:jail] {:x} wears {} of {:x}, its arrest's jail "
+                 "outfit, which its engine made; added to the record",
+                 prisoner.GetFormId(), count, item);
+  }
 }
 
 namespace {
@@ -10527,6 +10800,43 @@ uint32_t PartOne::CrimeFactionOfEvidenceChest(uint32_t container)
   return it == pImpl->evidenceChests->end() ? 0 : it->second;
 }
 
+uint32_t PartOne::CrimeFactionOfBelongingsChest(uint32_t container)
+{
+  if (!HasEspm()) {
+    return 0;
+  }
+  if (!pImpl->belongingsChests) {
+    auto& chests = pImpl->belongingsChests.emplace();
+    auto& browser = GetEspm().GetBrowser();
+    auto& cache = worldState.GetEspmCache();
+    const auto byFile = browser.GetRecordsByType("FACT");
+    for (size_t i = 0; i < byFile.size(); ++i) {
+      const auto* mapping = browser.GetCombMapping(i);
+      if (!mapping || !byFile[i]) {
+        continue;
+      }
+      for (const auto* rec : *byFile[i]) {
+        const auto* fact = espm::Convert<espm::FACT>(rec);
+        if (!fact) {
+          continue;
+        }
+        const auto data = fact->GetData(cache);
+        if (data.playerBelongingsChest == 0) {
+          continue;
+        }
+        chests[espm::utils::GetMappedId(data.playerBelongingsChest,
+                                        *mapping)] =
+          espm::utils::GetMappedId(rec->GetId(), *mapping);
+      }
+    }
+    spdlog::info("[verb:jail] {} crime faction belongings chest(s) read from "
+                 "the load order's FACT records",
+                 chests.size());
+  }
+  const auto it = pImpl->belongingsChests->find(container);
+  return it == pImpl->belongingsChests->end() ? 0 : it->second;
+}
+
 bool PartOne::OnConfiscation(MpActor& player, MpObjectReference& chest,
                              const Inventory::Entry& entry)
 {
@@ -10554,7 +10864,7 @@ bool PartOne::OnConfiscation(MpActor& player, MpObjectReference& chest,
   return true;
 }
 
-bool PartOne::OnArrestStripPut(MpActor& prisoner,
+bool PartOne::OnArrestStripPut(MpActor& prisoner, MpObjectReference& chest,
                                const Inventory::Entry& entry)
 {
   const auto* window = prisoner.GetArrestWindow();
@@ -10562,80 +10872,40 @@ bool PartOne::OnArrestStripPut(MpActor& prisoner,
       !prisoner.GetCrimeRecord().jail) {
     return false;
   }
-  // the jail outfit is what the engine puts on after its strip, never part
-  // of it (a minted robe put back and taken again would mint without end)
-  if (std::find(window->outfit.begin(), window->outfit.end(), entry.baseId) !=
-      window->outfit.end()) {
-    spdlog::warn("[verb:jail] E_ARREST_STRIP_OUTFIT: {:x}'s strip puts {} of "
-                 "{:x}, an item of its jail outfit; not moved",
-                 prisoner.GetFormId(), entry.count, entry.baseId);
-    return false;
-  }
-  // the engine's walk (16120) sorts the strip by the stack's owner,
-  // whichever chest the client's diff names: a stolen stack into the
-  // evidence chest, kept there at the release, the rest into the belongings
-  const bool stolen = entry.ownerId.has_value() && window->evidenceChest != 0;
-  auto& form = worldState.LookupFormById(stolen ? window->evidenceChest
-                                                : window->belongingsChest);
-  MpObjectReference* chest = form ? form->AsObjectReference() : nullptr;
-  if (!chest) {
-    return false;
-  }
-  // conservation (R0): only what the record holds moves; a put it cannot
+  // the chest is the one the engine moved the stack to (its walk, 16120,
+  // took each owned stack into the stolen goods chest, its move, 16121, the
+  // rest into the belongings chest), as the stack's own container event named
+  // it; conservation (R0): only what the record holds moves; a put it cannot
   // cover is said and not sent back to the prisoner's game, whose engine
   // made its strip already
   const auto removals = StrippedStacks(prisoner.GetInventory(), entry);
   if (!removals) {
     spdlog::warn("[verb:jail] E_ARREST_STRIP_NOT_HELD: {:x}'s strip puts {} "
-                 "of {:x}, more than its record holds; not moved",
-                 prisoner.GetFormId(), entry.count, entry.baseId);
+                 "of {:x} into {:x}, more than its record holds; not moved",
+                 prisoner.GetFormId(), entry.count, entry.baseId,
+                 chest.GetFormId());
     return false;
   }
   Inventory::Entry laid = entry;
   laid.SetWorn(Inventory::Worn::None);
   prisoner.RemoveItems(*removals);
-  chest->AddItems({ laid });
-  if (stolen) {
-    spdlog::info("[verb:jail] {:x}'s strip: {} of {:x} (owner {:x}), "
-                 "stolen, into the evidence chest {:x}",
+  chest.AddItems({ laid });
+  if (chest.GetFormId() != window->belongingsChest) {
+    spdlog::info("[verb:jail] {:x}'s strip: {} of {:x}{} into the stolen "
+                 "goods chest {:x}",
                  prisoner.GetFormId(), entry.count, entry.baseId,
-                 *entry.ownerId, chest->GetFormId());
+                 entry.ownerId ? fmt::format(" (owner {:x})", *entry.ownerId)
+                               : std::string(),
+                 chest.GetFormId());
     return true;
   }
   prisoner.AddJailBelonging(laid);
-  spdlog::debug("[verb:jail] {:x}'s strip: {} of {:x} into its belongings "
-                "{:x}",
-                prisoner.GetFormId(), entry.count, entry.baseId,
-                chest->GetFormId());
-  return true;
-}
-
-bool PartOne::OnArrestStripTake(MpActor& prisoner,
-                                const Inventory::Entry& entry)
-{
-  auto* window = prisoner.EditArrestWindow();
-  if (!window) {
-    return false;
-  }
-  const auto has = [](const std::vector<uint32_t>& list, uint32_t id) {
-    return std::find(list.begin(), list.end(), id) != list.end();
-  };
-  if (!has(window->outfit, entry.baseId) ||
-      has(window->minted, entry.baseId) ||
-      prisoner.GetInventory().GetItemCount(entry.baseId) > 0) {
-    spdlog::debug("[verb:jail] {:x}'s take of {} of {:x} during its arrest: "
-                  "no outfit item it lacks; not moved",
-                  prisoner.GetFormId(), entry.count, entry.baseId);
-    return false;
-  }
-  // the jail outfit the engine made on the prisoner, which the client's
-  // inventory diff reports as a take from the chest it names: created on
-  // the record once a window, never taken from the chest
-  window->minted.push_back(entry.baseId);
-  prisoner.AddItem(entry.baseId, 1);
-  spdlog::info("[verb:jail] {:x} wears {:x} of its arrest's jail outfit, "
-               "which its engine made; added to the record",
-               prisoner.GetFormId(), entry.baseId);
+  spdlog::info("[verb:jail] {:x}'s strip: {} of {:x}{} into its belongings "
+               "{:x}",
+               prisoner.GetFormId(), entry.count, entry.baseId,
+               entry.ownerId ? fmt::format(" (owner {:x})", *entry.ownerId)
+                             : std::string(),
+               chest.GetFormId());
   return true;
 }
 
@@ -10703,44 +10973,226 @@ void TellCrimeGold(MpActor& player, uint32_t faction, uint32_t violent,
 }
 }
 
-bool PartOne::EndTermIfEscaped(MpActor& prisoner)
+bool PartOne::OnJailEscape(MpActor& prisoner, uint32_t faction)
 {
   const auto record = prisoner.GetCrimeRecord();
-  if (!record.jail || prisoner.GetArrestWindow()) {
+  const auto& files = worldState.espmFiles;
+  if (!record.jail || record.jail->faction.ToFormId(files) != faction) {
+    spdlog::warn("[verb:jail] E_ESCAPE_NO_TERM: {:x}'s game reports an escape "
+                 "from {:x}, where its record holds no term{}; nothing ended",
+                 prisoner.GetFormId(), faction,
+                 record.jail ? fmt::format(" (its term is {}'s)",
+                                           record.jail->faction.ToString())
+                             : std::string());
     return false;
   }
-  const uint32_t faction = record.jail->faction.ToFormId(worldState.espmFiles);
   const auto jail = JailOf(faction);
-  if (!jail) {
-    return false;
-  }
-  const uint32_t here =
-    prisoner.GetCellOrWorld().ToFormId(worldState.espmFiles);
-  if (here == jail->landingWorldOrCell) {
-    if (!record.jail->arrived) {
-      JailTerm term = *record.jail;
-      term.arrived = true;
-      prisoner.SetJailTerm(term);
-    }
-    return false;
-  }
-  // a prisoner never seen in its jail did not escape it (a slow load, a
-  // jump the engine never made): its term runs to its end, which places it
-  // at the release's spot
-  if (!record.jail->arrived) {
-    return false;
-  }
-  // out of the jail before its end, by its own hand or a friend's: an
-  // escape. The term ends; its belongings stay in the chest for it to
-  // fetch, and its bounty is what its game reports (the escape's own
-  // included), never cleared here
+  const float now =
+    worldState.gameTime ? worldState.gameTime().daysPassed : 0.f;
   prisoner.SetJailTerm(std::nullopt);
-  spdlog::info("[verb:jail] {:x} out of {:x}'s jail in {:x} before its end "
-               "at day {:.3f}: escaped, the term ended, its belongings left "
-               "in {:x}",
-               prisoner.GetFormId(), faction, here, record.jail->releaseAt,
-               jail->belongingsChest);
+  pImpl->jailServedTold.erase(prisoner.GetFormId());
+  spdlog::info(
+    "[verb:jail] {:x} escaped {:x}'s jail by its own game's "
+    "escape at day {:.3f} (its end was {:.3f}): the term ended, its "
+    "belongings left in {:x}",
+    prisoner.GetFormId(), faction, now, record.jail->releaseAt,
+    jail ? jail->belongingsChest : 0);
   return true;
+}
+
+bool PartOne::TellJailTerm(MpActor& prisoner)
+{
+  const auto record = prisoner.GetCrimeRecord();
+  if (!record.jail) {
+    return false;
+  }
+  const float now =
+    worldState.gameTime ? worldState.gameTime().daysPassed : 0.f;
+  JailTermMessage word;
+  word.faction = record.jail->faction.ToFormId(worldState.espmFiles);
+  word.releaseAt = static_cast<float>(record.jail->releaseAt);
+  word.served = static_cast<double>(now) >= record.jail->releaseAt;
+  prisoner.SendToUser(word, true);
+  if (word.served) {
+    pImpl->jailServedTold.insert(prisoner.GetFormId());
+  }
+  spdlog::info("[verb:jail] {:x} told its term by {:x}: ends at day {:.3f} "
+               "of the shared clock (now {:.3f}){}",
+               prisoner.GetFormId(), word.faction, record.jail->releaseAt, now,
+               word.served ? ", served: its game releases it" : "");
+  return true;
+}
+
+void PartOne::TellJailTermAtLogin(MpActor& prisoner)
+{
+  pImpl->jailServedTold.erase(prisoner.GetFormId());
+  if (!ReleaseIfServed(prisoner)) {
+    TellJailTerm(prisoner);
+  }
+}
+
+void PartOne::OnJailChestTake(MpActor& taker,
+                              const MpObjectReference& container,
+                              const Inventory::Entry& taken)
+{
+  const uint32_t faction =
+    CrimeFactionOfBelongingsChest(container.GetFormId());
+  if (faction == 0 || taken.count == 0) {
+    return;
+  }
+  // the engine's take from the chest marks the taken stack with the chest's
+  // owner (16059, kSteal), the hold's crime faction (what 267e8 m:c1c1cc5f);
+  // the strip put the stack unmarked, so the mark is no part of whose it was
+  Inventory::Entry stack = taken;
+  if (stack.ownerId == faction) {
+    stack.ownerId.reset();
+  }
+  const auto keepsHere = [&](const MpActor& actor) {
+    const auto record = actor.GetCrimeRecord();
+    if (!record.jail) {
+      return false;
+    }
+    const auto jail =
+      JailOf(record.jail->faction.ToFormId(worldState.espmFiles));
+    return jail && jail->belongingsChest == container.GetFormId();
+  };
+  // the taker's own first, then the stacks of every other prisoner whose
+  // belongings this chest keeps, the earliest term first: a take by a player
+  // whose stack it was not makes the stack the taker's, and its prisoner's
+  // release gives back only what is still its own
+  uint32_t left = taken.count;
+  const auto takeOff = [&](MpActor& prisoner) {
+    Inventory::Entry part = stack;
+    part.count = left;
+    const uint32_t off = prisoner.TakeJailBelonging(part);
+    left -= off;
+    return off;
+  };
+  if (keepsHere(taker)) {
+    const uint32_t off = takeOff(taker);
+    spdlog::info("[verb:jail] {:x} takes {} of {:x} back from its belongings "
+                 "chest {:x}: {} off its own belongings",
+                 taker.GetFormId(), taken.count, taken.baseId,
+                 container.GetFormId(), off);
+  }
+  if (left == 0) {
+    return;
+  }
+  std::vector<MpActor*> holders;
+  for (uint32_t id : worldState.LoadedFormIds(0xff)) {
+    auto& form = worldState.LookupFormById(id);
+    MpActor* actor = form ? form->AsActor() : nullptr;
+    if (actor && actor != &taker && keepsHere(*actor)) {
+      holders.push_back(actor);
+    }
+  }
+  std::sort(holders.begin(), holders.end(), [](MpActor* a, MpActor* b) {
+    const auto termA = *a->GetCrimeRecord().jail;
+    const auto termB = *b->GetCrimeRecord().jail;
+    return termA.releaseAt - termA.days < termB.releaseAt - termB.days;
+  });
+  for (MpActor* holder : holders) {
+    if (left == 0) {
+      break;
+    }
+    const uint32_t off = takeOff(*holder);
+    if (off > 0) {
+      spdlog::info("[verb:jail] {:x} takes {} of {:x} from {:x}'s belongings "
+                   "in {:x}: the taker's now, off its prisoner's belongings",
+                   taker.GetFormId(), off, taken.baseId, holder->GetFormId(),
+                   container.GetFormId());
+    }
+  }
+}
+
+size_t PartOne::GiveBackBelongings(MpActor& prisoner, const JailTerm& term,
+                                   const std::optional<JailOfFaction>& jail)
+{
+  // the prisoner's own belongings, each the exact stack its strip put (its
+  // extras included), from the chest's record as far as it still holds it
+  // (another's take leaves less; another prisoner's things of the same base
+  // and extras are indistinguishable from its own, the chest being one)
+  size_t returned = 0;
+  if (!jail || jail->belongingsChest == 0) {
+    return returned;
+  }
+  auto& form = worldState.LookupFormById(jail->belongingsChest);
+  MpObjectReference* chest = form ? form->AsObjectReference() : nullptr;
+  if (!chest) {
+    return returned;
+  }
+  for (const auto& entry : term.belongings.entries) {
+    const uint32_t count =
+      std::min(CountExact(chest->GetInventory(), entry), entry.count);
+    if (count == 0) {
+      continue;
+    }
+    Inventory::Entry back = entry;
+    back.count = count;
+    try {
+      chest->RemoveItems({ back }, &prisoner);
+      returned += count;
+    } catch (std::exception& e) {
+      spdlog::warn("[verb:jail] {:x}'s release: {} of {:x} not given "
+                   "back ({})",
+                   prisoner.GetFormId(), count, entry.baseId, e.what());
+    }
+  }
+  return returned;
+}
+
+size_t PartOne::ApplyJailSkillPenalty(MpActor& prisoner,
+                                      const FormDesc& faction)
+{
+  const auto crime = prisoner.GetCrimeRecord();
+  const CrimeGold* held = crime.Find(faction);
+  const uint64_t bounty =
+    held ? static_cast<uint64_t>(held->violent) + held->nonViolent : 0;
+  if (!pImpl->levelingEnabled || bounty == 0) {
+    return 0;
+  }
+  auto record = prisoner.GetActorValueRecord();
+  if (!record) {
+    spdlog::info("[verb:jail] {:x}'s served term by {} costs no skill "
+                 "progress: no actor values record yet",
+                 prisoner.GetFormId(), faction.ToString());
+    return 0;
+  }
+  const auto [skills, character] = LevelingStanding(*record);
+  const rust::Slice<const skymp::rules::LevelingSkill> slice(skills.data(),
+                                                             skills.size());
+  const auto outcome = pImpl->leveling->apply_jail_penalty(
+    slice, character,
+    static_cast<uint32_t>(std::min<uint64_t>(bounty, UINT32_MAX)));
+  std::string zeroed;
+  size_t zeroedCount = 0;
+  for (const auto& s : outcome.skills) {
+    const uint8_t index = static_cast<uint8_t>(s.skill_av - kFirstSkillAv);
+    auto it = std::find_if(
+      record->skills.begin(), record->skills.end(),
+      [&](const ActorValueRecord::Skill& r) { return r.skill == index; });
+    if (it != record->skills.end() && it->xp > 0.f && s.xp == 0.f) {
+      zeroed += fmt::format("{}{} ({:.1f})", zeroed.empty() ? "" : ", ",
+                            s.skill_av, it->xp);
+      ++zeroedCount;
+      it->xp = 0.f;
+    }
+  }
+  // the bounty the serve's passes spent is the hold's no more, as the
+  // engine's release clears it after its serve (40661): a later served tell
+  // (a login before the release) finds none and costs nothing
+  prisoner.SetCrimeGold(faction, 0, 0);
+  if (zeroedCount > 0) {
+    prisoner.SetActorValueRecord(*record);
+    prisoner.SendActorValueRecord();
+  }
+  spdlog::info("[verb:jail] {:x}'s served term by {}: the bounty of {} costs "
+               "the skill progress of {} skill(s){}{} (fn 41568's rule, "
+               "fCrimeGoldSkillPenaltyMult), no level dropping; the hold's "
+               "bounty cleared on the record",
+               prisoner.GetFormId(), faction.ToString(), bounty, zeroedCount,
+               zeroed.empty() ? "" : ": ", zeroed);
+  return zeroedCount;
 }
 
 bool PartOne::ReleaseIfServed(MpActor& prisoner)
@@ -10758,79 +11210,65 @@ bool PartOne::ReleaseIfServed(MpActor& prisoner)
   const JailTerm term = *record.jail;
   const uint32_t faction = term.faction.ToFormId(files);
   const auto jail = JailOf(faction);
+  const uint32_t here = prisoner.GetCellOrWorld().ToFormId(files);
 
-  // the term ends first, so nothing below can leave it running
-  prisoner.SetJailTerm(std::nullopt);
-
-  // the prisoner's own belongings, each the exact stack its strip put (its
-  // extras included), from the chest's record as far as it still holds it
-  // (another's take leaves less; another prisoner's things of the same base
-  // and extras are indistinguishable from its own, the chest being one)
-  size_t returned = 0;
-  if (jail && jail->belongingsChest != 0) {
-    auto& form = worldState.LookupFormById(jail->belongingsChest);
-    if (MpObjectReference* chest =
-          form ? form->AsObjectReference() : nullptr) {
-      for (const auto& entry : term.belongings.entries) {
-        const uint32_t count =
-          std::min(CountExact(chest->GetInventory(), entry), entry.count);
-        if (count == 0) {
-          continue;
-        }
-        Inventory::Entry back = entry;
-        back.count = count;
-        try {
-          chest->RemoveItems({ back }, &prisoner);
-          returned += count;
-        } catch (std::exception& e) {
-          spdlog::warn("[verb:jail] {:x}'s release: {} of {:x} not given "
-                       "back ({})",
-                       prisoner.GetFormId(), count, entry.baseId, e.what());
-        }
-      }
+  // still in the jail's cell: the release is the prisoner's own game's (the
+  // engine's, out to the far side of the jail's door), started by telling
+  // it the term is served, once; the server moves nothing, so no placement
+  // of its own races the game's
+  if (jail && here == jail->landingWorldOrCell) {
+    if (pImpl->jailServedTold.count(prisoner.GetFormId())) {
+      return false;
     }
+    ApplyJailSkillPenalty(prisoner, term.faction);
+    return TellJailTerm(prisoner);
   }
 
+  // out of the cell after the end, its own game's release made: the term
+  // ends on the record, its own belongings back from the chest, the hold's
+  // bounty cleared (its engine's release cleared its own), the prisoner
+  // where its game put it
+  prisoner.SetJailTerm(std::nullopt);
+  pImpl->jailServedTold.erase(prisoner.GetFormId());
+  const size_t returned = GiveBackBelongings(prisoner, term, jail);
   prisoner.SetCrimeGold(term.faction, 0, 0);
-  TellCrimeGold(prisoner, faction, 0, 0);
-  // the engine's own prison state on the prisoner's game (its prison faction
-  // and sentence, CommonLibSSE-NG PlayerCharacter.h:685-686) cleared by the
-  // engine's own Papyrus global, Game.ClearPrison (Game.psc; the server's VM
-  // has no implementation of it, so it runs in the game here), so its jail
-  // bed and its guards hold it a prisoner no longer
-  const std::vector<std::optional<
-    std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
-    noArgs;
-  SpSnippet("Game", "ClearPrison", noArgs)
-    .Execute(&prisoner, SpSnippetMode::kNoReturnResult);
-  if (jail) {
-    LocationalData out;
-    out.pos = jail->releasePos;
-    out.rot = jail->releaseRot;
-    out.cellOrWorldDesc =
-      FormDesc::FromFormId(jail->releaseWorldOrCell, files);
-    prisoner.Teleport(out);
-  }
-  spdlog::info(
-    "[verb:jail] {:x} released by {:x} at day {:.3f} (its "
-    "sentence of {} days ended at {:.3f}): {} of its item(s) "
-    "given back, the hold's bounty cleared, placed outside the "
-    "jail's door by marker {:x}: {:x} at ({:.0f}, {:.0f}, {:.0f})",
-    prisoner.GetFormId(), faction, now, term.days, term.releaseAt, returned,
-    jail ? jail->marker : 0, jail ? jail->releaseWorldOrCell : 0,
-    jail ? jail->releasePos.x : 0.f, jail ? jail->releasePos.y : 0.f,
-    jail ? jail->releasePos.z : 0.f);
+  spdlog::info("[verb:jail] {:x} released by {:x} at day {:.3f} (its "
+               "sentence of {} days ended at {:.3f}), its own game's move "
+               "out to {:x} at ({:.0f}, {:.0f}, {:.0f}): {} of its item(s) "
+               "given back, the hold's bounty cleared",
+               prisoner.GetFormId(), faction, now, term.days, term.releaseAt,
+               here, prisoner.GetPos().x, prisoner.GetPos().y,
+               prisoner.GetPos().z, returned);
   return true;
 }
 
 size_t PartOne::TellCrimeRecord(MpActor& player)
 {
   const auto record = player.GetCrimeRecord();
+  const float now =
+    worldState.gameTime ? worldState.gameTime().daysPassed : 0.f;
+  // a served term's hold is cleared by the prisoner's own game's release
+  // (the engine's fine path), and a bounty told after that release would
+  // put it back: the term is told at once and the bounties a tick later, so
+  // a game whose spawn had settled could release between them. The served
+  // hold's bounty is never told; the record keeps it until the release ends
+  // the term (ReleaseIfServed)
+  const bool served =
+    record.jail && static_cast<double>(now) >= record.jail->releaseAt;
+  size_t told = 0;
   for (const auto& gold : record.crimeGold) {
-    TellCrimeGold(player, gold.faction.ToFormId(worldState.espmFiles),
-                  gold.violent, gold.nonViolent);
+    const uint32_t faction = gold.faction.ToFormId(worldState.espmFiles);
+    if (served && gold.faction == record.jail->faction) {
+      spdlog::info("[verb:jail] {:x}'s bounty in {:x} not told at its "
+                   "login: its term there is served, and its own game's "
+                   "release clears it",
+                   player.GetFormId(), faction);
+      continue;
+    }
+    TellCrimeGold(player, faction, gold.violent, gold.nonViolent);
+    ++told;
   }
-  return record.crimeGold.size();
+  return told;
 }
 
 void PartOne::TickJailsEverySecond()
@@ -10846,17 +11284,15 @@ void PartOne::TickJailsEverySecond()
       continue;
     }
     MpActor* actor = serverState.ActorByUser(user);
-    // a player still loading is released at its first movement instead
-    // (ActionListener::OnUpdateMovement's login pass), never before its game
-    // is in the world
+    // a player still loading is told its term at its first movement
+    // instead (ActionListener::OnUpdateMovement's login pass), never before
+    // its game is in the world
     if (!actor || actor->IsMapMarkersPending() ||
         !actor->GetCrimeRecord().jail) {
       continue;
     }
     try {
-      if (!EndTermIfEscaped(*actor)) {
-        ReleaseIfServed(*actor);
-      }
+      ReleaseIfServed(*actor);
     } catch (std::exception& e) {
       // a faction or a chest the load order no longer holds (FormDesc's
       // ToFormId throws): said, and the world's own tick goes on

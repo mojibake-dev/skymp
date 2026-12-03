@@ -1,11 +1,15 @@
 #include "FridaHooks.h"
+#include "ActRoute.h"
 #include "ActingScope.h"
+#include "CauseOwner.h"
 #include "ChangeForm.h"
+#include "EventHandler.h"
 #include "EventsApi.h"
 #include "Fates.h"
 #include "FridaHookHandler.h"
 #include "FridaHooksUtils.h"
 #include "Hosted.h"
+#include "JailEscape.h"
 #include "JsUtils.h"
 #include "MagicApi.h"
 #include "PapyrusTESModPlatform.h"
@@ -36,6 +40,7 @@
 #include <RE/E/Effect.h>
 #include <RE/E/EffectSetting.h>
 #include <RE/E/Explosion.h>
+#include <RE/E/ExtraAliasInstanceArray.h>
 #include <RE/H/HighProcessData.h>
 #include <RE/H/hkpEntity.h>
 #include <RE/H/hkpRigidBody.h>
@@ -490,44 +495,81 @@ RE::TESObjectREFR* ReadPresser(const void* args, PresserRead& how)
 // and another seat's figure or puppet is another's. Every read is a
 // mutex-guarded set or a field of the cause, so any engine thread may ask
 // (the impulse's run on Havok's workers, the read's 080520 rows)
-enum class CauseOwner
-{
-  kThisSeat,
-  kOther,
-  kUndecided
-};
+using CauseOwner = CauseRule::Owner;
 
-CauseOwner OwnerOf(const RE::TESObjectREFR* cause)
+// whether a reference's parent cell is hosted here
+bool CellHostedHere(const RE::TESObjectREFR* refr)
 {
-  const uint32_t id = cause->formID;
-  if (id == 0x14) {
-    return CauseOwner::kThisSeat;
+  const RE::TESObjectCELL* cell = refr ? refr->GetParentCell() : nullptr;
+  return cell && Frida::IsCellHosted(cell->GetFormID());
+}
+
+// what the rule reads of an actor (CauseOwner.h ActorFacts)
+CauseRule::ActorFacts ActorFactsOf(const RE::TESObjectREFR* actor)
+{
+  CauseRule::ActorFacts a;
+  a.formId = actor->formID;
+  a.simulatedHere = a.formId >= 0xff000000 && Hosted::SimulatedHere(a.formId);
+  a.dead = actor->IsDead();
+  a.hosted = Hosted::Is(a.formId);
+  a.puppet = Puppets::Is(a.formId);
+  a.hasCell = actor->GetParentCell() != nullptr;
+  a.cellHosted = CellHostedHere(actor);
+  return a;
+}
+
+// who fired a projectile or an explosion, as the engine names it (the
+// projectile's shooter, ProjectileRuntimeData; the explosion's actorOwner,
+// ExplosionRuntimeData), none for any other reference; `fired` says it is
+// one of the two
+RE::NiPointer<RE::TESObjectREFR> FirerOf(const RE::TESObjectREFR* cause,
+                                         bool& fired)
+{
+  auto* refr = const_cast<RE::TESObjectREFR*>(cause);
+  fired = false;
+  if (auto* projectile = refr->AsProjectile()) {
+    fired = true;
+    return projectile->GetProjectileRuntimeData().shooter.get();
   }
-  if (cause->GetFormType() != RE::FormType::ActorCharacter) {
-    return TrapFamily::Followed::Is(id) ? CauseOwner::kOther
-                                        : CauseOwner::kThisSeat;
+  if (auto* explosion = refr->AsExplosion()) {
+    fired = true;
+    const RE::NiPointer<RE::Actor> owner =
+      explosion->GetExplosionRuntimeData().actorOwner.get();
+    return RE::NiPointer<RE::TESObjectREFR>(owner.get());
   }
-  if (id >= 0xff000000) {
-    return Hosted::SimulatedHere(id) ? CauseOwner::kThisSeat
-                                     : CauseOwner::kOther;
+  return nullptr;
+}
+
+// the cause's owner: its facts read here, the rule CauseOwner.h's; for a
+// projectile or an explosion, `firerId` (when given) takes the form id of
+// the one the engine names as its firer, 0 for none. Every read is a
+// mutex-guarded set or a field of the cause, so any engine thread may ask
+// (an impulse runs on Havok's workers)
+CauseOwner OwnerOf(const RE::TESObjectREFR* cause, uint32_t* firerId = nullptr)
+{
+  CauseRule::CauseFacts c;
+  c.followedTrapBody = TrapFamily::Followed::Is(cause->formID);
+  if (cause->GetFormType() == RE::FormType::ActorCharacter) {
+    c.kind = CauseRule::CauseKind::kActor;
+    c.actor = ActorFactsOf(cause);
+    return CauseRule::OwnerOfCause(c);
   }
-  if (cause->IsDead()) {
-    const RE::TESObjectCELL* cell = cause->GetParentCell();
-    return cell && Frida::IsCellHosted(cell->GetFormID())
-      ? CauseOwner::kThisSeat
-      : CauseOwner::kOther;
+  bool fired = false;
+  const RE::NiPointer<RE::TESObjectREFR> firer = FirerOf(cause, fired);
+  if (fired) {
+    c.kind = CauseRule::CauseKind::kFired;
+    c.firer = firer != nullptr;
+    if (firerId) {
+      *firerId = firer ? firer->formID : 0;
+    }
+    c.firerIsActor =
+      firer && firer->GetFormType() == RE::FormType::ActorCharacter;
+    if (c.firerIsActor) {
+      c.firerFacts = ActorFactsOf(firer.get());
+    }
+    c.cellHosted = CellHostedHere(cause);
   }
-  const bool hosted = Hosted::Is(id);
-  const bool puppet = Puppets::Is(id);
-  if (hosted || puppet) {
-    return hosted && !puppet ? CauseOwner::kThisSeat : CauseOwner::kOther;
-  }
-  const RE::TESObjectCELL* cell = cause->GetParentCell();
-  if (!cell) {
-    return CauseOwner::kOther;
-  }
-  return Frida::IsCellHosted(cell->GetFormID()) ? CauseOwner::kThisSeat
-                                                : CauseOwner::kUndecided;
+  return CauseRule::OwnerOfCause(c);
 }
 
 // whether the handle has an attached script (the VM's attachedScripts under
@@ -543,6 +585,42 @@ bool HasAttachedScript(VM* vm, RE::VMHandle handle)
   RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
   const auto it = vm->attachedScripts.find(handle);
   return it != vm->attachedScripts.end() && it->second.size() != 0;
+}
+
+// whether a world trigger has a script its entry reaches: one attached to the
+// reference's own handle, or one on a quest alias that holds the reference
+// (ExtraAliasInstanceArray, include/RE/E/ExtraAliasInstanceArray.h). An
+// alias's scripts are attached to the alias's own handle (BGSRefAlias,
+// VMTYPEID 140, include/RE/B/BGSRefAlias.h:18) and take the reference's
+// trigger events through SkyrimVM's RelayEvent, so a trigger scripted only by
+// its aliases has nothing attached to its own handle until something packs
+// the reference into a Papyrus value
+bool ScriptedTrigger(VM* vm, RE::BSScript::IObjectHandlePolicy* policy,
+                     RE::TESObjectREFR* ref, RE::VMHandle handle)
+{
+  if (HasAttachedScript(vm, handle)) {
+    return true;
+  }
+  if (!vm || !policy || !ref) {
+    return false;
+  }
+  auto* aliases = ref->extraList.GetByType<RE::ExtraAliasInstanceArray>();
+  if (!aliases) {
+    return false;
+  }
+  RE::BSReadLockGuard guard{ aliases->lock };
+  for (const auto* data : aliases->aliases) {
+    if (!data || !data->alias) {
+      continue;
+    }
+    const RE::VMHandle aliasHandle =
+      policy->GetHandleForObject(RE::BGSRefAlias::VMTYPEID, data->alias);
+    if (aliasHandle != policy->EmptyHandle() &&
+        HasAttachedScript(vm, aliasHandle)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // The presser rule's
@@ -1414,6 +1492,22 @@ RE::TESObjectREFR* FirstRefArgument(RE::BSScript::IObjectHandlePolicy* policy,
   return nullptr;
 }
 
+// an event's argument at `index` as text, read as FirstRefArgument reads the
+// first; empty for no such argument or one that is no string
+std::string StringArgument(const void* argsPtr, std::uint32_t index)
+{
+  if (!argsPtr) {
+    return std::string();
+  }
+  const auto* args =
+    static_cast<const RE::BSScript::IFunctionArguments*>(argsPtr);
+  RE::BSScrapArray<RE::BSScript::Variable> vars;
+  if (!(*args)(vars) || vars.size() <= index || !vars[index].IsString()) {
+    return std::string();
+  }
+  return std::string(vars[index].GetString());
+}
+
 // the event the rule names, if any, for a handle that names no reference:
 // - an event to a quest's reference alias (BGSRefAlias::VMTYPEID,
 //  BGSRefAlias.h:18, ADR-073 decision 6 as this rule's header
@@ -1856,7 +1950,7 @@ void OnSendEventEnter(GumInvocationContext* ic)
                              "press",
                              eventNameStr, selfId, presser->formID);
               }
-            } else if (HasAttachedScript(vm, handle)) {
+            } else if (ScriptedTrigger(vm, policy, selfRef, handle)) {
               uint32_t count = 0;
               size_t pairs = 0;
               if (HoldEntry(selfId, presser->formID, NowMs(), count, pairs)) {
@@ -1943,7 +2037,8 @@ void OnSendEventEnter(GumInvocationContext* ic)
         // tell fires only for an entry blanked here, never in a hosted cell
         // (hostedWorldScript below); a tell of an entry the engine also ran
         // would play twice on the host (rules-4)
-        if (family || (!inHostedCell && HasAttachedScript(vm, handle))) {
+        if (family ||
+            (!inHostedCell && ScriptedTrigger(vm, policy, selfRef, handle))) {
           const uint32_t refrId = selfId;
           const uint32_t presserId = presser->formID;
           const bool enter = entry == 1;
@@ -2191,6 +2286,31 @@ void OnSendEventEnter(GumInvocationContext* ic)
     }
 
     vm->attachedScriptsLock.Unlock();
+  }
+
+  // the heard animation rule (ActRoute::ReportsHeard): an OnAnimationEvent
+  // (akSource, asEventName) blanked here whose source is this game's own
+  // player is told to the client as heardAnimation, the reference and the
+  // event's name, for the server to hand to the game that runs the
+  // reference's script; the event stays blanked here
+  if (blockEvents && policy &&
+      _stricmp(eventNameStr.c_str(), "OnAnimationEvent") == 0) {
+    const void* args = gum_invocation_context_get_nth_argument(ic, 3);
+    const RE::TESObjectREFR* source = FirstRefArgument(policy, args);
+    if (ActRoute::ReportsHeard(worldObject, inHostedCell,
+                               source && source->formID == 0x14)) {
+      std::string heard = StringArgument(args, 1);
+      if (!heard.empty()) {
+        const uint32_t refrId = selfId;
+        SkyrimPlatform::GetSingleton()->AddTickTask(
+          [refrId, heard = std::move(heard)](Napi::Env env) {
+            auto obj = Napi::Object::New(env);
+            AddObjProperty(&obj, "refrId", refrId);
+            AddObjProperty(&obj, "event", heard);
+            EventsApi::SendEvent("heardAnimation", { obj });
+          });
+      }
+    }
   }
 
   if (blockEvents) {
@@ -3925,6 +4045,256 @@ void InstallActorGetUpHook()
 }
 
 /**
+ * A puppet's detection of
+ * this game's player is its host's. The engine's detection reader,
+ * Actor::RequestDetectionLevel (CommonLibSSE-NG include/RE/A/Actor.h:619,
+ * Offset::Actor::RequestDetectionLevel), answers from the detector's own
+ * knowledge of the target, which the detector's AI fills; a puppet's AI is
+ * off here, so a theft in a puppet's full view finds no witness in the
+ * thief's StealAlarm (37422), whose owner and witness tests are this reader.
+ * Replaced through Gum: for this game's player as the target and a puppet as
+ * the detector, the level its host relayed (setPuppetDetection,
+ * PuppetDetection.h); the original for every other call. Runs on the
+ * engine's job threads: the player compare first, then one registry read
+ * under its lock.
+ */
+namespace {
+using RequestDetectionLevelFn = std::int32_t (*)(
+  RE::Actor* self, RE::Actor* target, RE::DETECTION_PRIORITY priority);
+RequestDetectionLevelFn g_requestDetectionLevelOriginal = nullptr;
+std::atomic<uint64_t> g_guestWitnessAnswers{ 0 };
+
+std::int32_t RequestDetectionLevelReplacement(RE::Actor* self,
+                                              RE::Actor* target,
+                                              RE::DETECTION_PRIORITY priority)
+{
+  if (self && target && target == RE::PlayerCharacter::GetSingleton()) {
+    const auto read = Puppets::ReadDetection(self->formID);
+    if (const auto answer =
+          PuppetDetection::Answer(true, read.isPuppet, read.relayed)) {
+      const uint64_t n = ++g_guestWitnessAnswers;
+      if (n <= 5 || n % 1000 == 0) {
+        logger::info("[verb:guest-witness] puppet {:x}'s detection of this "
+                     "game's player answered by its host: level {} (read {})",
+                     self->formID, *answer, n);
+      }
+      return *answer;
+    }
+  }
+  return g_requestDetectionLevelOriginal
+    ? g_requestDetectionLevelOriginal(self, target, priority)
+    : PuppetDetection::kUndetected;
+}
+}
+
+// the stealth eye's scan,
+// ProcessLists::RequestHighestDetectionLevelAgainstActor (Address Library
+// 41408, CommonLibSSE-NG src/RE/P/ProcessLists.cpp:89-92): it reads each high
+// actor's own detection state of the target, which a puppet never fills here,
+// so for this game's player its level folds in every puppet's relayed level
+// (PuppetDetection::HighestWithRelayed); the line of sight count stays the
+// engine's. The scan passes a fourth argument through to its per-actor read
+// (from the decompile), forwarded unchanged
+namespace {
+using HighestDetectionFn = std::int32_t (*)(RE::ProcessLists* self,
+                                            RE::Actor* target,
+                                            std::uint32_t* losCount,
+                                            std::uintptr_t passed);
+HighestDetectionFn g_highestDetectionOriginal = nullptr;
+
+std::int32_t HighestDetectionReplacement(RE::ProcessLists* self,
+                                         RE::Actor* target,
+                                         std::uint32_t* losCount,
+                                         std::uintptr_t passed)
+{
+  const std::int32_t engine = g_highestDetectionOriginal
+    ? g_highestDetectionOriginal(self, target, losCount, passed)
+    : PuppetDetection::kUndetected;
+  if (!target || target != RE::PlayerCharacter::GetSingleton()) {
+    return engine;
+  }
+  const auto relayed = Puppets::RelayedLevels();
+  return PuppetDetection::HighestWithRelayed(engine, relayed.data(),
+                                             relayed.size());
+}
+}
+
+// a combat group's stand-in pass (Address Library 44804, decompiled):
+// once a second inside the group's update (44703, under the group's
+// write lock), for each member whose process is not high the engine builds a
+// DetectionState (42758), sets it to level 100 when the target is in reach
+// (42760, the target's position, TESObjectREFR::data.location) and hands it to
+// the group's detection update for that member and target (44725), the update
+// a member's own detection results reach through the group's listener. A
+// puppet is high but its AI is off, so it never asks for detection and its
+// group's target stays at the level the target was added with until it is
+// lost and the combat stops. After the engine's own pass, each puppet member's
+// level of this game's player is its host's relayed level, handed over the
+// same way (PuppetDetection::StandIns); the line of sight flag follows a level
+// above 0, and the two flags the engine's in-reach result sets ride with it
+// (their meaning unread)
+namespace {
+using StandInPassFn = void (*)(RE::CombatGroup* group);
+using DetectionStateInitFn = RE::DetectionState* (*)(RE::DetectionState*);
+using DetectionStateSetFn = void (*)(RE::DetectionState*, std::int32_t level,
+                                     std::uint8_t a, std::uint8_t lineOfSight,
+                                     std::uint8_t b,
+                                     const RE::NiPoint3* seenAt,
+                                     const RE::NiPoint3* lastAt);
+using DetectionStateEndFn = void (*)(RE::DetectionState*);
+using GroupDetectionUpdateFn = bool (*)(RE::CombatGroup* group,
+                                        RE::Actor* member, RE::Actor* target,
+                                        RE::DetectionState* state);
+StandInPassFn g_standInPassOriginal = nullptr;
+std::atomic<std::uint64_t> g_standInsFed{ 0 };
+
+void FeedStandIn(RE::CombatGroup* group, RE::Actor* member, RE::Actor* target,
+                 std::int32_t level)
+{
+  static REL::Relocation<DetectionStateInitFn> init{ REL::ID(42758) };
+  static REL::Relocation<DetectionStateSetFn> set{ REL::ID(42760) };
+  static REL::Relocation<DetectionStateEndFn> end{ REL::ID(42759) };
+  static REL::Relocation<GroupDetectionUpdateFn> update{ REL::ID(44725) };
+  alignas(RE::DetectionState) std::byte storage[sizeof(RE::DetectionState)];
+  auto* state = reinterpret_cast<RE::DetectionState*>(storage);
+  init(state);
+  const bool seen = level > 0;
+  set(state, level, seen ? 1 : 0, seen ? 1 : 0, seen ? 2 : 0,
+      &target->data.location, &target->data.location);
+  update(group, member, target, state);
+  end(state);
+}
+
+void StandInPassReplacement(RE::CombatGroup* group)
+{
+  if (g_standInPassOriginal) {
+    g_standInPassOriginal(group);
+  }
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  if (!group || !player) {
+    return;
+  }
+  std::vector<PuppetDetection::GroupMember> members;
+  std::vector<RE::NiPointer<RE::Actor>> actors;
+  for (const auto& member : group->members) {
+    const auto actor = member.memberHandle.get();
+    if (!actor) {
+      continue;
+    }
+    const auto read = Puppets::ReadDetection(actor->formID);
+    members.push_back({ actor->formID, read.isPuppet, read.relayed });
+    actors.push_back(actor);
+  }
+  if (members.empty()) {
+    return;
+  }
+  for (const auto& target : group->targets) {
+    const auto actor = target.targetHandle.get();
+    if (!actor) {
+      continue;
+    }
+    for (const auto& standIn :
+         PuppetDetection::StandIns(actor.get() == player, members)) {
+      for (std::size_t i = 0; i < members.size(); ++i) {
+        if (members[i].formId != standIn.member) {
+          continue;
+        }
+        FeedStandIn(group, actors[i].get(), actor.get(), standIn.level);
+        const auto n = ++g_standInsFed;
+        if (n <= 5 || n % 1000 == 0) {
+          logger::info("[verb:guest-witness] puppet {:x}'s combat group "
+                       "holds this game's player at its host's level {} "
+                       "(stand-in {})",
+                       standIn.member, standIn.level, n);
+        }
+      }
+    }
+  }
+}
+}
+
+// A jail escape as the engine makes it (JailEscape.h; ADR-079 decision 8):
+// PlayerCharacter::SetEscaping (40660, CommonLibSSE-NG PlayerCharacter.h:569)
+// runs the escape on this game's own player. The prison faction it holds and
+// that faction's escape bounty are read before the call, the call runs as the
+// engine made it, and the escape is raised after it (EventHandler::OnEscape)
+// when the body's own gate passed
+namespace {
+using SetEscapingFn = void (*)(RE::PlayerCharacter*, bool, bool);
+SetEscapingFn g_setEscapingOriginal = nullptr;
+
+void SetEscapingReplacement(RE::PlayerCharacter* self, bool a_flag,
+                            bool a_escaped)
+{
+  RE::TESFaction* held =
+    self ? self->GetPlayerRuntimeData().currentPrisonFaction : nullptr;
+  const std::uint16_t escapeGold =
+    held ? held->crimeData.crimevalues.escapeCrimeGold : 0;
+  if (g_setEscapingOriginal) {
+    g_setEscapingOriginal(self, a_flag, a_escaped);
+  }
+  if (!JailEscape::Reports(a_escaped, held != nullptr, escapeGold)) {
+    return;
+  }
+  const RE::TESFaction* after =
+    self->GetPlayerRuntimeData().currentPrisonFaction;
+  logger::info("[verb:jail] escape from {:x}: the engine's SetEscaping ran "
+               "with its escape set, its bounty {}, the prison faction after "
+               "it {:x}",
+               held->formID, escapeGold, after ? after->formID : 0);
+  EventHandler::OnEscape(held->formID);
+}
+}
+
+void InstallJailEscapeHook()
+{
+  const bool replaced = Frida::HookHandler::GetSingleton()->Replace(
+    REL::RelocationID(39574, 40660).address(),
+    reinterpret_cast<void*>(&SetEscapingReplacement),
+    reinterpret_cast<void**>(&g_setEscapingOriginal));
+  logger::info("[verb:jail] escape hook (40660) {}",
+               replaced ? "installed: the engine's own escape from a jail is "
+                          "raised as the escape event"
+                        : "NOT installed: an escape reaches the server as its "
+                          "bounty alone");
+}
+
+void InstallGuestWitnessHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info(
+      "[verb:guest-witness] the detection hook installs on AE only");
+    return;
+  }
+  const bool replaced = Frida::HookHandler::GetSingleton()->Replace(
+    RE::Offset::Actor::RequestDetectionLevel.address(),
+    reinterpret_cast<void*>(&RequestDetectionLevelReplacement),
+    reinterpret_cast<void**>(&g_requestDetectionLevelOriginal));
+  const bool eye = Frida::HookHandler::GetSingleton()->Replace(
+    REL::RelocationID(40394, 41408).address(),
+    reinterpret_cast<void*>(&HighestDetectionReplacement),
+    reinterpret_cast<void**>(&g_highestDetectionOriginal));
+  const bool standIn = Frida::HookHandler::GetSingleton()->Replace(
+    REL::ID(44804).address(), reinterpret_cast<void*>(&StandInPassReplacement),
+    reinterpret_cast<void**>(&g_standInPassOriginal));
+  logger::info("[verb:guest-witness] combat group stand-in hook (44804) {}",
+               standIn ? "installed: a puppet's combat group holds this "
+                         "game's player at its host's relayed level"
+                       : "NOT installed: a puppet's combat on this game's "
+                         "player lapses as its AI is off");
+  logger::info("[verb:guest-witness] stealth eye hook (41408) {}",
+               eye ? "installed: this game's player's highest detection level "
+                     "folds in its puppets' relayed levels"
+                   : "NOT installed: the eye reads this game's own actors "
+                     "alone");
+  logger::info("[verb:guest-witness] detection hook (37764) {}",
+               replaced ? "installed: a puppet's detection of this game's "
+                          "player answers its host's relayed level"
+                        : "NOT installed: a theft in a puppet's view finds "
+                          "no witness here");
+}
+
+/**
  * The player's skill experience is the
  * server's. The engine's one funnel for it is PlayerCharacter::UseSkill
  * (game/Offsets.h UseSkill, 40488), called once per landed hit, cast or
@@ -5007,17 +5377,10 @@ ImpulseFrame* InnermostImpulseFrame()
   return &g_impulseFrames[std::min(depth, kImpulseDepth) - 1];
 }
 
-// the world's cause (no actor named): the bracket object's cell's host
-CauseOwner WorldCauseOwner(const RE::TESObjectREFR* site)
-{
-  const RE::TESObjectCELL* cell = site ? site->GetParentCell() : nullptr;
-  return cell && Frida::IsCellHosted(cell->GetFormID())
-    ? CauseOwner::kThisSeat
-    : CauseOwner::kUndecided;
-}
-
-// the frame's cause, once: the explosion's owner or the projectile's
-// shooter, each resolved and released here, judged by OwnerOf
+// the frame's cause, once: the explosion or the projectile itself judged by
+// OwnerOf, which reads the actor that fired it (the explosion's owner, the
+// projectile's shooter) and gives one no actor fired to its cell's host;
+// the cause the line names is the firer the engine named, 0 for none
 void JudgeImpulseCause(ImpulseFrame& frame)
 {
   if (frame.judged) {
@@ -5029,31 +5392,10 @@ void JudgeImpulseCause(ImpulseFrame& frame)
     frame.owner = CauseOwner::kUndecided;
     return;
   }
-  if (frame.kind == ImpulseBracket::kExplosion) {
-    auto* explosion = static_cast<RE::Explosion*>(frame.site);
-    frame.siteId = explosion->formID;
-    const RE::NiPointer<RE::Actor> owner =
-      explosion->GetExplosionRuntimeData().actorOwner.get();
-    if (owner) {
-      frame.causeId = owner->formID;
-      frame.owner = OwnerOf(owner.get());
-    } else {
-      frame.owner = WorldCauseOwner(explosion);
-    }
-    return;
-  }
-  auto* projectile = static_cast<RE::Projectile*>(frame.site);
-  frame.siteId = projectile->formID;
-  const RE::NiPointer<RE::TESObjectREFR> shooter =
-    projectile->GetProjectileRuntimeData().shooter.get();
-  if (shooter && shooter->GetFormType() == RE::FormType::ActorCharacter) {
-    frame.causeId = shooter->formID;
-    frame.owner = OwnerOf(shooter.get());
-  } else {
-    // no actor named (none, a trap's dart, a caster activator): the world's,
-    // its cell host's, as an explosion no actor owns
-    frame.owner = WorldCauseOwner(projectile);
-  }
+  // an Explosion or a Projectile, each a TESObjectREFR at offset 0
+  const auto* site = static_cast<const RE::TESObjectREFR*>(frame.site);
+  frame.siteId = site->formID;
+  frame.owner = OwnerOf(site, &frame.causeId);
 }
 
 // a counted call inside the frame: the cause judged first, then the call
@@ -5561,6 +5903,9 @@ void Frida::InstallHooks()
   InstallActorGetUpHook();
   // the player's skill uses to JS
   InstallUseSkillHook();
+  InstallGuestWitnessHook();
+  // the engine's own escape from a jail
+  InstallJailEscapeHook();
   InstallSendTopicInfoEventHook();
   // a relayed stage's fragment
   InstallQuestStageSinkHook();

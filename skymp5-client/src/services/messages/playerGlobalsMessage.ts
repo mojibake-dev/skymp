@@ -12,4 +12,7 @@ export interface PlayerGlobalsMessage {
         global: number;
         value: number;
     }>;
+    // the player whose values these are (its server id), when another player's: its figure on this game holds them for
+    // the scripts this game runs for it, and this game sets none of them; absent for this game's own player
+    actor?: number;
 }

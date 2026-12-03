@@ -730,6 +730,31 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
     }
     res["worldGlobals"] = { { "entries", std::move(entries) } };
   }
+  if (changeForm.worldForms.has_value() && !changeForm.worldForms->empty()) {
+    auto entries = nlohmann::json::array();
+    for (const auto& write : *changeForm.worldForms) {
+      nlohmann::json j{ { "formDesc", write.form.ToString() },
+                        { "call", write.call },
+                        { "first", write.first },
+                        { "second", write.second },
+                        { "value", write.value } };
+      // SetEssential names no other faction
+      if (write.call != 4) {
+        j["other"] = write.other.ToString();
+      }
+      entries.push_back(std::move(j));
+    }
+    res["worldForms"] = { { "entries", std::move(entries) } };
+  }
+  if (changeForm.cellLeftHours.has_value() &&
+      !changeForm.cellLeftHours->empty()) {
+    auto entries = nlohmann::json::array();
+    for (const auto& entry : *changeForm.cellLeftHours) {
+      entries.push_back(
+        { { "formDesc", entry.cell.ToString() }, { "hour", entry.hour } });
+    }
+    res["cellLeftHours"] = { { "entries", std::move(entries) } };
+  }
 
   // ADR-068 rung 5: the world's quest runs and the condition-read
   // script variables (the journal's world keys, a player's own); absent in
@@ -813,8 +838,7 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
       crime["jail"] = { { "faction", jail.faction.ToString() },
                         { "days", jail.days },
                         { "releaseAt", jail.releaseAt },
-                        { "belongings", jail.belongings.ToJson() },
-                        { "arrived", jail.arrived } };
+                        { "belongings", jail.belongings.ToJson() } };
     }
     res["crimeRecord"] = std::move(crime);
   }
@@ -981,6 +1005,8 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
   static const JsonPointer placedByScript("placedByScript");
   static const JsonPointer aliasFills("aliasFills");
   static const JsonPointer worldGlobals("worldGlobals");
+  static const JsonPointer worldForms("worldForms");
+  static const JsonPointer cellLeftHours("cellLeftHours");
   static const JsonPointer questRuns("questRuns");
   static const JsonPointer scriptVariables("scriptVariables");
   static const JsonPointer graphVariables("graphVariables");
@@ -1600,6 +1626,60 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
     res.worldGlobals = std::move(globals);
   }
 
+  // read only where present: an older record reads as none
+  if (element.at_pointer(worldForms.GetData()).error() ==
+      simdjson::error_code::SUCCESS) {
+    ReadEx(element, worldForms, &jTmp);
+    static const JsonPointer entries("entries"), call("call"), other("other"),
+      first("first"), second("second"), value("value");
+    std::vector<simdjson::dom::element> parsedEntries;
+    ReadVector(jTmp, entries, &parsedEntries);
+    std::vector<MpChangeFormREFR::WorldFormWrite> writes;
+    for (auto& entry : parsedEntries) {
+      MpChangeFormREFR::WorldFormWrite write;
+      const char* formTmp = "";
+      ReadEx(entry, formDesc, &formTmp);
+      write.form = FormDesc::FromString(formTmp);
+      int64_t callTmp = 0;
+      ReadEx(entry, call, &callTmp);
+      write.call = static_cast<uint8_t>(callTmp);
+      if (entry.at_pointer(other.GetData()).error() ==
+          simdjson::error_code::SUCCESS) {
+        const char* otherTmp = "";
+        ReadEx(entry, other, &otherTmp);
+        write.other = FormDesc::FromString(otherTmp);
+      }
+      ReadEx(entry, first, &write.first);
+      ReadEx(entry, second, &write.second);
+      int64_t valueTmp = 0;
+      ReadEx(entry, value, &valueTmp);
+      write.value = static_cast<int32_t>(valueTmp);
+      writes.push_back(std::move(write));
+    }
+    res.worldForms = std::move(writes);
+  }
+
+  // read only where present: an older record reads as none
+  if (element.at_pointer(cellLeftHours.GetData()).error() ==
+      simdjson::error_code::SUCCESS) {
+    ReadEx(element, cellLeftHours, &jTmp);
+    static const JsonPointer entries("entries"), hour("hour");
+    std::vector<simdjson::dom::element> parsedEntries;
+    ReadVector(jTmp, entries, &parsedEntries);
+    std::vector<MpChangeFormREFR::CellLeftHour> hours;
+    for (auto& entry : parsedEntries) {
+      MpChangeFormREFR::CellLeftHour kept;
+      const char* cellTmp = "";
+      ReadEx(entry, formDesc, &cellTmp);
+      kept.cell = FormDesc::FromString(cellTmp);
+      int64_t hourTmp = 0;
+      ReadEx(entry, hour, &hourTmp);
+      kept.hour = static_cast<uint32_t>(hourTmp);
+      hours.push_back(std::move(kept));
+    }
+    res.cellLeftHours = std::move(hours);
+  }
+
   // ADR-068 rung 5: the keys as ToJson writes them, read only where
   // present (the migration: an older record reads as none and keeps its
   // formVersion)
@@ -1733,7 +1813,7 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
     ReadEx(element, crimeRecord, &jTmp);
     static const JsonPointer crimeGold("crimeGold"), faction("faction"),
       violent("violent"), nonViolent("nonViolent"), jail("jail"), days("days"),
-      releaseAt("releaseAt"), belongings("belongings"), arrived("arrived");
+      releaseAt("releaseAt"), belongings("belongings");
     CrimeRecord record;
     std::vector<simdjson::dom::element> golds;
     ReadVector(jTmp, crimeGold, &golds);
@@ -1759,10 +1839,9 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
       simdjson::dom::element belongingsTmp;
       ReadEx(jailTmp, belongings, &belongingsTmp);
       term.belongings = Inventory::FromJson(belongingsTmp);
-      if (jailTmp.at_pointer(arrived.GetData()).error() ==
-          simdjson::error_code::SUCCESS) {
-        ReadEx(jailTmp, arrived, &term.arrived);
-      }
+      // a term written while the server judged an escape by the prisoner's
+      // cell carries that test's "arrived" mark: read past, and written no
+      // more (the escape is the prisoner's own game's report, JailEscape)
       record.jail = std::move(term);
     }
     res.crimeRecord = std::move(record);

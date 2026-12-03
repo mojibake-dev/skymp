@@ -177,7 +177,9 @@ void State(PartOne& p, Networking::UserId user, uint32_t actorId, float health,
            float magicka, float stamina, uint32_t target, uint32_t package,
            uint32_t gazeTarget = 0, uint32_t gazeSlot = 0,
            uint32_t emotionType = 0, uint32_t emotionValue = 0,
-           std::optional<std::vector<uint32_t>> effects = std::nullopt)
+           std::optional<std::vector<uint32_t>> effects = std::nullopt,
+           std::optional<std::vector<HostedActorStateMessage::PlayerDetection>>
+             detects = std::nullopt)
 {
   static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
   RawMessageData raw;
@@ -196,6 +198,7 @@ void State(PartOne& p, Networking::UserId user, uint32_t actorId, float health,
   msg.emotionType = emotionType;
   msg.emotionValue = emotionValue;
   msg.effects = std::move(effects);
+  msg.detects = std::move(detects);
   p.GetActionListener().OnHostedActorState(raw, msg);
 }
 
@@ -393,6 +396,66 @@ TEST_CASE("The first loader in reach hosts the cell and alone moves its "
   Move(p, 1, kWolf, kHere + NiPoint3{ 80.f, 50.f, 0.f });
   REQUIRE(wolf.GetPos().x == Catch::Approx(kHere.x + 80.f));
 
+  DoDisconnect(p, 1);
+  p.DestroyActor(kWolf);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}
+
+// A game draws every actor of every cell it reports loaded (its engine's 5x5
+// exterior cells) where the grid serves 3x3 squares: an actor another game
+// runs two squares off stays served to it while it holds the actor's cell
+// loaded, and is dropped once the actor leaves the cells it holds
+TEST_CASE("A game keeps an actor another game runs past the grid's 3x3 "
+          "squares while it reports the actor's cell loaded",
+          "[CellHost]")
+{
+  auto& p = GetPartOne();
+  // c2 at square 4 hosts squares 3, 4 and 5; c1 at square 2 hosts its own
+  // and has 3 and 4 loaded, not 5
+  const NiPoint3 kTwo{ kHere.x + 2 * 4096.f, kHere.y, kHere.z };
+  const NiPoint3 kThree{ kHere.x + 3 * 4096.f, kHere.y, kHere.z };
+  const auto here = p.worldState.CellOf(kTamriel, kHere);
+  const auto east1 = p.worldState.CellOf(kTamriel, kEast);
+  const auto east2 = p.worldState.CellOf(kTamriel, kTwo);
+  const auto east3 = p.worldState.CellOf(kTamriel, kThree);
+  REQUIRE(here.has_value());
+  REQUIRE(east1.has_value());
+  REQUIRE(east2.has_value());
+  REQUIRE(east3.has_value());
+  auto& c2 = Player(p, 1, kC2, kTwo);
+  CellLoaded(p, 1, *east1);
+  CellLoaded(p, 1, *east2);
+  CellLoaded(p, 1, *east3);
+  auto& c1 = Player(p, 0, kC1, kHere);
+  CellLoaded(p, 0, *here);
+  CellLoaded(p, 0, *east1);
+  CellLoaded(p, 0, *east2);
+  REQUIRE(p.GetCellHost(*east1).player == kC2);
+  REQUIRE(p.GetCellHost(*east2).player == kC2);
+  REQUIRE(p.GetCellHost(*here).player == kC1);
+  p.CreateActor(kWolf, kEast, 0, kTamriel);
+  auto& wolf = p.worldState.GetFormAt<MpActor>(kWolf);
+  wolf.SetPos(kEast);
+  REQUIRE(p.SimulatorOf(wolf) == kC2);
+  REQUIRE(wolf.GetListeners().count(&c1) == 1);
+  REQUIRE(wolf.GetListeners().count(&c2) == 1);
+
+  // its host walks it two squares from c1, into a cell c1's game has
+  // loaded: c1 stays its listener, with no teleport ahead of a drop
+  p.Messages().clear();
+  Move(p, 1, kWolf, kTwo);
+  REQUIRE(p.worldState.CellOf(wolf) == east2);
+  REQUIRE(wolf.GetListeners().count(&c1) == 1);
+  REQUIRE(SentTo<TeleportMessage>(p, 0).empty());
+
+  // on into square 5, which c1's game does not hold: dropped
+  Move(p, 1, kWolf, kThree);
+  REQUIRE(p.worldState.CellOf(wolf) == east3);
+  REQUIRE(wolf.GetListeners().count(&c1) == 0);
+  REQUIRE(wolf.GetListeners().count(&c2) == 1);
+
+  DoDisconnect(p, 0);
   DoDisconnect(p, 1);
   p.DestroyActor(kWolf);
   p.DestroyActor(kC1);
@@ -3142,6 +3205,78 @@ TEST_CASE("A claim on an NPC its simulator reports leaving its furniture "
   p.DestroyActor(kC2);
 }
 
+// a force-greet's claim, the actor's ForceGreet package to run on the
+// claimant's game for its own player
+TEST_CASE("A guest's force-greet claim on a hosted NPC, beyond activation "
+          "reach and naming the package its host reports running, names the "
+          "guest as the simulator; one naming another package is refused",
+          "[CellHost][Talk][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
+  REQUIRE(actor);
+  const NiPoint3 kAt = actor->GetPos();
+  const auto cell = p.worldState.CellOf(*actor);
+  REQUIRE(cell.has_value());
+  // the host beside the actor, the guest 500 units off (Whiterun's gate guard
+  // force-greets within 500 of the player, PACK 0xd198b), past a talk's reach
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 500.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+  p.TickCellHosts(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count()));
+  constexpr uint32_t kForceGreet = 0xd198b;
+  actor->SetHostedState(0, kForceGreet);
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  const auto claim = [&](Networking::UserId user, bool want,
+                         uint32_t package) {
+    RawMessageData raw;
+    raw.userId = user;
+    raw.unparsed = unparsed;
+    raw.unparsedLength = sizeof(unparsed);
+    ActorClaimMessage msg;
+    msg.idx = actor->GetIdx();
+    msg.claim = want;
+    msg.purpose = 3;
+    msg.package = package;
+    p.GetActionListener().OnActorClaim(raw, msg);
+  };
+
+  // naming another package than the host reports: refused, nothing moves
+  p.Messages().clear();
+  claim(1, true, 0xd198a);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  REQUIRE(PropertiesSentTo(p, 1).empty());
+
+  // naming the host's: c2 simulates, the word names it on both seats
+  p.Messages().clear();
+  claim(1, true, kForceGreet);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(p.worldState.HostOf(*actor) == &c2);
+  REQUIRE(LastHostedWord(p, 1, *actor) == "false");
+  REQUIRE(LastHostedWord(p, 0, *actor) == "true");
+
+  // the release: the host again
+  p.Messages().clear();
+  claim(1, false, kForceGreet);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  actor->SetHostedState(0, 0);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}
+
 // ADR-073 step 5a (R-C2): the game
 // running a quest's own package on the quest's alias actor claims her for
 // the quest's lead, and a scene's starter its actors. Skyrim.esm as read on
@@ -3261,11 +3396,11 @@ TEST_CASE("A host's lead on a quest's alias actor is its claim, outlives a "
   // another seat's lead (c1's game runs her: E_CLAIM_NOT_SIMULATOR), a
   // package MS13 does not own (E_CLAIM_PACKAGE), a form that is no quest
   // (E_CLAIM_QUEST), a purpose the contract names none of (E_CLAIM_PURPOSE,
-  // past the validator): no row
+  // past the validator; 3 is a force-greet's, 4 a crime witness's): no row
   claim(1, *actor, 1, kMs13, kTravel);
   claim(0, *actor, 1, kMs13, kWorkTrader);
   claim(0, *actor, 1, 0x3b, kTravel);
-  claim(0, *actor, 3, kMs13, kTravel);
+  claim(0, *actor, 5, kMs13, kTravel);
   REQUIRE(leadsOf(kCamilla).empty());
   REQUIRE_FALSE(rowed(kCamilla));
   // the host's own lead from its travel package: its claim, and no word,
@@ -4473,6 +4608,146 @@ TEST_CASE("A thrall fights the other player while its commander's fight "
   p.DestroyActor(kC1);
   p.DestroyActor(kC2);
   p.worldState.npcEnabled = npcWas;
+}
+
+// a hosted actor's detection of each player
+// is its host's engine's; the server relays a report that carries it reliable
+// to the actor's other games, its entries whole, and a report without it
+// unreliable and without; it records nothing
+TEST_CASE("A guest's theft in full view of an NPC the host's game runs "
+          "reaches the guest's game: the host's detection of each player is "
+          "relayed reliable to the actor's other games, its entries whole",
+          "[CellHost][HostedState][HostedDetects]")
+{
+  auto& p = GetPartOne();
+  constexpr uint32_t kActor = 0xff000c1d;
+  const NiPoint3 kAt{ 117786.f, -81400.f, 10997.f };
+  Player(p, 0, kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f });
+  Player(p, 1, kC2, kAt + NiPoint3{ 60.f, 0.f, 0.f });
+  p.CreateActor(kActor, kAt + NiPoint3{ 30.f, 0.f, 0.f }, 0, kTamriel);
+  auto& actor = p.worldState.GetFormAt<MpActor>(kActor);
+  actor.SetPos(actor.GetPos());
+  const auto cell = p.worldState.CellOf(actor);
+  REQUIRE(cell.has_value());
+  CellLoaded(p, 0, *cell);
+  auto& c1 = p.worldState.GetFormAt<MpActor>(kC1);
+  REQUIRE(p.worldState.HostOf(actor) == &c1);
+
+  const auto statesTo = [&](Networking::UserId user) {
+    std::vector<std::pair<HostedActorStateMessage, bool>> out;
+    for (auto& m : p.Messages()) {
+      if (m.userId != user) {
+        continue;
+      }
+      if (auto typed = dynamic_cast<HostedActorStateMessage*>(m.message.get());
+          typed && typed->idx == actor.GetIdx()) {
+        out.emplace_back(*typed, m.reliable);
+      }
+    }
+    return out;
+  };
+
+  // the host's NPC sees the guest (c2's actor) and not the host's own player
+  const std::vector<HostedActorStateMessage::PlayerDetection> seen = {
+    { kC1, -1000 }, { kC2, 57 }
+  };
+  p.Messages().clear();
+  State(p, 0, kActor, 1.f, 1.f, 1.f, 0, 0, 0, 0, 0, 0, std::nullopt, seen);
+  {
+    const auto toC2 = statesTo(1);
+    REQUIRE(toC2.size() == 1);
+    REQUIRE(toC2.front().second);
+    REQUIRE(toC2.front().first.detects.has_value());
+    REQUIRE(*toC2.front().first.detects == seen);
+    REQUIRE(statesTo(0).empty());
+  }
+
+  // a report without them: unreliable and without; the guest keeps the last
+  p.Messages().clear();
+  State(p, 0, kActor, 0.9f, 1.f, 1.f, 0, 0);
+  {
+    const auto toC2 = statesTo(1);
+    REQUIRE(toC2.size() == 1);
+    REQUIRE_FALSE(toC2.front().second);
+    REQUIRE_FALSE(toC2.front().first.detects.has_value());
+  }
+}
+
+// a crime's witness (ActorClaim purpose 4): the claimant's own engine
+// handed its player's crime to its copy of the actor, and the actor's host's
+// last word on its detection of the claimant is the gate; granted, the
+// claimant's game simulates the actor while it reacts, held as a talk is
+TEST_CASE("A guest's crime claim on a hosted NPC its host reported seeing "
+          "the guest names the guest as the simulator; one its host never "
+          "reported, or reported not seeing it, is refused",
+          "[CellHost][HostedDetects][Talk][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
+  REQUIRE(actor);
+  const NiPoint3 kAt = actor->GetPos();
+  const auto cell = p.worldState.CellOf(*actor);
+  REQUIRE(cell.has_value());
+  // the host beside the actor, the guest 900 units off, past a talk's reach
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 900.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+  p.TickCellHosts(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count()));
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  const auto claim = [&](Networking::UserId user, bool want) {
+    RawMessageData raw;
+    raw.userId = user;
+    raw.unparsed = unparsed;
+    raw.unparsedLength = sizeof(unparsed);
+    ActorClaimMessage msg;
+    msg.idx = actor->GetIdx();
+    msg.claim = want;
+    msg.purpose = 4;
+    p.GetActionListener().OnActorClaim(raw, msg);
+  };
+  using Detects = std::vector<HostedActorStateMessage::PlayerDetection>;
+
+  // no report of its detection yet: refused
+  claim(1, true);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  // its host's engine sees the host's own player and not the guest: refused
+  State(p, 0, kCow, 1.f, 1.f, 1.f, 0, 0, 0, 0, 0, 0, std::nullopt,
+        Detects{ { kC1, 80 }, { kC2, -1000 } });
+  claim(1, true);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  // it sees the guest: the guest's game simulates it, the word naming it on
+  // both seats
+  State(p, 0, kCow, 1.f, 1.f, 1.f, 0, 0, 0, 0, 0, 0, std::nullopt,
+        Detects{ { kC1, 80 }, { kC2, 57 } });
+  p.Messages().clear();
+  claim(1, true);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(p.worldState.HostOf(*actor) == &c2);
+  REQUIRE(LastHostedWord(p, 1, *actor) == "false");
+  REQUIRE(LastHostedWord(p, 0, *actor) == "true");
+
+  // the release: the host again
+  claim(1, false);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
 }
 
 // A spell's damage holds as a weapon's does: the server lowers a hosted

@@ -1,6 +1,8 @@
 #include "ActionListener.h"
 #include "HitMessage.h"
 #include "TestUtils.hpp"
+#include "libespm/Loader.h"
+#include "libespm/RACE.h"
 #include "wire_bridge_cxx/rules.h"
 #include <catch2/catch_all.hpp>
 #include <chrono>
@@ -32,9 +34,11 @@ constexpr uint32_t kIronSword = 0x00012eb7;
 // MAG_EnchDraugrSwordFrost01 (Skyrim.esm 5bf0c), Bleak Falls' boss's
 // sword, enchanted with frost
 constexpr uint32_t kFrostSword = 0x0005bf0c;
-// Bleak Falls' boss, a leveled draugr (LvlDraugrAmbushBossMale)
+// Bleak Falls' boss, a leveled draugr: its base LvlDraugrAmbushBossMale
+// (b7989) carries FoxRace as a placeholder, and its template
+// LvlDraugrBossMale (b7988) is a leveled pick, rolled at random
 constexpr uint32_t kBoss = 0x0009bcd6;
-constexpr uint32_t kDraugrRace = 0x00000d53;
+constexpr uint32_t kBossBaseRace = 0x00109c7c;
 // Whiterun's cow (unit/NpcExists.cpp), a creature: its race is not playable
 constexpr uint32_t kCow = 0x0010ebaf;
 const uint32_t kWhiterun = ToUnderlying(Constants::kWhiterunCell);
@@ -184,7 +188,14 @@ TEST_CASE("Bleak Falls' boss, a leveled draugr, is judged by its template's "
   const auto& form = p.worldState.LookupFormById(kBoss, nullptr, true);
   REQUIRE(form);
   REQUIRE(form->AsActor());
-  REQUIRE(form->AsActor()->GetRaceId() == kDraugrRace);
+  // whichever actor the pick rolled, a draugr (DraugrRace, d53) or a dragon
+  // priest (DragonPriestRace, 131ef): its race, never the base's
+  // placeholder, and not playable, so the rule judges the boss a creature
+  const uint32_t race = form->AsActor()->GetRaceId();
+  REQUIRE(race != 0);
+  REQUIRE(race != kBossBaseRace);
+  REQUIRE((espm::GetData<espm::RACE>(race, &p.worldState).flags &
+           espm::RACE::kPlayable) == 0);
   p.DestroyActor(kBoss);
 }
 

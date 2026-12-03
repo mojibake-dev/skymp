@@ -279,6 +279,11 @@ RE::BSFixedString ArmActivation(IVM* vm, StackID stackId,
 // OnItemRemoved, OnMagicEffectApply), the presser's scope armed as
 // ArmActivation arms it (a JSON string: formId, event, sent, scripts, armed,
 // reason; ScriptState.h)
+RE::BSFixedString SendHeardAnimation(IVM* vm, StackID stackId,
+                                     RE::StaticFunctionTag*,
+                                     RE::TESObjectREFR* refr,
+                                     RE::TESObjectREFR* source,
+                                     std::string_view name);
 RE::BSFixedString SendObjectEvent(IVM* vm, StackID stackId,
                                   RE::StaticFunctionTag*,
                                   RE::TESObjectREFR* refr, std::int32_t event,

@@ -573,9 +573,14 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
     // Pillars puzzle Bleak Falls Barrow
     bool workaroundBypassParentsCheck = &activationSource == this;
 
-    // Block if only activation parents can activate this
+    // Block if only activation parents can activate this. The rule is the
+    // engine's own for a player's activation; an activation a host reports is
+    // one its engine already ran, its own checks included (a script's
+    // Activate through a property link names no XAPR parent), so it is
+    // recorded and relayed, never refused here
     auto refrId = GetFormId();
-    if (!workaroundBypassParentsCheck && IsEspmForm() && !AsActor()) {
+    if (!workaroundBypassParentsCheck && !reportedByHost && IsEspmForm() &&
+        !AsActor()) {
       auto lookupRes = worldState->GetEspm().GetBrowser().LookupById(refrId);
       auto data = espm::GetData<espm::REFR>(refrId, worldState);
       auto it = std::find_if(
@@ -1236,6 +1241,12 @@ void MpObjectReference::TakeItem(MpActor& ac, const Inventory::Entry& e)
     ResyncAfterRefusedMove(ac);
     throw;
   }
+  // the take that moved, beside the refusal's line, so a container's record
+  // reads whole from the log: what left it, by whom, and what it holds after
+  spdlog::info("[verb:containers] {:x} takes {} of {:x} from {:x}: moved, "
+               "its record holds {}",
+               ac.GetFormId(), e.count, e.baseId, GetFormId(),
+               GetInventory().GetItemCount(e.baseId));
 }
 
 // two players on one stack, the loser's
@@ -1399,6 +1410,39 @@ void MpObjectReference::ForceSubscriptionsUpdate()
             worldState->HostOf(*other) == AsActor()) {
           now.insert(listener);
         }
+      }
+    }
+  }
+  // a game draws every actor of every cell it reports loaded (its engine's
+  // 5x5 exterior cells) where the grid serves 3x3 squares, so an actor and a
+  // played actor stay a pair where the grid would part them while that
+  // player's game reports the other's cell loaded (the cells rule's loaders,
+  // ADR-047), on both sides, since one subscription is both edges. It keeps
+  // only what the grid served: a copy two squares off goes on moving on that
+  // game, where a drop left it standing as a puppet no word moved. Like the
+  // simulator's keep it holds inside one world or cell: a door into another
+  // parts the pair, the game's report of the cells it left coming after
+  if (AsActor() && worldState->cellLoadersOf) {
+    const auto loads = [&](MpActor& player, MpObjectReference& other) {
+      if (player.GetUserId() == Networking::InvalidUserId) {
+        return false;
+      }
+      const auto cell = worldState->CellOf(other);
+      if (!cell) {
+        return false;
+      }
+      const auto loaders = worldState->cellLoadersOf(*cell);
+      return std::find(loaders.begin(), loaders.end(), player.GetFormId()) !=
+        loaders.end();
+    };
+    for (MpObjectReference* listener : was) {
+      MpActor* other = listener->AsActor();
+      if (!other || listener == this || now.count(listener) != 0 ||
+          other->GetCellOrWorld() != GetCellOrWorld()) {
+        continue;
+      }
+      if (loads(*AsActor(), *listener) || loads(*other, *this)) {
+        now.insert(listener);
       }
     }
   }
@@ -2276,6 +2320,44 @@ bool MpObjectReference::SetWorldGlobals(std::vector<PlayerGlobal> globals)
   return true;
 }
 
+std::vector<MpChangeFormREFR::WorldFormWrite>
+MpObjectReference::GetWorldForms() const
+{
+  const auto& writes = ChangeForm().worldForms;
+  return writes ? *writes : std::vector<MpChangeFormREFR::WorldFormWrite>();
+}
+
+bool MpObjectReference::SetWorldForms(
+  std::vector<MpChangeFormREFR::WorldFormWrite> writes)
+{
+  if (writes == GetWorldForms()) {
+    return false;
+  }
+  EditChangeForm([&](MpChangeForm& changeForm) {
+    changeForm.worldForms = std::move(writes);
+  });
+  return true;
+}
+
+std::vector<MpChangeFormREFR::CellLeftHour>
+MpObjectReference::GetCellLeftHours() const
+{
+  const auto& hours = ChangeForm().cellLeftHours;
+  return hours ? *hours : std::vector<MpChangeFormREFR::CellLeftHour>();
+}
+
+bool MpObjectReference::SetCellLeftHours(
+  std::vector<MpChangeFormREFR::CellLeftHour> hours)
+{
+  if (hours == GetCellLeftHours()) {
+    return false;
+  }
+  EditChangeForm([&](MpChangeForm& changeForm) {
+    changeForm.cellLeftHours = std::move(hours);
+  });
+  return true;
+}
+
 std::vector<MpChangeFormREFR::QuestRun> MpObjectReference::GetQuestRuns() const
 {
   const auto& runs = ChangeForm().questRuns;
@@ -2486,15 +2568,15 @@ void MpObjectReference::Init(WorldState* parent, uint32_t formId,
       parent->activationChildsByActivationParent[activationParent].insert(
         { refrId, info.delay });
     }
-    // ADR-059 decision 2: a link a script carries as a
-    // property joins the same table, from the parent's side and with no
-    // delay (a script's Activate is immediate). Bleak Falls Temple's puzzle
-    // lever 0xaa8c3 carries defaultPillarPuzzleLever: refActOnSuccess01 and
-    // refActOnFailure01..04 are the portcullis and the dart traps it fires,
-    // puzzleDoorActivator the marker whose activation parents open the gate
-    // (the record's VMAD). So the host's report of that
-    // script's Activate on them is a linked activation the server knows
-    // (ActionListener::OnLinkedActivation), not E_TRAP_UNLINKED.
+    // a link a script carries as an object property goes into its own table
+    // (WorldState::scriptActivationLinks), never the XAPR one: the script
+    // picks which of them to activate and when (defaultPillarPuzzleLever's
+    // doorOrDarts: refActOnSuccess01, the portcullis, through
+    // puzzleDoorActivator on a solved puzzle, or refActOnFailure01..04, the
+    // dart ports, on a failed one), so ActivateChilds must not fire them with
+    // the object's activation. The table lets the host's report of the
+    // script's own Activate on one pass ActionListener::OnLinkedActivation's
+    // link check.
     if (lookupRes.rec) {
       espm::ScriptData scriptData;
       lookupRes.rec->GetScriptData(&scriptData, parent->GetEspmCache());
@@ -2521,9 +2603,8 @@ void MpObjectReference::Init(WorldState* parent, uint32_t formId,
               name != "puzzledooractivator") {
             continue;
           }
-          const auto child = lookupRes.ToGlobalId(property.value.formId);
-          parent->activationChildsByActivationParent[refrId].insert(
-            { child, 0.f });
+          parent->scriptActivationLinks[refrId].insert(
+            lookupRes.ToGlobalId(property.value.formId));
         }
       }
     }
@@ -3489,10 +3570,9 @@ void MpObjectReference::ActivateChilds()
       MpObjectReference* childRefr =
         childForm ? childForm->AsObjectReference() : nullptr;
       if (!childRefr) {
-        // a static marker child (an XMarker, a scene's
-        // spot) is no object the server models and has nothing to activate,
-        // so its absence is told at info; any other missing child stays a
-        // warning (the puzzle lever 0xaa8c3's 0x3e728 logged one per pull)
+        // a static marker child (an XMarker, a scene's spot) is no object
+        // the server models and has nothing to activate, so its absence is
+        // told at info; any other missing child stays a warning
         if (IsStaticMarker(*worldState, childRefrId)) {
           spdlog::info("MpObjectReference::ActivateChilds {:x} - activation "
                        "child {:x} is a static marker, nothing to activate",

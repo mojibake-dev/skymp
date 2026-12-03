@@ -8,6 +8,7 @@
 #include <catch2/catch_all.hpp>
 #include <optional>
 #include <simdjson.h>
+#include <tuple>
 #include <variant>
 
 PartOne& GetPartOne();
@@ -177,6 +178,107 @@ TEST_CASE("A listed global's report is recorded, an unlisted one refused, "
     }
   }
   REQUIRE(sent);
+  Leave(p);
+}
+
+namespace {
+constexpr uint32_t kViewer = 0xff000bce;
+
+// another player's own globals as user `user`'s game was told them since the
+// last clear: (the player named, the global, its value), in order; every
+// such word names no global to watch
+std::vector<std::tuple<uint32_t, uint32_t, float>> FiguresGlobals(
+  PartOne& p, Networking::UserId user)
+{
+  std::vector<std::tuple<uint32_t, uint32_t, float>> out;
+  for (auto& m : p.Messages()) {
+    if (m.userId == user && m.j.contains("t") &&
+        m.j["t"] == MsgType::PlayerGlobals && m.j.contains("actor")) {
+      REQUIRE(m.j["watch"].empty());
+      for (auto& v : m.j["values"]) {
+        out.emplace_back(m.j["actor"].get<uint32_t>(),
+                         v["global"].get<uint32_t>(), v["value"].get<float>());
+      }
+    }
+  }
+  return out;
+}
+
+// the players user `user`'s game was told the own globals of since the last
+// clear, one for each such word, a word with no value among them
+std::vector<uint32_t> FiguresNamed(PartOne& p, Networking::UserId user)
+{
+  std::vector<uint32_t> out;
+  for (auto& m : p.Messages()) {
+    if (m.userId == user && m.j.contains("t") &&
+        m.j["t"] == MsgType::PlayerGlobals && m.j.contains("actor")) {
+      out.push_back(m.j["actor"].get<uint32_t>());
+    }
+  }
+  return out;
+}
+}
+
+TEST_CASE("A player's own globals reach every game that sees its figure, "
+          "named by the player, at the figure's sight and at each change, "
+          "and never the player's own game as another's",
+          "[PlayerGlobals][espm]")
+{
+  PartOne& p = GetPartOne();
+  p.SetPlayerGlobalsSettings(R"(["38:Skyrim.esm"])");
+  Player(p);
+  Report(p, kGameHour, 2.f);
+
+  // a second player logs in beside the first: its game is told the first
+  // player's record with the figure. The first player's game is told the
+  // second's too, which holds no value: a word that names the player and no
+  // global, so that game knows the figure's player keeps the game files'
+  // values
+  DoConnect(p, 1);
+  p.CreateActor(kViewer, { 0, 0, 0 }, 0, 0x3c);
+  p.Messages().clear();
+  p.SetUserActor(1, kViewer);
+  REQUIRE(FiguresGlobals(p, 1) ==
+          std::vector<std::tuple<uint32_t, uint32_t, float>>{
+            { kActor, kGameHour, 2.f } });
+  REQUIRE(FiguresGlobals(p, 0).empty());
+  REQUIRE(FiguresNamed(p, 0) == std::vector<uint32_t>{ kViewer });
+  REQUIRE(FiguresNamed(p, 1) == std::vector<uint32_t>{ kActor });
+
+  // the first player's game reports a change: the viewer's game is told the
+  // record again, the reporter's own hears nothing as another's
+  p.Messages().clear();
+  Report(p, kGameHour, 3.f);
+  REQUIRE(FiguresGlobals(p, 1) ==
+          std::vector<std::tuple<uint32_t, uint32_t, float>>{
+            { kActor, kGameHour, 3.f } });
+  REQUIRE(FiguresNamed(p, 0).empty());
+
+  // an unchanged report tells nobody
+  p.Messages().clear();
+  Report(p, kGameHour, 3.f);
+  REQUIRE(FiguresGlobals(p, 1).empty());
+
+  p.DestroyActor(kViewer);
+  DoDisconnect(p, 1);
+  Leave(p);
+}
+
+TEST_CASE("With no global listed as the players' own, no game is told "
+          "another player's own globals",
+          "[PlayerGlobals]")
+{
+  PartOne& p = GetPartOne();
+  Player(p);
+  DoConnect(p, 1);
+  p.CreateActor(kViewer, { 0, 0, 0 }, 0, 0x3c);
+  p.Messages().clear();
+  p.SetUserActor(1, kViewer);
+  REQUIRE(FiguresNamed(p, 0).empty());
+  REQUIRE(FiguresNamed(p, 1).empty());
+
+  p.DestroyActor(kViewer);
+  DoDisconnect(p, 1);
   Leave(p);
 }
 

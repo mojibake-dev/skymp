@@ -40,13 +40,15 @@
 //! own word, R2). Here a run word, or a report judged a start, whose cause
 //! is the seat's own is refused ([`Code::Cause`], `E_QUEST_CAUSE`): the
 //! seat cannot tell a start-up stage from any other, the record's INDX
-//! flags can. And a quest a Story Manager quest node names (SMQN NNAM, the
-//! core's read of the game files; CommonLibSSE-NG BGSStoryManagerQuestNode.h
-//! keeps them as `quests`, NNAM) keeps its runs per seat, start and stop,
-//! under the setting `questStoryInstances` "seat" (the default;
-//! [`Code::Instance`], `E_QUEST_INSTANCE`), since a relayed stop
-//! would cut another seat's own instance; its stages still cross. "world"
-//! judges such a quest by its cause like any other.
+//! flags can. And a quest the Story Manager starts on an event (its QUST
+//! ENAM, CommonLibSSE-NG TESQuest::eventID; the core's read of the game
+//! files) whose cast holds an alias its conditions pick keeps its runs and
+//! its stages per seat under the setting `questStoryInstances` "seat" (the
+//! default, ADR-073 decision 14; [`Code::Instance`], `E_QUEST_INSTANCE`):
+//! each game's engine picks that alias for its own instance, so a relayed
+//! word or stage would act on another seat's different instance. One whose
+//! aliases are all fixed is judged by its cause like any other quest.
+//! "world" judges every such quest by its cause.
 //!
 //! As the default of `questPlayerAliasCause`, a player alias's
 //! OnLocationChange is its seat's own cause, since the event is about that
@@ -192,16 +194,15 @@ impl Cause {
     }
 }
 
-/// Whether a quest a Story Manager quest node names keeps its runs per seat
-/// (`questStoryInstances`): a one-line flip of the
-/// server's settings either way.
+/// Whether a Story Manager instance with an alias its conditions pick keeps
+/// its runs and stages per seat (`questStoryInstances`, ADR-073 decision
+/// 14): a one-line flip of the server's settings either way.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StoryInstances {
-    /// "seat", the default (the read's recommendation): every run word of
-    /// such a quest is refused (`E_QUEST_INSTANCE`) and the login serves
-    /// none, so a relayed stop never cuts another seat's own instance (a WI,
-    /// WE or ADIA quest, about 35 CLOC dungeon quests, DA10, the CW
-    /// missions, the Favors); its stages still cross.
+    /// "seat", the default: every run word and every stage of such a quest
+    /// is refused (`E_QUEST_INSTANCE`) and the login serves none, so no
+    /// relayed word or stage acts on another seat's own instance (a radiant
+    /// quest's target, a jail's escape hold, a WI or WE quest's picks).
     #[default]
     Seat,
     /// "world": such a quest is judged by its cause like any other.
@@ -391,23 +392,24 @@ impl QuestRuns {
         self.held.len()
     }
 
-    /// The Story Manager's quests (every quest an SMQN node of the game
-    /// files names, the core's read) and `questStoryInstances`, both
-    /// replaced whole.
+    /// The Story Manager's instances whose cast holds an alias their
+    /// conditions pick (the core's read of each quest with a QUST ENAM) and
+    /// `questStoryInstances`, both replaced whole.
     pub fn set_story(&mut self, quests: &[FormDesc], instances: StoryInstances) {
         self.story = quests.iter().map(held_key).collect();
         self.instances = instances;
     }
 
-    /// Whether a Story Manager quest node names `quest`, whatever the
-    /// setting says.
+    /// Whether `quest` is a Story Manager instance with an alias its
+    /// conditions pick, whatever the setting says.
     #[must_use]
     pub fn story_named(&self, quest: &FormDesc) -> bool {
         self.story.contains(&held_key(quest))
     }
 
-    /// Whether `quest` keeps its runs per seat: a Story Manager quest node
-    /// names it and `questStoryInstances` is "seat".
+    /// Whether `quest` keeps its runs and stages per seat: a Story Manager
+    /// instance with an alias its conditions pick, under
+    /// `questStoryInstances` "seat".
     #[must_use]
     pub fn story_instance(&self, quest: &FormDesc) -> bool {
         self.instances == StoryInstances::Seat && self.story_named(quest)
@@ -445,7 +447,7 @@ impl QuestRuns {
     /// then the fold, and the record's bound for a quest it lacks.
     pub fn judge(&mut self, record: &[QuestRun], quest: &FormDesc, word: Word, seat: u32, now_ms: u64) -> Verdict {
         if self.story_instance(quest) {
-            return Verdict::Refuse(Code::Instance, format!("{:x}:{} is a quest a Story Manager quest node names: its runs are each seat's own under questStoryInstances \"seat\", its stages still cross", quest.short_id, quest.file));
+            return Verdict::Refuse(Code::Instance, format!("{:x}:{} is a Story Manager instance with an alias its conditions pick: its runs and its stages are each seat's own under questStoryInstances \"seat\"", quest.short_id, quest.file));
         }
         if self.held(quest) {
             return Verdict::Held { first: false };
@@ -783,7 +785,7 @@ mod tests {
         // written, relayed or counted
         for word in [Word::Start, Word::Stop] {
             match runs.judge_caused(&[], &quest(LETTER_SM), word, Some(Cause::World), C1, 0) {
-                Verdict::Refuse(code, why) => assert_eq!((code, why.as_str()), (Code::Instance, "74a83:Skyrim.esm is a quest a Story Manager quest node names: its runs are each seat's own under questStoryInstances \"seat\", its stages still cross")),
+                Verdict::Refuse(code, why) => assert_eq!((code, why.as_str()), (Code::Instance, "74a83:Skyrim.esm is a Story Manager instance with an alias its conditions pick: its runs and its stages are each seat's own under questStoryInstances \"seat\"")),
                 other => panic!("not refused as an instance: {other:?}"),
             }
         }

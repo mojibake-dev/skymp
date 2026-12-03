@@ -4,6 +4,7 @@ import { logError, logTrace } from "../../logging";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { ActorValuesMessage, ActorValueBase, SkillProgress, LegendarySkill } from "../messages/actorValuesMessage";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
+import { namedPlayer } from "../../sync/figurePerks";
 
 // TESModPlatform.GetPlayerProgress' layout: xp, threshold, level, then per
 // skill its level, xp and threshold, then per skill its legendary count
@@ -62,6 +63,9 @@ export class ActorValuesService extends ClientListener {
     // CallNativeApi.cpp). The newest
     // record wins.
     private onActorValuesMessage(e: ConnectionMessage<ActorValuesMessage>) {
+        if (namedPlayer(e.message) !== undefined) {
+            return; // another player's, its figure's here (FigurePerksService)
+        }
         this.pending = e.message;
     }
 

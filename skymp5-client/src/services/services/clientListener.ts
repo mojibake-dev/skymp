@@ -327,6 +327,16 @@ declare module "skyrimPlatform" {
     // simulates, the relay's feed for a puppet (null: no sample, or a
     // platform without the step's detour)
     function getActorLocomotion(actorFormId: number): { speed: number; directionDeg: number; turnRateDeg: number; ageMs: number } | null;
+    function setPuppetDetection(actorFormId: number, level: number | null): boolean;
+    function getDetectionLevels(detectorFormIds: number[], targetFormIds: number[]): number[];
+    // a reference's collisions-disabled record flag: setCollision writes it,
+    // getCollision reads it (true: the reference collides)
+    function setCollision(refrFormId: number, collision: boolean): void;
+    function getCollision(refrFormId: number): boolean;
+    // a created reference this game's view placed as the server's copy, marked
+    // (true) or let go (false): the cell reset pass leaves a marked one
+    // unvisited (the platform's ResetVisit.h)
+    function setServerMirror(refrFormId: number, mirror: boolean): void;
     function getHighProcessActors(): number[];
     // the cells the actor's running package names as its
     // location, the game thread's latest snapshot (PuppetService's demote)
@@ -359,6 +369,16 @@ declare module "skyrimPlatform" {
     // presser's recorded inventory as [baseId, count, ...], which the scope
     // answers GetItemCount on the figure from
     function setActingPlayer(questId: number, stage: number, figureLocalId: number, serverId: number, ttlMs: number, items?: number[]): boolean;
+    // the turns owed to this game's graph on an object it owns, lowered by the ones
+    // settled with a jump (Definitions.txt); the turns still owed
+    function settleOwedTurns(formId: number, turns: number): number;
+    // another player's figure holds that player's perks (Definitions.txt,
+    // ADR-094): the list replaces the last one held for the figure at
+    // actorFormId; fresh when the figure is made or loaded anew, whatever the
+    // last list and this one hold is removed before this one is applied; []
+    // hands the id back to the engine. An older platform has none, and its use
+    // is guarded
+    function setFigurePerks(actorFormId: number, perks: number[], fresh?: boolean): boolean;
     // the relayed scope (Definitions.txt): a
     // relay's stage (0 to 65535), start (-1) or stop (-2) whose acting player
     // is this seat's own or unnamed, scoped at the relay with no swap; false,
@@ -382,6 +402,18 @@ declare module "skyrimPlatform" {
     // none, and its use is guarded
     function markQuestCause(questId: number, stage: number, cause: 'world' | 'seat', root: string, ttlMs: number): { marked: number | null; running: boolean; startsEnabled: boolean } | null;
     function setPlayerGlobals(globalFormIds: number[]): boolean;
+    // another player's own globals for its figure here (one value for each
+    // global the players keep), replaced whole at each call: inside that
+    // player's acting scope a script's GlobalVariable.GetValue of a player's
+    // own global answers from them. No game call; false for no figure
+    function setFigureGlobals(actorFormId: number, globalFormIds: number[], values: number[]): boolean;
+    // a cell this game hosts is handed the Calendar hour its last host left
+    // it: on the game's main thread the platform gives the hour to the
+    // engine as the cell's detach time and runs the engine's own reset pass
+    // on the attached cell, when the engine's own test answers that the
+    // cell is due (its hours test, or its zone's two answers). Queued from
+    // any context; false for an hour the engine would misread
+    function resetCellIfDue(cellFormId: number, leftHour: number): boolean;
     // rung 5, the ownership rule for the per-player quests (the server's
     // player-class quests, QuestStage 57's login `player`): this seat runs its
     // own player's, so the platform's SendEvent gate lets their scripts'
@@ -525,6 +557,16 @@ declare module "skyrimPlatform" {
     }
     function on(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle;
     function once(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle;
+    // an OnAnimationEvent the gate blanked on a world object another game
+    // runs, raised by this game's own player's graph: the object and the
+    // event's name. No game call in its handler; an older platform never
+    // raises it
+    interface HeardAnimationEvent {
+        refrId: number;
+        event: string;
+    }
+    function on(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle;
+    function once(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle;
     function setTriggerPresserRule(enabled: boolean): boolean;
     // the plan's 7.2(a): the gate's look switch, off by default in
     // the platform and acting only with the presser rule on, turned on by
@@ -729,6 +771,12 @@ declare module "skyrimPlatform" {
         factionId: number;
         days: number;
     }
+    // the engine's own SetEscaping ran with its escape set: the hold whose
+    // sentence this game's player left
+    interface EscapeEvent {
+        faction: Faction;
+        factionId: number;
+    }
     interface CrimeGoldEvent {
         faction: Faction;
         factionId: number;
@@ -744,6 +792,8 @@ declare module "skyrimPlatform" {
     }
     function on(eventName: 'arrest', callback: (event: ArrestEvent) => void): EventHandle;
     function once(eventName: 'arrest', callback: (event: ArrestEvent) => void): EventHandle;
+    function on(eventName: 'escape', callback: (event: EscapeEvent) => void): EventHandle;
+    function once(eventName: 'escape', callback: (event: EscapeEvent) => void): EventHandle;
     function on(eventName: 'servePrisonTime', callback: (event: ServePrisonTimeEvent) => void): EventHandle;
     function once(eventName: 'servePrisonTime', callback: (event: ServePrisonTimeEvent) => void): EventHandle;
     function on(eventName: 'crimeGold', callback: (event: CrimeGoldEvent) => void): EventHandle;

@@ -135,6 +135,11 @@ std::string SendTrigger(RE::TESObjectREFR* refr, std::string_view name,
 std::string ArmActivation(RE::TESObjectREFR* refr,
                           RE::TESObjectREFR* actionRef);
 
+// the scripts attached to a reference, counted under the VM's
+// attachedScriptsLock as ArmActivation counts them; 0 for none, a None
+// reference or no VM. The cap of an arm on the reference
+std::uint32_t ScriptsOn(RE::TESObjectREFR* refr);
+
 // SendObjectEvent(refr, event, actionRef, source, projectile, count, flags):
 // the one script channel's events. An act another seat made on a reference
 // this seat owns, sent to the reference's scripts alone and relayed to its
@@ -155,6 +160,16 @@ std::string SendObjectEvent(RE::TESObjectREFR* refr, std::int32_t event,
                             RE::TESObjectREFR* actionRef, RE::TESForm* source,
                             RE::TESForm* projectile, std::int32_t count,
                             std::int32_t flags);
+
+// SendHeardAnimation(refr, source, name): the channel's sixth event,
+// OnAnimationEvent(akSource, asEventName), sent as SendObjectEvent sends the
+// others: an animation event another player's own game heard from its
+// player's graph, which this game's script on `refr` registered for on that
+// player's figure, `source`. The same answer, refusals and acting scope; an
+// empty name is refused
+std::string SendHeardAnimation(RE::TESObjectREFR* refr,
+                               RE::TESObjectREFR* source,
+                               std::string_view name);
 
 // ADR-068 rung 5 (every seat reports a listed condition-read variable it
 // changes; a marked quest's scalar variables kept per player as

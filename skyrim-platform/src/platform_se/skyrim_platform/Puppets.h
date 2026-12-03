@@ -1,7 +1,9 @@
 #pragma once
 
+#include "PuppetDetection.h"
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -78,6 +80,21 @@ bool MovementSampled();
 void SetHighActors(std::vector<uint32_t> ids);
 std::vector<uint32_t> GetHighActors();
 
+// Other players' figures among the high-process actors (IsPlayerFigure),
+// each by its reference handle and where it stood, snapshotted beside the
+// high-process list on the game thread and read by the bark hook
+// (BarkTarget.h) on whatever thread speaks the bark: a handle, never a
+// pointer, so a reader resolves it and finds nothing for a figure gone
+struct FigureAt
+{
+  uint32_t handle = 0;
+  float x = 0.0f;
+  float y = 0.0f;
+  float z = 0.0f;
+};
+void SetFigures(std::vector<FigureAt> figures);
+std::vector<FigureAt> GetFigures();
+
 // ADR-035 point 8 as amended:
 // the cells
 // each high-process actor's running package names as its location, by
@@ -97,5 +114,23 @@ std::vector<uint32_t> GetPackageCells(uint32_t formId);
 
 // the two detours (Frida Gum replacements through FridaHookHandler::Replace,
 // the DamageActor hook's shape), AE only (ADR-025's 1.6.1170)
+// a puppet's detection of this game's
+// player as its host relayed it, written by the setPuppetDetection export on
+// the JS thread and read by the RequestDetectionLevel replacement on the
+// engine's job threads (FridaHooks.cpp), under the registry's lock; a level
+// of nothing forgets it, and a puppet's end here forgets it too (Set)
+void SetDetection(uint32_t formId, std::optional<int32_t> level);
+// whether the actor is a puppet here, and its relayed level if any, read
+// together under one lock
+struct DetectionRead
+{
+  bool isPuppet = false;
+  PuppetDetection::Relayed relayed;
+};
+DetectionRead ReadDetection(uint32_t formId);
+// every puppet's relayed level of this game's player, read under one lock (the
+// stealth eye's scan, FridaHooks.cpp)
+std::vector<int32_t> RelayedLevels();
+
 void InstallHooks();
 }

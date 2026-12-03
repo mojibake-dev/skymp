@@ -8,6 +8,7 @@
 #include "MpObjectReference.h"
 #include "NiPoint3.h"
 #include "PartOneListener.h"
+#include "ZoneLevel.h"
 #include "condition_functions/ConditionFunctionMap.h"
 #include "libespm/Loader.h"
 #include "papyrus-vm/VirtualMachine.h"
@@ -21,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <unordered_map>
@@ -174,6 +176,10 @@ public:
     uint32_t cellOrWorld, int16_t cellX, int16_t cellY);
 
   std::shared_ptr<std::vector<uint32_t>> GetAllForms(uint32_t modIndex);
+  // The ids of the loaded forms of one mod index, read afresh at each call
+  // (GetAllForms keeps its first answer): 0xff, the runtime forms, holds every
+  // player's actor, each loaded with its ChangeForm at the start
+  std::vector<uint32_t> LoadedFormIds(uint32_t modIndex) const;
 
   // See LookupFormById comment
   template <class F>
@@ -283,6 +289,11 @@ public:
   std::optional<uint32_t> CellOf(const MpObjectReference& ref) const;
   std::optional<uint32_t> CellOf(uint32_t cellOrWorld,
                                  const NiPoint3& pos) const;
+  // The encounter zone a game-file reference at `pos` in `cellOrWorld` rolls
+  // in: its placement's own (XEZN), else its cell's, else, outdoors, its
+  // worldspace's; none without one
+  std::optional<EncounterZoneLevels> EncounterZoneOf(
+    uint32_t refId, uint32_t cellOrWorld, const NiPoint3& pos) const;
   // The player actor whose game simulates the reference where it stands:
   // its cell's host, or the actor's follower in a cell nobody hosts, or
   // nullptr.
@@ -516,6 +527,12 @@ public:
   std::unordered_set<uint32_t> pendingDeaths;
   std::unordered_map<uint32_t, std::map<uint32_t, float>>
     activationChildsByActivationParent;
+  // the references a world object's script activates through its own object
+  // properties (a pillar puzzle lever's success and failure targets), keyed
+  // by the object: no XAPR names the object, so neither the engine nor the
+  // server fires them with its activation; only the script does, on the game
+  // running it, and that game's report of one is a link the server knows
+  std::unordered_map<uint32_t, std::set<uint32_t>> scriptActivationLinks;
   std::vector<std::optional<std::chrono::system_clock::time_point>>
     lastMovUpdateByIdx;
 

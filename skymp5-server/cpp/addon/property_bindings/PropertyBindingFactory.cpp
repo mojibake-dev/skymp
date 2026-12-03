@@ -9,8 +9,10 @@
 #include "BodyRestBinding.h"
 #include "CellFollowsBinding.h"
 #include "CellHostsBinding.h"
+#include "CellLeftHoursBinding.h"
 #include "ChangeFormRecordBinding.h"
 #include "ConsoleCommandsAllowedBinding.h"
+#include "CrimeRecordBinding.h"
 #include "CustomPropertyBinding.h"
 #include "EquipmentBinding.h"
 #include "GameTimeBinding.h"
@@ -43,6 +45,7 @@
 #include "StreamCountersBinding.h"
 #include "TemplateChainBinding.h"
 #include "TypeBinding.h"
+#include "WorldFormsBinding.h"
 #include "WorldGlobalsBinding.h"
 #include "WorldOrCellDescBinding.h"
 
@@ -88,6 +91,7 @@ PropertyBindingFactory::CreateStandardPropertyBindings()
   result["respawnPercentages"] = std::make_shared<RespawnPercentagesBinding>();
   result["runningEffects"] = std::make_shared<RunningEffectsBinding>();
   result["shouts"] = std::make_shared<ShoutsBinding>();
+  result["crimeRecord"] = std::make_shared<CrimeRecordBinding>();
   // ADR-068 rung 4: the journal's world globals and alias fills
   result["worldGlobals"] = std::make_shared<WorldGlobalsBinding>();
   result["aliasFills"] = std::make_shared<AliasFillsBinding>();
@@ -99,6 +103,10 @@ PropertyBindingFactory::CreateStandardPropertyBindings()
   result["questRuns"] = std::make_shared<QuestRunsBinding>();
   result["questStages"] = std::make_shared<QuestStagesBinding>();
   result["scriptVariables"] = std::make_shared<ScriptVariablesBinding>();
+  // the journal's kept writes to forms nobody owns
+  result["worldForms"] = std::make_shared<WorldFormsBinding>();
+  // the journal's kept hours at which unhosted cells were left
+  result["cellLeftHours"] = std::make_shared<CellLeftHoursBinding>();
   return result;
 }
 

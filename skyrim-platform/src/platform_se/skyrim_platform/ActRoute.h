@@ -18,7 +18,15 @@
 // any state or action row whose owner is asked) takes the same route when
 // its subject, its self or its first argument, is the acting player's
 // figure here: a player's own game owns that player, so the call never runs
-// on the figure. On any other subject such a row runs here.
+// on the figure. On any other subject such a row runs here, with one
+// exception: a script's Activate of a reference with the acting player's
+// figure as the activator and default processing only is the engine's own
+// use of that reference by the player's body (a furniture's seat), which is
+// that player's own game's too. It takes the same route, its self the
+// reference, and the server runs it as that player's own use. A write to a
+// player's own global (GlobalVariable.SetValue on one of the server's listed
+// globals) takes the same route as well: the value is the acting player's,
+// which that player's own game holds and reports.
 namespace ActRoute {
 
 enum class Route
@@ -39,14 +47,64 @@ struct Facts
   bool otherPlayerActs = false;
   // the scope's root is a press or an entry this game runs for its presser
   bool pressRoot = false;
+  // the call is ObjectReference.Activate with default processing only, and
+  // its activator is the acting player's figure here: the engine's own use
+  // of the subject (a furniture's seat) by that player
+  bool usesAsActingPlayer = false;
+  // the call is GlobalVariable.SetValue on a player's own global (the
+  // server's list, ActingScope::PlayerGlobals): the acting player's value,
+  // which that player's own game holds
+  bool ownGlobal = false;
 };
 
 inline Route Of(const Facts& f)
 {
-  if ((!f.actingSeatAlone && !f.onActingPlayer) || !f.otherPlayerActs) {
+  if ((!f.actingSeatAlone && !f.onActingPlayer && !f.usesAsActingPlayer &&
+       !f.ownGlobal) ||
+      !f.otherPlayerActs) {
     return Route::kRun;
   }
   return f.pressRoot ? Route::kForward : Route::kSkip;
+}
+
+// Whether a script's registration for an animation event on the acting
+// player's figure (Form.RegisterForAnimationEvent, and its unregistration)
+// is also sent for that player's own game to make. The figure's graph here
+// follows the player and raises none of its own animation's events, so a
+// registration on it alone hears nothing: the event comes from the player's
+// own game's graph. From a press or an entry this game runs for that player
+// the player's game never ran the script, so the registration goes to it;
+// from a stage that game set it ran the same script and registered itself.
+// The call runs here as written either way.
+inline bool ForwardsListen(bool otherPlayerActs, bool pressRoot)
+{
+  return otherPlayerActs && pressRoot;
+}
+
+// Whether an OnAnimationEvent the Papyrus event gate blanks is reported to
+// the server as heard: one to a world object in a cell this game does not
+// host, whose source is this game's own player. The object's script runs on
+// the cell's host and registered for the event on this player (the host
+// forwarded that registration, ForwardsListen, and this game made it), and
+// this player's graph is the only one that raises it. An event this game's
+// own script takes, another actor's, and one to a quest's, an effect's or
+// an actor's script are not: their scripts' games hear their own.
+inline bool ReportsHeard(bool worldObject, bool hostedHere, bool fromOwnPlayer)
+{
+  return worldObject && !hostedHere && fromOwnPlayer;
+}
+
+// Whether a script's read of a global (GlobalVariable.GetValue) answers the
+// acting player's value in place of this game's own: a player's own global
+// (a shout's count of words found, a progress value) read inside another
+// player's acting scope. Each game's engine holds one value of a global, its
+// own player's, so the script this game runs for the acting player would
+// read this game's player's. The acting player's values reach this game with
+// its figure (ActingScope::FigureGlobals), and the read answers from them.
+// Any other global, and any read outside such a scope, is this game's own.
+inline bool ReadsActingPlayers(bool otherPlayerActs, bool ownGlobal)
+{
+  return otherPlayerActs && ownGlobal;
 }
 
 // The self a forwarded act names: the player (0x14, which the server reads

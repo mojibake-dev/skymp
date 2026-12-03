@@ -18,6 +18,7 @@
 #include "MpChangeForms.h"
 #include "MsgType.h"
 #include "PerkStateMessage.h"
+#include "PlayerGlobalsMessage.h"
 #include "ServerState.h"
 #include "SpSnippet.h"
 #include "SpSnippetFunctionGen.h"
@@ -135,6 +136,8 @@ struct MpActor::Impl
   uint32_t hostedEmotionValue = 0;
   // the host's running effects with a look
   std::vector<uint32_t> hostedEffects;
+  // the host's detection of each player (SetHostedDetects)
+  std::vector<std::pair<uint32_t, int32_t>> hostedDetects;
   bool isBlockActive = false;
   std::chrono::steady_clock::time_point lastAttributesUpdateTimePoint;
   std::vector<std::pair<uint32_t, std::chrono::steady_clock::time_point>>
@@ -494,6 +497,22 @@ bool MpActor::SetHostedEffects(const std::vector<uint32_t>& effects)
 const std::vector<uint32_t>& MpActor::GetHostedEffects() const
 {
   return pImpl->hostedEffects;
+}
+
+void MpActor::SetHostedDetects(
+  std::vector<std::pair<uint32_t, int32_t>> detects)
+{
+  pImpl->hostedDetects = std::move(detects);
+}
+
+int32_t MpActor::HostedDetectionOf(uint32_t player) const
+{
+  for (const auto& [who, level] : pImpl->hostedDetects) {
+    if (who == player) {
+      return level;
+    }
+  }
+  return -1000;
 }
 
 void MpActor::SendHostedEffectsTo(MpActor& listener)
@@ -2063,18 +2082,33 @@ bool MpActor::AddJailBelonging(const Inventory::Entry& entry)
   return true;
 }
 
+uint32_t MpActor::TakeJailBelonging(const Inventory::Entry& entry)
+{
+  const auto& record = ChangeForm().crimeRecord;
+  if (!record || !record->jail || entry.count == 0) {
+    return 0;
+  }
+  uint32_t own = 0;
+  for (const auto& e : record->jail->belongings.entries) {
+    if (e.EqualExceptCount(entry)) {
+      own += e.count;
+    }
+  }
+  const uint32_t off = std::min(own, entry.count);
+  if (off == 0) {
+    return 0;
+  }
+  EditChangeForm([&](MpChangeForm& changeForm) {
+    Inventory::Entry taken = entry;
+    taken.count = off;
+    changeForm.crimeRecord->jail->belongings.RemoveItems({ taken });
+  });
+  return off;
+}
+
 void MpActor::OpenArrestWindow(ArrestWindow window)
 {
   pImpl->arrestWindow = std::move(window);
-}
-
-MpActor::ArrestWindow* MpActor::EditArrestWindow()
-{
-  if (!pImpl->arrestWindow ||
-      std::chrono::steady_clock::now() > pImpl->arrestWindow->until) {
-    return nullptr;
-  }
-  return &*pImpl->arrestWindow;
 }
 
 const MpActor::ArrestWindow* MpActor::GetArrestWindow() const
@@ -2198,6 +2232,12 @@ bool MpActor::SetPlayerGlobals(std::vector<PlayerGlobal> globals)
   EditChangeForm([&](MpChangeForm& changeForm) {
     changeForm.playerGlobals = std::move(globals);
   });
+  for (MpObjectReference* listener : GetListeners()) {
+    MpActor* viewer = listener ? listener->AsActor() : nullptr;
+    if (viewer && viewer != this) {
+      SendFigureGlobalsTo(*viewer);
+    }
+  }
   return true;
 }
 
@@ -2208,12 +2248,23 @@ std::optional<ActorValueRecord> MpActor::GetActorValueRecord() const
 
 bool MpActor::SetActorValueRecord(ActorValueRecord record)
 {
-  if (GetActorValueRecord() == record) {
+  const auto had = GetActorValueRecord();
+  if (had == record) {
     return false;
   }
+  const bool perks = !had || had->perks != record.perks;
+  const bool values = !had || had->bases != record.bases;
   EditChangeForm([&](MpChangeForm& changeForm) {
     changeForm.actorValueRecord = std::move(record);
   });
+  if (perks || values) {
+    for (MpObjectReference* listener : GetListeners()) {
+      MpActor* viewer = listener ? listener->AsActor() : nullptr;
+      if (viewer && viewer != this) {
+        SendFigureStateTo(*viewer, perks, values);
+      }
+    }
+  }
   return true;
 }
 
@@ -2319,27 +2370,89 @@ std::optional<float> MpActor::GetRecordedActorValueBase(uint8_t av) const
   return std::nullopt;
 }
 
+namespace {
+ActorValuesMessage ActorValuesOf(const ActorValueRecord& record)
+{
+  ActorValuesMessage message;
+  for (const auto& [av, base] : record.bases) {
+    message.bases.push_back(ActorValuesMessage::Base{ av, base });
+  }
+  for (const auto& skill : record.skills) {
+    message.skills.push_back(ActorValuesMessage::Skill{
+      skill.skill, skill.level, skill.xp, skill.threshold });
+  }
+  message.xp = record.xp;
+  message.threshold = record.threshold;
+  message.level = record.level;
+  for (const auto& [skill, count] : record.legendary) {
+    message.legendary.push_back(ActorValuesMessage::Legendary{ skill, count });
+  }
+  return message;
+}
+}
+
 void MpActor::SendActorValueRecord()
 {
   const auto record = GetActorValueRecord();
   if (!record) {
     return;
   }
-  ActorValuesMessage message;
-  for (const auto& [av, base] : record->bases) {
-    message.bases.push_back(ActorValuesMessage::Base{ av, base });
+  SendToUser(ActorValuesOf(*record), true);
+}
+
+void MpActor::SendFigureStateTo(MpActor& listener, bool perks, bool values)
+{
+  const auto record = GetActorValueRecord();
+  if (!record) {
+    return;
   }
-  for (const auto& skill : record->skills) {
-    message.skills.push_back(ActorValuesMessage::Skill{
-      skill.skill, skill.level, skill.xp, skill.threshold });
+  auto* worldState = GetParent();
+  perks = perks && worldState && worldState->perksEnabled;
+  if (perks) {
+    PerkStateMessage message;
+    message.perks = record->perks;
+    message.actor = GetFormId();
+    listener.SendToUser(message, true);
   }
-  message.xp = record->xp;
-  message.threshold = record->threshold;
-  message.level = record->level;
-  for (const auto& [skill, count] : record->legendary) {
-    message.legendary.push_back(ActorValuesMessage::Legendary{ skill, count });
+  if (values) {
+    auto message = ActorValuesOf(*record);
+    message.actor = GetFormId();
+    listener.SendToUser(message, true);
   }
-  SendToUser(message, true);
+  if (perks || values) {
+    spdlog::info("[verb:the-player] {:x}'s {} sent to {:x}'s game for its "
+                 "figure: {} perk(s), {} base(s)",
+                 GetFormId(),
+                 perks && values ? "perks and actor values"
+                   : perks       ? "perks"
+                                 : "actor values",
+                 listener.GetFormId(), record->perks.size(),
+                 record->bases.size());
+  }
+}
+
+void MpActor::SendFigureGlobalsTo(MpActor& listener)
+{
+  auto* worldState = GetParent();
+  if (!IsCreatedAsPlayer() || !worldState) {
+    return;
+  }
+  // a player with none recorded is named too, with no value: the listener's
+  // game then knows the figure's player keeps the game files' values
+  PlayerGlobalsMessage message;
+  message.actor = GetFormId();
+  for (const auto& global : GetPlayerGlobals()) {
+    try {
+      message.values.push_back(
+        { global.global.ToFormId(worldState->espmFiles), global.value });
+    } catch (const std::exception&) {
+      // a recorded global whose plugin this load order lacks
+    }
+  }
+  listener.SendToUser(message, true);
+  spdlog::info("[verb:player-globals] {:x}'s own globals sent to {:x}'s game "
+               "for its figure: {} value(s)",
+               GetFormId(), listener.GetFormId(), message.values.size());
 }
 
 bool MpActor::HasPerk(uint32_t perk) const
@@ -2925,7 +3038,16 @@ void MpActor::EnsureTemplateChainEvaluated(espm::Loader& loader,
   // player whose arrival loads the actor, set around the fate pass's chunk
   // loads; none, the old rule's roll (0: every entry allowed)
   const std::optional<uint16_t> fateLevel = worldState->fateLoaderLevel;
-  const uint32_t kPcLevel = fateLevel.value_or(0);
+  // a game-file placement rolls at its encounter zone's level for that
+  // level, as the engine's GetCalcLevel (20205) does through the zone
+  // (fn 18198)
+  const auto zone = fateLevel && GetFormId() < 0xff000000
+    ? worldState->EncounterZoneOf(
+        GetFormId(), GetCellOrWorld().ToFormId(worldState->espmFiles),
+        GetPos())
+    : std::nullopt;
+  const uint32_t kPcLevel =
+    fateLevel ? (zone ? ZoneRollLevel(*fateLevel, *zone) : *fateLevel) : 0;
 
   auto baseId = GetBaseId();
   if (baseId == 0x7 || baseId == 0) {
@@ -3622,6 +3744,15 @@ void MpActor::NoteReanimateAccepted(std::chrono::steady_clock::time_point at,
   pImpl->reanimateAcceptedAt = at;
   pImpl->reanimateSpell = spell;
   pImpl->reanimateCaster = caster;
+  // the held change-form record describes the corpse this raise ends, as a
+  // stand-up's does: served to a later arrival or at a cell's load it would
+  // lay a corpse over the raised body, and a watching game whose lay is
+  // refused takes each serve as a fresh try
+  if (ChangeForm().changeFormRecord.has_value()) {
+    SetChangeFormRecord(std::nullopt);
+    spdlog::info("[verb:npc-fate] {:x} raised: the body's record dropped",
+                 GetFormId());
+  }
 }
 
 uint32_t MpActor::ReanimateAcceptedSpell() const

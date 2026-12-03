@@ -379,6 +379,12 @@ void PacketParser::TransformPacketIntoAction(Networking::UserId userId,
         actionListener.OnCrimeGold(rawMsgData, *message);
         return;
       }
+      case MsgType::JailEscape: {
+        auto message =
+          reinterpret_cast<JailEscapeMessage*>(result->message.get());
+        actionListener.OnJailEscape(rawMsgData, *message);
+        return;
+      }
       default: {
         spdlog::error("PacketParser.cpp doesn't implement MsgType {}",
                       static_cast<int64_t>(result->msgType));

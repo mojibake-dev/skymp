@@ -30,6 +30,13 @@ Napi::Value SetPuppetLocomotion(const Napi::CallbackInfo& info);
 // own speed, move direction and turn rate as the movement step left them
 // (Puppets.h), {speed, directionDeg, turnRateDeg, ageMs} or null
 Napi::Value GetActorLocomotion(const Napi::CallbackInfo& info);
+// setPuppetDetection(actorFormId, level):
+// a puppet's detection of this game's player as its host relayed it, which
+// RequestDetectionLevel answers from then on; null forgets it
+Napi::Value SetPuppetDetection(const Napi::CallbackInfo& info);
+// getDetectionLevels(detectorFormIds, targetFormIds): each detector's level of
+// each target as this game's engine holds it, row by detector
+Napi::Value GetDetectionLevels(const Napi::CallbackInfo& info);
 // getHighProcessActors(): the engine's high-process actors by form id, the
 // game thread's latest snapshot (Puppets.h)
 Napi::Value GetHighProcessActors(const Napi::CallbackInfo& info);
@@ -45,6 +52,20 @@ Napi::Value GetPackageDestinationCells(const Napi::CallbackInfo& info);
 Napi::Value SetHosted(const Napi::CallbackInfo& info);
 // isHosted(actorFormId): whether the set holds the actor
 Napi::Value IsHosted(const Napi::CallbackInfo& info);
+// ADR-094: setFigurePerks(actorFormId, perks, fresh), another player's
+// figure's perks, its player's (FigurePerks.h): the list noted on the JS
+// thread; on the game thread the perks looked up and held for HasPerk, and
+// each perk's entries applied to the figure or removed from it by the
+// engine's own BGSPerkEntry::ApplyPerkEntry and RemovePerkEntry, a quest
+// stage's and the five that apply a spell left out. `fresh` when the
+// figure's process table was just rebuilt from its base, so every perk is
+// applied again. False for 0 and for the player's own id
+Napi::Value SetFigurePerks(const Napi::CallbackInfo& info);
+// settleOwedTurns(formId, turns): the client's word that `turns` of the turns
+// owed to this game's graph on a world object it owns will not be played
+// there (ScriptNatives::SettleOwedTurns); the turns still owed. The JS thread
+// alone, no game call. 0 for an object owed none
+Napi::Value SettleOwedTurns(const Napi::CallbackInfo& info);
 // ADR-068 rung 5 (the acting scope, ActingScope.h):
 // setActingPlayer(questId, stage, figureLocalId, serverId, ttlMs), the acting
 // player of a relayed stage (0 to 65535), start (-1), stop (-2) or trigger
@@ -96,6 +117,12 @@ Napi::Value MarkQuestCause(const Napi::CallbackInfo& info);
 // GlobalVariable.SetValue on one is skipped. The JS thread alone, no game
 // call; true when stored
 Napi::Value SetPlayerGlobals(const Napi::CallbackInfo& info);
+// setFigureGlobals(actorFormId, globalFormIds, values): another player's own
+// globals for its figure here, replaced whole; a scoped stack's
+// GlobalVariable.GetValue of a player's own global answers from them. The JS
+// thread alone, no game call; false for no figure (0 or 0x14) or two lists
+// of different lengths
+Napi::Value SetFigureGlobals(const Napi::CallbackInfo& info);
 // setPlayerQuests(questFormIds): the per-player quests (the server's derived
 // playerQuests), replaced whole; the Papyrus event gate passes an event to
 // such a quest's own scripts and its aliases' scripts on every seat, for its
@@ -335,6 +362,24 @@ Napi::Value RefreshContainerMenu(const Napi::CallbackInfo& info);
 // consumeActivatePress() marks the current E press's held action done, so
 // the engine's own release activates nothing (one activation per claim)
 Napi::Value ConsumeActivatePress(const Napi::CallbackInfo& info);
+// takeForceGreetStarts() answers the
+// form ids of the actors whose force-greet started on this game since the
+// last take, oldest first (the force-greet hook, Hooks.cpp), and empties
+// them
+Napi::Value TakeForceGreetStarts(const Napi::CallbackInfo& info);
+// takeCrimeWitnesses(candidateFormIds) answers, from the last scan after the
+// frame's AI update (CrimeClaim.h), the copies to claim as witnesses of this
+// game's player's crime (each crime once) or as guards that would arrest this
+// game's wanted player on sight (once until the guard's test answers no),
+// and the candidates still reacting (a crime held, a steal warning or an
+// alarm package run), as { claim, holding }, and queues a new scan of the
+// candidates
+Napi::Value TakeCrimeWitnesses(const Napi::CallbackInfo& info);
+// forceGreetReach(packageId) answers how near a player must stand to the
+// actor for that package to force-greet the player (ForceGreet::Reach): the
+// nearest of its places near the player when its procedure tree holds a
+// ForceGreet procedure; 0 for any other package or an unknown id
+Napi::Value ForceGreetReach(const Napi::CallbackInfo& info);
 // ADR-050 decision 2, deaths by the engine:
 // damageActor(actorFormId, health, attackerFormId, killMove): the server's
 // cause applied to an actor this game simulates on the game thread, through
@@ -380,6 +425,18 @@ Napi::Value LinkedDoorOf(const Napi::CallbackInfo& info);
 // door stands in by its position against these squares
 Napi::Value PollCellGrids(const Napi::CallbackInfo& info);
 Napi::Value CellGridOf(const Napi::CallbackInfo& info);
+// resetCellIfDue(cellFormId, leftHour): a cell's reset is its host's
+// engine's (ADR-063). The cell this game hosts is given the Calendar hour
+// its last host left it and passed by the engine's own reset pass, on the
+// game's main thread (one task per call). The engine is asked first whether
+// the cell is due (its own hours test for a cell with no encounter zone, its
+// zone's two answers for a cell in one), and only on its yes is the cell
+// given the hour as its detach time and passed, since the pass resets the
+// cell's actors whether or not the cell is due; a zone whose own detach time
+// is older is given the hour. A cell that is not attached here is left alone.
+// True when queued; false for a cell of 0, an hour of 0 (no detach time to the
+// engine) or 0xFFFFFFFF (its forced mark), or with no task interface
+Napi::Value ResetCellIfDue(const Napi::CallbackInfo& info);
 
 inline void Register(Napi::Env env, Napi::Object& exports)
 {
@@ -402,6 +459,12 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("setPuppetLocomotion",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetPuppetLocomotion)));
+  exports.Set("setPuppetDetection",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetPuppetDetection)));
+  exports.Set("getDetectionLevels",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(GetDetectionLevels)));
   exports.Set("getActorLocomotion",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(GetActorLocomotion)));
@@ -411,6 +474,12 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "isHosted",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(IsHosted)));
+  exports.Set(
+    "setFigurePerks",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetFigurePerks)));
+  exports.Set(
+    "settleOwedTurns",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(SettleOwedTurns)));
   exports.Set(
     "setActingPlayer",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetActingPlayer)));
@@ -429,6 +498,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "setPlayerGlobals",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPlayerGlobals)));
+  exports.Set(
+    "setFigureGlobals",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetFigureGlobals)));
   exports.Set(
     "setPlayerQuests",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPlayerQuests)));
@@ -532,6 +604,15 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("consumeActivatePress",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(ConsumeActivatePress)));
+  exports.Set("takeForceGreetStarts",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(TakeForceGreetStarts)));
+  exports.Set("takeCrimeWitnesses",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(TakeCrimeWitnesses)));
+  exports.Set(
+    "forceGreetReach",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(ForceGreetReach)));
   exports.Set(
     "damageActor",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(DamageActor)));
@@ -559,5 +640,8 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "cellGridOf",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(CellGridOf)));
+  exports.Set(
+    "resetCellIfDue",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(ResetCellIfDue)));
 }
 }

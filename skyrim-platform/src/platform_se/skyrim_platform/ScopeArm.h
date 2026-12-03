@@ -1,0 +1,49 @@
+#pragma once
+#include <cstdint>
+
+// The rules of the acting scope's tables (ActingScope.h). Std only, so the
+// server's unit build reaches them by path, as OwnedObjectTest.cpp reaches
+// OwnedObject.h.
+namespace ScopeArm {
+
+// Whether an ObjectReference.Activate a scoped stack calls carries its scope
+// to the activated reference. The OnActivate such a call raises runs on
+// stacks rooted at the activated reference, which join no arm of the calling
+// script's: a script run for the player who pressed its object would hand
+// the press to a second object whose script reads this game's own player.
+// So an activation with its script events (abDefaultProcessingOnly false)
+// arms the activated reference for the scope's player when it has scripts
+// to run them. A default-processing-only activation raises no script event,
+// and an actor's scripts run where the actor is simulated: neither carries.
+inline bool Carries(bool defaultProcessingOnly, bool actor,
+                    std::uint32_t scripts)
+{
+  return !defaultProcessingOnly && !actor && scripts > 0;
+}
+
+// Whether a subject's live arm ends at an event sent to the subject for
+// `presser`. An arm stands open for a window so the stacks its own event
+// starts can join it at their first native call, and a handler that makes no
+// call (a script in a state whose handlers are empty) leaves its join unused.
+// An event for another presser inside that window starts stacks that are
+// that presser's: this game's own player entering a trigger a moment after
+// another player's relayed leave of it would run its handler, and the update
+// loop the handler registers, as that other player. So the arm made for
+// `armFigure` ends at an event whose presser is anyone else.
+inline bool EndsAt(std::uint32_t armFigure, std::uint32_t presser)
+{
+  return armFigure != presser;
+}
+
+// When a joined stack's scope lapses: `idleMs` after the stack last read it.
+// A stack reads its scope at every native call, so one that runs for a whole
+// stay inside a trigger (a loop that waits between its passes) keeps its
+// player to its end, and a finished stack's entry goes idleMs after its last
+// call. `joinedMs` is when the stack joined.
+inline std::uint64_t LapsesAt(std::uint64_t joinedMs, std::uint64_t readMs,
+                              std::uint64_t idleMs)
+{
+  return (readMs > joinedMs ? readMs : joinedMs) + idleMs;
+}
+
+}

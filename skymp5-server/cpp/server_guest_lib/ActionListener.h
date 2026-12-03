@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -167,6 +168,20 @@ public:
   void CheckWordWallArm(const RawMessageData& rawMsgData, MpActor& actor);
   // the player's disconnect (PartOne): the arm ends with the connection
   void ForgetWordWallArm(uint32_t actorId);
+  // a word wall teaches each player once: a player who lacks
+  // a wall's word at a wall that has fired gets the wall's player-decided
+  // state put back on the owner's copy, then its walk-up raised there
+  // `again`: the cell's new host hears it for a player still inside, the
+  // put-back only while the record still shows the wall fired
+  void OverrideFiredWall(MpActor& player, MpObjectReference& trigger,
+                         bool again = false);
+  // a player's walk-in at a fired wall ends when it is out of the wall's
+  // trigger; its next walk-in puts the wall back again
+  void CheckWallOverrides(MpActor& actor);
+  // a cell's grant to a new host (PartOne's host decisions, after the grant's
+  // word): each player inside a fired wall's trigger there who lacks its word
+  // has the wall put back on the new host's copy and its walk-up raised there
+  void OnCellGranted(uint32_t cell);
 
   // ADR-059 decision 3: a world object's
   // animation event its owner reports (a game-file reference that is no
@@ -300,6 +315,10 @@ public:
                         const ArrestMessage& msg);
   virtual void OnCrimeGold(const RawMessageData& rawMsgData,
                            const CrimeGoldMessage& msg);
+  // The escape a prisoner's own game ran, which ends that hold's term on the
+  // record (PartOne::OnJailEscape)
+  virtual void OnJailEscape(const RawMessageData& rawMsgData,
+                            const JailEscapeMessage& msg);
 
   // M4: a linked activation the cell's host
   // reports (a reference that is no actor activating the reference whose
@@ -544,6 +563,9 @@ public:
   // `worldGlobals` is off
   void SendAliasFills(MpActor& actor);
   void SendWorldGlobals(MpActor& actor);
+  // the world's kept writes to forms nobody owns (a faction's relation, an
+  // actor base's essential flag), each as its native, after a login
+  void SendWorldForms(MpActor& actor);
   // the listed cure spells (PartOne::CureSpells) removed
   // from the player's game at its login and every minute after, by the
   // engine's own RemoveSpell; the minute chain stops when the actor has no
@@ -652,6 +674,23 @@ private:
                             MsgType msgType = MsgType::Invalid);
 
   std::deque<RecentActivation> recentActivations;
+  // the animation events a player's own game was told to listen for on a
+  // reference: a script's RegisterForAnimationEvent on that player, which the
+  // script's owner forwarded and the server served to the player's game
+  // (OnScriptCall), by the reference and the player, each event's name in
+  // lower case; an UnregisterForAnimationEvent takes its name off. A heard
+  // event (ObjectAnimation's `heard`) is taken from that player for those
+  // names alone (wire-rules object_animation). Runtime only, bounded
+  // (kListensHeld references and kListenNames names each)
+  std::unordered_map<uint64_t, std::set<std::string>> servedListens;
+  void NoteListen(uint32_t reference, uint32_t player, const std::string& name,
+                  bool listen);
+  // a player's press of a scripted world object the server relayed to the
+  // object's owner, by the object and the presser, to when (MonotonicMs): a
+  // shown frame is taken from that presser alone for a while after
+  // (wire-rules natives PRESS_FRAME_MS; OnScriptCall). Runtime only, bounded
+  // (kPressesHeld, the oldest dropped)
+  std::unordered_map<uint64_t, uint64_t> relayedPresses;
   // a trap's setter by its reference: the player whose report took it from
   // rest, until a report takes it from rest again
   std::unordered_map<uint32_t, uint32_t> trapSetters;
@@ -781,6 +820,10 @@ private:
     float innerRadius = 0.f;
   };
   std::unordered_map<uint32_t, WordWallArm> wordWallArms;
+  // the word walls whose player-decided state each player has had
+  // put back on the owner's copy (OverrideFiredWall), by actor and trigger
+  // form id, once a player and wall; ended with the arm at the disconnect
+  std::set<std::pair<uint32_t, uint32_t>> wallOverridesSent;
 
   // TODO: inverse dependency
   std::shared_ptr<CraftService> craftService;

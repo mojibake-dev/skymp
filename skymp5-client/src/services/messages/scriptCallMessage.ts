@@ -59,4 +59,10 @@ export interface ScriptCallMessage {
     cause?: { kind: number; form: number; n: number };
     acting?: number;
     answer?: SpSnippetArgument;
+    // since SCHEMA_VERSION 80: on a call this game reports for a relayed
+    // animation its own copy played, on a world object another game owns
+    // that this game's own player pressed: the copy's animation graph state
+    // after the play (TESModPlatform.SerializeGraphState's frame as lowercase
+    // hex), for the object's owner; absent on every other call
+    graph?: string;
 }

@@ -38,6 +38,7 @@ import { LockPromptMessage } from "../messages/lockPromptMessage";
 import { RelayedActivationMessage } from "../messages/relayedActivationMessage";
 import { ObjectAnimationMessage } from "../messages/objectAnimationMessage";
 import { SetWeatherMessage } from "../messages/setWeatherMessage";
+import { JailTermMessage } from "../messages/jailTermMessage";
 import { PerkStateMessage } from "../messages/perkStateMessage";
 import { ActorJumpMessage } from "../messages/actorJumpMessage";
 import { SpSnippetMessage } from "../messages/spSnippetMessage";
@@ -66,6 +67,7 @@ import { ChangeFormAckMessage } from "../messages/changeFormAckMessage";
 import { ChangeFormApplyMessage } from "../messages/changeFormApplyMessage";
 import { DestructionStageMessage } from "../messages/destructionStageMessage";
 import { ScriptStateApplyMessage } from "../messages/scriptStateApplyMessage";
+import { ScriptStateOverrideMessage } from "../messages/scriptStateOverrideMessage";
 import { AliasFillMessage } from "../messages/aliasFillMessage";
 import { WorldGlobalMessage } from "../messages/worldGlobalMessage";
 import { ScriptVariablesMessage } from "../messages/scriptVariablesMessage";
@@ -128,12 +130,16 @@ type EventTypes = {
     'relayedActivationMessage': [ConnectionMessage<RelayedActivationMessage>],
     'objectAnimationMessage': [ConnectionMessage<ObjectAnimationMessage>],
     'setWeatherMessage': [ConnectionMessage<SetWeatherMessage>],
+    'jailTermMessage': [ConnectionMessage<JailTermMessage>],
     'perkStateMessage': [ConnectionMessage<PerkStateMessage>],
     'actorJumpMessage': [ConnectionMessage<ActorJumpMessage>],
     'hostGrantMessage': [ConnectionMessage<HostGrantMessage>],
     'actorFateMessage': [ConnectionMessage<ActorFateMessage>],
     // HostService's grant or release of a cell, for PuppetService
     'cellHostChanged': [{ cell: number; hosted: boolean }],
+    // RemoteServer: this connection's own login spawn has put the player at the record's spot (its re-sent move came
+    // within reach, or the save load it ran is in the world), so a move this game's engine makes after it stands
+    'ownSpawnSettled': [{ how: "moved" | "loaded" }],
     // PuppetService's stop of a scene the engine played here on a host's puppet, for QuestStageService (the engine's stop of its quest that follows is this seat's own)
     'puppetSceneStopped': [{ quest: number; scene: number }],
     'hostReleaseMessage': [ConnectionMessage<HostReleaseMessage>],
@@ -144,6 +150,7 @@ type EventTypes = {
     'destructionStageMessage': [ConnectionMessage<DestructionStageMessage>],
     // ADR-068 amendment A (rung 3): a script record served ahead of a grant or behind a create word (ScriptStateService)
     'scriptStateApplyMessage': [ConnectionMessage<ScriptStateApplyMessage>],
+    'scriptStateOverrideMessage': [ConnectionMessage<ScriptStateOverrideMessage>],
     // ADR-068 rung 4 (the state rows): an alias's fill relayed or served (AliasFillService)
     'aliasFillMessage': [ConnectionMessage<AliasFillMessage>],
     // the same rung: the world's globals, a stream word, a relay or a login's serve (WorldGlobalService)

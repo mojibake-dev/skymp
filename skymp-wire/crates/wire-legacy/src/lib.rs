@@ -137,6 +137,9 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("SpSnippet", "acting"),
     ("SpSnippet", "question"),
     ("SpSnippet", "answer"),
+    // a shown frame, the graph state another game's copy held after a
+    // relayed animation (SCHEMA_VERSION 80)
+    ("SpSnippet", "graph"),
     // the summon's bind, its caster alone (SCHEMA_VERSION 57)
     ("CreateActorProps", "ownLocal"),
     // the summon's arrival art for its watchers (SCHEMA_VERSION 59)
@@ -181,10 +184,12 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     ("CrimeGold", "paidGold"),
     // a movement sample's turn rate (SCHEMA_VERSION 70)
     ("MovementData", "turnRate"),
-    // a hit's engine damage (SCHEMA_VERSION 71)
+    // a hit's engine damage (SCHEMA_VERSION 74)
     ("HitData", "damage"),
-    // the share of a hit its engine saw blocked (SCHEMA_VERSION 72)
+    // the share of a hit its engine saw blocked (SCHEMA_VERSION 75)
     ("HitData", "blockedShare"),
+    // a movement sample's collisions-disabled flag (SCHEMA_VERSION 81)
+    ("MovementData", "collisionsDisabled"),
 ];
 
 /// The deserializer for a field in LEGACY_ABSENT: an optional reads as none,

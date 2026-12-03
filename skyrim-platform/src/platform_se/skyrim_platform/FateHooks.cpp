@@ -1,3 +1,4 @@
+#include "FatePick.h"
 #include "Fates.h"
 #include "FridaHookHandler.h"
 #include "game/Offsets.h"
@@ -70,9 +71,8 @@ LeveledRollFn g_leveledRollOriginal = nullptr;
 
 // For a fated reference the engine's roll is replaced by the server's: a_out
 // is emptied and the server's NPC_ written as its one CALCED_OBJECT (include/
-// RE/T/TESLeveledList.h:27-37: form, count, two pads, a ContainerItemExtra
-// whose default is owner null and healthMult 100, src/RE/C/
-// ContainerItemExtra.cpp:10-19), through CommonLib's own BSScrapArray API:
+// RE/T/TESLeveledList.h:27-37: form, count, two pads and the engine's empty
+// container extra, FatePick.h), through CommonLib's own BSScrapArray API:
 // BSTArray::clear (include/RE/B/BSTArray.h:518), emplace_back (:544-553,
 // value-initializing the element), the alias BSScrapArray (:652), the scrap
 // allocator (:285-371, whose allocate takes the calling thread's scrap heap
@@ -111,11 +111,7 @@ std::uintptr_t LeveledRollReplacement(RE::TESLeveledList* list,
   }
   out->clear();
   if (npc) {
-    auto& pick = out->emplace_back();
-    pick.form = npc;
-    pick.count = 1;
-    pick.pad0A = 0;
-    pick.pad0C = 0;
+    FatePick::Append(*out, npc, 1);
     logger::info("[verb:npc-fate] pinned {:x} to {:x}", ref->formID,
                  npc->formID);
   } else {
@@ -499,11 +495,7 @@ void ContainerAddReplacement(RE::InventoryChanges* changes,
         ++heldWeapons;
         continue;
       }
-      auto& pick = picks->emplace_back();
-      pick.form = weapon;
-      pick.count = 1;
-      pick.pad0A = 0;
-      pick.pad0C = 0;
+      FatePick::Append(*picks, weapon, 1);
       ++written;
     }
     // the inventory rows next, from what the worn weapons left in `held`
@@ -520,11 +512,7 @@ void ContainerAddReplacement(RE::InventoryChanges* changes,
       if (missing <= 0) {
         continue;
       }
-      auto& pick = picks->emplace_back();
-      pick.form = bound;
-      pick.count = static_cast<std::int32_t>(missing);
-      pick.pad0A = 0;
-      pick.pad0C = 0;
+      FatePick::Append(*picks, bound, missing);
       ++rows;
     }
     t_armedOwner = ownerId;

@@ -18,10 +18,15 @@ divergences:
   # login itself (PlayerGlobals, MsgType 45), right after the clock; until
   # the login carried it, it rode the first movement report, so only the sessions whose
   # clients moved declared it. The legacy server has no such message.
+  # Beside it, one word for each other player's figure this client sees at
+  # its login: that player's own recorded globals (PlayerGlobals with its
+  # `actor`), empty for a player with none, which tells this client's game the
+  # figure keeps the game files' values (MpActor::SendFigureGlobalsTo).
   - msg: {t: 45}
     legacy: 0
     wire: 1
-    reason: the player's globals at login (PlayerGlobals); the legacy server has none
+    wire_per_other_client: 1
+    reason: the player's globals at login and each other player's figure's (PlayerGlobals); the legacy server has none
 
   # ADR-056: the world's quest stages. The
   # wire server tells each player the quests it shares (QuestStage, MsgType
@@ -47,8 +52,10 @@ divergences:
   # M5: the server's perks. With `perks` on (the
   # lab's deployed settings, which T2 copies), the wire server tells each
   # player its perk set and points at the login itself (PerkState, MsgType
-  # 68); a session that picks a perk declares its own further states. The
-  # legacy server has no such message.
+  # 68); a session that picks a perk declares its own further states, and one
+  # in which another player's record is set declares the PerkState naming that
+  # player (`actor`, ADR-094), which a session's own declarations set aside
+  # before this one counts. The legacy server has no such message.
   - msg: {t: 68}
     legacy: 0
     wire: 1

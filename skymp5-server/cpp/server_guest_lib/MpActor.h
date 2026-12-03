@@ -382,25 +382,25 @@ public:
   // Adds to the jail term's belongings what the prisoner's game put into its
   // faction's prisoner-belongings chest; false without a term
   bool AddJailBelonging(const Inventory::Entry& entry);
+  // Takes off the jail term's belongings what the prisoner took back from
+  // its faction's prisoner-belongings chest, from its own stacks equal to
+  // the entry but the count; how many came off (0 without a term)
+  uint32_t TakeJailBelonging(const Inventory::Entry& entry);
 
   // The moments of an arrest the player's own game reported
-  // (PartOne::OnArrest): until the window closes, the moves its game reports
-  // into or out of the faction's two chests are its engine's strip and jail
-  // outfit (PartOne::OnArrestStripPut, OnArrestStripTake), its own, never
-  // refused back into its game. Not kept in the record: a relaunch
-  // mid-arrest has no strip left to report
+  // (PartOne::OnArrest): until the window closes, the puts its game reports
+  // into the faction's two chests are its engine's strip
+  // (PartOne::OnArrestStripPut), its own, never refused back into its game.
+  // Not kept in the record: a relaunch mid-arrest has no strip left to
+  // report
   struct ArrestWindow
   {
     uint32_t evidenceChest = 0;   // the faction's stolen-goods chest (STOL)
     uint32_t belongingsChest = 0; // its prisoner-belongings chest (PLCN)
     std::vector<uint32_t> outfit; // the items of its jail outfit (JOUT)
-    std::vector<uint32_t> minted; // the outfit items created on the record
     std::chrono::steady_clock::time_point until{};
   };
   void OpenArrestWindow(ArrestWindow window);
-  // the open window, to note an outfit item created on the record (none when
-  // closed)
-  ArrestWindow* EditArrestWindow();
   // the window while it is open, else none
   const ArrestWindow* GetArrestWindow() const;
   // whether the open window names this container as one of the faction's
@@ -463,6 +463,19 @@ public:
   bool RemovePerkByServer(uint32_t perk);
   uint16_t PerkPoints() const;
   void SendPerkState();
+  // This player's perks (while perks are on) and actor values to the game of
+  // `listener`, which shows its figure, named by this actor, so the figure
+  // there holds them (ADR-094): at the figure's sight (PartOne's subscribe)
+  // and when the record's perks or bases change (SetActorValueRecord)
+  void SendFigureStateTo(MpActor& listener, bool perks = true,
+                         bool values = true);
+  // This player's recorded own globals to the game of `listener`, which
+  // shows its figure, named by this actor (PlayerGlobals' `actor`), so a
+  // script that game runs for this player reads this player's values: at the
+  // figure's sight (PartOne's subscribe) and when the record changes
+  // (SetPlayerGlobals). A player with none recorded is named with no value:
+  // its values are the game files'. An actor that is no player sends nothing
+  void SendFigureGlobalsTo(MpActor& listener);
   // The server takes a RaceMenu look only from a race menu it opened, the
   // rule SkyMP keeps for an appearance (ActionListener::OnUpdateAppearance):
   // one look per opening, whether it comes before or after the appearance
@@ -959,6 +972,14 @@ public:
   bool SetHostedEffects(const std::vector<uint32_t>& effects);
   const std::vector<uint32_t>& GetHostedEffects() const;
   void SendHostedEffectsTo(MpActor& listener);
+  // the actor's detection of each player, as its host's last report carrying
+  // it named it: {the player's actor, the level its engine holds of that
+  // player's figure} (R2: the host's word, the wire's shape checked; in
+  // memory, replaced whole by the next report carrying it). The gate of a
+  // crime witness's claim (ActionListener::OnActorClaim, purpose 4)
+  void SetHostedDetects(std::vector<std::pair<uint32_t, int32_t>> detects);
+  // the level of `player` in the last such report, -1000 when it named none
+  int32_t HostedDetectionOf(uint32_t player) const;
 
   // ADR-065 system 1: the latest change
   // form the actor's owner reported, kept on its change form (persisted,

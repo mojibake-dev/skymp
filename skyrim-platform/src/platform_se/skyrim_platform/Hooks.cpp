@@ -1,23 +1,34 @@
 #include "Hooks.h"
+#include "BarkTarget.h"
 #include "DetectionReach.h"
 #include "EventHandler.h"
 #include "EventsApi.h"
 #include "FigureNoise.h"
+#include "FigurePerks.h"
+#include "ForceGreet.h"
+#include "FridaHookHandler.h"
 #include "FridaHooks.h"
 #include "HitNumber.h"
 #include "Hosted.h"
 #include "JsUtils.h"
 #include "MpClientPluginApi.h"
 #include "PapyrusTESModPlatform.h"
+#include "PlayerContext.h"
 #include "Puppets.h"
+#include "ResetVisit.h"
 #include "ScriptNatives.h"
 #include "SkyrimPlatform.h"
+#include <RE/B/BGSPerkRankArray.h>
+#include <RE/B/BSContainer.h>
 #include <RE/D/DelayFunctor.h>
+#include <RE/P/PerkEntryVisitor.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace hook::internal {
@@ -1001,8 +1012,12 @@ void InstallHostedResurrectHook()
  * target that is not the player becomes no-ops so the call's thunk decides;
  * and the noise's distance and the projectile watch, whose
  * `mov rcx, [player]` becomes a call to a stub that passes the target (r14)
- * to FigureNoiseCompared, then `xchg rax, rcx`. Volatile registers are dead
- * at all three (each is followed by a call, or by code that writes them
+ * to FigureNoiseCompared, then `xchg rax, rcx`; and the in-combat sight
+ * test, whose `cmp r14, [player]` and `jz` become a call to a stub that
+ * passes the target to FigureSightCounts, then `test al, al` and `jnz` to
+ * the jump's own target, so a detector fighting someone else sees a figure
+ * at its whole sight distance as it sees the player. Volatile registers are
+ * dead at all four (each is followed by a call, or by code that writes them
  * before reading). AE only, 1.6.1170's code: a site whose bytes differ
  * leaves the function unwritten. Written at plugin load, before any
  * detection runs; the thunks run on the detection job's threads, so they
@@ -1013,6 +1028,7 @@ namespace {
 // as the sites' own instructions name it
 std::uintptr_t g_figureNoisePlayer = 0;
 std::atomic<std::uint64_t> g_figureNoiseGateReads{ 0 };
+std::atomic<std::uint64_t> g_figureSightReads{ 0 };
 
 FigureNoise::Target FigureNoiseTarget(RE::Actor* a_target)
 {
@@ -1062,6 +1078,25 @@ RE::Actor* FigureNoiseCompared(RE::Actor* a_target)
     FigureNoiseTarget(a_target), reinterpret_cast<std::uintptr_t>(a_target),
     player));
 }
+
+// the in-combat sight test: whether the target counts as the player, so
+// the detector's sight distance skips the share for a combatant's
+// non-target; a figure's answer logs the detector and whether it is in
+// combat, the first five and every thousandth
+bool FigureSightCounts(RE::Actor* a_target, RE::Actor* a_detector)
+{
+  const FigureNoise::Target t = FigureNoiseTarget(a_target);
+  if (t.isPlayerFigure) {
+    const uint64_t n = ++g_figureSightReads;
+    if (n <= 5 || n % 1000 == 0) {
+      logger::info("[verb:figure-noise] {:x} sees figure {:x} at the "
+                   "player's whole sight distance: in combat {} (read {})",
+                   a_detector ? a_detector->formID : 0, a_target->formID,
+                   a_detector && a_detector->IsInCombat(), n);
+    }
+  }
+  return FigureNoise::CountsAsPlayer(t);
+}
 }
 
 void InstallFigureNoiseHooks()
@@ -1098,11 +1133,23 @@ void InstallFigureNoiseHooks()
     trampoline.write_call<5>(entry + site,
                              reinterpret_cast<std::uintptr_t>(stub));
   }
+
+  const auto sightBytes = FigureNoise::SightStub(
+    reinterpret_cast<std::uint64_t>(&FigureSightCounts));
+  void* sightStub = trampoline.allocate(sightBytes.size());
+  std::memcpy(sightStub, sightBytes.data(), sightBytes.size());
+  REL::safe_write(entry + FigureNoise::kCombatSight + 5,
+                  FigureNoise::kCombatSightTail.data(),
+                  FigureNoise::kCombatSightTail.size());
+  trampoline.write_call<5>(entry + FigureNoise::kCombatSight,
+                           reinterpret_cast<std::uintptr_t>(sightStub));
   logger::info("[verb:figure-noise] hearing hooks installed: a figure counts "
                "as the player at CalculateDetection's gate (+{:x}), noise "
-               "distance (+{:x}) and projectile watch (+{:x})",
+               "distance (+{:x}), projectile watch (+{:x}) and in-combat "
+               "sight test (+{:x}, its whole distance at +{:x})",
                FigureNoise::kGateCall, FigureNoise::kNoiseDistance,
-               FigureNoise::kProjectileWatch);
+               FigureNoise::kProjectileWatch, FigureNoise::kCombatSight,
+               found->combatSightWhole - entry);
 }
 
 /**
@@ -1273,6 +1320,540 @@ void InstallHitNumberHook()
                "ProcessHitVictim's call of DamageActor (+{:x}), the HitData "
                "handed to it for the share its engine saw blocked",
                HitNumber::kWriterCall);
+}
+
+/**
+ * The cell reset pass's visit of one reference (ResetVisit.h; ADR-063,
+ * ADR-095). The pass (19084) calls its visitor (19286) once for each reference
+ * of the cell (+0x201), handing it a slot that holds the reference with one
+ * count the visitor owns and releases on every exit; the walk goes on to the
+ * next reference only when the visitor answers 1. That call becomes a call to
+ * ResetVisitCall, which for a created reference this game holds as the
+ * server's copy empties the slot, releases the count and answers 1, and
+ * otherwise calls the visitor with the pass's own arguments.
+ */
+namespace {
+using ResetVisitor = std::uint64_t (*)(void*, RE::TESObjectREFR**);
+ResetVisitor g_resetVisitor = nullptr;
+std::atomic<std::uint64_t> g_resetVisitsSkipped{ 0 };
+
+std::uint64_t ResetVisitCall(void* a_pass, RE::TESObjectREFR** a_slot)
+{
+  RE::TESObjectREFR* ref = a_slot ? *a_slot : nullptr;
+  if (ref && ResetVisit::Skips(ref->formID)) {
+    const std::uint64_t n = ++g_resetVisitsSkipped;
+    if (n <= 20 || n % 100 == 0) {
+      logger::info("[verb:cell-reset] the reset pass left created reference "
+                   "{:x} unvisited: this game holds it as the server's copy "
+                   "(skip {})",
+                   ref->formID, n);
+    }
+    *a_slot = nullptr;
+    ref->DecRefCount();
+    return ResetVisit::kGoOn;
+  }
+  return g_resetVisitor(a_pass, a_slot);
+}
+}
+
+void InstallResetVisitHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:cell-reset] the reset visit hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t entry = Offsets::Hooks::CellResetPass.address();
+  const auto found =
+    ResetVisit::Find(reinterpret_cast<const std::uint8_t*>(entry), entry);
+  if (!found || found->visitor != Offsets::Hooks::CellResetVisitor.address()) {
+    logger::warn("[verb:cell-reset] the cell reset pass's code is not "
+                 "1.6.1170's: the reset visit hook is not written, and a "
+                 "forced pass deletes this game's copies of the server's "
+                 "references");
+    return;
+  }
+  g_resetVisitor = reinterpret_cast<ResetVisitor>(found->visitor);
+  SKSE::GetTrampoline().write_call<5>(
+    entry + ResetVisit::kVisitorCall,
+    reinterpret_cast<std::uintptr_t>(&ResetVisitCall));
+  logger::info("[verb:cell-reset] reset visit hook installed at the cell "
+               "reset pass's call of its visitor (+{:x}): a created reference "
+               "this game holds as the server's copy is left unvisited",
+               ResetVisit::kVisitorCall);
+}
+
+/**
+ * The conditions hook (PlayerContext.h; ADR-094). TESConditionItem::IsTrue's
+ * one call through the condition function table (+0x6ad) is rewritten to
+ * call a stub that hands ConditionCall the call's own subject, parameters
+ * and result, the row's function, the condition's function data and the
+ * ConditionCheckParams IsTrue was given. ConditionCall makes the engine's
+ * own call when the evaluation is about the engine's player
+ * (PlayerContext::Choose), and otherwise answers it about the player it is
+ * about: the row's function with that player where the engine's player
+ * stands, the function that asks the same of its subject (GetPCIsRace's
+ * GetIsRace) with that player as the subject, or false. AE only, 1.6.1170's
+ * code: a window whose bytes differ leaves IsTrue unwritten. Written at
+ * plugin load, before any condition is evaluated. It runs on every thread
+ * that evaluates conditions, the AI jobs' included: it reads the params, two
+ * fields of each actor (IsPlayerFigure) and this thread's scope figure
+ * (PlayerContext::t_scopeFigure, set only inside a scoped native's call), and
+ * takes no lock
+ */
+namespace {
+using ConditionFunction = bool (*)(RE::TESObjectREFR*, void*, void*, double&);
+std::uintptr_t g_conditionFunctions = 0;
+std::atomic<std::uint64_t> g_conditionAnswers{ 0 };
+
+const char* ConditionAnswerText(PlayerContext::Kind kind)
+{
+  switch (kind) {
+    case PlayerContext::Kind::kAskOf:
+      return "asked of it";
+    case PlayerContext::Kind::kFalse:
+      return "false for it";
+    default:
+      return "with it in the player's place";
+  }
+}
+
+bool ConditionCall(RE::TESObjectREFR* a_subject, void* a_param1,
+                   void* a_param2, double* a_result,
+                   ConditionFunction a_function,
+                   const std::uint16_t* a_functionData,
+                   const RE::ConditionCheckParams* a_params)
+{
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  PlayerContext::Evaluation e;
+  e.enginePlayer = reinterpret_cast<std::uintptr_t>(player);
+  e.scopeFigure = PlayerContext::t_scopeFigure;
+  if (a_params) {
+    RE::TESObjectREFR* action = a_params->actionRef;
+    RE::TESObjectREFR* target = a_params->targetRef;
+    e.action = reinterpret_cast<std::uintptr_t>(action);
+    e.actionIsFigure = action && action != player && IsPlayerFigure(*action);
+    e.target = reinterpret_cast<std::uintptr_t>(target);
+    e.targetIsFigure = target && target != player && IsPlayerFigure(*target);
+  }
+  const std::uintptr_t chosen = PlayerContext::Choose(e);
+  if (!player || chosen == e.enginePlayer) {
+    return a_function(a_subject, a_param1, a_param2, *a_result);
+  }
+  auto* figure = reinterpret_cast<RE::TESObjectREFR*>(chosen);
+  const std::uint16_t id = a_functionData ? *a_functionData : 0;
+  const PlayerContext::Answer answer = PlayerContext::AnswerFor(id);
+  const std::uint64_t n = ++g_conditionAnswers;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] condition function {} on {:x} is about "
+                 "figure {:x}, answered {} (answer {})",
+                 id, a_subject ? a_subject->formID : 0, figure->formID,
+                 ConditionAnswerText(answer.kind), n);
+  }
+  switch (answer.kind) {
+    case PlayerContext::Kind::kFalse:
+      *a_result = 0.0;
+      return true;
+    case PlayerContext::Kind::kAskOf: {
+      const auto twin = *reinterpret_cast<const ConditionFunction*>(
+        g_conditionFunctions + answer.twin * PlayerContext::kRowSize);
+      if (!twin) {
+        *a_result = 0.0;
+        return true;
+      }
+      return twin(figure, a_param1, a_param2, *a_result);
+    }
+    default: {
+      const PlayerContext::Call c = PlayerContext::Substitute(
+        PlayerContext::Call{ reinterpret_cast<std::uintptr_t>(a_subject),
+                             reinterpret_cast<std::uintptr_t>(a_param1),
+                             reinterpret_cast<std::uintptr_t>(a_param2) },
+        e.enginePlayer, chosen);
+      return a_function(reinterpret_cast<RE::TESObjectREFR*>(c.subject),
+                        reinterpret_cast<void*>(c.param1),
+                        reinterpret_cast<void*>(c.param2), *a_result);
+    }
+  }
+}
+}
+
+void InstallConditionPlayerHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the conditions hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t entry = Offsets::Hooks::ConditionItemIsTrue.address();
+  const auto found =
+    PlayerContext::Find(reinterpret_cast<const std::uint8_t*>(entry), entry);
+  if (!found) {
+    logger::warn("[verb:the-player] IsTrue's code is not 1.6.1170's: the "
+                 "conditions hook is not written, and every condition on "
+                 "the player stays about this game's own player");
+    return;
+  }
+  g_conditionFunctions = found->functions;
+
+  auto& trampoline = SKSE::GetTrampoline();
+  const auto stubBytes =
+    PlayerContext::Stub(reinterpret_cast<std::uint64_t>(&ConditionCall));
+  void* stub = trampoline.allocate(stubBytes.size());
+  std::memcpy(stub, stubBytes.data(), stubBytes.size());
+  REL::safe_fill(entry + PlayerContext::kCall + 5, 0x90,
+                 PlayerContext::kCallSize - 5);
+  trampoline.write_call<5>(entry + PlayerContext::kCall,
+                           reinterpret_cast<std::uintptr_t>(stub));
+  logger::info("[verb:the-player] conditions hook installed: IsTrue's call "
+               "through the condition function table (+{:x}) answers an "
+               "evaluation about another player's figure about that figure",
+               PlayerContext::kCall);
+}
+
+/**
+ * The bark hook (BarkTarget.h; ADR-094). A flee or trespass bark tests its
+ * game's player and speaks toward it through the say call (Address Library
+ * 39333), the target its fifth argument, set from the player's pointer right
+ * before the call. At the say call's entry, for a call returning into one of
+ * the six barks (each call site checked at install to be a call to 39333)
+ * whose target is this game's own player, the target becomes the player
+ * nearest the speaker: another player's figure when one stands nearer
+ * (Puppets::GetFigures, the figures by handle and position as of the last
+ * "Actor animation" stage). The bark's own tests of its player stay this
+ * game's (its menus and its spoken-to flag are its own); only whom the line
+ * is aimed at changes, and the line's conditions then see that player as
+ * their target (the conditions hook). Attached through Gum (HookHandler), on
+ * whatever thread speaks the bark: it reads the figures' snapshot under its
+ * mutex, the speaker's and the player's positions, and resolves the chosen
+ * figure's handle, and takes no other lock
+ */
+namespace {
+std::array<std::uintptr_t, BarkTarget::kBarks.size()> g_barkReturns{};
+std::atomic<std::uint64_t> g_barkAims{ 0 };
+
+void OnBarkSayEnter(GumInvocationContext* ic)
+{
+  const auto ret = reinterpret_cast<std::uintptr_t>(
+    gum_invocation_context_get_return_address(ic));
+  if (std::find(g_barkReturns.begin(), g_barkReturns.end(), ret) ==
+      g_barkReturns.end()) {
+    return;
+  }
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  auto* slot = reinterpret_cast<RE::TESObjectREFR**>(
+    static_cast<std::uintptr_t>(ic->cpu_context->rsp) + 0x28);
+  if (!player || *slot != player) {
+    return;
+  }
+  auto* speaker = static_cast<RE::TESObjectREFR*>(
+    gum_invocation_context_get_nth_argument(ic, 1));
+  if (!speaker) {
+    return;
+  }
+  const std::vector<Puppets::FigureAt> figures = Puppets::GetFigures();
+  if (figures.empty()) {
+    return;
+  }
+  std::vector<BarkTarget::Candidate> candidates;
+  candidates.reserve(figures.size());
+  for (const Puppets::FigureAt& f : figures) {
+    candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
+  }
+  const RE::NiPoint3 s = speaker->GetPosition();
+  const RE::NiPoint3 p = player->GetPosition();
+  const std::uintptr_t enginePlayer = reinterpret_cast<std::uintptr_t>(player);
+  const std::uintptr_t aim = BarkTarget::Aim(
+    BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+    BarkTarget::Candidate{ enginePlayer, p.x, p.y, p.z }, candidates);
+  if (aim == enginePlayer) {
+    return;
+  }
+  const RE::NiPointer<RE::TESObjectREFR> figure =
+    RE::TESObjectREFR::LookupByHandle(static_cast<RE::RefHandle>(aim));
+  if (!figure) {
+    return;
+  }
+  *slot = figure.get();
+  const std::uint64_t n = ++g_barkAims;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] a bark by {:x} is aimed at figure {:x}, "
+                 "nearer to it than this game's player (aim {})",
+                 speaker->formID, figure->formID, n);
+  }
+}
+}
+
+void InstallBarkHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the bark hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t say = REL::ID(39333).address();
+  std::size_t checked = 0;
+  for (std::size_t i = 0; i < BarkTarget::kBarks.size(); ++i) {
+    const BarkTarget::Bark& bark = BarkTarget::kBarks[i];
+    const std::uintptr_t ret =
+      REL::ID(bark.function).address() + bark.returnOffset;
+    if (BarkTarget::CallsTarget(reinterpret_cast<const std::uint8_t*>(ret - 5),
+                                ret, say)) {
+      g_barkReturns[i] = ret;
+      ++checked;
+    } else {
+      logger::warn("[verb:the-player] bark {} +{:x} is not a call to the say "
+                   "call on this game's code: its bark stays aimed at this "
+                   "game's player",
+                   bark.function, bark.returnOffset);
+    }
+  }
+  if (checked == 0) {
+    return;
+  }
+  auto* handler = Frida::HookHandler::GetSingleton();
+  handler->Register(Frida::HookID::HOOK_BARK_SAY,
+                    std::make_shared<Frida::Hook>(
+                      OnBarkSayEnter, [](GumInvocationContext*) {}));
+  const bool attached = handler->Attach(Frida::HookID::HOOK_BARK_SAY, say);
+  logger::info("[verb:the-player] bark hook on the say call (39333): {}, {} "
+               "of {} barks' call sites checked",
+               attached ? "attached" : "NOT attached", checked,
+               BarkTarget::kBarks.size());
+}
+
+/**
+ * The greeting hook (BarkTarget.h; ADR-094). The greeting function (37367)
+ * greets its game's player once that player is detected and within greeting
+ * distance: it writes the player's handle to the speaker's dialogueItemTarget
+ * and calls the second say wrapper (39162), which speaks to that handle on
+ * either process path. At the wrapper's entry, for the call returning into
+ * the greeting function (its call site checked at install), a target that is
+ * this game's own player becomes the player nearest the speaker
+ * (BarkTarget::GreetingTarget). The wrapper runs many times a second on the
+ * AI threads, so the return address is compared before anything else is
+ * read. The greeting's decision and the greet target 37367 sets stay this
+ * game's
+ */
+namespace {
+std::uintptr_t g_greetingReturn = 0;
+std::atomic<std::uint64_t> g_greetingAims{ 0 };
+
+void OnGreetingSayEnter(GumInvocationContext* ic)
+{
+  const auto ret = reinterpret_cast<std::uintptr_t>(
+    gum_invocation_context_get_return_address(ic));
+  if (ret != g_greetingReturn) {
+    return;
+  }
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  auto* speaker =
+    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 1));
+  if (!player || !speaker) {
+    return;
+  }
+  RE::ObjectRefHandle& target =
+    speaker->GetActorRuntimeData().dialogueItemTarget;
+  const std::uint32_t current = target.native_handle();
+  const std::uint32_t playerHandle = player->GetHandle().native_handle();
+  if (current != playerHandle) {
+    return;
+  }
+  const std::vector<Puppets::FigureAt> figures = Puppets::GetFigures();
+  if (figures.empty()) {
+    return;
+  }
+  std::vector<BarkTarget::Candidate> candidates;
+  candidates.reserve(figures.size());
+  for (const Puppets::FigureAt& f : figures) {
+    candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
+  }
+  const RE::NiPoint3 s = speaker->GetPosition();
+  const RE::NiPoint3 p = player->GetPosition();
+  const std::uint32_t aim = BarkTarget::GreetingTarget(
+    current, playerHandle, BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+    BarkTarget::Candidate{ reinterpret_cast<std::uintptr_t>(player), p.x, p.y,
+                           p.z },
+    candidates);
+  if (aim == current) {
+    return;
+  }
+  const RE::NiPointer<RE::TESObjectREFR> figure =
+    RE::TESObjectREFR::LookupByHandle(static_cast<RE::RefHandle>(aim));
+  if (!figure) {
+    return;
+  }
+  target = figure->CreateRefHandle();
+  // the greeting's head-track turns with its target: the greeting function
+  // points it at the engine's own player (HighProcessData's head-track,
+  // kDialogue) just before it sets the dialogue target
+  auto* process = speaker->GetActorRuntimeData().currentProcess;
+  if (process && process->high) {
+    process->high->SetHeadtrackTarget(
+      RE::HighProcessData::HEAD_TRACK_TYPE::kDialogue, figure.get());
+  }
+  const std::uint64_t n = ++g_greetingAims;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] a greeting by {:x} is spoken to figure "
+                 "{:x}, nearer to it than this game's player (greeting {})",
+                 speaker->formID, figure->formID, n);
+  }
+}
+}
+
+/**
+ * The hello (BarkTarget::kHelloFunction, ADR-094): an actor's hello on its AI
+ * update greets only the engine's own player, its tests of whom it greets
+ * (the speaker's detection, a line of sight and the distance against
+ * fAIMinGreetingDistance) each a call with that player as an argument. The
+ * hello is replaced through Gum to pick, once per call on its thread, the
+ * player those tests are asked of (BarkTarget::HelloPlayer: a figure nearer
+ * the speaker than the engine's own player), and the three calls are
+ * rewritten to pass it; the greeting hook above then speaks to that figure.
+ * The call runs in the acting scope BarkTarget::HelloScope names
+ * (PlayerContext::ScopedFigure), which the conditions hook reads
+ */
+namespace {
+thread_local RE::Actor* t_helloPlayer = nullptr;
+using HelloFn = void (*)(RE::AIProcess*, RE::Actor*);
+using DetectFn = std::int32_t (*)(RE::Actor*, RE::Actor*, std::uint32_t);
+using SightFn = std::uint8_t (*)(RE::Actor*, RE::Actor*, std::uint32_t);
+using DistanceFn = float (*)(RE::TESObjectREFR*, RE::TESObjectREFR*,
+                             std::uint32_t, std::uint32_t);
+HelloFn g_helloOriginal = nullptr;
+std::uintptr_t g_helloDetect = 0;
+std::uintptr_t g_helloSight = 0;
+std::uintptr_t g_helloDistance = 0;
+std::atomic<std::uint64_t> g_helloFigures{ 0 };
+
+std::int32_t HelloDetect(RE::Actor* a_speaker, RE::Actor* a_target,
+                         std::uint32_t a_priority)
+{
+  return reinterpret_cast<DetectFn>(g_helloDetect)(
+    a_speaker, t_helloPlayer ? t_helloPlayer : a_target, a_priority);
+}
+
+std::uint8_t HelloSight(RE::Actor* a_speaker, RE::Actor* a_target,
+                        std::uint32_t a_arg)
+{
+  return reinterpret_cast<SightFn>(g_helloSight)(
+    a_speaker, t_helloPlayer ? t_helloPlayer : a_target, a_arg);
+}
+
+float HelloDistance(RE::TESObjectREFR* a_player, RE::TESObjectREFR* a_speaker,
+                    std::uint32_t a_arg3, std::uint32_t a_arg4)
+{
+  return reinterpret_cast<DistanceFn>(g_helloDistance)(
+    t_helloPlayer ? t_helloPlayer : a_player, a_speaker, a_arg3, a_arg4);
+}
+
+void HelloReplacement(RE::AIProcess* a_process, RE::Actor* a_speaker)
+{
+  RE::NiPointer<RE::TESObjectREFR> figure;
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  if (a_speaker && player) {
+    const std::vector<Puppets::FigureAt> figures = Puppets::GetFigures();
+    if (!figures.empty()) {
+      std::vector<BarkTarget::Candidate> candidates;
+      candidates.reserve(figures.size());
+      for (const Puppets::FigureAt& f : figures) {
+        candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
+      }
+      const RE::NiPoint3 s = a_speaker->GetPosition();
+      const RE::NiPoint3 p = player->GetPosition();
+      const std::uintptr_t aim = BarkTarget::HelloPlayer(
+        BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+        BarkTarget::Candidate{ reinterpret_cast<std::uintptr_t>(player), p.x,
+                               p.y, p.z },
+        candidates);
+      if (aim != 0) {
+        figure =
+          RE::TESObjectREFR::LookupByHandle(static_cast<RE::RefHandle>(aim));
+      }
+    }
+  }
+  RE::Actor* const previous = t_helloPlayer;
+  t_helloPlayer = figure ? figure->As<RE::Actor>() : nullptr;
+  if (t_helloPlayer) {
+    const std::uint64_t n = ++g_helloFigures;
+    if (n <= 5 || n % 1000 == 0) {
+      logger::info("[verb:the-player] a hello by {:x} asks its tests of "
+                   "figure {:x}, nearer to it than this game's player "
+                   "(hello {})",
+                   a_speaker->formID, t_helloPlayer->formID, n);
+    }
+  }
+  {
+    const PlayerContext::ScopedFigure scope(
+      BarkTarget::HelloScope(reinterpret_cast<std::uintptr_t>(t_helloPlayer),
+                             PlayerContext::t_scopeFigure));
+    g_helloOriginal(a_process, a_speaker);
+  }
+  t_helloPlayer = previous;
+}
+}
+
+void InstallHelloHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the hello hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t entry = REL::ID(BarkTarget::kHelloFunction).address();
+  for (const BarkTarget::HelloTest& test : BarkTarget::kHelloTests) {
+    const std::uintptr_t ret = entry + test.returnOffset;
+    if (!BarkTarget::CallsTarget(
+          reinterpret_cast<const std::uint8_t*>(ret - 5), ret,
+          REL::ID(test.callee).address())) {
+      logger::warn("[verb:the-player] the hello's +{:x} is not a call to {} "
+                   "on this game's code: hellos stay the engine's own "
+                   "player's",
+                   test.returnOffset, test.callee);
+      return;
+    }
+  }
+  auto& trampoline = SKSE::GetTrampoline();
+  const auto at = [&](std::size_t i) {
+    return entry + BarkTarget::kHelloTests[i].returnOffset - 5;
+  };
+  g_helloDetect = trampoline.write_call<5>(
+    at(0), reinterpret_cast<std::uintptr_t>(&HelloDetect));
+  g_helloSight = trampoline.write_call<5>(
+    at(1), reinterpret_cast<std::uintptr_t>(&HelloSight));
+  g_helloDistance = trampoline.write_call<5>(
+    at(2), reinterpret_cast<std::uintptr_t>(&HelloDistance));
+  const bool replaced = Frida::HookHandler::GetSingleton()->Replace(
+    entry, reinterpret_cast<void*>(&HelloReplacement),
+    reinterpret_cast<void**>(&g_helloOriginal));
+  logger::info("[verb:the-player] hello hook on {}: its three tests "
+               "rewritten, the hello {}",
+               BarkTarget::kHelloFunction,
+               replaced ? "replaced" : "NOT replaced");
+}
+
+void InstallGreetingHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the greeting hook installs on AE only");
+    return;
+  }
+  const std::uintptr_t sayTopic = REL::ID(39162).address();
+  const std::uintptr_t ret = REL::ID(BarkTarget::kHello.function).address() +
+    BarkTarget::kHello.returnOffset;
+  if (!BarkTarget::CallsTarget(reinterpret_cast<const std::uint8_t*>(ret - 5),
+                               ret, sayTopic)) {
+    logger::warn("[verb:the-player] greeting {} +{:x} is not a call to the "
+                 "second say wrapper on this game's code: greetings stay "
+                 "spoken to this game's player",
+                 BarkTarget::kHello.function, BarkTarget::kHello.returnOffset);
+    return;
+  }
+  g_greetingReturn = ret;
+  auto* handler = Frida::HookHandler::GetSingleton();
+  handler->Register(Frida::HookID::HOOK_GREETING_SAY,
+                    std::make_shared<Frida::Hook>(
+                      OnGreetingSayEnter, [](GumInvocationContext*) {}));
+  const bool attached =
+    handler->Attach(Frida::HookID::HOOK_GREETING_SAY, sayTopic);
+  logger::info("[verb:the-player] greeting hook on the second say wrapper "
+               "(39162): {}",
+               attached ? "attached" : "NOT attached");
 }
 
 /**
@@ -1455,6 +2036,226 @@ Hooks::GetBoundNatives()
   return hook::internal::g_boundNatives;
 }
 
+/**
+ * The force-greet hook (ForceGreet.h; ADR-063). A force-greet opens its
+ * dialogue through Actor::SetDialogueWithPlayer (Address Library 37200, the
+ * slot 0x41 override of Character's vtable, CommonLibSSE-NG
+ * include/RE/A/Actor.h:288) with its force-greet argument true, aimed at this
+ * game's own player. A force-greet runs on the game whose engine simulates
+ * the actor (Hosted::SimulatedHere): this game's own NPC, or one whose claim
+ * this game holds. A copy's start is refused, as when a copy's AI runs while
+ * its seat is awaited. A start that runs is queued for the client
+ * (TakeForceGreetStarts), which claims the actor for this game's player so
+ * no other game greets with it at the same time. A dialogue the player opens
+ * passes the false argument and is not touched
+ */
+namespace {
+std::mutex g_forceGreetMutex;
+std::vector<std::uint32_t> g_forceGreetStarts;
+ForceGreet::Deferred g_forceGreetDeferred;
+std::atomic<std::uint64_t> g_forceGreetsRefused{ 0 };
+
+struct CharacterSetDialogueWithPlayer
+{
+  static bool thunk(RE::Character* a_this, bool a_flag, bool a_forceGreet,
+                    RE::TESTopicInfo* a_topic)
+  {
+    if (a_this && a_forceGreet) {
+      const std::uint32_t id = a_this->GetFormID();
+      if (ForceGreet::Refuse(a_forceGreet, Hosted::SimulatedHere(id))) {
+        const std::uint64_t n = ++g_forceGreetsRefused;
+        if ((n & (n - 1)) == 0) {
+          logger::info("[verb:npc-talk] a force-greet by {:x} refused: this "
+                       "game does not simulate it ({} so far)",
+                       id, n);
+        }
+        std::lock_guard lock(g_forceGreetMutex);
+        g_forceGreetDeferred.Refused(id, Hosted::Is(id), Puppets::Is(id));
+        return false;
+      }
+      std::lock_guard lock(g_forceGreetMutex);
+      if (g_forceGreetStarts.size() < 64) {
+        g_forceGreetStarts.push_back(id);
+      }
+    }
+    return func(a_this, a_flag, a_forceGreet, a_topic);
+  }
+  static inline REL::Relocation<decltype(thunk)> func;
+};
+
+/**
+ * The run-once stamp (ForceGreet::StampsRunOnce; ADR-063): a once-a-day
+ * package's run is stamped on the actor reference by Address Library 37712,
+ * replaced here through Gum, every call forwarded but one for an actor this
+ * game's engine does not simulate. The cell's host candidate and the other
+ * game's copy both run an actor's AI before the server's word names its
+ * simulation; a force-greet run then is refused at its start and stamps
+ * nothing, so the host's package pick at the take finds it again
+ */
+using RunOnceStampFn = void (*)(RE::TESObjectREFR*, RE::TESPackage*,
+                                std::uint8_t);
+RunOnceStampFn g_runOnceStampOriginal = nullptr;
+std::atomic<std::uint64_t> g_runOnceSkipped{ 0 };
+
+void RunOnceStampReplacement(RE::TESObjectREFR* a_ref,
+                             RE::TESPackage* a_package, std::uint8_t a_day)
+{
+  if (a_ref) {
+    const std::uint32_t id = a_ref->GetFormID();
+    if (!ForceGreet::StampsRunOnce(a_ref->IsPlayerRef(),
+                                   Hosted::SimulatedHere(id))) {
+      const std::uint64_t n = ++g_runOnceSkipped;
+      if ((n & (n - 1)) == 0) {
+        logger::info(
+          "[verb:npc-talk] a once-a-day run of package {:x} by {:x} "
+          "not stamped: this game does not simulate it ({} so far)",
+          a_package ? a_package->GetFormID() : 0, id, n);
+      }
+      return;
+    }
+  }
+  g_runOnceStampOriginal(a_ref, a_package, a_day);
+}
+
+void InstallRunOnceHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:npc-talk] the run-once hook installs on AE only");
+    return;
+  }
+  const bool installed = Frida::HookHandler::GetSingleton()->Replace(
+    Offsets::Hooks::RunOnceStamp.address(),
+    reinterpret_cast<void*>(&RunOnceStampReplacement),
+    reinterpret_cast<void**>(&g_runOnceStampOriginal));
+  logger::info("[verb:npc-talk] run-once hook on the stamp (37712): {}",
+               installed ? "installed" : "NOT installed");
+}
+
+void InstallForceGreetHook()
+{
+  REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_Character[0] };
+  CharacterSetDialogueWithPlayer::func =
+    vtbl.write_vfunc(0x41, CharacterSetDialogueWithPlayer::thunk);
+  logger::info("[verb:npc-talk] force-greet hook installed on Character's "
+               "SetDialogueWithPlayer (37200)");
+}
+}
+
+std::vector<std::uint32_t> Hooks::TakeForceGreetStarts()
+{
+  std::vector<std::uint32_t> starts;
+  std::lock_guard lock(g_forceGreetMutex);
+  starts.swap(g_forceGreetStarts);
+  return starts;
+}
+
+bool Hooks::TakeDeferredForceGreet(std::uint32_t formId)
+{
+  std::lock_guard lock(g_forceGreetMutex);
+  return g_forceGreetDeferred.Taken(formId);
+}
+
+void Hooks::DropDeferredForceGreet(std::uint32_t formId)
+{
+  std::lock_guard lock(g_forceGreetMutex);
+  g_forceGreetDeferred.Puppeted(formId);
+}
+
+/**
+ * Another player's figure holds its player's perks (FigurePerks.h; ADR-094).
+ * HasPerk asks an actor's ForEachPerk (Actor's slot 0xFA, CommonLibSSE-NG
+ * include/RE/A/Actor.h:448), which for an actor other than the player visits
+ * its base record's perk list; a figure is on base 0x7. Character's slot is
+ * replaced: a figure holding its player's perks has them visited, each as a
+ * PerkRankData the visitor reads as the base's (a perk and its rank), every
+ * other actor the engine's own. A held list stays whole while a later one
+ * replaces it (the retired one), since HasPerk reads the entry it found after
+ * the visit returns
+ */
+namespace {
+using PerkRanks = std::vector<RE::PerkRankData>;
+struct
+{
+  std::mutex m;
+  std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> noted;
+  std::unordered_map<std::uint32_t, std::shared_ptr<const PerkRanks>> held;
+  std::unordered_map<std::uint32_t, std::shared_ptr<const PerkRanks>> retired;
+} g_figurePerks;
+
+struct CharacterForEachPerk
+{
+  static void thunk(const RE::Character* a_this,
+                    RE::PerkEntryVisitor& a_visitor)
+  {
+    std::shared_ptr<const PerkRanks> held;
+    if (a_this) {
+      std::lock_guard lock(g_figurePerks.m);
+      const auto it = g_figurePerks.held.find(a_this->formID);
+      if (it != g_figurePerks.held.end()) {
+        held = it->second;
+      }
+    }
+    if (!held) {
+      return func(a_this, a_visitor);
+    }
+    for (const auto& rank : *held) {
+      auto* entry = reinterpret_cast<RE::BGSPerkEntry*>(
+        const_cast<RE::PerkRankData*>(&rank));
+      if (a_visitor.Visit(entry) !=
+          RE::BSContainer::ForEachResult::kContinue) {
+        break;
+      }
+    }
+  }
+  static inline REL::Relocation<decltype(thunk)> func;
+};
+
+void InstallFigurePerksHook()
+{
+  REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_Character[0] };
+  CharacterForEachPerk::func =
+    vtbl.write_vfunc(0xFA, CharacterForEachPerk::thunk);
+  logger::info("[verb:the-player] figure perk hook installed on Character's "
+               "ForEachPerk (slot 0xFA)");
+}
+}
+
+FigurePerks::Change Hooks::NoteFigurePerks(
+  std::uint32_t formId, const std::vector<std::uint32_t>& perks, bool fresh)
+{
+  std::lock_guard lock(g_figurePerks.m);
+  auto& noted = g_figurePerks.noted[formId];
+  auto change =
+    fresh ? FigurePerks::Fresh(noted, perks) : FigurePerks::Diff(noted, perks);
+  noted = perks;
+  return change;
+}
+
+void Hooks::HoldFigurePerks(std::uint32_t formId,
+                            const std::vector<std::uint32_t>& perks)
+{
+  auto list = std::make_shared<PerkRanks>();
+  for (std::uint32_t id : perks) {
+    if (auto* perk = RE::TESForm::LookupByID<RE::BGSPerk>(id)) {
+      list->emplace_back(perk, static_cast<std::int8_t>(1));
+    }
+  }
+  std::lock_guard lock(g_figurePerks.m);
+  const auto it = g_figurePerks.held.find(formId);
+  if (it != g_figurePerks.held.end()) {
+    g_figurePerks.retired[formId] = it->second;
+  }
+  if (list->empty()) {
+    // the id back to the engine's own ForEachPerk: a figure gone or made
+    // anew elsewhere, its id free for another actor
+    if (it != g_figurePerks.held.end()) {
+      g_figurePerks.held.erase(it);
+    }
+    return;
+  }
+  g_figurePerks.held[formId] = std::move(list);
+}
+
 void Hooks::Install()
 {
   // InstallOnFrameUpdateHook();
@@ -1471,6 +2272,14 @@ void Hooks::Install()
   InstallFigureNoiseHooks();
   InstallDetectionReachHook();
   InstallHitNumberHook();
+  InstallResetVisitHook();
+  InstallConditionPlayerHook();
+  InstallBarkHook();
+  InstallGreetingHook();
+  InstallHelloHook();
+  InstallForceGreetHook();
+  InstallRunOnceHook();
+  InstallFigurePerksHook();
 
   logger::info("CommonLib hooks installed.");
 }

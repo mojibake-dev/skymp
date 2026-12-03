@@ -2,6 +2,7 @@
 #include "MessageBase.h"
 #include "MsgType.h"
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -21,9 +22,14 @@ struct PerkStateMessage : public MessageBase<PerkStateMessage>
   {
     archive.Serialize("t", kMsgType)
       .Serialize("perks", perks)
-      .Serialize("points", points);
+      .Serialize("points", points)
+      .Serialize("actor", actor);
   }
 
   std::vector<uint32_t> perks; // the perks held, none 0, at most 512
   uint16_t points = 0;         // the points left to spend
+  // the player whose perks these are (its server id), when another player's:
+  // its figure on the receiving game holds them (ADR-094); absent for the
+  // receiver's own player
+  std::optional<uint32_t> actor;
 };

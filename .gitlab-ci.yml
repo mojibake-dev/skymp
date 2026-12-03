@@ -226,6 +226,7 @@ server-build:
           - skymp5-scripts/**/*
           - unit/**/*
           - skyrim-platform/src/platform_se/skyrim_platform/assets/template.ess
+          - skyrim-platform/src/platform_se/skyrim_platform/CauseOwner.h
           - skyrim-platform/src/platform_se/skyrim_platform/PlatformCall.h
           - skyrim-platform/src/platform_se/skyrim_platform/HookPairing.h
           - skyrim-platform/src/platform_se/skyrim_platform/HandOff.h
@@ -233,8 +234,19 @@ server-build:
           - skyrim-platform/src/platform_se/skyrim_platform/ActRoute.h
           - skyrim-platform/src/platform_se/skyrim_platform/OwnedObject.h
           - skyrim-platform/src/platform_se/skyrim_platform/FigureNoise.h
+          - skyrim-platform/src/platform_se/skyrim_platform/PuppetDetection.h
           - skyrim-platform/src/platform_se/skyrim_platform/HitNumber.h
           - skyrim-platform/src/platform_se/skyrim_platform/DetectionReach.h
+          - skyrim-platform/src/platform_se/skyrim_platform/JailEscape.h
+          - skyrim-platform/src/platform_se/skyrim_platform/ResetVisit.h
+          - skyrim-platform/src/platform_se/skyrim_platform/PlayerContext.h
+          - skyrim-platform/src/platform_se/skyrim_platform/BarkTarget.h
+          - skyrim-platform/src/platform_se/skyrim_platform/ForceGreet.h
+          - skyrim-platform/src/platform_se/skyrim_platform/CrimeClaim.h
+          - skyrim-platform/src/platform_se/skyrim_platform/FigurePerks.h
+          - skyrim-platform/src/platform_se/skyrim_platform/FatePick.h
+          - skyrim-platform/src/platform_se/skyrim_platform/ScopeArm.h
+          - skyrim-platform/src/platform_se/skyrim_platform/FigureCombat.h
         compare_to: refs/heads/canon
   script:
     - |

@@ -670,7 +670,11 @@ fn twin(dump: &Dump, native: &Native) -> Option<Relay> {
                 .iter()
                 .zip(&t.args)
                 .all(|(a, b)| a.name.eq_ignore_ascii_case(b.name));
-        let args = LEADING.get(..t.args.len())?;
+        // every argument of the latent call: the twin's own first, then the
+        // rest, which say what its wait ends on (an animation's end event),
+        // so a receiver that shows the call can wait for that end with its
+        // own engine and never guess its length
+        let args = LEADING.get(..native.args.len())?;
         if leading {
             return Some(Relay::Twin {
                 cls: t.cls,
@@ -1271,9 +1275,12 @@ pub fn ts_source(generated: &Generated) -> String {
     out.push_str("\n// the record rows by their keep (Keep::Record): \"ref\" the ref state's, \"standing\"\n");
     out.push_str("// the standing's, \"own\" a player's own, \"marker\" a quest's map marker (an\n");
     out.push_str("// everyone row, ADR-073 step 4's S6), \"ai\" an NPC's AI variables (ADR-062's\n");
-    out.push_str("// SetAV row as amended); a placement's is none of them (W3: the platform never\n");
+    out.push_str("// SetAV row as amended), \"world\" a write to a form nobody owns (an everyone\n");
+    out.push_str("// row: a faction's relation, an actor base's essential flag), \"destruction\" an\n");
+    out.push_str("// owner's write to its reference's destruction (the destroyed flag lifted, the\n");
+    out.push_str("// destruction cleared); a placement's is none of them (W3: the platform never\n");
     out.push_str("// batches it)\n");
-    out.push_str("export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: \"ref\" | \"standing\" | \"own\" | \"marker\" | \"ai\" } = {\n");
+    out.push_str("export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: \"ref\" | \"standing\" | \"own\" | \"marker\" | \"ai\" | \"world\" | \"destruction\" } = {\n");
     for row in &rows {
         let family = match row.keep {
             Keep::Record(RecordKind::RefState) => "ref",
@@ -1281,6 +1288,8 @@ pub fn ts_source(generated: &Generated) -> String {
             Keep::Record(RecordKind::PlayerOwn) => "own",
             Keep::Record(RecordKind::Marker) => "marker",
             Keep::Record(RecordKind::AiVariables) => "ai",
+            Keep::Record(RecordKind::WorldForm) => "world",
+            Keep::Record(RecordKind::Destruction) => "destruction",
             Keep::Record(RecordKind::Placement) | Keep::Nothing | Keep::Last | Keep::Evidence | Keep::Variable | Keep::Look(_) => continue,
         };
         out.push_str(&format!("  {}: {},\n", ts_text(&format!("{}.{}", row.cls, row.func)), ts_text(family)));
@@ -1737,11 +1746,12 @@ mod tests {
             assert_eq!(generated, committed);
             assert_eq!(generated.line(), committed.line());
         }
-        // the sixty-three live rows first (SetActorValue's AI variables the
-        // last), every other native after them staged (S5), the dump's whole
+        // the sixty-eight live rows first (ClearDestruction, an owner's write
+        // to its reference's destruction, the last), every other native after
+        // them staged (S5), the dump's whole
         assert_eq!(table.len(), 1411);
-        assert_eq!(table.iter().position(|r| r.staged), Some(63));
-        assert!(table.iter().skip(63).all(|r| r.staged));
+        assert_eq!(table.iter().position(|r| r.staged), Some(68));
+        assert!(table.iter().skip(68).all(|r| r.staged));
         assert_eq!(index_of(&rows), natives::INDEX.to_vec());
         // every live row is a decided entry's, or a stopgap's whose only cell
         // is a hook naming its own deleting condition (the scene starts,
@@ -1809,6 +1819,9 @@ mod tests {
             ("Actor", &["SetRace", "AddSpell", "RemoveSpell", "AddShout", "RemoveShout", "EquipItem", "ChangeHeadPart"][..], "own"),
             ("ObjectReference", &["AddToMap"][..], "marker"),
             ("Actor", &["SetActorValue"][..], "ai"),
+            ("Faction", &["SetAlly", "SetEnemy", "SetReaction"][..], "world"),
+            ("ActorBase", &["SetEssential"][..], "world"),
+            ("ObjectReference", &["SetDestroyed", "ClearDestruction"][..], "destruction"),
         ] {
             families.extend(funcs.iter().map(|f| format!("\"{cls}.{f}\": \"{family}\"")));
         }
@@ -1979,7 +1992,7 @@ mod tests {
     fn the_table_scopes_its_rows_on_the_acting_player() {
         let on_player: Vec<&natives::Row> = natives::TABLE.iter().filter(|r| r.scoped == Scoped::OnActingPlayer).collect();
         assert_eq!(on_player.len(), 216);
-        assert_eq!(on_player.iter().filter(|r| !r.staged).count(), 45);
+        assert_eq!(on_player.iter().filter(|r| !r.staged).count(), 46);
         assert_eq!(on_player.iter().filter(|r| r.kind == Kind::Action).count(), 21);
         assert_eq!(on_player.iter().filter(|r| r.subject == Subject::Arg0).count(), 26);
         for r in &on_player {

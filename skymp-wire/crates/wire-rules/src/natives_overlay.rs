@@ -37,6 +37,10 @@ const TRAP_HIT: &str = "ADR-068: a trap's hit, the hit actor's simulator's, kept
 const TRAP_MOTION: &str = "ADR-068: a trap body's motion, its toucher's, a firing's look alone";
 /// Cited by Actor.SetFactionRank, Actor.ModFactionRank, Actor.RemoveFromFaction, Actor.RemoveFromAllFactions, Actor.SetCrimeFaction, Actor.SetRelationshipRank.
 const STANDING: &str = "ADR-068 rung 4, amendment B: an NPC's standing, its simulator's, kept as its record";
+/// Cited by Faction.SetAlly, Faction.SetEnemy, Faction.SetReaction, ActorBase.SetEssential.
+const WORLD_FORMS: &str = "ADR-068's one script system and ADR-063: a form nobody owns is the world's, so a script's write to it is reported by the game that made it, kept as the world's record and run on every other game";
+/// Cited by ObjectReference.ClearDestruction.
+const DESTRUCTION_WRITE: &str = "ADR-068 and ADR-063: a reference's destruction record moves back by its owner's word, the cell's host's, kept as the record and run on every other listener as the same native";
 /// Cited by Actor.SetActorValue.
 const AI_VARIABLES: &str = "ADR-062's SetAV row as amended: an NPC's AI variables, its simulator's, kept as its record so they follow the actor to the next game that simulates it (ADR-068 rung 4's state rows)";
 /// Cited by ReferenceAlias.Clear.
@@ -76,6 +80,12 @@ const ACTOR_LOOK_KEPT: &str = "ADR-060 as amended: an actor's own look, its simu
 const PUSH_FIGURE: &str = "ADR-073 decision 6's owner asked of the pushed actor (the row's subject its target, Subject::Arg0Method): a player's figure answered by its pusher's seat for the throw, a knocked NPC by the seat whose cause moved it (the live-body kind's claim)";
 /// Its deleting condition.
 const PUSH_FIGURE_DELETES: &str = "when owner_of answers a knock's cause seat and the row is unstaged with its target the subject";
+/// Cited by Form.RegisterForAnimationEvent, Form.UnregisterForAnimationEvent.
+const PLAYER_GRAPH: &str = "ADR-086's one script channel and ADR-063: a player's body, and so its animation graph, is its own game's, so a script another seat runs for that player has its registration on the player made on that game too";
+/// Cited by GlobalVariable.GetValue.
+const ACTING_GLOBAL: &str = "ADR-063 and ADR-086: a player's own global is that player's, so a script another game runs for the player reads the player's value, which that game holds with the player's figure (R2)";
+/// Cited by Actor.IsInCombat.
+const FIGURE_COMBAT: &str = "ADR-063: one engine owns each actor's combat, so whether a player is in combat is computed by the game that runs the actors fighting it (R2), and a script that game runs for the player reads it there";
 /// Cited by Actor.HasLOS.
 const PLAYER_LOOK: &str = "ADR-086's look: a player's look is its own game's camera (R3), so a script another seat runs for that player asks that game through the server and answers from its reply";
 
@@ -235,14 +245,19 @@ pub const OVERLAY: &[Entry] = &[
         class: Class::Decided { cites: FLIP_OBJECT },
         live: true,
         note: &[],
-        cells: &[Cell::Relay(Relay::Never)],
+        cells: &[Cell::Relay(Relay::Never), Cell::Hook(Hook::ActingActivation)],
     },
     Entry {
         native: "ObjectReference.SetDestroyed",
         class: Class::Decided { cites: FLIP_OBJECT },
         live: true,
-        note: &[],
-        cells: &[Cell::Relay(Relay::Never), Cell::Hook(Hook::TrapDestroyed)],
+        note: &[
+            "Also its owner's write to the reference's destruction record (the",
+            "destroyed flag set or lifted, wire-rules destruction's write), relayed to",
+            "the reference's other listeners as the same native; a trap family's call,",
+            "which every seat runs, still reaches DestructionStage's report by its hook",
+        ],
+        cells: &[Cell::Relay(Relay::Never), Cell::Keep(Keep::Record(RecordKind::Destruction)), Cell::Hook(Hook::TrapDestroyed)],
     },
     Entry {
         native: "ObjectReference.DamageObject",
@@ -801,6 +816,48 @@ pub const OVERLAY: &[Entry] = &[
         note: &[],
         cells: &[Cell::Hook(Hook::ActingLook)],
     },
+    // a word wall's script (WordWallTriggerScript) tests three times that the
+    // player it runs for is out of combat; run by the wall's host for a
+    // guest it asked the guest's figure, whose own combat controller is
+    // never set. A derived row's hook, so no live row's place moves
+    Entry {
+        native: "Actor.IsInCombat",
+        class: Class::Decided { cites: FIGURE_COMBAT },
+        live: false,
+        note: &[],
+        cells: &[Cell::Hook(Hook::FigureCombat)],
+    },
+    // a word wall's script picks which of a shout's words to teach by the
+    // shout's count of words found, a global each player's own game keeps for
+    // its player; run by the wall's host for a guest it read the host's own
+    // count. A derived row's hook, so no live row's place moves
+    Entry {
+        native: "GlobalVariable.GetValue",
+        class: Class::Decided { cites: ACTING_GLOBAL },
+        live: false,
+        note: &[],
+        cells: &[Cell::Hook(Hook::ActingGlobal)],
+    },
+    // a mining furniture's script (MineOreFurnitureScript) run by the host for
+    // a guest who pressed its vein registers for the mining animation's
+    // events on Game.GetPlayer(), the guest's figure there, whose graph does
+    // not mine; the guest's own player's does. The hook has the registration
+    // made on the guest's own game too. Derived rows' hooks, so no live
+    // row's place moves
+    Entry {
+        native: "Form.RegisterForAnimationEvent",
+        class: Class::Decided { cites: PLAYER_GRAPH },
+        live: false,
+        note: &[],
+        cells: &[Cell::Hook(Hook::ActingListen)],
+    },
+    Entry {
+        native: "Form.UnregisterForAnimationEvent",
+        class: Class::Decided { cites: PLAYER_GRAPH },
+        live: false,
+        note: &[],
+        cells: &[Cell::Hook(Hook::ActingListen)],
+    },
     // a sound instance's stop and volume, statics on no object the scoped
     // column would send to the acting player's game as an act on the player:
     // the instance they name is the playing seat's own handle, so they run
@@ -839,5 +896,77 @@ pub const OVERLAY: &[Entry] = &[
             "the simulator alone, as before. Appended so no earlier row's place moves",
         ],
         cells: &[Cell::Relay(Relay::Never), Cell::Keep(Keep::Record(RecordKind::AiVariables))],
+    },
+    // A faction's relation to another faction and an actor base's essential
+    // flag belong to no cell and no player, and each game's engine keeps its
+    // own value. A script writes them where it runs (a dialogue line's
+    // fragment on the talker's game, a world trigger's script on its cell's
+    // host), so two games came to hold two values of one fact: Winterhold's
+    // jail faction, allied to the player's by the guard's line on the arrested
+    // game and made its enemy by the Chill's trigger on the Chill's host. Kept
+    // as the world's record: the game whose script made the write reports it,
+    // the server keeps the writes that still stand (wire-rules world_forms)
+    // and every other game runs them, at once and after a login. Appended so
+    // no earlier row's place moves
+    Entry {
+        native: "Faction.SetAlly",
+        class: Class::Decided { cites: WORLD_FORMS },
+        live: true,
+        note: &[
+            "A write to a form nobody owns: a faction's relation to another faction,",
+            "both directions, reported by the game whose script made it and kept as",
+            "the world's record, which every other game runs. Appended so no earlier",
+            "row's place moves",
+        ],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::WorldForm))],
+    },
+    Entry {
+        native: "Faction.SetEnemy",
+        class: Class::Decided { cites: WORLD_FORMS },
+        live: true,
+        note: &[
+            "A faction's relation to another faction, both directions, as SetAlly's",
+        ],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::WorldForm))],
+    },
+    Entry {
+        native: "Faction.SetReaction",
+        class: Class::Decided { cites: WORLD_FORMS },
+        live: true,
+        note: &[
+            "A faction's reaction to another faction, one direction, as SetAlly's",
+        ],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::WorldForm))],
+    },
+    Entry {
+        native: "ActorBase.SetEssential",
+        class: Class::Decided { cites: WORLD_FORMS },
+        live: true,
+        note: &[
+            "An actor base's essential flag, nobody's as a faction's relation is: a",
+            "quest's stage fragment clears it on the games that run the fragment, and",
+            "the record carries it to a game that logs in after the stage",
+        ],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::WorldForm))],
+    },
+    // A reference's destruction record only moved forward, by the report of a
+    // step some game's engine reached, so a reference its owner's script
+    // reset (an ore vein's OnReset: ClearDestruction, SetDestroyed(false))
+    // stayed destroyed in the record and on every other game. The record
+    // moves back by its owner's word: the cell's host's ClearDestruction and
+    // SetDestroyed are kept as the destruction record (wire-rules
+    // destruction's write) and every other listener runs the same native.
+    // Appended so no earlier row's place moves
+    Entry {
+        native: "ObjectReference.ClearDestruction",
+        class: Class::Decided { cites: DESTRUCTION_WRITE },
+        live: true,
+        note: &[
+            "Its owner's write to the reference's destruction record: the stage back",
+            "to none, the destroyed flag kept (SetDestroyed's), relayed to the",
+            "reference's other listeners as the same native with the object's",
+            "sequence. Appended so no earlier row's place moves",
+        ],
+        cells: &[Cell::Relay(Relay::Never), Cell::Keep(Keep::Record(RecordKind::Destruction))],
     },
 ];

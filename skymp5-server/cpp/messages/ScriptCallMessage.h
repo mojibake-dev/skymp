@@ -90,7 +90,8 @@ struct ScriptCallMessage : public MessageBase<ScriptCallMessage>
       .Serialize("forward", forward)
       .Serialize("cause", cause)
       .Serialize("acting", acting)
-      .Serialize("answer", answer);
+      .Serialize("answer", answer)
+      .Serialize("graph", graph);
   }
 
   // the subject's owner epoch the sender holds (the cell's host epoch;
@@ -131,4 +132,10 @@ struct ScriptCallMessage : public MessageBase<ScriptCallMessage>
   std::optional<
     std::variant<bool, double, std::string, SpSnippetObjectArgument>>
     answer;
+  // since SCHEMA_VERSION 80: on a call a game reports for a relayed
+  // animation its own copy played, on a world object another seat owns that
+  // its own player pressed, the copy's animation graph state after the play
+  // (lowercase hex of the engine's frame), which the server sends to the
+  // object's owner alone; absent on every other call
+  std::optional<std::string> graph;
 };

@@ -271,6 +271,12 @@ export interface ArrestEvent {
   days: number
 }
 
+// this game's player escaped a jail: the engine's own PlayerCharacter::SetEscaping ran with its escape set (a load door activated while jailed), raised on an update task after it; the faction is the hold whose sentence it left
+export interface EscapeEvent {
+  faction: Faction
+  factionId: number
+}
+
 // the player asked the jail's bed to serve the sentence; the engine's ServePrisonTime does not run (its time skip is one player's, which the shared clock never takes), so the sentence is waited out
 export interface ServePrisonTimeEvent {
   factionId: number
@@ -462,6 +468,11 @@ export interface TriggerEntryEvent {
   presserId: number;
   enter: boolean;
   family: boolean;
+}
+// an OnAnimationEvent the Papyrus event gate blanked on a world object whose cell this game does not host, raised by this game's own player's graph for a registration that object's script made on the player: the object and the event's name. The game that runs the object's script hears it through the server. No game call in its handler
+export interface HeardAnimationEvent {
+  refrId: number;
+  event: string;
 }
 // an event the engine sent to a furniture's own graph (a plain reference whose base is a FURN; the platform's hook on NotifyAnimationGraph), noted in native while setFurnitureAnimation(true) holds, under the platform's own call or not (Bleak Falls Temple's puzzle lever's 'Lever_PlayerPush' comes from TESFurniture::Activate's NoPlayer branch inside the client's own activate), and raised on the next tick, never through the sendAnimationEvent handlers: refrId the furniture's form id, event the graph event's name as the engine sent it, took the graph's answer. No game call in its handler
 export interface FurnitureAnimationEvent {
@@ -850,6 +861,8 @@ export declare function once(eventName: 'summonEnd', callback: (event: SummonEnd
 
 export declare function on(eventName: 'arrest', callback: (event: ArrestEvent) => void): EventHandle
 export declare function once(eventName: 'arrest', callback: (event: ArrestEvent) => void): EventHandle
+export declare function on(eventName: 'escape', callback: (event: EscapeEvent) => void): EventHandle
+export declare function once(eventName: 'escape', callback: (event: EscapeEvent) => void): EventHandle
 
 export declare function on(eventName: 'servePrisonTime', callback: (event: ServePrisonTimeEvent) => void): EventHandle
 export declare function once(eventName: 'servePrisonTime', callback: (event: ServePrisonTimeEvent) => void): EventHandle
@@ -915,6 +928,8 @@ export declare function on(eventName: 'scriptCensus', callback: (event: ScriptCe
 export declare function once(eventName: 'scriptCensus', callback: (event: ScriptCensusEvent) => void): EventHandle
 export declare function on(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle
 export declare function once(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle
+export declare function on(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle
+export declare function once(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle
 export declare function on(eventName: 'furnitureAnimation', callback: (event: FurnitureAnimationEvent) => void): EventHandle
 export declare function once(eventName: 'furnitureAnimation', callback: (event: FurnitureAnimationEvent) => void): EventHandle
 export declare function on(eventName: 'sceneStart', callback: (event: SceneStartEvent) => void): EventHandle
@@ -1939,6 +1954,8 @@ export declare function performAction(actorFormId: number, actionFormId: number,
 export declare function performActionResult(actorFormId: number): number;
 // whether the actor's graph has answered a cast request for the hand (0 left, 1 right, 2 voice) since the last call, the BeginCast graph event the engine's own caster waits for before it performs a start; taken by the call
 export declare function castReady(actorFormId: number, hand: number): boolean;
+// an enchanted weapon's hit applied by contact, as the engine's own hit applies it: from the attacker's caster for the hand (leftHand false: the right), at the target, the weapon its source (0: none); queued to the game thread
+export declare function applyHitEnchantment(attackerFormId: number, leftHand: boolean, enchantmentFormId: number, targetFormId: number, weaponFormId: number): void;
 // hides or shows a reference's activation prompt text (ExtraFlags kBlockActivateText), so an invisible figure is not named by the crosshair
 export declare function setActivateTextHidden(refrFormId: number, hidden: boolean): boolean;
 // a figure's aim pitch (radians, down positive), its reference angle X and AimPitchCurrent, the two the engine's GetAimAngle reads to aim its stream every frame; call each update
@@ -1954,6 +1971,10 @@ export declare function releasePuppet(actorFormId: number): boolean;
 export declare function setPuppetLocomotion(actorFormId: number, speed: number, directionDeg: number, turnRateDeg: number, headingDeg?: number, staleMs?: number): boolean;
 // the other end of setPuppetLocomotion's fields, MiddleHighProcessData's currentMovementSpeed, rotation.z and rotationSpeed.z as the actor's last movement step left them: for an actor this game simulates (the hosted set) its engine's own, sampled right after the engine's step; for a puppet the relay's feed as the detour wrote it. In setPuppetLocomotion's units (speed in units per second, the move direction in degrees clockwise from the facing, the turn rate in degrees per second), ageMs since that sample; null when the movement-step detour is not installed or the actor was never sampled. Read with no game call
 export declare function getActorLocomotion(actorFormId: number): { speed: number; directionDeg: number; turnRateDeg: number; ageMs: number } | null;
+// a puppet's detection of this game's player as its host relayed it (HostedActorState's detects), which the engine's RequestDetectionLevel answers for that puppet and this game's player from then on, so a theft in its view finds a witness in this game's StealAlarm; null forgets it (the engine's own answer again). Registry only, no game call. true when the actor is a puppet here
+export declare function setPuppetDetection(actorFormId: number, level: number | null): boolean;
+// each detector's detection level of each target as this game's engine holds it (Actor::RequestDetectionLevel), row by detector (detector i's level of target j at i * targetFormIds.length + j), -1000 where either id is no actor here; one call reads a hosted poll's worth
+export declare function getDetectionLevels(detectorFormIds: number[], targetFormIds: number[]): number[];
 // the form ids of the engine's high-process actors as of the last "Actor animation" stage, read with no game call; the roster's source and the demote poll's, where the cellAttach events name temporary references alone
 export declare function getHighProcessActors(): number[];
 // ADR-035 point 8, as amended: the cells the actor's running package names as its location (near a reference: that reference's cell; in a cell: the cell), as of the last "Actor animation" stage, read with no game call; empty for an actor out of high process or a package that names none. The destination's host keeps the actor live on its way there
@@ -1961,6 +1982,10 @@ export declare function getPackageDestinationCells(actorFormId: number): number[
 // ADR-050: the server's word that this game simulates the actor, kept in the hosted set the hook on the engine's action entry reads: a hosted actor's actions are reported (actionPerformed, actorId) and travel as UpdateAction under its own id; false for 0 and for the player's own id. Stored on the JS thread, no game call
 export declare function setHosted(actorFormId: number, hosted: boolean): boolean;
 export declare function isHosted(actorFormId: number): boolean;
+// ADR-094: another player's figure's perks, its player's: the list noted, and on the game thread each perk held for HasPerk and its entries applied to the figure by the engine's own ApplyPerkEntry, or removed by RemovePerkEntry (a quest stage's and the five that apply a spell left out); fresh when the figure is made or loaded anew, so every perk of the last list and of this one is removed and this one's applied again, none twice; [] hands the id back to the engine's own; false for 0 and for the player's own id
+export declare function setFigurePerks(actorFormId: number, perks: number[], fresh?: boolean): boolean;
+// the turns owed to this game's graph on a world object it owns (a latent animation its script ran that the seam answered at once), lowered by `turns`: the client put the graph on those turns' last side with one jump and plays them no more, so the object's next latent animation waits on the graph again once none is owed; the turns still owed, 0 for an object owed none; stored with no game call
+export declare function settleOwedTurns(formId: number, turns: number): number;
 // ADR-068 rung 5 (the acting scope): the acting player of a request the server relayed, written before the client applies it: stage 0 to 65535 a stage (the quest stage sink takes it at the pair's event and arms the quest's scope, so the stage's fragment runs for that player: Game.GetPlayer answers figureLocalId's figure, and the player's own actor in a native's frame is that figure), -1 a start and -2 a stop (the quest's scope armed at once), -3 a relayed trigger entry (questId the trigger; TESModPlatform.SendTriggerEvent takes its serverId), -4 a relayed activation (questId the pressed reference; TESModPlatform.ArmActivation takes it; items, its sixth argument and an activation's alone, the presser's recorded inventory as base id and count pairs, which the scope answers GetItemCount on the figure from); figureLocalId 0 when the acting player's figure is absent here (Game.GetPlayer answers None in the scope); ttlMs the request's life, 1 to 60000; false, nothing stored, for a quest 0, a stage outside -4 to 65535, a serverId 0 or the player's own id as the figure; stored with no game call
 export declare function setActingPlayer(questId: number, stage: number, figureLocalId: number, serverId: number, ttlMs: number, items?: number[]): boolean;
 // a player's own game's look at a target as the server relayed its answer (an SpSnippet's answer to a question this seat asked on ScriptCall): the player by its server id (0xff000000 and up), the target a load-order form, whether the player sees it, kept in the look table the seam answers Actor.HasLOS on that player's figure from while an ask of the pair is within 10 s; false, nothing stored, for a player below 0xff000000 or a target of 0 or 0xff000000 and up; stored with no game call
@@ -1973,6 +1998,8 @@ export declare function getActingPlayer(questId: number, stage: number): number;
 export declare function markQuestCause(questId: number, stage: number, cause: 'world' | 'seat', root: string, ttlMs: number): { marked: number | null; running: boolean; startsEnabled: boolean } | null;
 // ADR-068 rung 5: the globals each player keeps (the PlayerGlobals watch list, the marked quests' globals composed in), replaced whole at each call, [] clears it, empty by default; inside another player's acting scope a script's GlobalVariable.SetValue on one is skipped on this seat; stored with no game call; true when stored
 export declare function setPlayerGlobals(globalFormIds: number[]): boolean;
+// A player's own global is that player's: another player's own globals for its figure here (one value for each global the players keep), replaced whole at each call; inside that player's acting scope a script's GlobalVariable.GetValue of a player's own global answers from them in place of this game's own value. No game call; false for no figure (0 or 0x14) or two lists of different lengths
+export declare function setFigureGlobals(actorFormId: number, globalFormIds: number[], values: number[]): boolean;
 // ADR-068 rung 5: the per-player quests (the server's derived playerQuests), replaced whole at each call, [] clears it, empty by default; the Papyrus event gate passes an event to such a quest's own scripts and to its aliases' scripts on this seat, its own player's, whatever their class; stored with no game call; true when stored
 export declare function setPlayerQuests(questFormIds: number[]): boolean;
 // ADR-068 (traps follow the interaction): a reference's trap role from the platform's own reads: family (every script attached to it is in the trap family's class chain), playerOnly (its trigger's playerOnlyTrigger property), destroyed (its destroyed flag), trigger (a script attached to it reaches TrapTriggerBase in its parent chain: a trap's trigger, never a trap body, so each seat's own copy moves its own), exempt (a script attached to it is of a class setTriggerPresserExempt names, matched through its parent chain without case, so the client skips its root report for a trigger every seat fires itself); null when the reference has no form or no attached script
@@ -2045,6 +2072,12 @@ export declare function faceKeyframes(actorFormId: number): [number[], number[],
 export declare function refreshContainerMenu(refId: number): boolean;
 // the current E press's held action is marked done on the engine's ActivateHandler, so its release activates nothing: one activation per claim (a second TESNPC::Activate on a running dialogue clears the partner's talking-to-player state)
 export declare function consumeActivatePress(): boolean;
+// the form ids of the actors whose force-greet started on this game since the last take, oldest first (the force-greet hook at Actor::SetDialogueWithPlayer); the take empties them
+export declare function takeForceGreetStarts(): number[];
+// a crime's witnesses (CrimeClaim.h): from the last scan after the frame's AI update, the copies to claim as witnesses of this game's player's crime (each holds it, its host relayed seeing this player; each crime once) or as guards that would arrest this game's wanted player on sight (once until the guard's test answers no), and the candidates still reacting (a crime held, a steal warning or an alarm package run); queues a new scan of the candidates
+export declare function takeCrimeWitnesses(candidateFormIds: number[]): { claim: number[]; holding: number[] };
+// how near a player must stand to the actor for the package to force-greet that player: the nearest of its places near the player when its procedure tree holds a ForceGreet procedure; 0 for any other package or an unknown id
+export declare function forceGreetReach(packageId: number): number;
 // ADR-050 decision 2 (deaths by the engine): the server's cause applied to an actor this game simulates on the game thread, through the engine's own damage entry (the delta from the engine's current health to the resulting percentage, downward with the attacker so the engine reacts, records the killer and dies by itself at zero; upward through its restore); false for an invalid id or a health that is not a number
 export declare function damageActor(actorFormId: number, health: number, attackerFormId: number, killMove: boolean): boolean;
 // the replacement's cut of this game's own engine damage to a puppet and, from a player's or a figure's hand, to an NPC this game simulates (the server's number is the one number); the client setting npcEngineDamage's mirror, default on
@@ -2059,6 +2092,8 @@ export declare function linkedDoorOf(refrId: number): number | null;
 export declare function pollCellGrids(cellIds: number[]): void;
 // the last read of a cell's grid: {world, x, y} for an exterior cell, {world: 0} for an interior, null before any read of it
 export declare function cellGridOf(cellId: number): { world: number; x?: number; y?: number } | null;
+// ADR-063: a cell's reset is its host's engine's. The cell this game hosts is given the Calendar hour its last host left it (HostGrant's leftHour) and passed by the engine's own reset pass on the game's main thread: the hour becomes the cell's detach time. The engine is asked first whether the cell is due (its own hours test for a cell with no encounter zone, its zone's two answers for a cell in one) and the pass is run only on its yes, since it resets the cell's actors whether or not the cell is due; a cell not attached here is left alone. True when queued; false for a cell of 0 or an hour of 0 or 0xFFFFFFFF.
+export declare function resetCellIfDue(cellFormId: number, leftHour: number): boolean;
 // ADR-052: the player's own activation of its crosshair pick (PlayerCharacter::ActivatePickRef) on the game thread, the E a claim's word made meaningful; true when queued
 export declare function activatePickRef(): boolean;
 // ADR-046 decision 1, ADR-049: the server's one roll for a leveled placement, held by this game ahead of the engine's own roll: baseId is the NPC_ the server named (0: no actor there, the engine deletes the placement), worn the items it rolled, each added as an inventory entry tagged for the actor's default outfit by the outfit detour (an empty list dresses nothing). Stored on the JS thread, no game call; false for an invalid reference id
@@ -2084,3 +2119,7 @@ export declare function getAnimationVariablesFromActor(actorFormId: number): Act
 export declare function applyAnimationVariablesToActor(actorFormId: number, animationVariables: ActorAnimationVariables): boolean;
 
 export declare function setCollision(refrFormId: number, collision: boolean): void;
+// whether the reference collides: its collisions-disabled record flag, the bit setCollision writes, clear
+export declare function getCollision(refrFormId: number): boolean;
+// a created reference this game's view placed as the server's copy (mirror true) or let go (false): the cell reset pass leaves a marked one unvisited, so a forced pass never deletes it on this game alone
+export declare function setServerMirror(refrFormId: number, mirror: boolean): void;

@@ -6,9 +6,11 @@
 # which the fixed server records and turns into three property updates
 # (t 7: health, magicka, stamina) for every game that sees c1: c2's and c1's
 # own (the owner listens to its own actor, so it hears them too; first T2 run
-# 20261019-1407); the legacy server has no ActorValues and sends nothing
-# (actor-values.yaml). c2 steps aside at 4 s so it outlives c1, as in every
-# session.
+# 20261019-1407); c2 also hears the recorded bases and c1's perk set for its
+# figure of c1, named by c1's actor (ActorValues and PerkState with `actor`,
+# ADR-094). The legacy server has no ActorValues and no perks and sends
+# nothing (actor-values.yaml). c2 steps aside at 4 s so it outlives c1, as in
+# every session.
 id: figure-values
 clients:
   c1: {profile_id: 9}
@@ -47,6 +49,16 @@ divergences:
     legacy: 0
     wire: 1
     reason: figure-values, as above
+  - client: c2
+    msg: {t: 40, actor: 4278190082, bases: [{av: 24, base: 250}, {av: 25, base: 120}, {av: 26, base: 130}], xp: 5, threshold: 75, level: 2}
+    legacy: 0
+    wire: 1
+    reason: c1's recorded bases told to c2 for its figure of c1, named by c1's actor (ActorValues actor, ADR-094); the legacy server has no ActorValues record
+  - client: c2
+    msg: {t: 68, actor: 4278190082}
+    legacy: 0
+    wire: 1
+    reason: c1's perk set told to c2 for its figure of c1 with the bases' record, named by c1's actor (PerkState actor, ADR-094); set aside before divergences.yaml's own perk set at login, which c2 still hears once; the legacy server has no perks
   - client: c2
     msg: {t: 25, idx: "refr:ff000002"}
     legacy: 0

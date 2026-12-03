@@ -268,6 +268,23 @@ fn advance(year: u32, month: u32, day: u32, n: u64) -> (u32, u32, u32) {
     (y, m, d)
 }
 
+/// The last hour a detach time can name: 0xFFFFFFFF is the engine's mark for
+/// a forced reset.
+const LAST_HOUR: u32 = 0xFFFF_FFFE;
+
+/// The Calendar hour of a count of days passed: whole game hours, the
+/// engine's own unit for a cell's detach time and an encounter zone's times.
+/// At least 1, since the engine reads a detach time of 0 as none, and at
+/// most 0xFFFFFFFE; a count that is no number is the first hour.
+#[must_use]
+pub fn calendar_hour(days_passed: f32) -> u32 {
+    let hours = (f64::from(days_passed) * 24.0).floor();
+    if hours.is_nan() || hours < 1.0 {
+        return 1;
+    }
+    u32::try_from(whole(hours)).map_or(LAST_HOUR, |hour| hour.min(LAST_HOUR))
+}
+
 /// Milliseconds as a double: exact below 2^53 ms (285,000 years).
 #[allow(clippy::as_conversions)]
 fn ms_as_f64(ms: i64) -> f64 {
@@ -414,6 +431,21 @@ mod tests {
             let e = Clock::from_json(json).unwrap_err();
             assert!(e.0.contains(key), "{json}: {e}");
         }
+    }
+
+    #[test]
+    fn the_calendar_hour_is_the_whole_hours_of_the_days_passed() {
+        assert_eq!(calendar_hour(10.5), 252);
+        assert_eq!(calendar_hour(10.54), 252);
+        assert_eq!(calendar_hour(10.55), 253);
+        // the engine reads a detach time of 0 as none: the first hour is 1
+        assert_eq!(calendar_hour(0.0), 1);
+        assert_eq!(calendar_hour(0.03), 1);
+        assert_eq!(calendar_hour(-3.0), 1);
+        assert_eq!(calendar_hour(f32::NAN), 1);
+        // and 0xFFFFFFFF as a forced reset: never an hour
+        assert_eq!(calendar_hour(f32::MAX), 0xFFFF_FFFE);
+        assert_eq!(calendar_hour(f32::INFINITY), 0xFFFF_FFFE);
     }
 
     #[test]

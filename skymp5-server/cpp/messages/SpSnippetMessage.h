@@ -33,7 +33,8 @@ struct SpSnippetMessage : public MessageBase<SpSnippetMessage>
       .Serialize("keep", keep)
       .Serialize("acting", acting)
       .Serialize("question", question)
-      .Serialize("answer", answer);
+      .Serialize("answer", answer)
+      .Serialize("graph", graph);
   }
 
   std::string class_;
@@ -64,4 +65,9 @@ struct SpSnippetMessage : public MessageBase<SpSnippetMessage>
   std::optional<
     std::variant<bool, double, std::string, SpSnippetObjectArgument>>
     answer;
+  // since SCHEMA_VERSION 80: on a relayed animation sent to its object's
+  // owner, the animation graph state another game's copy held after playing
+  // it (ScriptCall's `graph`), which the owner restores in place of a play;
+  // absent on every other snippet, and only with `seq`
+  std::optional<std::string> graph;
 };

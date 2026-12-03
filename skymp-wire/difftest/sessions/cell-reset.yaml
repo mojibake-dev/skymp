@@ -1,0 +1,45 @@
+# difftest cell-reset (ADR-063): the hour a cell's last host left it rides the cell's next grant. c1 and c2 are new
+# characters (profiles 9 and 10, actors 0xff000002 and 0xff000003, see melee-reach), both at the spawn, which stands
+# in Tamriel's exterior cell (32, -15), form 0xbbb1 (see cell-host); c2 starts 1.5 s after c1, and each client's times
+# below are its own. At 1 s c1 reports the cell fully loaded: the grant, HostGrant {cell 0xbbb1, epoch 1}, with no
+# hour, since nobody has left the cell. At 1.5 s c1 reports the cell gone from its loaded set: the host's grace (5 s)
+# arms, and at its end, about 6.5 s, nobody else holds the cell loaded (c2 never reports it), so c1 is released,
+# HostRelease {cell 0xbbb1, epoch 1}, the cell stands unhosted and the wire server keeps the Calendar hour of its
+# clock for it. At 8 s c1 reports the cell loaded again: HostGrant {cell 0xbbb1, epoch 2, leftHour}, the kept hour,
+# which the server then forgets. The hour is the server's own clock's (its days passed as whole hours, 20 game
+# seconds a real second from the clock's epoch), so it is declared within a bound that holds any hour of the clock's
+# first twenty-two years. The legacy server has none of this: CellLoaded is unknown to it and dropped, HostGrant and
+# HostRelease are never sent. The ctest CellResetTest covers the hand-off that carries no hour and the restart. c2
+# steps at 12 s of its own, so it outlives c1, as in every session.
+id: cell-reset
+clients:
+  c1: {profile_id: 9}
+  c2: {profile_id: 10}
+steps:
+  - {client: c1, at_ms: 1000, send: {t: 47, cell: 48049, loaded: true}, reliable: true}
+  - {client: c1, at_ms: 1500, send: {t: 47, cell: 48049, loaded: false}, reliable: true}
+  - {client: c1, at_ms: 8000, send: {t: 47, cell: 48049, loaded: true}, reliable: true}
+  - {client: c2, at_ms: 0, move: {dx: 50}}
+  - {client: c2, at_ms: 12000, move: {dx: 60}}
+divergences:
+  - client: c1
+    msg: {t: 48, cell: 48049, epoch: 1}
+    legacy: 0
+    wire: 1
+    reason: the first loader in reach hosts the cell (HostGrant), with no hour since nobody has left it; the legacy server has no cell hosts
+  - client: c1
+    msg: {t: 49, cell: 48049, epoch: 1}
+    legacy: 0
+    wire: 1
+    reason: the host's game unloaded the cell and nobody else holds it loaded, so at the grace's end it is released and the cell stands unhosted (HostRelease)
+  - client: c1
+    msg: {t: 48, cell: 48049, epoch: 2, leftHour: 100000}
+    within: {"leftHour": 100000}
+    legacy: 0
+    wire: 1
+    reason: the first grant after the cell stood unhosted carries the Calendar hour its last host left it, for the new host's engine to judge the cell's reset by (HostGrant's leftHour, ADR-063); the hour is the server's own clock's
+  - client: c2
+    msg: {t: 25, idx: "refr:ff000002"}
+    legacy: 0
+    wire: 1
+    reason: departure detection, graceful close on the wire against RakNet's timeout

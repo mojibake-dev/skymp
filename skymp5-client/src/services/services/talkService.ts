@@ -3,12 +3,17 @@ import { logLab, logTrace } from "../../logging";
 import { MsgType } from "../../messages";
 import { ActorClaimMessage } from "../messages/actorClaimMessage";
 import { MessageWithRefrId } from "../events/sendMessageWithRefrIdEvent";
-import { localIdToRemoteId } from "../../view/worldViewMisc";
+import { localIdToRemoteId, remoteIdToLocalId } from "../../view/worldViewMisc";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { HostService } from "./hostService";
 import { VoiceService } from "./voiceService";
 import { PuppetService } from "./puppetService";
 import { missLine } from "../../sync/talkMiss";
+import { servedHere } from "./claimRules";
+import { ForceGreetApproaches } from "../../sync/forceGreet";
+import { HostedActorStateMessage } from "../messages/hostedActorStateMessage";
+import { ConnectionMessage } from "../events/connectionMessage";
+import { RemoteServer } from "./remoteServer";
 
 // ADR-052: a guest opens dialogue with an NPC
 // another game simulates. The Activate key on a puppet NPC under the
@@ -31,6 +36,14 @@ import { missLine } from "../../sync/talkMiss";
 // releases it (the close event or not), a menu that never opens within ten
 // seconds releases it, and E on another puppet releases it first; every
 // decline of an E leaves a trace.
+// A force-greet runs on the game that simulates the
+// actor, for that game's player: the force-greet hook refuses it on any
+// other game. A force-greet that starts on this game's engine claims the
+// actor for this player (ActorClaim, purpose 3, with its running package);
+// and when another game's actor runs a ForceGreet package, as its host
+// reports, and this player walks within its reach (forceGreetReach), this
+// game claims it, and after the grant the actor's own engine here walks up
+// and opens the dialogue, with no activation.
 export class TalkService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
@@ -45,6 +58,7 @@ export class TalkService extends ClientListener {
         this.controller.on("buttonEvent", (e) => this.onButton(e));
         this.controller.on("menuClose", (e) => this.onMenuClose(e));
         this.controller.on("update", () => this.onUpdate());
+        this.controller.emitter.on("hostedActorStateMessage", (e) => this.onHostedState(e));
     }
 
     private onButton(e: ButtonEvent) {
@@ -137,6 +151,14 @@ export class TalkService extends ClientListener {
             logTrace(this, `E: ${localId.toString(16)} has no remote id`);
             return;
         }
+        // a copy the server no longer serves this game has no form in the
+        // world model, so a claim has no idx to go under and the send would
+        // drop it: nothing is sent, the line says so, and the press stays the
+        // engine's
+        if (!servedHere(this.controller.lookupListener(RemoteServer).getWorldModel().forms, remoteId)) {
+            logLab("verb:npc-talk", `claim ${remoteId.toString(16)} (local ${localId.toString(16)}) not sent on E: the server serves this game no record of it`);
+            return;
+        }
         if (this.claimed) {
             this.release("a new target under E");
         }
@@ -155,6 +177,8 @@ export class TalkService extends ClientListener {
     }
 
     private onUpdate() {
+        this.takeForceGreetStarts();
+        this.watchApproaches();
         if (this.claimed) {
             this.watchClaim();
         }
@@ -163,6 +187,14 @@ export class TalkService extends ClientListener {
         }
         const { localId, remoteId, since } = this.pending;
         const host = this.controller.lookupListener(HostService);
+        if (host.isMineLocal(localId) && this.pending.forceGreet) {
+            // the actor's own engine runs its ForceGreet package here for this
+            // player and opens the dialogue itself: nothing is activated
+            logLab("verb:npc-talk", `claim ${remoteId.toString(16)} granted for a force-greet: its engine greets this player`);
+            this.claimed = { localId, remoteId, since: Date.now(), renewedAt: Date.now(), menuSeen: false, retries: TalkService.activateRetries, held: false };
+            this.pending = undefined;
+            return;
+        }
         if (host.isMineLocal(localId)) {
             // the word has named this game and the reconciler promoted the
             // actor on this update; its AI ticks once before the activation
@@ -303,18 +335,119 @@ export class TalkService extends ClientListener {
         this.claimed = undefined;
     }
 
-    private send(remoteId: number, claim: boolean) {
+    // the host's relayed state of each actor: the package its engine runs,
+    // by the actor's server id, kept while it names one
+    private onHostedState(event: ConnectionMessage<HostedActorStateMessage>) {
+        const remote = this.controller.lookupListener(RemoteServer);
+        const i = remote.getIdManager().getId(event.message.idx);
+        const form = i >= 0 ? remote.getWorldModel().forms[i] : undefined;
+        const refrId = form ? form.refrId : undefined;
+        if (!refrId) {
+            return;
+        }
+        const pkg = event.message.package;
+        if (typeof pkg === "number" && pkg > 0) {
+            this.reportedPackages.set(refrId, pkg);
+        } else {
+            this.reportedPackages.delete(refrId);
+        }
+    }
+
+    // a force-greet that started on this game's engine (the force-greet
+    // hook's queue): an actor this game simulates and no claim of this game
+    // holds yet is claimed for this player, with the package it runs
+    private takeForceGreetStarts() {
+        const api = this.sp as unknown as Record<string, unknown>;
+        const take = api["takeForceGreetStarts"];
+        if (typeof take !== "function") {
+            return;
+        }
+        const starts = (take as () => number[])();
+        const host = this.controller.lookupListener(HostService);
+        for (const localId of starts) {
+            if ((this.claimed && this.claimed.localId === localId) || (this.pending && this.pending.localId === localId)) {
+                continue;
+            }
+            const actor = Actor.from(Game.getFormEx(localId));
+            const remoteId = localIdToRemoteId(localId);
+            if (!actor || !remoteId || !host.isMineLocal(localId)) {
+                continue;
+            }
+            const running = actor.getCurrentPackage();
+            const pkg = running ? running.getFormID() : 0;
+            if (this.claimed) {
+                this.release("a force-greet by another actor");
+            }
+            this.send(remoteId, true, TalkService.forceGreetPurpose, pkg);
+            const now = Date.now();
+            this.claimed = { localId, remoteId, since: now, renewedAt: now, menuSeen: false, retries: TalkService.activateRetries };
+            logLab("verb:npc-talk", `claim ${remoteId.toString(16)} (local ${localId.toString(16)}) sent at its force-greet's start for this player (package ${pkg.toString(16)})`);
+        }
+    }
+
+    // another game's actor running a ForceGreet package, as its host
+    // reports: this player within the package's reach claims it, once per
+    // approach (sync/forceGreet.ts)
+    private watchApproaches() {
+        const now = Date.now();
+        if (now - this.lastApproachCheck < TalkService.approachCheckMs) {
+            return;
+        }
+        this.lastApproachCheck = now;
+        const puppets = this.controller.lookupListener(PuppetService);
+        const player = Game.getPlayer();
+        const busy = !!this.pending || !!this.claimed || Ui.isMenuOpen("Dialogue Menu");
+        this.reportedPackages.forEach((pkg, remoteId) => {
+            const reach = this.reachOf(pkg);
+            const localId = remoteIdToLocalId(remoteId);
+            const actor = localId && puppets.isPuppet(localId) ? Actor.from(Game.getFormEx(localId)) : null;
+            if (!actor || !player || actor.isDead()) {
+                return;
+            }
+            if (this.approaches.claim(localId, reach, actor.getDistance(player), busy || !!this.pending)) {
+                this.send(remoteId, true, TalkService.forceGreetPurpose, pkg);
+                this.pending = { localId, remoteId, since: now, forceGreet: true };
+                logLab("verb:npc-talk", `claim ${remoteId.toString(16)} (local ${localId.toString(16)}) sent for a force-greet: this player within ${reach} units of it, its host running package ${pkg.toString(16)}`);
+            }
+        });
+    }
+
+    // a package's force-greet reach, read once per package (forceGreetReach)
+    private reachOf(pkg: number): number {
+        const known = this.reaches.get(pkg);
+        if (known !== undefined) {
+            return known;
+        }
+        const api = this.sp as unknown as Record<string, unknown>;
+        const read = api["forceGreetReach"];
+        const reach = typeof read === "function" ? Number((read as (id: number) => number)(pkg)) || 0 : 0;
+        this.reaches.set(pkg, reach);
+        return reach;
+    }
+
+    private send(remoteId: number, claim: boolean, purpose?: number, pkg?: number) {
         const message: MessageWithRefrId<ActorClaimMessage> = {
             t: MsgType.ActorClaim,
             claim,
             _refrId: remoteId,
         };
+        if (purpose !== undefined) {
+            message.purpose = purpose;
+            message.package = pkg;
+        }
         this.controller.emitter.emit("sendMessageWithRefrId", { message, reliability: "reliable" });
     }
 
-    private pending?: { localId: number; remoteId: number; since: number };
+    private pending?: { localId: number; remoteId: number; since: number; forceGreet?: boolean };
     private claimed?: { localId: number; remoteId: number; since: number; renewedAt: number; menuSeen: boolean; retries: number; closedAt?: number; held?: boolean };
     private promotedAt = 0;
+    private readonly reportedPackages = new Map<number, number>();
+    private readonly reaches = new Map<number, number>();
+    private readonly approaches = new ForceGreetApproaches();
+    private lastApproachCheck = 0;
+    private static readonly approachCheckMs = 250;
+    // ActorClaim's purpose for a force-greet (wire-schema CLAIM_FORCE_GREET)
+    private static readonly forceGreetPurpose = 3;
     private static readonly menuWaitMs = 10000;
     // half the server's lease (wire-rules cells.rs CLAIM_LEASE_MS, 120 s)
     private static readonly renewMs = 60000;

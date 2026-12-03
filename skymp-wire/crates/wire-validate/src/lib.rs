@@ -341,6 +341,10 @@ pub struct ClientGuard {
     /// and a murder and a pickpocket in seconds, a login's pass names every
     /// hold, so 16 at once, then 4 a second (UNMEASURED).
     pub crime_gold_budget: TokenBucket,
+    /// Budget for a player's escape reports (JailEscape): one per escape
+    /// through a jail's load door, minutes apart; 2 at once, then 1 a second
+    /// (UNMEASURED).
+    pub escape_budget: TokenBucket,
 }
 
 impl Default for ClientGuard {
@@ -398,6 +402,7 @@ impl Default for ClientGuard {
             push_budget: TokenBucket { tokens: 12, capacity: 12, refill_per_s: 6, last_refill_ms: 0 },
             arrest_budget: TokenBucket { tokens: 2, capacity: 2, refill_per_s: 1, last_refill_ms: 0 },
             crime_gold_budget: TokenBucket { tokens: 16, capacity: 16, refill_per_s: 4, last_refill_ms: 0 },
+            escape_budget: TokenBucket { tokens: 2, capacity: 2, refill_per_s: 1, last_refill_ms: 0 },
         }
     }
 }
@@ -697,6 +702,9 @@ fn check_actor_values(m: &skymp::ActorValues) -> Result<(), Reject> {
     if !all_finite(m) {
         return Err(Reject::NonFinite);
     }
+    if m.actor.is_some_and(|a| a < PLAYER_IDS) {
+        return Err(Reject::Range);
+    }
     let mut avs = [false; wire_schema::cap::ACTOR_VALUES];
     for b in m.bases.iter() {
         let slot = avs.get_mut(usize::from(b.av)).ok_or(Reject::Range)?;
@@ -975,13 +983,38 @@ fn check_owners(inv: &skymp::Inventory) -> Result<(), Reject> {
     inv.entries.iter().try_for_each(|e| check_owner(e.owner_id))
 }
 
+/// JailEscape (MsgType 90): a faction, never 0; which faction holds the
+/// prisoner's term is the server's record's to say.
+fn check_jail_escape(m: &skymp::JailEscape) -> Result<(), Reject> {
+    if m.faction == 0 {
+        return Err(Reject::Range);
+    }
+    Ok(())
+}
+
 /// A player's arrest report, wire sanity only: a faction, never 0, and the
-/// game's sentence, 1 to 7 days.
-/// Whether the faction has a jail, and where, is the server's read of the
-/// records (PartOne::JailOf, `E_ARREST_NO_JAIL`).
+/// game's sentence, 1 to 7 days; since SCHEMA_VERSION 86 an outfit whose
+/// items each name a form of the load order both ends share (not 0, below
+/// 0xff000000), a count above zero (0 is `E_VAL_ZERO_DELTA`, a negative one
+/// `E_VAL_RANGE`) and a base no earlier item named. Its count holds at
+/// decode. Whether the faction has a jail, and where, and whether its JOUT
+/// names each outfit item, are the server's reads of the records
+/// (PartOne::JailOf, `E_ARREST_NO_JAIL`, `E_ARREST_OUTFIT`).
 fn check_arrest(m: &skymp::Arrest) -> Result<(), Reject> {
     if m.faction == 0 || m.days == 0 || m.days > MAX_JAIL_DAYS {
         return Err(Reject::Range);
+    }
+    let outfit = m.outfit.as_ref().map(|o| o.as_slice()).unwrap_or(&[]);
+    for (i, item) in outfit.iter().enumerate() {
+        if item.item.0 == 0 || item.item.0 >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
+        if item.count == 0 {
+            return Err(Reject::ZeroDelta);
+        }
+        if item.count < 0 || outfit.iter().take(i).any(|earlier| earlier.item == item.item) {
+            return Err(Reject::Range);
+        }
     }
     Ok(())
 }
@@ -1172,6 +1205,14 @@ fn check_sp_snippet(m: &skymp::SpSnippet) -> Result<(), Reject> {
     if m.question == Some(false) || (m.question.is_some() && (m.self_id & 0xffff_ffff != u64::from(OWN_PLAYER) || m.answer.is_some())) {
         return Err(Reject::Range);
     }
+    // since SCHEMA_VERSION 80: a frame rides a relayed call with its
+    // sequence, never a question, an answer or a kept look
+    if m.graph.is_some() {
+        if m.seq.is_none() || m.question.is_some() || m.answer.is_some() || m.keep.is_some() {
+            return Err(Reject::Range);
+        }
+        check_graph_state(m.graph.as_deref())?;
+    }
     match m.keep {
         None => Ok(()),
         Some(k) if (1..=5).contains(&k) && m.seq.is_some() => Ok(()),
@@ -1192,6 +1233,11 @@ fn check_player_globals(m: &skymp::PlayerGlobals) -> Result<(), Reject> {
         if m.watch.iter().take(i).any(|p| p == w) {
             return Err(Reject::Range);
         }
+    }
+    // another player's values name that player by server id, and name no
+    // global to watch: the watch is the receiver's own
+    if m.actor.is_some_and(|a| a < PLAYER_IDS || !m.watch.is_empty()) {
+        return Err(Reject::Range);
     }
     Ok(())
 }
@@ -1378,6 +1424,8 @@ fn check_actor_claim(m: &skymp::ActorClaim) -> Result<(), Reject> {
         skymp::CLAIM_TALK => m.quest.is_none() && m.package.is_none() && m.scene.is_none(),
         skymp::CLAIM_LEAD => form(m.quest) && form(m.package) && m.scene.is_none(),
         skymp::CLAIM_SCENE => form(m.quest) && form(m.scene) && m.package.is_none(),
+        skymp::CLAIM_FORCE_GREET => form(m.package) && m.quest.is_none() && m.scene.is_none(),
+        skymp::CLAIM_CRIME => m.quest.is_none() && m.package.is_none() && m.scene.is_none(),
         _ => false,
     };
     let why = m.why.is_none_or(|why| !m.claim && purpose == skymp::CLAIM_LEAD && why <= skymp::CLAIM_WHY_UNLOADED);
@@ -1485,14 +1533,19 @@ fn check_perk_pick(m: &skymp::PerkPick) -> Result<(), Reject> {
     Ok(())
 }
 
-/// The server's perk state: no perk of 0 in the set;
-/// the transport refuses it from a client by direction.
+/// The server's perk state: no perk of 0 in the set, and another player's
+/// named by a player's server id (0xff000000 and up); the transport refuses it
+/// from a client by direction.
 fn check_perk_state(m: &skymp::PerkState) -> Result<(), Reject> {
-    if m.perks.contains(&0) {
+    if m.perks.contains(&0) || m.actor.is_some_and(|a| a < PLAYER_IDS) {
         return Err(Reject::Range);
     }
     Ok(())
 }
+
+/// The first server id of a player (ADR-094's figures): a message that names
+/// another player's state names it from here up.
+const PLAYER_IDS: u32 = 0xff00_0000;
 
 /// A player's word wall report: a wall reference,
 /// never 0. The word, the reach and the record are the server's.
@@ -1548,6 +1601,11 @@ fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> 
         return Err(Reject::Range);
     }
     let fields = (m.source, m.projectile, m.count, m.flags);
+    // since SCHEMA_VERSION 79 a name rides OnAnimationEvent alone, and that
+    // event carries its name and nothing else
+    if m.name.is_some() != (m.event == Some(skymp::SCRIPT_EVENT_ANIMATION)) || m.name.as_ref().is_some_and(|n| n.as_str().is_empty()) {
+        return Err(Reject::Range);
+    }
     match m.event {
         None => {
             if fields != (None, None, None, None) {
@@ -1576,6 +1634,11 @@ fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> 
                 return Err(Reject::Range);
             }
         }
+        Some(skymp::SCRIPT_EVENT_ANIMATION) => {
+            if fields != (None, None, None, None) {
+                return Err(Reject::Range);
+            }
+        }
         Some(_) => return Err(Reject::Range),
     }
     if let Some(inventory) = &m.presser_inventory {
@@ -1590,7 +1653,8 @@ fn check_relayed_activation(m: &skymp::RelayedActivation) -> Result<(), Reject> 
 /// 3): a reference, never 0, and an event name, never empty; the host's
 /// budget is `object_animation_budget`, the same shape both ways.
 fn check_object_animation(m: &skymp::ObjectAnimation) -> Result<(), Reject> {
-    if m.refr == 0 || m.event.as_str().is_empty() {
+    // since SCHEMA_VERSION 79 a heard event is marked only as true
+    if m.refr == 0 || m.event.as_str().is_empty() || m.heard == Some(false) {
         return Err(Reject::Range);
     }
     Ok(())
@@ -1706,6 +1770,54 @@ fn check_script_variables(m: &skymp::ScriptVariables) -> Result<(), Reject> {
     Ok(())
 }
 
+/// A player's jail term as the server's record holds it: a crime faction,
+/// never 0, and its end on the shared clock, finite and at least 0; the
+/// transport refuses it from a client by direction.
+fn check_jail_term(m: &skymp::JailTerm) -> Result<(), Reject> {
+    if !m.release_at.is_finite() {
+        return Err(Reject::NonFinite);
+    }
+    if m.faction == 0 || m.release_at < 0.0 {
+        return Err(Reject::Range);
+    }
+    Ok(())
+}
+
+/// A script override (ScriptStateOverride): a reference of the
+/// shared load order, at least one script, each type named once and without a
+/// NUL, each state without a NUL, each variable named once in its script and
+/// without a NUL, and each value exactly its kind's (3 an int, 4 a float, 5 a
+/// bool), every float finite; the transport refuses it from a client by
+/// direction.
+fn check_script_state_override(m: &skymp::ScriptStateOverride) -> Result<(), Reject> {
+    if !all_finite(m) {
+        return Err(Reject::NonFinite);
+    }
+    if m.refr_id == 0 || m.refr_id >= PLAYER_FORMS || m.scripts.is_empty() {
+        return Err(Reject::Range);
+    }
+    for (n, script) in m.scripts.iter().enumerate() {
+        let twice = m.scripts.iter().take(n).any(|s| s.cls.eq_ignore_ascii_case(&script.cls));
+        if script.cls.is_empty() || has_nul(&script.cls) || has_nul(&script.state) || twice {
+            return Err(Reject::Range);
+        }
+        for (v, var) in script.vars.iter().enumerate() {
+            let carried = [var.i.is_some(), var.f.is_some(), var.b.is_some()];
+            let fits = match var.k {
+                3 => carried == [true, false, false],
+                4 => carried == [false, true, false],
+                5 => carried == [false, false, true],
+                _ => false,
+            };
+            let named_twice = script.vars.iter().take(v).any(|w| w.name.eq_ignore_ascii_case(&var.name));
+            if !fits || named_twice || var.name.is_empty() || has_nul(&var.name) {
+                return Err(Reject::Range);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The server's weather word: a place, never 0; the
 /// weather may be 0 (a release); the transport refuses it from a client by
 /// direction.
@@ -1771,6 +1883,16 @@ fn check_hosted_state(m: &skymp::HostedActorState) -> Result<(), Reject> {
     // strictly ascending (each once); the count is the bound's
     if let Some(effects) = &m.effects {
         if effects.iter().any(|&id| id == 0 || id >= 0xff00_0000) || effects.windows(2).any(|w| matches!(w, [a, b] if a >= b)) {
+            return Err(Reject::Range);
+        }
+    }
+    // the actor's detection of each player:
+    // each entry a player's actor (0xff000000 and up), strictly ascending by
+    // player (each once), its level within the engine's -1000 to 1000
+    if let Some(detects) = &m.detects {
+        if detects.iter().any(|d| d.player < 0xff00_0000 || !(-1000..=1000).contains(&d.level))
+            || detects.windows(2).any(|w| matches!(w, [a, b] if a.player >= b.player))
+        {
             return Err(Reject::Range);
         }
     }
@@ -2090,6 +2212,17 @@ fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
     }
     if m.answer.is_some() && (m.self_id != OWN_PLAYER || m.forward.is_some() || m.acting.is_some() || m.landed.is_some() || m.placed.is_some()) {
         return Err(Reject::Range);
+    }
+    // since SCHEMA_VERSION 80: a frame is the sender's own copy's graph state
+    // after a relayed animation of another seat's object: a load-order
+    // subject, the engine's frame, and nothing a call of the sender's own
+    // script carries beside it
+    if m.graph.is_some() {
+        let own = m.forward.is_some() || m.cause.is_some() || m.acting.is_some() || m.answer.is_some() || m.landed.is_some() || m.placed.is_some() || m.local_args.is_some();
+        if own || m.self_id == 0 || m.self_id == OWN_PLAYER || m.self_id >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
+        check_graph_state(m.graph.as_deref())?;
     }
     Ok(())
 }
@@ -2432,10 +2565,17 @@ pub fn validate(msg: &Message, guard: &mut ClientGuard, now_ms: u64) -> Result<(
             }
             take(&mut guard.preset_budget, now_ms)
         }
-        Message::ActorValues(_) => take(&mut guard.actor_values_budget, now_ms),
+        Message::ActorValues(m) => {
+            // a client sends its own values; the server names another's
+            if m.actor.is_some() {
+                return Err(Reject::Range);
+            }
+            take(&mut guard.actor_values_budget, now_ms)
+        }
         Message::PlayerGlobals(m) => {
-            // a client reports values; which globals to watch is the server's
-            if !m.watch.is_empty() {
+            // a client reports its own values; which globals to watch is
+            // the server's, and so is another player's
+            if !m.watch.is_empty() || m.actor.is_some() {
                 return Err(Reject::Range);
             }
             take(&mut guard.player_globals_budget, now_ms)
@@ -2523,6 +2663,7 @@ pub fn validate(msg: &Message, guard: &mut ClientGuard, now_ms: u64) -> Result<(
         Message::CraftReport(_) => take(&mut guard.craft_budget, now_ms),
         Message::PushActor(_) => take(&mut guard.push_budget, now_ms),
         Message::Arrest(_) => take(&mut guard.arrest_budget, now_ms),
+        Message::JailEscape(_) => take(&mut guard.escape_budget, now_ms),
         Message::CrimeGold(_) => take(&mut guard.crime_gold_budget, now_ms),
         // ADR-068 rung 5: a seat sends its own look; a
         // figure's overlay is the server's word
@@ -2647,7 +2788,15 @@ pub fn validate_server(msg: &Message) -> Result<(), Reject> {
             }
             Ok(())
         }
-        Message::HostGrant(m) => check_host(m.cell, m.epoch),
+        Message::HostGrant(m) => {
+            check_host(m.cell, m.epoch)?;
+            // the engine reads a detach time of 0 as none and of 0xFFFFFFFF
+            // as a forced reset: neither is an hour a cell was left
+            if matches!(m.left_hour, Some(0 | u32::MAX)) {
+                return Err(Reject::Range);
+            }
+            Ok(())
+        }
         Message::HostRelease(m) => check_host(m.cell, m.epoch),
         Message::PlayerBowShot(m) => {
             if !all_finite(m) {
@@ -2706,6 +2855,8 @@ pub fn validate_server(msg: &Message) -> Result<(), Reject> {
         Message::LockReport(m) => check_lock_report(m),
         Message::LockPrompt(m) => check_lock_prompt(m),
         Message::SetWeather(m) => check_set_weather(m),
+        Message::JailTerm(m) => check_jail_term(m),
+        Message::ScriptStateOverride(m) => check_script_state_override(m),
         Message::PerkPick(m) => check_perk_pick(m),
         Message::PerkState(m) => check_perk_state(m),
         Message::WordWall(m) => check_word_wall(m),
@@ -2764,6 +2915,7 @@ pub fn validate_server(msg: &Message) -> Result<(), Reject> {
         Message::UpdateEquipment(m) => check_update_equipment(m),
         Message::PushActor(m) => check_push_actor(m),
         Message::Arrest(m) => check_arrest(m),
+        Message::JailEscape(m) => check_jail_escape(m),
         Message::CrimeGold(m) => check_crime_gold(m),
         Message::CraftItem(m) => check_owners(&m.data.craft_input_objects).and_then(|()| finite(msg)),
         Message::CreateActor(m) => check_create_actor(m),
@@ -3085,6 +3237,26 @@ mod tests {
         assert_eq!(validate(&at(Some(1.5)), &mut g, 0), Err(Reject::Range));
         assert_eq!(validate(&at(Some(f32::NAN)), &mut g, 0), Err(Reject::NonFinite));
         assert_eq!(validate_server(&at(Some(1.5))), Err(Reject::Range));
+    }
+
+    // a sample's collisions-disabled flag is the sender's engine's
+    // (recorded, not judged): set or absent, the sample is taken
+    #[test]
+    fn skymp_movement_collisions_disabled_is_taken() {
+        let mut g = ClientGuard::default();
+        let at = |collisions_disabled: Option<bool>| {
+            Message::UpdateMovement(skymp::UpdateMovement {
+                t: skymp::MsgT,
+                idx: 1,
+                data: skymp::MovementData {
+                    pos: [0.0, 0.0, 0.0],
+                    collisions_disabled,
+                    ..Default::default()
+                },
+            })
+        };
+        assert!(validate(&at(None), &mut g, 0).is_ok());
+        assert!(validate(&at(Some(true)), &mut g, 0).is_ok());
     }
 
     #[test]
@@ -3973,6 +4145,34 @@ mod tests {
         assert_eq!(validate_server(&with(Some(9))), Err(Reject::Range));
     }
 
+    // a hosted actor's detection of each
+    // player is a player's actor (0xff000000 and up), ascending and each
+    // once, with a level within -1000 to 1000; absent keeps the last
+    #[test]
+    fn a_hosted_states_detects_are_players_ascending_once_within_range() {
+        use wire_schema::skymp::{HostedActorState, PlayerDetection};
+        let with = |entries: &[(u32, i32)]| {
+            let detects: Vec<PlayerDetection> = entries.iter().map(|&(player, level)| PlayerDetection { player, level }).collect();
+            Message::HostedActorState(HostedActorState {
+                idx: 7,
+                health: 1.0,
+                magicka: 1.0,
+                stamina: 1.0,
+                detects: detects.try_into().ok(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(validate_server(&with(&[])), Ok(()));
+        assert_eq!(validate_server(&with(&[(0xff00_0000, -1000), (0xff00_0001, 57)])), Ok(()));
+        assert_eq!(validate_server(&with(&[(0xff00_0001, 1000)])), Ok(()));
+        // a game-file actor, a level past either end, out of order, twice
+        assert_eq!(validate_server(&with(&[(0x0001_3487, 57)])), Err(Reject::Range));
+        assert_eq!(validate_server(&with(&[(0xff00_0001, 1001)])), Err(Reject::Range));
+        assert_eq!(validate_server(&with(&[(0xff00_0001, -1001)])), Err(Reject::Range));
+        assert_eq!(validate_server(&with(&[(0xff00_0001, 3), (0xff00_0000, 3)])), Err(Reject::Range));
+        assert_eq!(validate_server(&with(&[(0xff00_0001, 3), (0xff00_0001, 4)])), Err(Reject::Range));
+    }
+
     #[test]
     fn a_hosted_states_effects_are_load_order_forms_ascending_once() {
         use wire_schema::skymp::HostedActorState;
@@ -4124,7 +4324,7 @@ mod tests {
         assert_eq!(validate_server(&claimed), Err(Reject::Range));
         assert_eq!(validate_server(&purposed(Some(CLAIM_SCENE), argument_quest, None, argument)), Ok(()));
         let refused = [
-            // a purpose above 2
+            // a force-greet with a quest; a purpose above 4
             purposed(Some(3), ms13, travel, None),
             purposed(Some(u8::MAX), None, None, None),
             // a talk with any form
@@ -4155,6 +4355,50 @@ mod tests {
         assert_eq!(validate(&purposed(Some(CLAIM_SCENE), argument_quest, None, argument), &mut guard, 1_000), Err(Reject::Rate));
     }
 
+    // a force-greet's claim names the package its host's engine reports
+    // running on the actor (Whiterun's gate guard's WhiterunGateGuardForcegreet
+    // 0xd198b, Skyrim.esm), and no quest or scene
+    #[test]
+    fn a_force_greet_claim_names_its_package_alone() {
+        use wire_schema::skymp::CLAIM_FORCE_GREET;
+        let forcegreet = Some(0xd198b);
+        assert_eq!(validate_server(&purposed(Some(CLAIM_FORCE_GREET), None, forcegreet, None)), Ok(()));
+        let release = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_FORCE_GREET), package: forcegreet, ..Default::default() });
+        assert_eq!(validate_server(&release), Ok(()));
+        let refused = [
+            purposed(Some(CLAIM_FORCE_GREET), None, None, None),
+            purposed(Some(CLAIM_FORCE_GREET), Some(0x39645), forcegreet, None),
+            purposed(Some(CLAIM_FORCE_GREET), None, forcegreet, Some(0x3839b)),
+            purposed(Some(CLAIM_FORCE_GREET), None, Some(0), None),
+            purposed(Some(CLAIM_FORCE_GREET), None, Some(0xff00_0001), None),
+        ];
+        for m in refused {
+            assert_eq!(validate_server(&m), Err(Reject::Range), "{m:?}");
+        }
+    }
+
+    // a crime witness's claim names the actor alone: the crime is the one the
+    // claimant's own engine handed the actor's copy, and the server's gate is
+    // the actor's host's last word that it sees the claimant
+    #[test]
+    fn a_crime_claim_names_no_form() {
+        use wire_schema::skymp::CLAIM_CRIME;
+        assert_eq!(validate_server(&purposed(Some(CLAIM_CRIME), None, None, None)), Ok(()));
+        let release = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_CRIME), ..Default::default() });
+        assert_eq!(validate_server(&release), Ok(()));
+        let refused = [
+            purposed(Some(CLAIM_CRIME), Some(0x267eb), None, None),
+            purposed(Some(CLAIM_CRIME), None, Some(0xd198b), None),
+            purposed(Some(CLAIM_CRIME), None, None, Some(0x3839b)),
+            purposed(Some(CLAIM_CRIME + 1), None, None, None),
+        ];
+        for m in refused {
+            assert_eq!(validate_server(&m), Err(Reject::Range), "{m:?}");
+        }
+        let said = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_CRIME), why: Some(1), ..Default::default() });
+        assert_eq!(validate_server(&said), Err(Reject::Range));
+    }
+
     proptest! {
         // any purpose and any forms: a verdict, never a panic, and the
         // verdict the shape gives
@@ -4174,6 +4418,8 @@ mod tests {
                 0 => quest.is_none() && package.is_none() && scene.is_none(),
                 1 => form(quest) && form(package) && scene.is_none(),
                 2 => form(quest) && form(scene) && package.is_none(),
+                3 => form(package) && quest.is_none() && scene.is_none(),
+                4 => quest.is_none() && package.is_none() && scene.is_none(),
                 _ => false,
             };
             let said = why.is_none_or(|why| !claim && purpose == Some(1) && why <= 2);
@@ -4436,6 +4682,45 @@ mod tests {
         assert_eq!(validate_server(&state(&[0xbabe4, 0], 1)), Err(Reject::Range));
     }
 
+    // another player's own globals name that player by server id and no
+    // global to watch; a client reports its own and names nobody
+    #[test]
+    fn another_players_globals_name_a_player_and_a_client_names_none() {
+        use wire_schema::skymp::{GlobalEntry, PlayerGlobals};
+        let globals = |actor, watch: &[u32]| {
+            Message::PlayerGlobals(PlayerGlobals {
+                watch: watch.to_vec().try_into().unwrap_or_default(),
+                values: [GlobalEntry { global: 0x7096d, value: 1.0 }].to_vec().try_into().unwrap_or_default(),
+                actor,
+                ..Default::default()
+            })
+        };
+        assert_eq!(validate_server(&globals(None, &[0x7096d])), Ok(()));
+        assert_eq!(validate_server(&globals(Some(0xff00_0001), &[])), Ok(()));
+        assert_eq!(validate_server(&globals(Some(0x14), &[])), Err(Reject::Range));
+        assert_eq!(validate_server(&globals(Some(0xff00_0001), &[0x7096d])), Err(Reject::Range));
+        let mut guard = ClientGuard::default();
+        assert_eq!(validate(&globals(None, &[]), &mut guard, 1_000), Ok(()));
+        assert_eq!(validate(&globals(Some(0xff00_0001), &[]), &mut guard, 2_000), Err(Reject::Range));
+    }
+
+    // another player's perks and values name that player by server id; a
+    // client sends its own values and names nobody
+    #[test]
+    fn another_players_perks_and_values_name_a_player_and_a_client_names_none() {
+        use wire_schema::skymp::{ActorValues, PerkState};
+        let perks = |actor| Message::PerkState(PerkState { perks: [0xbe126].to_vec().try_into().unwrap_or_default(), actor, ..Default::default() });
+        assert_eq!(validate_server(&perks(None)), Ok(()));
+        assert_eq!(validate_server(&perks(Some(0xff00_0001))), Ok(()));
+        assert_eq!(validate_server(&perks(Some(0x14))), Err(Reject::Range));
+        let values = |actor| Message::ActorValues(ActorValues { actor, ..Default::default() });
+        assert_eq!(validate_server(&values(Some(0xff00_0001))), Ok(()));
+        assert_eq!(validate_server(&values(Some(0x14))), Err(Reject::Range));
+        let mut guard = ClientGuard::default();
+        assert_eq!(validate(&values(None), &mut guard, 1_000), Ok(()));
+        assert_eq!(validate(&values(Some(0xff00_0001)), &mut guard, 2_000), Err(Reject::Range));
+    }
+
     /// A crafting report and the created forms. Illustrative ids, none read
     /// from the files: a brew, an enchant and a disenchant pass; each shape
     /// rule broken once is E_VAL_RANGE (a session id as a base, an
@@ -4546,6 +4831,41 @@ mod tests {
         assert_eq!(validate(&report(0x28170, 7), &mut guard, 1_000), Ok(()));
         assert_eq!(validate(&report(0x28170, 7), &mut guard, 1_000), Err(Reject::Rate));
         assert_eq!(validate(&report(0x28170, 7), &mut guard, 2_000), Ok(()));
+    }
+
+    /// CrimeFactionFalkreath 0x28170 (Skyrim.esm), the prison faction an
+    /// escape from Falkreath's jail names
+    #[test]
+    fn escape_reports_name_a_faction_and_are_rate_limited() {
+        use wire_schema::skymp::JailEscape;
+        let report = |faction| Message::JailEscape(JailEscape { faction, ..Default::default() });
+        assert_eq!(validate_server(&report(0x28170)), Ok(()));
+        assert_eq!(validate_server(&report(0)), Err(Reject::Range));
+        let mut guard = ClientGuard::default();
+        assert_eq!(validate(&report(0x28170), &mut guard, 1_000), Ok(()));
+        assert_eq!(validate(&report(0x28170), &mut guard, 1_000), Ok(()));
+        assert_eq!(validate(&report(0x28170), &mut guard, 1_000), Err(Reject::Rate));
+        assert_eq!(validate(&report(0x28170), &mut guard, 2_000), Ok(()));
+    }
+
+    /// Whiterun's arrest, CrimeFactionWhiterun 0x267ea, with the jail outfit
+    /// its JOUT BeggarOutfit 0x28b60 put on the player: ClothesBeggarRobes
+    /// 0x13105 and ClothesBeggarBoots 0x13106 (Skyrim.esm)
+    #[test]
+    fn an_arrests_outfit_names_each_load_order_base_once_with_a_count_above_zero() {
+        use wire_schema::skymp::Arrest;
+        use wire_schema::{FormId, ItemDelta};
+        let report = |items: &[(u32, i32)]| {
+            let outfit = items.iter().map(|&(item, count)| ItemDelta { item: FormId(item), count }).collect::<std::vec::Vec<_>>();
+            Message::Arrest(Arrest { faction: 0x267ea, days: 1, outfit: Some(outfit.try_into().unwrap_or_default()), ..Default::default() })
+        };
+        assert_eq!(validate_server(&report(&[(0x13105, 1), (0x13106, 1)])), Ok(()));
+        assert_eq!(validate_server(&report(&[])), Ok(()));
+        assert_eq!(validate_server(&report(&[(0x13105, 0)])), Err(Reject::ZeroDelta));
+        assert_eq!(validate_server(&report(&[(0x13105, -1)])), Err(Reject::Range));
+        assert_eq!(validate_server(&report(&[(0, 1)])), Err(Reject::Range));
+        assert_eq!(validate_server(&report(&[(0xff00_0001, 1)])), Err(Reject::Range));
+        assert_eq!(validate_server(&report(&[(0x13105, 1), (0x13105, 1)])), Err(Reject::Range));
     }
 
     /// IronDagger 0x1397e put into Falkreath's evidence chest 0xef436, its
@@ -5017,6 +5337,50 @@ mod tests {
     }
 
     #[test]
+    fn jail_terms_name_a_faction_and_a_finite_end() {
+        use wire_schema::skymp::JailTerm;
+        let term = |faction, release_at, served| Message::JailTerm(JailTerm { faction, release_at, served, ..Default::default() });
+        assert_eq!(validate_server(&term(0x267ea, 2.615, false)), Ok(()));
+        assert_eq!(validate_server(&term(0x267ea, 2.615, true)), Ok(()));
+        assert_eq!(validate_server(&term(0x267ea, 0.0, true)), Ok(()), "a term ending at the clock's start");
+        assert_eq!(validate_server(&term(0, 2.615, false)), Err(Reject::Range));
+        assert_eq!(validate_server(&term(0x267ea, -1.0, false)), Err(Reject::Range));
+        assert_eq!(validate_server(&term(0x267ea, f32::NAN, false)), Err(Reject::NonFinite));
+        assert_eq!(validate_server(&term(0x267ea, f32::INFINITY, true)), Err(Reject::NonFinite));
+    }
+
+    #[test]
+    fn script_overrides_name_a_shared_reference_and_set_named_values_of_their_kinds() {
+        use wire_schema::skymp::{ScriptOverrideScript, ScriptOverrideVar, ScriptStateOverride};
+        let name = |s: &str| s.try_into().unwrap_or_default();
+        let flag = |n: &str, k: u8, b: Option<bool>| ScriptOverrideVar { name: name(n), k, i: None, f: None, b };
+        let script = |cls: &str, state: &str, vars: std::vec::Vec<ScriptOverrideVar>| ScriptOverrideScript { cls: name(cls), state: name(state), vars: vars.try_into().unwrap_or_default() };
+        let word = |refr_id: u32, scripts: std::vec::Vec<ScriptOverrideScript>| Message::ScriptStateOverride(ScriptStateOverride { refr_id, scripts: scripts.try_into().unwrap_or_default(), ..Default::default() });
+        let wall = || vec![
+            script("WordWallTriggerScript", "", vec![flag("::wordLearned_var", 5, Some(false))]),
+            script("WordWallTriggerBleakFallsScript", "Listening", vec![]),
+        ];
+        // Bleak Falls Sanctum's word wall trigger, put back for a second learner
+        assert_eq!(validate_server(&word(0x709d2, wall())), Ok(()));
+        assert_eq!(validate_server(&word(0, wall())), Err(Reject::Range));
+        assert_eq!(validate_server(&word(0xff00_0001, wall())), Err(Reject::Range), "a server-made reference is no shared form");
+        assert_eq!(validate_server(&word(0x709d2, vec![])), Err(Reject::Range), "no script");
+        assert_eq!(validate_server(&word(0x709d2, vec![script("", "", vec![])])), Err(Reject::Range));
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A\0", "", vec![])])), Err(Reject::Range));
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "do\0ne", vec![])])), Err(Reject::Range));
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![]), script("a", "", vec![])])), Err(Reject::Range), "a type twice, without case");
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![flag("", 5, Some(true))])])), Err(Reject::Range));
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![flag("x", 5, Some(true)), flag("X", 5, Some(false))])])), Err(Reject::Range), "a variable twice, without case");
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![flag("x", 3, Some(true))])])), Err(Reject::Range), "a bool under an int's kind");
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![flag("x", 2, None)])])), Err(Reject::Range), "a string is no override's kind");
+        let float = |f: f32| ScriptOverrideVar { name: name("x"), k: 4, i: None, f: Some(f), b: None };
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![float(0.5)])])), Ok(()));
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![float(f32::NAN)])])), Err(Reject::NonFinite));
+        let int = ScriptOverrideVar { name: name("x"), k: 3, i: Some(-1), f: None, b: None };
+        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![int])])), Ok(()));
+    }
+
+    #[test]
     fn weather_words_name_a_place_and_may_release() {
         use wire_schema::skymp::SetWeather;
         let word = |place, weather, transition| Message::SetWeather(SetWeather { place, weather, transition, ..Default::default() });
@@ -5103,6 +5467,17 @@ mod tests {
         assert_eq!(validate_server(&grant(0, 1)), Err(Reject::Range));
         assert_eq!(validate_server(&grant(0x9732, 0)), Err(Reject::Range));
         assert_eq!(validate_server(&release(0x9732, 0)), Err(Reject::Range));
+    }
+
+    #[test]
+    fn a_grants_left_hour_is_an_hour_a_cell_was_left() {
+        let grant = |left_hour| Message::HostGrant(skymp::HostGrant { cell: 0x371de, epoch: 2, left_hour, ..Default::default() });
+        assert_eq!(validate_server(&grant(None)), Ok(()));
+        assert_eq!(validate_server(&grant(Some(255))), Ok(()));
+        assert_eq!(validate_server(&grant(Some(u32::MAX - 1))), Ok(()));
+        // no detach time, and the engine's forced mark
+        assert_eq!(validate_server(&grant(Some(0))), Err(Reject::Range));
+        assert_eq!(validate_server(&grant(Some(u32::MAX))), Err(Reject::Range));
     }
 
     proptest! {
@@ -5281,6 +5656,30 @@ mod tests {
             prop_assert_eq!(validate_server(&m), want);
             let mut g = ClientGuard::default();
             let _ = validate(&m, &mut g, now);
+        }
+
+        #[test]
+        fn jail_terms_never_panic(faction in any::<u32>(), release_at in any::<f32>(), served in any::<bool>()) {
+            use wire_schema::skymp::JailTerm;
+            let m = Message::JailTerm(JailTerm { faction, release_at, served, ..Default::default() });
+            let want = if !release_at.is_finite() {
+                Err(Reject::NonFinite)
+            } else if faction == 0 || release_at < 0.0 {
+                Err(Reject::Range)
+            } else {
+                Ok(())
+            };
+            prop_assert_eq!(validate_server(&m), want);
+        }
+
+        #[test]
+        fn script_overrides_never_panic(refr_id in any::<u32>(), k in any::<u8>(), b in any::<bool>(), state in "[A-Za-z\\x00]{0,4}") {
+            use wire_schema::skymp::{ScriptOverrideScript, ScriptOverrideVar, ScriptStateOverride};
+            let var = ScriptOverrideVar { name: "x".try_into().unwrap_or_default(), k, i: None, f: None, b: Some(b) };
+            let script = ScriptOverrideScript { cls: "A".try_into().unwrap_or_default(), state: state.as_str().try_into().unwrap_or_default(), vars: vec![var].try_into().unwrap_or_default() };
+            let m = Message::ScriptStateOverride(ScriptStateOverride { refr_id, scripts: vec![script].try_into().unwrap_or_default(), ..Default::default() });
+            let want = if refr_id == 0 || refr_id >= 0xff00_0000 || k != 5 || state.contains('\0') { Err(Reject::Range) } else { Ok(()) };
+            prop_assert_eq!(validate_server(&m), want);
         }
 
         #[test]

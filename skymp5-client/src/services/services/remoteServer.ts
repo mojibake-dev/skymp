@@ -1,5 +1,6 @@
 // @ts-expect-error (TODO: Remove in 2.10.0)
-import { callNative, settings, Actor, Form, FormType, MagicEffect, Menu, interruptCast, castSpellImmediate, placeAreaEffect, printConsole, applyAnimationVariablesToActor, getAnimationVariablesFromActor, ActorAnimationVariables } from 'skyrimPlatform';
+import { callNative, settings, Actor, Form, FormType, MagicEffect, Menu, interruptCast, castSpellImmediate, applyHitEnchantment, placeAreaEffect, printConsole, applyAnimationVariablesToActor, getAnimationVariablesFromActor, ActorAnimationVariables } from 'skyrimPlatform';
+import { contactHand, toldCastRoute } from "../../sync/hitEnchantment";
 import * as sp from 'skyrimPlatform';
 import { holdFigureAimOffset, releaseFigureAimOffset } from "../../sync/figureAim";
 import { landsOnItsTarget } from "../../sync/spellDelivery";
@@ -32,8 +33,10 @@ import { setActorValuePercentage } from '../../sync/actorvalues';
 import { applyAppearanceToPlayer } from '../../sync/appearance';
 import { withOverlayRace } from '../../sync/raceOverlay';
 import { applyEquipment, isBadMenuShown, applyPlayerHands, Equipment, equippedAmmoAmong, handsTouchedBy } from '../../sync/equipment';
-import { Inventory, applyInventory, ApplyInventoryReport, keepSurplus } from '../../sync/inventory';
+import { Inventory, applyInventory, ApplyInventoryReport, getInventory, keepSurplus } from '../../sync/inventory';
+import { ownMoveHolds, stillReads } from '../../sync/ownMoves';
 import { holdBook, releaseBook, heldBookBases } from '../../sync/bookHold';
+import { LatestPerKey } from '../../sync/latestPerKey';
 import { ContainerApplyQueue } from '../../view/containerApplyQueue';
 import { Movement } from '../../sync/movement';
 import { resetSpellsAddedSinceLogin, syncSpells } from '../../sync/spell';
@@ -108,35 +111,17 @@ const setPcInventory = (inv: Inventory): void => {
 // (inventory.ts keepSurplus) and its deficit of a held removal
 // (keepDeficit), and once the hold lapses the record, the server's echo in
 // it by then, lands as before. A grant the server refused (a leveled list,
-// E_SCRIPTCALL_LEVELED) is the record's again at the lapse. JS state alone,
-// read by the update's apply
-const pcInvHolds = new Map<number, { sides: number; until: number }>();
-const pcInvHoldsMax = 256;
-
+// E_SCRIPTCALL_LEVELED) is the record's again at the lapse. The holds are
+// this game's own moves of every reference (sync/ownMoves.ts), the player's
+// among them; containersService holds each stack a container event reported
+// the same way. JS state alone, read by the update's apply
 export const holdPcInventoryBase = (baseId: number, sides: number, until: number): void => {
-  const held = pcInvHolds.get(baseId);
-  if (held === undefined && pcInvHolds.size >= pcInvHoldsMax) {
-    // bounded: the oldest hold goes first (the map keeps insertion order)
-    const oldest = pcInvHolds.keys().next();
-    if (!oldest.done) {
-      pcInvHolds.delete(oldest.value);
-    }
-  }
-  pcInvHolds.set(baseId, { sides: (held?.sides ?? 0) | sides, until: Math.max(held?.until ?? 0, until) });
+  ownMoveHolds.hold(0x14, baseId, sides, until);
 };
 
-// the holds still running at `now`, the lapsed ones dropped; undefined when
-// none runs
+// the player's holds still running at `now`; undefined when none runs
 const pcInvKept = (now: number): Map<number, number> | undefined => {
-  let kept: Map<number, number> | undefined;
-  pcInvHolds.forEach((held, baseId) => {
-    if (held.until <= now) {
-      pcInvHolds.delete(baseId);
-      return;
-    }
-    kept = kept ?? new Map<number, number>();
-    kept.set(baseId, held.sides);
-  });
+  let kept = ownMoveHolds.kept(0x14, now);
   // sync/bookHold.ts: an open world book's base
   // keeps the engine's surplus while its Book Menu decides and through a
   // Take's echo, so the close still reads the Take's copy
@@ -215,10 +200,18 @@ on('update', () => {
     return;
   }
   if (Date.now() - pcInvLastApply > 5000) {
-    pcInvLastApply = Date.now();
     const pcInv = getPcInventory();
-    if (pcInv) {
-      const player = Game.getPlayer()!;
+    const player = pcInv ? Game.getPlayer() : null;
+    // the record lands only on an update whose read of the player's
+    // inventory equals the read of the update before it, so the container
+    // events of the engine's moves before it (an arrest's strip and outfit
+    // under its load screen) are reported and held first (sync/ownMoves.ts);
+    // until then the apply stays due
+    if (player && !stillReads.ready(0x14, JSON.stringify(getInventory(player).entries))) {
+      return;
+    }
+    pcInvLastApply = Date.now();
+    if (pcInv && player) {
       const report: ApplyInventoryReport = { changed: new Set<number>() };
       applyInventory(player, pcInv, false, true, true, report, pcInvKept(Date.now()));
       // a created form the record names was still being made by this
@@ -1283,6 +1276,7 @@ export class RemoteServer extends ClientListener {
                 sqr(pos[1] - msg.transform.pos[1]),
               );
               if (distance < 256) {
+                this.controller.emitter.emit("ownSpawnSettled", { how: "moved" });
                 break;
               }
             }
@@ -1369,6 +1363,7 @@ export class RemoteServer extends ClientListener {
               this.controller.lookupListener(TimeService).getLoginTime()
             );
             once('update', () => {
+              this.controller.emitter.emit("ownSpawnSettled", { how: "loaded" });
               applyPcInv();
               Utility.wait(0.3).then(applyPcInv);
               // Note: appearance part was copy-pasted
@@ -1448,6 +1443,8 @@ export class RemoteServer extends ClientListener {
   // the server's word that the next report of this actor is a jump; kept a
   // second, long past the report that follows it on the same connection
   private readonly placedIdx = new Map<number, number>();
+  // a game-file container's newest record from the server, until its apply
+  private readonly pendingContainerInventory = new LatestPerKey<Inventory>();
   private onActorJumpMessage(event: ConnectionMessage<ActorJumpMessage>): void {
     this.placedIdx.set(event.message.idx, Date.now() + 1000);
   }
@@ -1534,14 +1531,25 @@ export class RemoteServer extends ClientListener {
 
     if (this.skipFormViewCreation(msg)) {
       const refrId = msg.refrId;
+      // a burst of one container's records within a tick lands as its newest,
+      // in one apply (sync/latestPerKey.ts: each apply reads the container
+      // before the one before it has landed)
+      if (msg.propName === 'inventory') {
+        // a record queued at the cell's load is older: this one supersedes it
+        ContainerApplyQueue.supersede(refrId);
+      }
+      if (msg.propName === 'inventory' && !this.pendingContainerInventory.put(refrId, msgData as Inventory)) {
+        return;
+      }
       once('update', () => {
+        const pendingInventory = msg.propName === 'inventory' ? this.pendingContainerInventory.take(refrId) : undefined;
         const refr = ObjectReference.from(Game.getFormEx(refrId));
         if (!refr) {
           logError(this, 'UpdateProperty: refr not found');
           return;
         }
         if (msg.propName === 'inventory') {
-          ModelApplyUtils.applyModelInventory(refr, msgData as Inventory);
+          ModelApplyUtils.applyModelInventory(refr, pendingInventory ?? (msgData as Inventory));
           // this is the path a shared
           // chest's re-sent inventory takes while this seat's ContainerMenu is
           // open on it (one seat's addItemEx landing within 0.4 s of another's puts and
@@ -2071,6 +2079,19 @@ export class RemoteServer extends ClientListener {
         // it reached this game
         if (msg.data.castingSource === 3 && Enchantment.from(spellForm)) {
           logLab("verb:magic-effects", `an enchanted hit's cast ${spell.getFormID().toString(16)} by ${ac.getFormID().toString(16)} at ${target.toString(16)}${msg.data.createdSpell ? " (made at the enchanter)" : ""}`);
+        }
+        // an enchanted hit at this game's own player is applied by contact
+        // from the attacker's hand whose weapon carries it, as the engine's
+        // own hit applies it (sync/hitEnchantment.ts): nothing is launched
+        // from the attacker's copy, wherever it stands here
+        if (toldCastRoute({ castingSource: msg.data.castingSource, isEnchantment: !!Enchantment.from(spellForm), atPlayer }) === "contact") {
+          const right = ac.getEquippedWeapon(false);
+          const left = ac.getEquippedWeapon(true);
+          const hand = contactHand(spell.getFormID(), right?.getEnchantment()?.getFormID(), left?.getEnchantment()?.getFormID());
+          const weapon = hand === "left" ? left : hand === "right" ? right : null;
+          applyHitEnchantment(ac.getFormID(), hand === "left", spell.getFormID(), 0x14, weapon ? weapon.getFormID() : 0);
+          logLab("verb:magic-effects", `an enchanted hit's ${spell.getFormID().toString(16)} by ${ac.getFormID().toString(16)} applied by contact from its ${hand ?? "right (no weapon here names it)"} hand`);
+          return;
         }
         castSpellImmediate(ac.getFormID(), msg.data.castingSource, spell.getFormID(), target,
           msg.data.aimAngle, msg.data.aimHeading, actorAnimationVariables,

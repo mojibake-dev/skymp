@@ -1,0 +1,14 @@
+{
+  "args": [
+    "Trigger01"
+  ],
+  "caller": "",
+  "cls": "ObjectReference",
+  "epoch": 2,
+  "fn": "PlayAnimation",
+  "graph": "4e80010100000013005275696e7350757a7a6c6550696c6c617230312a0000000000",
+  "handler": "",
+  "latent": false,
+  "selfId": 698571,
+  "t": 75
+}

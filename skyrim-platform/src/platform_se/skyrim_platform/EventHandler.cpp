@@ -3123,6 +3123,23 @@ void EventHandler::OnArrest(RE::PlayerCharacter* player,
     });
 }
 
+// this game's player escaped a jail by the engine's own SetEscaping (40660,
+// FridaHooks.cpp's replacement), raised on an update task after the call: the
+// hold whose sentence it left
+void EventHandler::OnEscape(uint32_t factionId)
+{
+  SkyrimPlatform::GetSingleton()->AddUpdateTask([factionId](Napi::Env env) {
+    auto* faction = RE::TESForm::LookupByID<RE::TESFaction>(factionId);
+    if (!faction) {
+      return;
+    }
+    auto obj = Napi::Object::New(env);
+    AddObjProperty(&obj, "faction", faction, "Faction");
+    AddObjProperty(&obj, "factionId", factionId);
+    SendEvent("escape", obj);
+  });
+}
+
 // The bed's serve of the sentence would skip its days on this game's clock
 // alone (ServePrisonTime 40657 loops the sleep step), which the shared clock
 // never takes; it does not run, and the scripts hear what was asked

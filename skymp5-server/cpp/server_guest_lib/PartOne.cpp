@@ -5752,6 +5752,10 @@ bool PartOne::BreakBondsOf(uint32_t actorFormId)
   return true;
 }
 
+void PartOne::SetScriptShapesSettings(const std::string&)
+{
+}
+
 void PartOne::SetPlayerGlobalsSettings(const std::string& playerGlobalsJson)
 {
   pImpl->playerGlobals = skymp::rules::new_player_globals(playerGlobalsJson);

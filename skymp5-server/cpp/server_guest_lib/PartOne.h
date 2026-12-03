@@ -189,6 +189,10 @@ public:
   // player_globals). AtLogin: the record's values still listed. Merge: the
   // latest value wins.
   void SetPlayerGlobalsSettings(const std::string& playerGlobalsJson);
+  // The shapes table (the server's scriptShapes setting): the script shapes a
+  // world object is known by, each with the put-back of a fired object's
+  // script for a player its record says lacks what the object gives
+  void SetScriptShapesSettings(const std::string& scriptShapesJson);
   std::vector<uint32_t> PlayerGlobalsWatch() const;
   uint8_t CheckPlayerGlobals(const std::vector<PlayerGlobal>& report) const;
   std::vector<PlayerGlobal> PlayerGlobalsAtLogin(

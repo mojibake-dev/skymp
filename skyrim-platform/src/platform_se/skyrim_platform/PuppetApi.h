@@ -144,6 +144,8 @@ Napi::Value IsPerformingAction(const Napi::CallbackInfo& info);
 // client skips its root report for a trigger every seat fires itself), and
 // null for an id that names no reference or one with no attached script
 Napi::Value GetTrapRole(const Napi::CallbackInfo& info);
+Napi::Value GetScriptShapes(const Napi::CallbackInfo& info);
+Napi::Value GetShapeTable(const Napi::CallbackInfo& info);
 // ADR-068 (the presser rule,
 // FridaHooks.h): setTriggerPresserRule(on), the Papyrus event gate's rule over
 // a world object's OnTriggerEnter and OnTriggerLeave on or off, off by
@@ -510,6 +512,12 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "getTrapRole",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(GetTrapRole)));
+  exports.Set(
+    "getScriptShapes",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(GetScriptShapes)));
+  exports.Set(
+    "getShapeTable",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(GetShapeTable)));
   exports.Set("setTriggerPresserRule",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetTriggerPresserRule)));

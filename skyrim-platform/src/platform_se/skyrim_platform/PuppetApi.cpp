@@ -13,6 +13,7 @@
 #include "Puppets.h"
 #include "QuestCause.h"
 #include "ScriptNatives.h"
+#include "ScriptShapes.h"
 #include "ScriptState.h"
 #include "TrapFamily.h"
 #include "game/Offsets.h"
@@ -1082,6 +1083,62 @@ Napi::Value PuppetApi::GetTrapRole(const Napi::CallbackInfo& info)
   res.Set("destroyed", Napi::Boolean::New(info.Env(), role->destroyed));
   res.Set("trigger", Napi::Boolean::New(info.Env(), role->trigger));
   res.Set("exempt", Napi::Boolean::New(info.Env(), role->exempt));
+  return res;
+}
+
+// the strings as a JS array
+Napi::Array ToJsArray(Napi::Env env, const std::vector<std::string>& texts)
+{
+  auto arr = Napi::Array::New(env, texts.size());
+  for (uint32_t i = 0; i < texts.size(); ++i) {
+    arr.Set(i, Napi::String::New(env, texts[i]));
+  }
+  return arr;
+}
+
+// a class's or a row's name and its two lists as a JS object
+template <class T>
+Napi::Object ShapeToJs(Napi::Env env, const char* key, const std::string& name,
+                       const T& shape)
+{
+  auto obj = Napi::Object::New(env);
+  obj.Set(key, Napi::String::New(env, name));
+  obj.Set("properties", ToJsArray(env, shape.properties));
+  obj.Set("states", ToJsArray(env, shape.states));
+  return obj;
+}
+
+// each script attached to a reference as the game's VM holds it, its class
+// chain from its own class up, each class's property names and named states
+// (ScriptShapes::Of: the reads TrapFamily::RoleOf makes, on the JS thread,
+// with no task queued and no Papyrus native called); [] for no reference or
+// no attached script. The client asks once per reference and keeps the
+// answer (src/sync/scriptShape.ts)
+Napi::Value PuppetApi::GetScriptShapes(const Napi::CallbackInfo& info)
+{
+  const auto formId = NapiHelper::ExtractUInt32(info[0], "formId");
+  const auto scripts = ScriptShapes::Of(formId);
+  auto res = Napi::Array::New(info.Env(), scripts.size());
+  for (uint32_t i = 0; i < scripts.size(); ++i) {
+    auto chain = Napi::Array::New(info.Env(), scripts[i].size());
+    for (uint32_t j = 0; j < scripts[i].size(); ++j) {
+      chain.Set(
+        j, ShapeToJs(info.Env(), "name", scripts[i][j].name, scripts[i][j]));
+    }
+    res.Set(i, chain);
+  }
+  return res;
+}
+
+// the shape table laid beside papyrus-scripts.txt, as the admitted scripts'
+// loader last read it (ScriptShapes::Load)
+Napi::Value PuppetApi::GetShapeTable(const Napi::CallbackInfo& info)
+{
+  const auto rows = ScriptShapes::Table();
+  auto res = Napi::Array::New(info.Env(), rows.size());
+  for (uint32_t i = 0; i < rows.size(); ++i) {
+    res.Set(i, ShapeToJs(info.Env(), "shape", rows[i].shape, rows[i]));
+  }
   return res;
 }
 

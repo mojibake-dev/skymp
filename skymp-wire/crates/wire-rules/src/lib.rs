@@ -48,6 +48,7 @@ pub mod racemenu;
 pub mod ranged;
 pub mod ref_state;
 pub mod rest;
+pub mod script_shapes;
 pub mod script_state;
 pub mod script_variables;
 pub mod scripted_effects;

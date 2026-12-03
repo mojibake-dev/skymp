@@ -714,6 +714,144 @@ TEST_CASE("An act on the guest's player a script the host runs for it goes "
   Leave(p);
 }
 
+TEST_CASE("An act served to the guest's game names the guest as the player "
+          "whose act it is, as that game names its own player",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  Act(p, 0, 0x14, "Game", "TeachWord", { WordFus() }, kGuestActor);
+  auto toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0].contains("acting"));
+  REQUIRE(toGuest[0]["acting"] == 0x14);
+  // an act carries no sequence: it is no relay of an owner's call
+  REQUIRE(!toGuest[0].contains("seq"));
+  Leave(p);
+}
+
+// an act on the player's own state: an iron vein's script (the ACTI reference
+// 0x10d4c0, MineOreScript) the host runs for the guest gives the player ore
+// (MISC 0x71cf3, OreIron) and a roll of a leveled list (LVLI 0x10e992,
+// lItemGems10) and shows a message (MESG 0xe2bc9, MiningDepletedMessage); the
+// cause is the guest's hit on the vein, relayed to the host's game
+constexpr uint32_t kOreVein = 0x10d4c0;
+constexpr uint32_t kOreIron = 0x71cf3;
+constexpr uint32_t kGems10 = 0x10e992;
+constexpr uint32_t kDepletedMessage = 0xe2bc9;
+
+TEST_CASE("An item a script the host runs gives the guest's player is the "
+          "server's to add: no game is served the AddItem",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  // the ore: the host's script named the player and the host's game reports
+  // it as 0x14; the server adds it to the guest's record itself
+  Act(p, 0, 0x14, "ObjectReference", "AddItem",
+      { Arg(SpSnippetObjectArgument{ kOreIron, "MiscObject" }), Arg(1.0),
+        Arg(false) },
+      kGuestActor, 6, kOreVein);
+  for (const auto& snippet : SnippetsTo(p, 1)) {
+    REQUIRE(snippet["class"] != "ObjectReference");
+  }
+  REQUIRE(SnippetsTo(p, 0).empty());
+  // the leveled list: no game is handed the list to roll
+  p.Messages().clear();
+  Act(p, 0, 0x14, "ObjectReference", "AddItem",
+      { Arg(SpSnippetObjectArgument{ kGems10, "LeveledItem" }), Arg(1.0),
+        Arg(false) },
+      kGuestActor, 6, kOreVein);
+  for (const auto& snippet : SnippetsTo(p, 1)) {
+    REQUIRE(snippet["class"] != "ObjectReference");
+  }
+  REQUIRE(SnippetsTo(p, 0).empty());
+  Leave(p);
+}
+
+TEST_CASE("A message a script the host runs shows for the guest goes to the "
+          "guest's own game alone, the message its self",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  Act(p, 0, kDepletedMessage, "Message", "Show",
+      { Arg(0.0), Arg(0.0), Arg(0.0), Arg(0.0), Arg(0.0), Arg(0.0), Arg(0.0),
+        Arg(0.0), Arg(0.0) },
+      kGuestActor, 6, kOreVein);
+  const auto toGuest = SnippetsTo(p, 1);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["class"] == "Message");
+  REQUIRE(toGuest[0]["function"] == "Show");
+  REQUIRE(toGuest[0]["selfId"] == kDepletedMessage);
+  REQUIRE(toGuest[0]["arguments"].size() == 9);
+  REQUIRE(SnippetsTo(p, 0).empty());
+  Leave(p);
+}
+
+// the ObjectReference.AddItem snippets served to `user`'s game
+size_t AddItemSnippetsTo(PartOne& p, Networking::UserId user)
+{
+  size_t n = 0;
+  for (const auto& snippet : SnippetsTo(p, user)) {
+    if (snippet["class"] == "ObjectReference" &&
+        snippet["function"] == "AddItem") {
+      ++n;
+    }
+  }
+  return n;
+}
+
+TEST_CASE("The ore a script the host runs gives the guest lands in the "
+          "guest's record and no snippet is served for it",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  auto& guest = p.worldState.GetFormAt<MpActor>(kGuestActor);
+  auto& host = p.worldState.GetFormAt<MpActor>(kHostActor);
+  const uint32_t held = guest.GetInventory().GetItemCount(kOreIron);
+  const uint32_t hostHeld = host.GetInventory().GetItemCount(kOreIron);
+  Act(p, 0, 0x14, "ObjectReference", "AddItem",
+      { Arg(SpSnippetObjectArgument{ kOreIron, "MiscObject" }), Arg(1.0),
+        Arg(false) },
+      kGuestActor, 6, kOreVein);
+  // the server's own AddItem put it in the acting player's inventory
+  REQUIRE(guest.GetInventory().GetItemCount(kOreIron) == held + 1);
+  REQUIRE(host.GetInventory().GetItemCount(kOreIron) == hostHeld);
+  // and neither game is told to add it itself
+  REQUIRE(AddItemSnippetsTo(p, 1) == 0);
+  REQUIRE(AddItemSnippetsTo(p, 0) == 0);
+  Leave(p);
+}
+
+TEST_CASE("A leveled list an act gives is rolled once by the server: an "
+          "entry may land, the list itself never does",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  auto& guest = p.worldState.GetFormAt<MpActor>(kGuestActor);
+  for (int i = 0; i < 3; ++i) {
+    Act(p, 0, 0x14, "ObjectReference", "AddItem",
+        { Arg(SpSnippetObjectArgument{ kGems10, "LeveledItem" }), Arg(1.0),
+          Arg(false) },
+        kGuestActor, 6, kOreVein);
+  }
+  // no game is handed the list to roll for itself
+  REQUIRE(AddItemSnippetsTo(p, 1) == 0);
+  REQUIRE(AddItemSnippetsTo(p, 0) == 0);
+  // whatever the rolls gave is an item of the game files, never a list
+  REQUIRE(guest.GetInventory().GetItemCount(kGems10) == 0);
+  auto& browser = p.GetEspm().GetBrowser();
+  for (const auto& entry : guest.GetInventory().entries) {
+    const auto rec = browser.LookupById(entry.baseId).rec;
+    REQUIRE(rec);
+    REQUIRE(rec->GetType().ToString() != "LVLI");
+  }
+  Leave(p);
+}
+
 TEST_CASE("An act reaches the acting player's game once: never when its cause "
           "is a quest stage every game ran, nor with no other player acting, "
           "nor a quit",

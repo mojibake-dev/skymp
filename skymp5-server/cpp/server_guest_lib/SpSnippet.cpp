@@ -90,13 +90,16 @@ void SpSnippet::Answer(MpActor* asker,
   asker->SendToUser(message, true);
 }
 
-void SpSnippet::Serve(MpActor* listener)
+void SpSnippet::Serve(MpActor* listener, uint32_t acting)
 {
   if (!listener->IsCreatedAsPlayer()) {
     return;
   }
   SpSnippetMessage message =
     MakeMessage(listener, std::numeric_limits<uint32_t>::max());
+  if (acting != 0) {
+    message.acting = ClientFormId(acting, listener);
+  }
   listener->SendToUser(message, true);
 }
 

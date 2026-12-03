@@ -549,6 +549,7 @@ pub const OVERLAY: &[Entry] = &[
             Cell::Audience(Audience::Everyone),
             Cell::Relay(Relay::Never),
             Cell::Keep(Keep::Record(RecordKind::Marker)),
+            Cell::Scoped(Scoped::Runs),
         ],
     },
     Entry {
@@ -633,7 +634,7 @@ pub const OVERLAY: &[Entry] = &[
         class: Class::Decided { cites: "ADR-062: no hook, host-local, the engine's own gate on each seat; a declared per-seat cell (ADR-073 decision 5 (a))" },
         live: false,
         note: &[],
-        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never), Cell::Scoped(Scoped::Runs)],
     },
     // the spec's New 1: the player's own state written by a member native, which
     // inside another player's acting scope runs on the acting seat alone, as a
@@ -723,6 +724,23 @@ pub const OVERLAY: &[Entry] = &[
         note: &[],
         cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
     },
+    // a message a script shows is drawn on the screen of the game that runs
+    // the call, so inside another player's acting scope it is the acting
+    // player's screen that shows it, as an image space modifier's is
+    Entry {
+        native: "Message.Show",
+        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+    },
+    Entry {
+        native: "Message.ShowAsHelpMessage",
+        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+    },
     // the spec's New 3: ADR-062's weather row ("the host's
     // forced weather is a weather report") is step 3's to build; until then the
     // three weather natives run where their script runs, ForceActive and
@@ -766,7 +784,7 @@ pub const OVERLAY: &[Entry] = &[
         class: Class::Stopgap { replaced_by: PUSH_FIGURE, deletes: PUSH_FIGURE_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Hook(Hook::PushFigure)],
+        cells: &[Cell::Hook(Hook::PushFigure), Cell::Scoped(Scoped::Runs)],
     },
     // a word wall's look test (WordWallTriggerScript.isLooking: the player's
     // Actor.HasLOS to the wall's look marker) run by the host for a guest who

@@ -39,6 +39,7 @@
 #include "libespm/ScriptData.h"
 #include "libespm/Utils.h"
 #include "libespm/WEAP.h"
+#include "script_classes/PapyrusObjectReference.h"
 #include "script_objects/EspmGameObject.h"
 #include "wire_bridge_cxx/rules.h"
 #include <algorithm>
@@ -7059,6 +7060,61 @@ uint64_t ArgsDigest(
 }
 }
 
+namespace {
+// An act on the acting player's inventory: ObjectReference.AddItem or
+// RemoveItem that a script another game runs for that player called on the
+// player. The server's own native runs it on that player's actor, as the
+// console's additem and removeitem do (ConsoleCommands.cpp): the item lands
+// in, or leaves, that player's record here, a leveled list is rolled here,
+// once (LeveledListUtils, in PapyrusObjectReference::AddItem), and the
+// player's game hears its inventory by the record's own word
+// (MpObjectReference::SendInventoryUpdate), with the item's notice unless
+// the call is silent. So no game is handed the native to run (ADR-063: one
+// owner per inventory; ADR-091). The count is the calling script's, held to
+// an Int; a form that is no item is the native's own refusal, logged. False
+// for any other native, which the caller serves
+bool RunInventoryAct(PartOne& partOne, MpActor& player,
+                     const ScriptCallMessage& msg)
+{
+  const bool add = NamesFunc(msg.fn, "AddItem");
+  if (!NamesFunc(msg.cls, "ObjectReference") ||
+      (!add && !NamesFunc(msg.fn, "RemoveItem")) || !partOne.HasEspm()) {
+    return false;
+  }
+  const uint32_t item = OwnRowForm(msg);
+  const double reported =
+    std::clamp(NumberArgAt(msg, 1),
+               static_cast<double>(std::numeric_limits<int32_t>::min()),
+               static_cast<double>(std::numeric_limits<int32_t>::max()));
+  const bool* silentArg = msg.args.size() > 2 && msg.args[2]
+    ? std::get_if<bool>(&*msg.args[2])
+    : nullptr;
+  std::vector<VarValue> arguments;
+  arguments.push_back(VarValue(std::make_shared<EspmGameObject>(
+    partOne.GetEspm().GetBrowser().LookupById(item))));
+  arguments.push_back(VarValue(static_cast<int32_t>(reported)));
+  arguments.push_back(VarValue(silentArg && *silentArg));
+  if (!add) {
+    // akOtherContainer: a reference the server holds, or None
+    const auto& other =
+      partOne.worldState.LookupFormByIdNoLoad(ObjectArgAt(msg, 3));
+    arguments.push_back(other ? other->ToVarValue() : VarValue::None());
+  }
+  PapyrusObjectReference papyrusObjectReference;
+  try {
+    if (add) {
+      (void)papyrusObjectReference.AddItem(player.ToVarValue(), arguments);
+    } else {
+      (void)papyrusObjectReference.RemoveItem(player.ToVarValue(), arguments);
+    }
+  } catch (std::exception& e) {
+    spdlog::info("[verb:scripts] {}.{} {:x} on {:x}'s record: {}", msg.cls,
+                 msg.fn, item, player.GetFormId(), e.what());
+  }
+  return true;
+}
+}
+
 void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
                                   const ScriptCallMessage& msg)
 {
@@ -7393,8 +7449,19 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
     if (verdict.audience == 6) {
       const auto& form = partOne.worldState.LookupFormByIdNoLoad(facts.acting);
       MpActor* player = form ? form->AsActor() : nullptr;
+      // an act on the acting player's inventory (the row keeps the player's
+      // own record, 4) is the server's own to make on that player's record;
+      // no game runs the native
+      if (player && at.record == 4 && RunInventoryAct(partOne, *player, msg)) {
+        spdlog::info("[verb:scripts] {:x} acts {}.{} {:x} for {:x} (from "
+                     "{}.{}): run by the server on that player's record, "
+                     "served to no game",
+                     reporter->GetFormId(), msg.cls, msg.fn, OwnRowForm(msg),
+                     facts.acting, msg.caller, msg.handler);
+        return;
+      }
       if (player) {
-        ask.Serve(player);
+        ask.Serve(player, facts.acting);
       }
       spdlog::info("[verb:scripts] {:x} acts {}.{} for {:x} (from {}.{}): {}",
                    reporter->GetFormId(), msg.cls, msg.fn, facts.acting,

@@ -5414,70 +5414,18 @@ void ActionListener::OnWordWall(const RawMessageData& rawMsgData,
       return;
     }
   }
-  // both seats taught about 2,000 units
-  // out: the primitive is where the game starts the chant
-  // (WordWallTriggerBleakFallsScript.onTriggerEnter calls StartWordWall),
-  // not where it teaches: WordWallTriggerScript.StartFX teaches a player
-  // under innerRadius of lookTargetWord01 (read from the script's .pex). A
-  // report from farther out arms the wall for the player and
-  // teaches nothing; its movement updates teach when it comes that close
-  // (CheckWordWallArm). One from a player who knows the word goes on to say
-  // so. Declared narrowing: the script's line of sight to the mark
-  // (isLooking) and its bound of 200 in combat are not read here
-  // a word wall teaches each player once: a player who lacks the word, inside
-  // the wall's reach, at a wall that has fired for someone, gets the wall
-  // played again for itself
+  // the word is its script's (ADR-063, ADR-068): the wall's own
+  // Game.TeachWord, the player's own row, is what the record keeps, so the
+  // verb chooses no word and teaches nothing. A player who lacks the wall's
+  // first word, inside its reach, at a wall that has fired for someone, gets
+  // the wall played again for itself
   if (!actor->HasShoutEntry(MpActor::ShoutEntry::WordKnown, word)) {
     OverrideFiredWall(*actor, *wall);
   }
-  const auto mark = WordMarkOf(partOne.worldState, *wordWall, *near);
-  const float markDistance = (actor->GetPos() - mark.pos).Length();
-  const auto innerRadius = static_cast<float>(wordWall->innerRadius);
-  if (markDistance >= innerRadius &&
-      !actor->HasShoutEntry(MpActor::ShoutEntry::WordKnown, word)) {
-    wordWallArms[actor->GetFormId()] =
-      WordWallArm{ msg.wall, mark.ref, mark.pos, innerRadius };
-    spdlog::info("[verb:word-wall] {:x} armed at wall {:x}: {:.0f} units off "
-                 "the word's mark {:x}, taught under {:.0f}",
-                 actor->GetFormId(), msg.wall, markDistance, mark.ref,
-                 innerRadius);
-    return;
-  }
-  wordWallArms.erase(actor->GetFormId());
-  const bool added = actor->RecordShoutEntry(
-    MpActor::ShoutEntry::WordKnown,
-    FormDesc::FromFormId(word, partOne.worldState.espmFiles));
-  // the word's shout goes into the record with it and
-  // the game is told as the console's AddShout tells it, shout before word
-  // as a login sends them (SendShoutRecord). Without it the record held the
-  // wall's word without its shout,
-  // so a relaunch gave back a word with no shout to hold it. A word known
-  // already gets its missing shout here too (one taught this session by the
-  // console or a script, which record the word alone)
-  const auto shout = partOne.RecordShoutOfWord(*actor, word);
-  if (shout) {
-    SendShoutEntry(*actor, MpActor::ShoutEntry::Shout, *shout);
-  }
-  if (!added) {
-    spdlog::info("[verb:word-wall] {:x} at wall {:x}: word {:x} known already",
-                 actor->GetFormId(), msg.wall, word);
-    if (shout) {
-      spdlog::info("[verb:word-wall] {:x} at wall {:x}: known word {:x}'s "
-                   "shout {:x} recorded and sent",
-                   actor->GetFormId(), msg.wall, word, *shout);
-    }
-    return;
-  }
-  SendShoutEntry(*actor, MpActor::ShoutEntry::WordKnown, word);
-  spdlog::info("[verb:word-wall] {:x} learns word {:x} at wall {:x} ({:.0f} "
-               "units off the wall {:x})",
-               actor->GetFormId(), word, msg.wall, distance,
-               near->GetFormId());
-  if (shout) {
-    spdlog::info("[verb:word-wall] {:x} at wall {:x}: word {:x}'s shout {:x} "
-                 "recorded and sent",
-                 actor->GetFormId(), msg.wall, word, *shout);
-  }
+  spdlog::info("[verb:word-wall] {:x} at wall {:x} ({:.0f} units off the wall "
+               "{:x}): the wall's script teaches its word, the record keeps "
+               "the one it teaches",
+               actor->GetFormId(), msg.wall, distance, near->GetFormId());
 }
 
 void ActionListener::CheckWordWallArm(const RawMessageData& rawMsgData,
@@ -6708,6 +6656,75 @@ void RecordLandings(
 // gap) a leveled AddItem whose report carries `landed` records its roll
 // (RecordLandings above); one that carries none is refused by name
 // (E_SCRIPTCALL_LEVELED, the seat's scriptLeveledLandings off).
+// ADR-063, ADR-086: the reference a script call's cause names (kind 5, an
+// interaction's event, or 6, another player's relayed entry or press), the
+// object a script on a reference runs on: a wall's trigger, a shrine
+MpObjectReference* CauseReference(PartOne& partOne,
+                                  const ScriptCallMessage& msg)
+{
+  if (!msg.cause || (msg.cause->kind != 5 && msg.cause->kind != 6) ||
+      msg.cause->form == 0) {
+    return nullptr;
+  }
+  const auto& form = partOne.worldState.LookupFormById(msg.cause->form);
+  return form ? form->AsObjectReference() : nullptr;
+}
+
+// the forms a script on `ref` names when its record or its base's carries
+// the calling script (libespm VMAD): every object property value of the
+// scripts on the record and its base, as an attachment's named forms are;
+// none when neither carries the caller
+std::vector<uint32_t> ReferenceScriptForms(PartOne& partOne,
+                                           MpObjectReference& ref,
+                                           const std::string& caller)
+{
+  auto& browser = partOne.GetEspm().GetBrowser();
+  auto& cache = partOne.worldState.GetEspmCache();
+  bool carries = false;
+  std::vector<uint32_t> out;
+  for (const uint32_t id : { ref.GetFormId(), ref.GetBaseId() }) {
+    const auto lookup = browser.LookupById(id);
+    if (!lookup.rec) {
+      continue;
+    }
+    espm::ScriptData data;
+    lookup.rec->GetScriptData(&data, cache);
+    for (const auto& script : data.scripts) {
+      if (script.status == 3) {
+        continue;
+      }
+      carries = carries ||
+        Utils::stricmp(script.scriptName.data(), caller.data()) == 0;
+      for (const auto& property : script.properties) {
+        if (property.type == espm::Property::Type::Object &&
+            property.value.formId) {
+          out.push_back(lookup.ToGlobalId(property.value.formId));
+        }
+      }
+    }
+  }
+  return carries ? out : std::vector<uint32_t>();
+}
+
+// whether `player` stands within `ref`'s own reach as the data holds it:
+// inside its primitive (REFR XPRM, MpObjectReference::IsPointInsidePrimitive),
+// else within the activation reach (wire-rules activation_within_reach), in
+// the same cell or world
+bool WithinReferenceReach(MpActor& player, MpObjectReference& ref,
+                          float& distance)
+{
+  distance = (player.GetPos() - ref.GetPos()).Length();
+  if (player.GetCellOrWorld() != ref.GetCellOrWorld()) {
+    return false;
+  }
+  if (ref.HasPrimitive()) {
+    return ref.IsPointInsidePrimitive(player.GetPos());
+  }
+  return skymp::rules::activation_within_reach(distance,
+                                               ActivationTargetSize(ref))
+    .allowed;
+}
+
 void RecordPlayerOwn(
   PartOne& partOne, MpActor& reporter, const ScriptCallMessage& msg,
   std::map<std::pair<uint32_t, std::string>,
@@ -6784,6 +6801,46 @@ void RecordPlayerOwn(
       }
     }
   }
+  // a script on a reference (ADR-063, ADR-086): the reference the call's
+  // cause names, carrying the calling script, in a cell the player's game
+  // has loaded, the player within its reach as the data holds it; its
+  // scripts' object values join the attachments' named forms, so the bound
+  // takes only a form the reference's scripts name (a wall's words)
+  if (!itemRow) {
+    if (MpObjectReference* ref = CauseReference(partOne, msg)) {
+      const auto forms = ReferenceScriptForms(partOne, *ref, msg.caller);
+      if (!forms.empty()) {
+        const uint32_t cell =
+          ref->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles);
+        const auto loaders = partOne.GetCellLoaders(cell);
+        const bool loaded = std::find(loaders.begin(), loaders.end(),
+                                      reporter.GetFormId()) != loaders.end();
+        float distance = 0.f;
+        if (!loaded || !WithinReferenceReach(reporter, *ref, distance)) {
+          return RefuseStateRow(
+            refusals, reporter.GetFormId(), "E_SCRIPTCALL_REACH",
+            fmt::format(
+              "[verb:quest-stage] E_SCRIPTCALL_REACH: {:x}'s own "
+              "{}.{} {:x} (from {}.{} on {:x}): {}; refused",
+              reporter.GetFormId(), msg.cls, msg.fn, form, msg.caller,
+              msg.handler, ref->GetFormId(),
+              loaded
+                ? fmt::format("{:.0f} units off, past its reach", distance)
+                : std::string("its cell is not loaded on the "
+                              "player's game")));
+        }
+        for (const uint32_t named : forms) {
+          if (std::none_of(
+                properties.begin(), properties.end(),
+                [&](const auto& row) { return row.form == named; })) {
+            skymp::rules::ScriptPropertyRow row;
+            row.form = named;
+            properties.push_back(std::move(row));
+          }
+        }
+      }
+    }
+  }
 
   skymp::rules::PlayerOwnFacts facts{};
   const auto look = reporter.GetAppearance();
@@ -6804,7 +6861,8 @@ void RecordPlayerOwn(
     ? type == espm::SPEL::kType
     : (NamesFunc(msg.fn, "AddShout") || NamesFunc(msg.fn, "RemoveShout"))
     ? type == espm::SHOU::kType
-    : headRow ? type == espm::HDPT::kType
+    : NamesFunc(msg.fn, "TeachWord") ? type == "WOOP"
+    : headRow                        ? type == espm::HDPT::kType
               : (itemRow || NamesFunc(msg.fn, "EquipItem")) && !type.empty() &&
       espm::utils::IsItem(espm::Type(type.c_str()));
   if (itemRow) {
@@ -6862,8 +6920,12 @@ void RecordPlayerOwn(
   const bool shoutRow =
     NamesFunc(msg.fn, "AddShout") || NamesFunc(msg.fn, "RemoveShout");
   const bool equipRow = NamesFunc(msg.fn, "EquipItem");
+  const bool wordRow = NamesFunc(msg.fn, "TeachWord");
   if (form != 0) {
-    if (spellRow) {
+    if (wordRow) {
+      facts.held =
+        reporter.HasShoutEntry(MpActor::ShoutEntry::WordKnown, form);
+    } else if (spellRow) {
       facts.held = reporter.IsSpellLearned(form);
     } else if (shoutRow) {
       facts.held = reporter.HasShoutEntry(MpActor::ShoutEntry::Shout, form);
@@ -6872,6 +6934,14 @@ void RecordPlayerOwn(
     }
   }
 
+  // a word known already without its shout (the console's teachword records
+  // the word alone): its shout joins the record and the game is told, as a
+  // login sends it
+  if (wordRow && facts.held) {
+    if (const auto shout = partOne.RecordShoutOfWord(reporter, form)) {
+      SendShoutEntry(reporter, MpActor::ShoutEntry::Shout, *shout);
+    }
+  }
   const auto verdict = partOne.GetPlayerOverlays().player_own_judge(
     reporter.GetFormId(), msg.cls, msg.fn, form,
     rust::Slice<const skymp::rules::ScriptPropertyRow>(properties.data(),
@@ -6998,6 +7068,19 @@ void RecordPlayerOwn(
           reporter.RecordShoutEntry(MpActor::ShoutEntry::Shout, shout);
         } else {
           reporter.ForgetShoutEntry(MpActor::ShoutEntry::Shout, shout);
+        }
+      } else if (wordRow) {
+        // the word its script taught, and the shout it belongs to, told to
+        // the player's game as a login sends them
+        FormDesc word;
+        try {
+          word = FormDesc::FromFormId(form, partOne.worldState.espmFiles);
+        } catch (const std::exception&) {
+          return said("a word in no loaded plugin, nothing written");
+        }
+        reporter.RecordShoutEntry(MpActor::ShoutEntry::WordKnown, word);
+        if (const auto shout = partOne.RecordShoutOfWord(reporter, form)) {
+          SendShoutEntry(reporter, MpActor::ShoutEntry::Shout, *shout);
         }
       } else if (equipRow) {
         // no row mints an item: outside an
@@ -7804,6 +7887,44 @@ bool RunInventoryAct(PartOne& partOne, MpActor& player,
 }
 }
 
+// a forwarded player's own row: the acting player's, when the reporter hosts
+// the cell of the reference the call's cause names (the host's script ran
+// the act for that player); the bound and the record are RecordPlayerOwn's
+// with the acting player as the player
+void RecordForwardedOwn(
+  PartOne& partOne, MpActor& reporter, const ScriptCallMessage& msg,
+  std::map<std::pair<uint32_t, std::string>,
+           std::pair<std::chrono::steady_clock::time_point, uint32_t>>&
+    refusals)
+{
+  const auto& actingForm = msg.acting
+    ? partOne.worldState.LookupFormByIdNoLoad(*msg.acting)
+    : std::shared_ptr<MpForm>();
+  MpActor* acting = actingForm ? actingForm->AsActor() : nullptr;
+  MpObjectReference* ref = CauseReference(partOne, msg);
+  if (!acting || !ref) {
+    spdlog::info("[verb:quest-stage] {:x} forwards {}.{} (from {}.{}): no "
+                 "acting player or no reference its cause names; nothing "
+                 "recorded",
+                 reporter.GetFormId(), msg.cls, msg.fn, msg.caller,
+                 msg.handler);
+    return;
+  }
+  const uint32_t cell =
+    ref->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles);
+  const auto host = partOne.GetCellHost(cell);
+  if (!host.hosted || host.player != reporter.GetFormId()) {
+    return RefuseStateRow(
+      refusals, reporter.GetFormId(), "E_SCRIPTCALL_OWNER",
+      fmt::format("[verb:quest-stage] E_SCRIPTCALL_OWNER: {:x} forwards "
+                  "{}.{} for {:x} (from {}.{} on {:x}): it does not host "
+                  "cell {:x}; nothing recorded",
+                  reporter.GetFormId(), msg.cls, msg.fn, acting->GetFormId(),
+                  msg.caller, msg.handler, ref->GetFormId(), cell));
+  }
+  RecordPlayerOwn(partOne, *acting, msg, refusals);
+}
+
 void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
                                   const ScriptCallMessage& msg)
 {
@@ -8235,6 +8356,14 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
                      reporter->GetFormId(), msg.cls, msg.fn, OwnRowForm(msg),
                      facts.acting, msg.caller, msg.handler);
         return;
+      }
+      // an act the row keeps as the player's own record that is no
+      // inventory act (Game.TeachWord, a wall's word): recorded for the
+      // acting player when the reporter hosts the cell of the reference its
+      // cause names (RecordForwardedOwn), then run on that player's game as
+      // below
+      if (player && at.record == 4) {
+        RecordForwardedOwn(partOne, *reporter, msg, stateRowRefusals);
       }
       // the acting player's own use of a reference is the server's own
       // activation of it by that player, default processing only: the path

@@ -46,10 +46,12 @@ const held = (baseId: number) => engine.get(baseId)?.count ?? 0;
 const form = (id: number) => ({ getFormID: () => id, getType: () => kinds.get(id) ?? 0 });
 const forms = new Map<number, unknown>([...kinds.keys()].map((id) => [id, form(id)]));
 const equipped: number[] = [];
+// the player as Actor.IsDisabled reads it
+let disabled = false;
 const player: any = new Proxy({
   getFormID: () => PLAYER,
   isDeleted: () => false,
-  isDisabled: () => false,
+  isDisabled: () => disabled,
   isEquipped: (f: { getFormID: () => number }) => engine.get(f.getFormID())?.worn === true,
   getItemCount: (f: { getFormID: () => number }) => held(f.getFormID()),
   // Actor.EquipItemEx: the engine's own equip of a held stack
@@ -243,4 +245,17 @@ test("a login whose second lay's re-dress lands is dressed, and the loop's pass 
   assert.deepEqual(wearing(), [CUIRASS, BOOTS, GAUNTLETS]);
   assert.deepEqual([CUIRASS, BOOTS, GAUNTLETS].map(held), [1, 1, 1]);
   assert.deepEqual(equipped, []);
+});
+
+test("a login whose player is disabled when the loop's pass runs has nothing put on", async () => {
+  redressLands = false;
+  disabled = true;
+  try {
+    await login();
+  } finally {
+    disabled = false;
+  }
+  assert.deepEqual([CUIRASS, BOOTS, GAUNTLETS].map(held), [1, 1, 1]);
+  assert.deepEqual(equipped, []);
+  assert.deepEqual(wearing(), []);
 });

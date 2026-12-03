@@ -3294,13 +3294,14 @@ TEST_CASE("The host's force-greet claim at its force-greet's start, its last "
   const NiPoint3 kAt = actor->GetPos();
   const auto cell = p.worldState.CellOf(*actor);
   REQUIRE(cell.has_value());
-  // the host 470 units off, the guest 200: both within the 500 of the gate
-  // guard's force-greet (PACK 0xd198b)
+  // the host beside the actor, the guest 300 units off: a force-greet's
+  // claim has no reach (the gate guard's force-greet, PACK 0xd198b, greets
+  // within 500 of its player)
   DoConnect(p, 0);
-  p.CreateActor(kC1, kAt + NiPoint3{ 470.f, 0.f, 0.f }, 0, kWhiterun);
+  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
   p.SetUserActor(0, kC1);
   DoConnect(p, 1);
-  p.CreateActor(kC2, kAt + NiPoint3{ 200.f, 0.f, 0.f }, 0, kWhiterun);
+  p.CreateActor(kC2, kAt + NiPoint3{ 300.f, 0.f, 0.f }, 0, kWhiterun);
   p.SetUserActor(1, kC2);
   CellLoaded(p, 0, *cell);
   CellLoaded(p, 1, *cell);

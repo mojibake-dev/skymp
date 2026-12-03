@@ -1774,6 +1774,10 @@ fn check_hosted_state(m: &skymp::HostedActorState) -> Result<(), Reject> {
             return Err(Reject::Range);
         }
     }
+    // the engine's sit states, 0 (kNormal) to 8 (kWantToWake)
+    if m.sit_state.is_some_and(|s| s > 8) {
+        return Err(Reject::Range);
+    }
     Ok(())
 }
 
@@ -3955,6 +3959,20 @@ mod tests {
     // the host's running effects
     // are a set of load-order forms, ascending and each once; absent is the
     // record's last set, empty is none running
+    // a hosted actor's sit state is one of the engine's, 0 to 8
+    #[test]
+    fn a_hosted_states_sit_state_is_one_of_the_engines() {
+        use wire_schema::skymp::HostedActorState;
+        let with = |sit_state| {
+            Message::HostedActorState(HostedActorState { idx: 7, health: 1.0, magicka: 1.0, stamina: 1.0, sit_state, ..Default::default() })
+        };
+        assert_eq!(validate_server(&with(None)), Ok(()));
+        assert_eq!(validate_server(&with(Some(0))), Ok(()));
+        assert_eq!(validate_server(&with(Some(4))), Ok(()));
+        assert_eq!(validate_server(&with(Some(8))), Ok(()));
+        assert_eq!(validate_server(&with(Some(9))), Err(Reject::Range));
+    }
+
     #[test]
     fn a_hosted_states_effects_are_load_order_forms_ascending_once() {
         use wire_schema::skymp::HostedActorState;

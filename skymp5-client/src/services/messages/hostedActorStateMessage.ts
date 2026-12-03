@@ -37,4 +37,8 @@ export interface HostedActorStateMessage {
     // unchanged; the server records it (R2) and relays it, and serves the
     // record to a game that subscribes later (PuppetService plays the looks)
     effects?: number[];
+    // the actor's sit state on this engine (Actor.getSitState, SIT_SLEEP_STATE 0 to 8; 4 and 8 a furniture exit under
+    // way), on every report (sync/sitState.ts); a change goes reliable; the server takes the simulator's and holds a
+    // claim through an exit (ADR-063), not relayed
+    sitState?: number;
 }

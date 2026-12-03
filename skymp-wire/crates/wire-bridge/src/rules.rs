@@ -1409,6 +1409,13 @@ mod ffi {
         /// 1) while another player hosts the cell: the cell's rule names that
         /// host again, the word follows.
         HoldEnded,
+        /// A claim by `player` on `actor` in `cell` that waited for the
+        /// actor's furniture exit (claim_actor's 7, ADR-063) was judged
+        /// again at the simulator's report of its stand or at EXIT_HOLD_MS:
+        /// `why` is that judgment, claim_actor's code (0 granted, 3 renewed:
+        /// the word follows as a claim's grant has it), and `epoch` the
+        /// actor's owner epoch after it.
+        ClaimWaited,
     }
 
     /// One decision of the cell host table, for the core to send to its
@@ -3556,7 +3563,9 @@ mod ffi {
         /// another player (any purpose), 2 the claimant has not loaded the
         /// cell (a talk or a scene), 3 renewed, 4 a lead from a player that
         /// does not simulate the actor, 5 a lead past MAX_LEADS quests, 6 no
-        /// such purpose.
+        /// such purpose, 7 the actor is leaving its furniture on its
+        /// simulator's engine: the claim waits (ADR-063), judged again in a
+        /// ClaimWaited decision.
         fn claim_actor(self: &mut Cells, actor: u32, player: u32, cell: u32, purpose: u8, quest: u32, alias: u32, scene: u32, now_ms: u64) -> u8;
         /// `player` releases `purpose` of its claim on `actor` (0 a talk, 1
         /// the lead of `quest`, 2 the scene `scene`), `why` a lead's release's
@@ -3575,6 +3584,11 @@ mod ffi {
         fn alias_filled(self: &mut Cells, quest: u32, alias: u32, refr: u32) -> Vec<HostDecision>;
         /// `actor` died: its claim ends whole.
         fn actor_died(self: &mut Cells, actor: u32) -> Vec<HostDecision>;
+        /// `player`'s engine reports `actor`'s sit state `sit` in `cell`
+        /// (SIT_SLEEP_STATE, R2): from its simulator, 4 or 8 opens a
+        /// furniture exit and any other state ends it, a waiting claim's
+        /// ClaimWaited following.
+        fn sit_state(self: &mut Cells, actor: u32, player: u32, cell: u32, sit: u8, now_ms: u64) -> Vec<HostDecision>;
         /// Whether `player` holds a lead or a scene on any actor (a seat
         /// whose silence the core judges though it hosts no cell).
         fn holds_lead_or_scene(self: &Cells, player: u32) -> bool;
@@ -5244,6 +5258,19 @@ fn new_cells() -> Box<Cells> {
     Box::default()
 }
 
+/// A claim's verdict as the bridge's code (claim_actor's).
+fn claim_verdict_code(verdict: cells::ClaimVerdict) -> u8 {
+    match verdict {
+        cells::ClaimVerdict::Granted => 0,
+        cells::ClaimVerdict::Held => 1,
+        cells::ClaimVerdict::Unloaded => 2,
+        cells::ClaimVerdict::Reclaimed => 3,
+        cells::ClaimVerdict::NotSimulator => 4,
+        cells::ClaimVerdict::Full => 5,
+        cells::ClaimVerdict::Waiting => 7,
+    }
+}
+
 fn host_decisions(table: &cells::Cells, decisions: Vec<cells::Decision>) -> Vec<HostDecision> {
     decisions
         .into_iter()
@@ -5270,6 +5297,14 @@ fn host_decisions(table: &cells::Cells, decisions: Vec<cells::Decision>) -> Vec<
             cells::Decision::HoldEnded { actor, cell, player, left } => {
                 HostDecision { actor, kind: HostKind::HoldEnded, player, cell, epoch: table.epoch_of(cell), why: u8::from(left) }
             }
+            cells::Decision::ClaimWaited { actor, cell, player, verdict, .. } => HostDecision {
+                actor,
+                kind: HostKind::ClaimWaited,
+                player,
+                cell,
+                epoch: table.owner_epoch_of(actor),
+                why: claim_verdict_code(verdict),
+            },
         })
         .collect()
 }
@@ -5389,25 +5424,11 @@ impl Cells {
         let Some(purpose) = claim_purpose(purpose, quest, alias, scene) else {
             return 6;
         };
-        match self.0.claim(actor, player, cell, purpose, now_ms) {
-            cells::ClaimVerdict::Granted => 0,
-            cells::ClaimVerdict::Held => 1,
-            cells::ClaimVerdict::Unloaded => 2,
-            cells::ClaimVerdict::Reclaimed => 3,
-            cells::ClaimVerdict::NotSimulator => 4,
-            cells::ClaimVerdict::Full => 5,
-        }
+        claim_verdict_code(self.0.claim(actor, player, cell, purpose, now_ms))
     }
 
     fn claim_commanded(&mut self, actor: u32, player: u32, cell: u32, effect_s: u32, now_ms: u64) -> u8 {
-        match self.0.claim_commanded(actor, player, cell, effect_s, now_ms) {
-            cells::ClaimVerdict::Granted => 0,
-            cells::ClaimVerdict::Held => 1,
-            cells::ClaimVerdict::Unloaded => 2,
-            cells::ClaimVerdict::Reclaimed => 3,
-            cells::ClaimVerdict::NotSimulator => 4,
-            cells::ClaimVerdict::Full => 5,
-        }
+        claim_verdict_code(self.0.claim_commanded(actor, player, cell, effect_s, now_ms))
     }
 
     fn returning(&mut self, player: u32, thralls: &[ThrallRecord], now_ms: u64) -> Vec<u32> {
@@ -5449,6 +5470,11 @@ impl Cells {
 
     fn actor_died(&mut self, actor: u32) -> Vec<HostDecision> {
         let decisions = self.0.actor_died(actor);
+        host_decisions(&self.0, decisions)
+    }
+
+    fn sit_state(&mut self, actor: u32, player: u32, cell: u32, sit: u8, now_ms: u64) -> Vec<HostDecision> {
+        let decisions = self.0.sit_state(actor, player, cell, sit, now_ms);
         host_decisions(&self.0, decisions)
     }
 

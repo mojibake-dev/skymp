@@ -11,6 +11,7 @@ import { localIdToRemoteId, remoteIdToLocalId } from "../../view/worldViewMisc";
 import { getEquipedSpell, SpellType } from "../../sync/equipment";
 import { Inventory, readWorn } from "../../sync/inventory";
 import { logLab, logTrace } from "../../logging";
+import { sitStateOf } from "../../sync/sitState";
 
 // ADR-050 decision 1, slice 2: the state of
 // the actors this game simulates, read from its engine twice a second and
@@ -157,9 +158,15 @@ export class HostedStateService extends ClientListener {
             if (effectsChanged && effects !== undefined) {
                 message.effects = effects;
             }
+            // the sit state on every report; its change goes reliable, since the server holds a claim through an
+            // exit until the stand's report (ADR-063)
+            if (sample.sitState !== undefined) {
+                message.sitState = sample.sitState;
+            }
+            const sitChanged = last !== undefined && last.sitState !== sample.sitState;
             this.controller.emitter.emit("sendMessageWithRefrId", {
                 message,
-                reliability: last && !stoodUp && !fellDead && !effectsChanged ? "unreliable" : "reliable",
+                reliability: last && !stoodUp && !fellDead && !effectsChanged && !sitChanged ? "unreliable" : "reliable",
             });
             this.lastSent.set(localId, sample);
             if (effectsChanged && effects !== undefined) {
@@ -336,6 +343,7 @@ export class HostedStateService extends ClientListener {
             gazeSlot: gaze ? Math.min(5, Math.max(0, Math.floor(gaze[1]))) : 0,
             emotionType: gaze ? Math.min(7, Math.max(0, Math.floor(gaze[2]))) : 0,
             emotionValue: gaze ? Math.min(100, Math.max(0, Math.floor(gaze[3]))) : 0,
+            sitState: sitStateOf(actor.getSitState()),
         };
     }
 
@@ -473,7 +481,14 @@ export class HostedStateService extends ClientListener {
         return near(a.health, b.health) && near(a.magicka, b.magicka) && near(a.stamina, b.stamina)
             && a.combatTarget === b.combatTarget && a.package === b.package
             && a.gazeTarget === b.gazeTarget && a.gazeSlot === b.gazeSlot
-            && a.emotionType === b.emotionType && Math.abs(a.emotionValue - b.emotionValue) < 10;
+            && a.emotionType === b.emotionType && Math.abs(a.emotionValue - b.emotionValue) < 10
+            && a.sitState === b.sitState;
+    }
+
+    // ADR-063: an action that may start a furniture exit (sync/sitState.ts) has the next update read and send
+    // the hosted actors' state, so the server holds a claim from the exit's first frame
+    readSoon() {
+        this.lastPoll = 0;
     }
 
     private readonly packages = new Map<number, number>();
@@ -512,4 +527,6 @@ interface HostedStateSample {
     gazeSlot: number;
     emotionType: number;
     emotionValue: number;
+    // the engine's sit state (sync/sitState.ts), undefined when the read is none
+    sitState?: number;
 }

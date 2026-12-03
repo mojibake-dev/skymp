@@ -299,6 +299,7 @@ export class PuppetService extends ClientListener {
             // the record (HostService.seatedBy, Arvel thrown out
             // of his web at the promote)
             const seat = HostService.seatedBy(ac);
+            const interrupted = this.sp.holdsInterruptPackage(localId);
             {
                 const eCell = refr ? ObjectReferenceEx.getWorldOrCell(refr) : 0;
                 const at = `(${ac.getPositionX().toFixed(0)}, ${ac.getPositionY().toFixed(0)}, ${ac.getPositionZ().toFixed(0)}) in ${eCell.toString(16)}`;
@@ -306,12 +307,14 @@ export class PuppetService extends ClientListener {
                     ? `seated here (${seat}), its furniture places it`
                     : this.heldForBody.has(localId)
                     ? "held for another seat's stream of its body: the follow's end placed it at the owner's rest"
+                    : interrupted
+                    ? "left where its relay put it: its engine runs an interrupt package, which a placement would end"
                     : last
                     ? `placed from the last sample at (${last.pos[0].toFixed(0)}, ${last.pos[1].toFixed(0)}, ${last.pos[2].toFixed(0)}) in ${last.worldOrCell.toString(16)}`
                     : "no sample to place from, the engine's own stands";
                 logLab("verb:npc-handoff", `promote ${localId.toString(16)}: ${from}; the engine had it at ${at}`);
             }
-            if (last && placesAtPromote({ heldForBody: this.heldForBody.has(localId), hasSample: true, seated: !!seat, interrupted: this.sp.holdsInterruptPackage(localId) })) {
+            if (last && placesAtPromote({ heldForBody: this.heldForBody.has(localId), hasSample: true, seated: !!seat, interrupted })) {
                 // the record's last point and heading first: the relay stops
                 // at the grant (the native promote leaves the transform alone)
                 ac.setPosition(last.pos[0], last.pos[1], last.pos[2]);

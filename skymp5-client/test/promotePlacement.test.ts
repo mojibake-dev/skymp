@@ -23,7 +23,12 @@ const anything: any = new Proxy(
     construct: () => anything,
   },
 );
-const platform = new Proxy({}, { get: () => anything });
+// the console lines the platform's printConsole takes (logLab's, which a probe reads)
+const lines: string[] = [];
+const platform = new Proxy(
+  {},
+  { get: (_t, k) => (k === 'printConsole' ? (...a: unknown[]) => lines.push(a.join(' ')) : anything) },
+);
 const Module = require('module');
 const resolve = Module._resolveFilename;
 const PLATFORM_NAMES = ['skyrimPlatform', '@skyrim-platform/skyrim-platform'];
@@ -43,6 +48,7 @@ const { PuppetService } = require('../src/services/services/puppetService') as {
 };
 
 const service = (interrupted: boolean) => {
+  lines.length = 0;
   const placed: Array<[string, number[]]> = [];
   const withRest = (o: object) => new Proxy(o, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
   const belethor = withRest({
@@ -116,6 +122,10 @@ test("Belethor's copy, promoted while its engine runs the steal warning the thie
   s.reconcile(BELETHOR, true, SAMPLE);
   assert.deepEqual(placed, [], 'no SetPosition or SetAngle: either would end the warning');
   assert.deepEqual(puppetCalls, [[BELETHOR, false]], 'promoted');
+  assert.ok(
+    lines.some((l) => l.includes('promote 1a672: left where its relay put it: its engine runs an interrupt package')),
+    'the promote line names the interrupt package as what kept it in place',
+  );
 });
 
 test("Belethor's copy, promoted while it runs its own schedule's package, is placed at the record's last sample and promoted", () => {
@@ -126,4 +136,5 @@ test("Belethor's copy, promoted while it runs its own schedule's package, is pla
     ['angle', [0, 0, 180]],
   ]);
   assert.deepEqual(puppetCalls, [[BELETHOR, false]], 'promoted');
+  assert.ok(lines.some((l) => l.includes('promote 1a672: placed from the last sample at (154, -75, 65) in 165b3')));
 });

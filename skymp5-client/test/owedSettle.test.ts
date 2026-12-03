@@ -10,9 +10,12 @@ import * as assert from "node:assert/strict";
 import type { ScriptCallService as ScriptCallServiceClass } from "../src/services/services/scriptCallService";
 import type { ObjectAnimationService as ObjectAnimationServiceClass } from "../src/services/services/objectAnimationService";
 
-// Bleak Falls Temple's first puzzle pillar (base 0xaa8ce) and its cell
+// Bleak Falls Temple's first puzzle pillar (base 0xaa8ce) and its cell; a case may stand it on the NoFurn pillar's
+// base 0xf13ae (Geirmund's Hall's, Ansilvund's: the same graph under another script)
 const PILLAR = 0xaa8cb;
 const TEMPLE = 0x371de;
+const NOFURN_BASE = 0xf13ae;
+let pillarBase = 0xaa8ce;
 
 // every property of the stand-in a function that returns the stand-in, so module-level reads load and a call made
 // through it does nothing
@@ -52,13 +55,21 @@ const pillar = {
     return new Promise<boolean>((resolve) => ends.push(resolve));
   }),
   getParentCell: native(() => ({ getFormID: () => TEMPLE })),
-  getBaseObject: native(() => ({ getFormID: () => 0xaa8ce, getType: () => 0 })),
+  getBaseObject: native(() => ({ getFormID: () => pillarBase, getType: () => 0 })),
 };
+
+// the pillar's attached script as the game's VM holds it (each class of its chain with its properties and named
+// states: Skyrim Platform's getScriptShapes) and the shape table laid beside papyrus-scripts.txt (
+// getShapeTable): a pillar by its script's shape, whatever its base
+const PILLAR_SCRIPTS = [[{ name: "defaultPuzzlePillarNoFurn", properties: ["initialState", "solveState"], states: ["busy", "position01", "position02", "position03"] }]];
+const SHAPE_TABLE = [{ shape: "pillar", properties: ["initialState", "solveState"], states: ["busy", "position01", "position02", "position03"] }];
 
 const platform = new Proxy({
   storage: {},
   ObjectReference: { from: (f: unknown) => (f === pillar ? pillar : null) },
   FormType: { Furniture: -1 },
+  getScriptShapes: (formId: number) => (formId === pillar.getFormID() ? PILLAR_SCRIPTS : []),
+  getShapeTable: () => SHAPE_TABLE,
 }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
 
 const Module = require("module");
@@ -397,4 +408,24 @@ test("a platform without the count's export plays each turn as before, with no j
       exportsOfPlatform.settleOwedTurns = had;
     }
   });
+});
+
+test("a pillar of another base than Bleak Falls' whose two turns another player made with its 3D away is one jump to the last side when its 3D loads", async () => {
+  pillarBase = NOFURN_BASE;
+  try {
+    await clock(async (pass) => {
+      const { raise, update } = seat();
+      raise("scriptCalls", turn("Trigger03"));
+      raise("scriptCalls", turn("Trigger01"));
+      update();
+      assert.deepEqual([plays, waited], [[], []]);
+      pass(1000);
+      loaded = true;
+      update();
+      assert.deepEqual(plays, ["StartState02"]);
+      assert.deepEqual(settles, [[PILLAR, 2]]);
+    });
+  } finally {
+    pillarBase = 0xaa8ce;
+  }
 });

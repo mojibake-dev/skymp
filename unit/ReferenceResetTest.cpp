@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
 
 PartOne& GetPartOne();
 
@@ -38,6 +41,25 @@ constexpr uint32_t kTorch = 0x671a8;
 constexpr uint32_t kWhiterunCell = 0x1a26f;
 constexpr uint32_t kFlower = 0x0100122a;
 constexpr uint32_t kGate = 0x1b1f3;
+
+// the server's log lines while it lives, the debug ones too (AiVariablesTest's
+// idiom), so a failed case shows what the reset judged
+struct LogCapture
+{
+  std::shared_ptr<spdlog::logger> old = spdlog::default_logger();
+  std::ostringstream oss;
+  LogCapture()
+  {
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(oss);
+    auto logger =
+      std::make_shared<spdlog::logger>("reference-reset-test", sink);
+    logger->set_pattern("%v");
+    logger->set_level(spdlog::level::debug);
+    spdlog::set_default_logger(logger);
+  }
+  ~LogCapture() { spdlog::set_default_logger(old); }
+  std::string Text() const { return oss.str(); }
+};
 
 uint64_t NowMs()
 {
@@ -138,8 +160,13 @@ TEST_CASE("The cell's host's Reset of the emptied bandit chest rolls its "
   // alone refills it
   REQUIRE(chest.GetNextRelootMoment() == nullptr);
 
-  Reset(p, 0, epoch);
-  REQUIRE_FALSE(chest.GetInventory().IsEmpty());
+  {
+    CAPTURE(chest.IsOpen(), p.GetResetEpoch(kBanditChest), epoch);
+    LogCapture log;
+    Reset(p, 0, epoch);
+    INFO(log.Text());
+    REQUIRE_FALSE(chest.GetInventory().IsEmpty());
+  }
   // the reset's roll stands for the hour's: no second roll on top of it
   REQUIRE(chest.GetNextRelootMoment() == nullptr);
 

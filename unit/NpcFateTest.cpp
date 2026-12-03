@@ -547,7 +547,7 @@ TEST_CASE("A game-file actor's body lies however long the server's clock "
   reset.selfId = kPredator2;
   reset.cls = "ObjectReference";
   reset.fn = "Reset";
-  reset.args = { Arg{} };
+  reset.args = { std::nullopt };
   reset.caller = "ResetPass";
   reset.handler = "Reset";
   reset.latent = true;

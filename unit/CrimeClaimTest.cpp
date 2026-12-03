@@ -78,3 +78,16 @@ TEST_CASE("An interrupt package's end on a puppet pending a crime claim is "
   REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(false, true, false));
   REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(false, false, false));
 }
+
+// the thief's alarm at a later take calls the owner's reaction (37554, from
+// Actor::StealAlarm 37422), which ends the warning's package itself (37474)
+// before it hands the alarm's: on a puppet still pending its claim that end is
+// the crime path's own and runs
+TEST_CASE("An interrupt package's end made inside this game's own crime path "
+          "runs on a puppet pending a crime claim",
+          "[CrimeClaim]")
+{
+  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(true, true, true));
+  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(false, true, true));
+  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(true, false, true));
+}

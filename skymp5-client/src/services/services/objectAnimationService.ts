@@ -1,4 +1,4 @@
-import { EffectShader, FormType, FurnitureAnimationEvent, HeardAnimationEvent, ObjectReference, TextureSet, Utility, VisualEffect } from 'skyrimPlatform';
+import { EffectShader, FormType, FurnitureAnimationEvent, HeardAnimationEvent, ObjectReference, TextureSet, Utility, VisualEffect, getScriptShapes, getShapeTable } from 'skyrimPlatform';
 import { ClientListener, CombinedController, Sp } from './clientListener';
 import { ConnectionMessage } from '../events/connectionMessage';
 import { ObjectAnimationMessage } from '../messages/objectAnimationMessage';
@@ -10,6 +10,7 @@ import { MsgType } from '../../messages';
 import { HostService } from './hostService';
 import { ScriptStateService } from './scriptStateService';
 import { LOOK_KEEP_CODES, SpSnippetService } from './spSnippetService';
+import { ShapeReader } from '../../sync/scriptShape';
 import { ObjectReferenceEx } from '../../extensions/objectReferenceEx';
 import { localIdToRemoteId, remoteIdToLocalId, snippetIdToLocalId } from '../../view/worldViewMisc';
 import { logError, logLab, logTrace } from '../../logging';
@@ -83,9 +84,12 @@ const PLAYER_ID = 0x14;
 // the Nordic puzzle pillar: its
 // graph Behavior00.hkx is a three-cycle, Side01, Side02, Side03, turned by
 // Trigger0N from Side0N alone; StartState02/03 jump to a side, Side01 is
-// the graph's own start; a reference is known as one by the base
-// NorDefaultPuzzlePillar01 or by a Trigger0N or StartState0N it played
-const PILLAR_BASES = new Set<number>([0xaa8ce]);
+// the graph's own start. A reference is known as one by its attached
+// scripts' shape, the pillar row of the shape table laid beside
+// papyrus-scripts.txt (src/sync/scriptShape.ts), whatever its base or its
+// script's name; its graph's events cannot tell it, traps and puzzle doors
+// answer them too
+const PILLAR_SHAPE = 'pillar';
 // one turn's animation, the script's busy window (UNMEASURED: a server
 // log puts a report 66 ms after the press
 // and the next accepted press about two seconds on)
@@ -1088,11 +1092,7 @@ export class ObjectAnimationService extends ClientListener {
   }
 
   private isPillar(refr: ObjectReference): boolean {
-    const base = refr.getBaseObject()?.getFormID() ?? 0;
-    if (base !== 0) {
-      return PILLAR_BASES.has(base);
-    }
-    return this.pillars.has(refr.getFormID());
+    return this.scriptShapes.shapes(refr.getFormID()).indexOf(PILLAR_SHAPE) >= 0;
   }
 
   private onCellHosted(cell: number) {
@@ -2191,6 +2191,8 @@ export class ObjectAnimationService extends ClientListener {
   private shown = new Map<number, ShownFrame>();
   private recordEvent = new Map<number, string>();
   private pillars = new Set<number>();
+  // each reference's shapes from its attached scripts (isPillar)
+  private scriptShapes = new ShapeReader(getScriptShapes, getShapeTable, (line) => logLab('verb:scripts', line));
   // the pillars a script record was applied to on this game (noteRecordApplied)
   private recordApplied = new Set<number>();
   // R-C4: the relays each pillar took here, the queued turn's supersede test

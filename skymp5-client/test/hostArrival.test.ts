@@ -82,10 +82,17 @@ const refOf = (form: unknown): Record<string, unknown> | null => {
   return null;
 };
 
+// the pillars' attached script as the game's VM holds it (Skyrim Platform's getScriptShapes) and the platform's
+// shape table laid beside papyrus-scripts.txt (getShapeTable): a pillar by its script's shape
+const PILLAR_SCRIPTS = [[{ name: "defaultPuzzlePillarScript", properties: ["initialState", "solveState"], states: ["busy", "position01", "position02", "position03"] }]];
+const SHAPE_TABLE = [{ shape: "pillar", properties: ["initialState", "solveState"], states: ["busy", "position01", "position02", "position03"] }];
+
 const platform = new Proxy({
   storage: {},
   ObjectReference: { from: refOf },
   FormType: { Furniture: -1 },
+  getScriptShapes: (formId: number) => (pillars.has(formId) ? PILLAR_SCRIPTS : []),
+  getShapeTable: () => SHAPE_TABLE,
 }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
 
 const Module = require("module");

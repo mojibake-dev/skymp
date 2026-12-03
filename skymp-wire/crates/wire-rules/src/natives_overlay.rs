@@ -43,6 +43,8 @@ const WORLD_FORMS: &str = "ADR-068's one script system and ADR-063: a form nobod
 const DESTRUCTION_WRITE: &str = "ADR-068 and ADR-063: a reference's destruction record moves back by its owner's word, the cell's host's, kept as the record and run on every other listener as the same native";
 /// Cited by ObjectReference.Reset.
 const CONTENTS_RESET: &str = "ADR-095 decision 4 and ADR-068: a container's contents are the server's record, so its owner's Reset (a script's, or the cell's reset pass on the cell's host) is kept as the contents record and the server rolls the container again from its base's lists";
+/// Cited by Game.TeachWord.
+const WALL_WORD: &str = "ADR-063, ADR-068 and ADR-086: the word a script teaches is the player's own record, the act its acting scope's player's: reported by that player's game for its own act, or forwarded by the cell's host for a guest's, bounded by the calling script's attachments as every own row is";
 /// Cited by Actor.SetActorValue.
 const AI_VARIABLES: &str = "ADR-062's SetAV row as amended: an NPC's AI variables, its simulator's, kept as its record so they follow the actor to the next game that simulates it (ADR-068 rung 4's state rows)";
 /// Cited by ReferenceAlias.Clear.
@@ -989,5 +991,22 @@ pub const OVERLAY: &[Entry] = &[
             "no earlier row's place moves",
         ],
         cells: &[Cell::Keep(Keep::Record(RecordKind::Contents))],
+    },
+    // A word a script teaches (a wall's WordWallTriggerScript, by the shout's
+    // count of words found) ran on its player's game and reached no record:
+    // the server kept a wall's first word instead. Game.TeachWord is the
+    // player's own record, its act the acting scope's player's (the host's
+    // forward for a guest), its bound the calling script's attachments.
+    // Appended so no earlier row's place moves
+    Entry {
+        native: "Game.TeachWord",
+        class: Class::Decided { cites: WALL_WORD },
+        live: true,
+        note: &[
+            "The player's own word of power, the one its script taught: kept as",
+            "the player's own record, the form a value of the calling script's",
+            "attachments. Appended so no earlier row's place moves",
+        ],
+        cells: &[Cell::Keep(Keep::Record(RecordKind::PlayerOwn))],
     },
 ];

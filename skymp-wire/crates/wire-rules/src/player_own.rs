@@ -124,7 +124,7 @@ pub fn rows() -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 /// The rows' natives, in [`rows`]'s order: what the core judges each by.
-const IN_TABLE_ORDER: [Row; 9] = [Row::AddItem, Row::RemoveItem, Row::SetRace, Row::AddSpell, Row::RemoveSpell, Row::AddShout, Row::RemoveShout, Row::EquipItem, Row::ChangeHeadPart];
+const IN_TABLE_ORDER: [Row; 10] = [Row::AddItem, Row::RemoveItem, Row::SetRace, Row::AddSpell, Row::RemoveSpell, Row::AddShout, Row::RemoveShout, Row::EquipItem, Row::ChangeHeadPart, Row::TeachWord];
 
 /// One of the nine natives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +148,9 @@ pub enum Row {
     EquipItem,
     /// Actor.ChangeHeadPart(HeadPart hPart).
     ChangeHeadPart,
+    /// Game.TeachWord(WordOfPower akWord): the word a script taught its
+    /// player, a wall's by the shout's count of words found.
+    TeachWord,
 }
 
 impl Row {
@@ -174,6 +177,7 @@ impl Row {
         match self {
             Row::AddItem | Row::RemoveItem => "ObjectReference",
             Row::SetRace | Row::AddSpell | Row::RemoveSpell | Row::AddShout | Row::RemoveShout | Row::EquipItem | Row::ChangeHeadPart => "Actor",
+            Row::TeachWord => "Game",
         }
     }
 }
@@ -344,6 +348,7 @@ impl Row {
             Row::AddShout | Row::RemoveShout => "SHOU",
             Row::EquipItem | Row::AddItem | Row::RemoveItem => "item",
             Row::ChangeHeadPart => "HDPT",
+            Row::TeachWord => "WOOP",
         }
     }
 }
@@ -432,18 +437,18 @@ impl PlayerOverlays {
             if row == Row::EquipItem {
                 return if facts.held { Verdict::Fold } else { Verdict::Refuse(Code::Unnamed, format!("{form:x} is no item the player's record holds, and outside an overlay EquipItem adds none")) };
             }
-            let adds = matches!(row, Row::AddSpell | Row::AddShout);
+            let adds = matches!(row, Row::AddSpell | Row::AddShout | Row::TeachWord);
             return if adds == facts.held { Verdict::Fold } else { Verdict::Record { ended: None } };
         };
         let list = match row {
             Row::AddSpell | Row::RemoveSpell => &mut overlay.spells,
-            Row::AddShout | Row::RemoveShout => &mut overlay.shouts,
+            Row::AddShout | Row::RemoveShout | Row::TeachWord => &mut overlay.shouts,
             Row::EquipItem | Row::SetRace | Row::ChangeHeadPart | Row::AddItem | Row::RemoveItem => &mut overlay.items,
         };
         let in_overlay = list.contains(&form);
         match row {
-            Row::AddSpell | Row::AddShout | Row::EquipItem if in_overlay || facts.held => Verdict::Fold,
-            Row::AddSpell | Row::AddShout | Row::EquipItem => {
+            Row::AddSpell | Row::AddShout | Row::TeachWord | Row::EquipItem if in_overlay || facts.held => Verdict::Fold,
+            Row::AddSpell | Row::AddShout | Row::TeachWord | Row::EquipItem => {
                 list.push(form);
                 Verdict::Overlay
             }
@@ -863,6 +868,7 @@ mod tests {
             (Row::SetRace, ABILITY, "ed0a8 is no RACE record, the form Actor.SetRace takes"),
             (Row::AddSpell, KHAJIIT_VAMPIRE, "88845 is no SPEL record, the form Actor.AddSpell takes"),
             (Row::EquipItem, HOWL, "92c48 is no item record, the form Actor.EquipItem takes"),
+            (Row::TeachWord, HOWL, "92c48 is no WOOP record, the form Game.TeachWord takes"),
         ] {
             assert_eq!(o.judge(PLAYER_B, row, form, &vampire_script(), wrong), Verdict::Refuse(Code::Args, why.to_owned()));
         }

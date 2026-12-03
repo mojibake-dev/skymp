@@ -239,6 +239,7 @@ server-build:
           - skyrim-platform/src/platform_se/skyrim_platform/DetectionReach.h
           - skyrim-platform/src/platform_se/skyrim_platform/JailEscape.h
           - skyrim-platform/src/platform_se/skyrim_platform/ContainerReset.h
+          - skyrim-platform/src/platform_se/skyrim_platform/OwnRow.h
           - skyrim-platform/src/platform_se/skyrim_platform/ResetVisit.h
           - skyrim-platform/src/platform_se/skyrim_platform/PlayerContext.h
           - skyrim-platform/src/platform_se/skyrim_platform/BarkTarget.h

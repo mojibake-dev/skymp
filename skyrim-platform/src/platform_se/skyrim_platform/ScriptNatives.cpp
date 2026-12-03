@@ -12,6 +12,7 @@
 #include "Hosted.h"
 #include "JsUtils.h"
 #include "MpClientPluginApi.h"
+#include "OwnRow.h"
 #include "OwnedObject.h"
 #include "PlatformCall.h"
 #include "PlayerContext.h"
@@ -4333,6 +4334,20 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   }
   auto* vm = VM::GetSingleton();
   auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+  // a static native on no object kept as the player's own record
+  // (Game.TeachWord, the word a wall's script teaches) on the seat's own
+  // act: no subject to read, the seat's own player its self (OwnRow.h)
+  if (OwnRow::QueuesAsOwnPlayer(native.subject == NativeSubject::None,
+                                info.record == RecordRow::PlayerOwn,
+                                scope.has_value())) {
+    std::optional<QueuedCall> call =
+      CallFromFrame(row, info, stack, top, page, OwnRow::kPlayer);
+    if (call) {
+      Count(row, kCountOwned);
+      QueueCall(std::move(*call));
+    }
+    return marks;
+  }
   RE::TESObjectREFR* ref =
     subject ? RefOfObject(policy, ObjectOf(*subject)) : nullptr;
   if (!ref) {

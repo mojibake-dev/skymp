@@ -1,5 +1,7 @@
 #include "ActionListener.h"
+#include "Messages.h"
 #include "MsgType.h"
+#include "SpSnippet.h"
 #include "TestUtils.hpp"
 #include "libespm/SHOU.h"
 #include <catch2/catch_all.hpp>
@@ -111,6 +113,35 @@ int TeachWordsTold(PartOne& p)
   return n;
 }
 
+// the reader's own game reports the wall script's Game.TeachWord of `word`,
+// the cause naming the trigger its entry set off, the sanctum loaded there:
+// the record keeps the word the script teaches (WallWordTest)
+void TaughtByTheWall(PartOne& p, uint32_t word)
+{
+  RawMessageData raw;
+  raw.userId = 0;
+  CellLoadedMessage loaded;
+  loaded.cell = kSanctum;
+  loaded.loaded = true;
+  p.GetActionListener().OnCellLoaded(raw, loaded);
+  SpSnippetObjectArgument object;
+  object.formId = word;
+  object.type = "WordOfPower";
+  ScriptCallMessage msg;
+  msg.epoch = 0;
+  msg.selfId = 0x14;
+  msg.cls = "Game";
+  msg.fn = "TeachWord";
+  msg.args = { std::optional<
+    std::variant<bool, double, std::string, SpSnippetObjectArgument>>{
+    object } };
+  msg.caller = "WordWallTriggerScript";
+  msg.handler = "StartFX";
+  msg.latent = false;
+  msg.cause = ScriptCallMessage::Cause{ 5, kTrigger, 0 };
+  p.GetActionListener().OnScriptCall(raw, msg);
+}
+
 // the Actor.AddShout snippets naming the shout sent to the reader
 int ShoutsAddedTold(PartOne& p, uint32_t shout)
 {
@@ -128,18 +159,17 @@ int ShoutsAddedTold(PartOne& p, uint32_t shout)
 }
 }
 
-TEST_CASE("A word wall's trigger teaches its word into the record once, "
-          "within reach, and the game is told",
+TEST_CASE("A word wall's report teaches no word: the record keeps the word "
+          "the wall's script teaches, and the trigger's word, mark and radius "
+          "read as before",
           "[WordWall][espm]")
 {
   PartOne& p = GetPartOne();
   Enter(p, kByTheWord, kSanctum);
   auto& reader = p.worldState.GetFormAt<MpActor>(kReader);
-  REQUIRE_FALSE(reader.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
   ReportWall(p, kTrigger);
-  REQUIRE(reader.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
-  REQUIRE(reader.GetShoutRecord().wordsUnlocked.empty());
-  REQUIRE(TeachWordsTold(p) == 1);
+  REQUIRE_FALSE(reader.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
+  REQUIRE(TeachWordsTold(p) == 0);
   // the trigger's script names its mark, and the
   // record sets no radius, so the script's own 300 stands
   const auto& triggerForm = p.worldState.LookupFormById(kTrigger);
@@ -150,42 +180,23 @@ TEST_CASE("A word wall's trigger teaches its word into the record once, "
   REQUIRE(wordWall->wall == kWallItself);
   REQUIRE(wordWall->lookTarget == kMark);
   REQUIRE(wordWall->innerRadius == 300);
-  // again: known already, the record and the game left alone
-  ReportWall(p, kTrigger);
-  REQUIRE(reader.GetShoutRecord().wordsKnown.size() == 1);
-  REQUIRE(TeachWordsTold(p) == 1);
-  // the record outlives the actor's form as saved
-  REQUIRE(reader.GetChangeForm().shoutRecord.has_value());
-  REQUIRE(reader.GetChangeForm().shoutRecord->wordsKnown.size() == 1);
   Leave(p);
 }
 
 TEST_CASE("A word wall report from inside the trigger's sphere, far from "
-          "the word, arms the wall; the player's movement under the "
-          "script's innerRadius of the word's mark teaches it once",
+          "the word, teaches nothing, nor does the player's walk under the "
+          "word's mark: the word is the wall script's",
           "[WordWall][espm]")
 {
-  // a report from the sphere once taught the word about 2,000 units
-  // out, where the game's own script only starts the chant
   PartOne& p = GetPartOne();
   Enter(p, kFarInTheSphere, kSanctum);
   auto& reader = p.worldState.GetFormAt<MpActor>(kReader);
   ReportWall(p, kTrigger);
-  REQUIRE_FALSE(reader.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
-  REQUIRE(TeachWordsTold(p) == 0);
-  // steps still short of the word: armed, nothing taught
   WalkTo(p, kShortOfTheWord);
-  WalkTo(p, kByTheWallNotTheWord);
+  WalkTo(p, kUnderTheRadius);
+  WalkTo(p, kByTheWord);
   REQUIRE_FALSE(reader.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
   REQUIRE(TeachWordsTold(p) == 0);
-  // under the radius: the word, once
-  WalkTo(p, kUnderTheRadius);
-  REQUIRE(reader.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
-  REQUIRE(TeachWordsTold(p) == 1);
-  // the arm is spent: another step there tells the game nothing more
-  WalkTo(p, kByTheWord);
-  REQUIRE(reader.GetShoutRecord().wordsKnown.size() == 1);
-  REQUIRE(TeachWordsTold(p) == 1);
   Leave(p);
 }
 
@@ -243,7 +254,7 @@ TEST_CASE("A word wall report from afar, from another cell, naming the wall "
 }
 
 TEST_CASE("A word learned at a wall records the shout it belongs to, and the "
-          "game is told both",
+          "game, which ran the word itself, is told the shout",
           "[WordWall][espm]")
 {
   PartOne& p = GetPartOne();
@@ -276,17 +287,18 @@ TEST_CASE("A word learned at a wall records the shout it belongs to, and the "
   Enter(p, kByTheWord, kSanctum);
   auto& reader = p.worldState.GetFormAt<MpActor>(kReader);
   REQUIRE_FALSE(reader.HasShoutEntry(MpActor::ShoutEntry::Shout, kShout));
-  ReportWall(p, kTrigger);
+  TaughtByTheWall(p, kWord);
   REQUIRE(reader.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kWord));
   REQUIRE(reader.HasShoutEntry(MpActor::ShoutEntry::Shout, kShout));
   REQUIRE(reader.GetShoutRecord().shouts.size() == 1);
   REQUIRE(ShoutsAddedTold(p, kShout) == 1);
-  REQUIRE(TeachWordsTold(p) == 1);
+  // the game ran the word itself: it is told the shout alone
+  REQUIRE(TeachWordsTold(p) == 0);
   // the record as saved holds both, so a relaunch gives back both
   REQUIRE(reader.GetChangeForm().shoutRecord.has_value());
   REQUIRE(reader.GetChangeForm().shoutRecord->shouts.size() == 1);
   // again: known already, nothing more recorded or told
-  ReportWall(p, kTrigger);
+  TaughtByTheWall(p, kWord);
   REQUIRE(reader.GetShoutRecord().shouts.size() == 1);
   REQUIRE(ShoutsAddedTold(p, kShout) == 1);
   Leave(p);
@@ -323,7 +335,7 @@ TEST_CASE("A wall read of a word known without its shout records the shout "
   REQUIRE(reader.RecordShoutEntry(
     MpActor::ShoutEntry::WordKnown,
     FormDesc::FromFormId(kWord, p.worldState.espmFiles)));
-  ReportWall(p, kTrigger);
+  TaughtByTheWall(p, kWord);
   REQUIRE(reader.HasShoutEntry(MpActor::ShoutEntry::Shout, kShout));
   REQUIRE(reader.GetShoutRecord().wordsKnown.size() == 1);
   REQUIRE(reader.GetShoutRecord().shouts.size() == 1);

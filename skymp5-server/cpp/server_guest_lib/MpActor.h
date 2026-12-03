@@ -186,6 +186,11 @@ public:
   void SetCrimeFactionRecord(const FormDesc& faction);
   std::vector<MpChangeFormREFR::Relationship> GetRelationships() const;
   void SetRelationshipRank(const FormDesc& other, int8_t rank);
+  // ADR-062's SetAV row as amended: the AI variables the NPC's
+  // simulator's scripts set (Variable01 to Variable10 by index), recorded so
+  // they reach every copy and the next game that simulates it
+  std::vector<MpChangeFormREFR::AiVariable> GetAiVariables() const;
+  void SetAiVariable(uint8_t index, float value);
   std::vector<Faction> BaseFactions();
   // the standing's appliers a late seat runs to stand where the record does
   // (the serve behind the create word): SetFactionRank for each recorded

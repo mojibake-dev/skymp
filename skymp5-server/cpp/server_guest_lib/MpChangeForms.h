@@ -377,6 +377,27 @@ public:
   };
   std::optional<std::vector<Relationship>> relationships;
 
+  // ADR-062's SetAV row as amended (ADR-068 rung 4's state rows): the
+  // AI variables an NPC's simulator's scripts set, Variable01 to Variable10
+  // by their index 1 to 10 (wire-rules ai_variables), so the next game that
+  // simulates the NPC holds the values its packages' and idles' conditions
+  // read; absent in older records and on NPCs no script moved, read as none
+  struct AiVariable
+  {
+    uint8_t index = 0;
+    float value = 0.f;
+    auto ToTuple() const { return std::make_tuple(index, value); }
+    friend bool operator==(const AiVariable& lhs, const AiVariable& rhs)
+    {
+      return lhs.ToTuple() == rhs.ToTuple();
+    }
+    friend bool operator<(const AiVariable& lhs, const AiVariable& rhs)
+    {
+      return lhs.ToTuple() < rhs.ToTuple();
+    }
+  };
+  std::optional<std::vector<AiVariable>> aiVariables;
+
   // ADR-068 rung 4 (the script set, W3): the script's self and the base
   // whose PlaceAtMe or PlaceActorAtMe made the server place this reference
   // (wire-rules placements' SelfRef anchor), its pose the reporter's; absent
@@ -530,7 +551,7 @@ public:
       playerGlobals, knownEnchantments, questStages, placedBySpell, lock,
       destruction, changeFormRecord, scriptState, refStateSeq, crimeFaction,
       relationships, placedByScript, aliasFills, worldGlobals, questRuns,
-      scriptVariables, unresolved, crimeRecord);
+      scriptVariables, unresolved, crimeRecord, aiVariables);
   }
 
   // The record boundary (ADR-043; the map

@@ -2175,6 +2175,31 @@ void PartOne::Init()
                      emitter->GetFormId(), listenerAsActor->GetFormId(),
                      appliers);
       }
+      // ADR-062's SetAV row as amended: its recorded AI variables, one
+      // SetActorValue each with the variable's own spelling, at once and
+      // with no sequence, so a late engine's copy holds what the next game
+      // to simulate it reads
+      size_t variables = 0;
+      for (const auto& variable : emitterAsActor->GetAiVariables()) {
+        const std::string name(skymp::rules::ai_variable_name(variable.index));
+        if (name.empty()) {
+          continue;
+        }
+        std::vector<std::optional<
+          std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+          args;
+        args.push_back(name);
+        args.push_back(static_cast<double>(variable.value));
+        SpSnippet("Actor", "SetActorValue", args, emitter->GetFormId())
+          .Serve(listenerAsActor);
+        ++variables;
+      }
+      if (variables > 0) {
+        spdlog::info("[verb:scripts] AI variables of {:x} served to {:x} "
+                     "after its create word: {} applier(s)",
+                     emitter->GetFormId(), listenerAsActor->GetFormId(),
+                     variables);
+      }
     }
 
     // a player's RaceMenu look comes

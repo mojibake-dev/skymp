@@ -687,6 +687,16 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
     }
     res["relationships"] = { { "entries", std::move(entries) } };
   }
+  // ADR-062's SetAV row as amended: an NPC's AI variables by index, absent
+  // where no script moved one
+  if (changeForm.aiVariables.has_value()) {
+    auto entries = nlohmann::json::array();
+    for (const auto& entry : *changeForm.aiVariables) {
+      entries.push_back({ { "index", static_cast<int32_t>(entry.index) },
+                          { "value", entry.value } });
+    }
+    res["aiVariables"] = { { "entries", std::move(entries) } };
+  }
   if (changeForm.placedByScript.has_value()) {
     res["placedByScript"] =
       nlohmann::json{ { "self", changeForm.placedByScript->self.ToString() },
@@ -967,6 +977,7 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
   static const JsonPointer refStateSeq("refStateSeq");
   static const JsonPointer crimeFaction("crimeFaction");
   static const JsonPointer relationships("relationships");
+  static const JsonPointer aiVariables("aiVariables");
   static const JsonPointer placedByScript("placedByScript");
   static const JsonPointer aliasFills("aliasFills");
   static const JsonPointer worldGlobals("worldGlobals");
@@ -1498,6 +1509,29 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
       parsed.push_back(std::move(relationship));
     }
     res.relationships = std::move(parsed);
+  }
+
+  if (element.at_pointer(aiVariables.GetData()).error() ==
+      simdjson::error_code::SUCCESS) {
+    ReadEx(element, aiVariables, &jTmp);
+    static const JsonPointer entries("entries"), index("index"),
+      value("value");
+    std::vector<simdjson::dom::element> parsedEntries;
+    ReadVector(jTmp, entries, &parsedEntries);
+    std::vector<MpChangeFormREFR::AiVariable> parsed;
+    for (auto& entry : parsedEntries) {
+      int64_t indexTmp = 0;
+      ReadEx(entry, index, &indexTmp);
+      double valueTmp = 0.0;
+      ReadEx(entry, value, &valueTmp);
+      // a stored index outside Variable01 to Variable10 is no AI variable
+      if (indexTmp < 1 || indexTmp > 10) {
+        continue;
+      }
+      parsed.push_back(
+        { static_cast<uint8_t>(indexTmp), static_cast<float>(valueTmp) });
+    }
+    res.aiVariables = std::move(parsed);
   }
 
   if (element.at_pointer(placedByScript.GetData()).error() ==

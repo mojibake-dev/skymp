@@ -311,7 +311,7 @@ export class PuppetService extends ClientListener {
                     : "no sample to place from, the engine's own stands";
                 logLab("verb:npc-handoff", `promote ${localId.toString(16)}: ${from}; the engine had it at ${at}`);
             }
-            if (last && placesAtPromote({ heldForBody: this.heldForBody.has(localId), hasSample: true, seated: !!seat })) {
+            if (last && placesAtPromote({ heldForBody: this.heldForBody.has(localId), hasSample: true, seated: !!seat, interrupted: this.sp.holdsInterruptPackage(localId) })) {
                 // the record's last point and heading first: the relay stops
                 // at the grant (the native promote leaves the transform alone)
                 ac.setPosition(last.pos[0], last.pos[1], last.pos[2]);

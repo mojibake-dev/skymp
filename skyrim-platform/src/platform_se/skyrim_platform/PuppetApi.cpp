@@ -86,6 +86,8 @@ struct
   std::vector<Puppets::FigureAt> figures;
   // the package destination cells by actor (Puppets.h)
   std::unordered_map<uint32_t, std::vector<uint32_t>> packageCells;
+  // the actors running an interrupt package (Puppets::SetInterrupted)
+  std::vector<uint32_t> interrupted;
   // each puppet's detection of this game's
   // player as its host relayed it (Puppets::SetDetection)
   std::unordered_map<uint32_t, PuppetDetection::Relayed> detection;
@@ -395,6 +397,19 @@ std::vector<uint32_t> Puppets::GetPackageCells(uint32_t formId)
                                             : it->second;
 }
 
+void Puppets::SetInterrupted(std::vector<uint32_t> ids)
+{
+  std::lock_guard l(g_puppets.m);
+  g_puppets.interrupted = std::move(ids);
+}
+
+bool Puppets::HoldsInterruptPackage(uint32_t formId)
+{
+  std::lock_guard l(g_puppets.m);
+  return std::find(g_puppets.interrupted.begin(), g_puppets.interrupted.end(),
+                   formId) != g_puppets.interrupted.end();
+}
+
 Napi::Value PuppetApi::SetPuppet(const Napi::CallbackInfo& info)
 {
   const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
@@ -495,6 +510,18 @@ Napi::Value PuppetApi::GetPackageDestinationCells(
             Napi::Number::New(info.Env(), static_cast<double>(cells[i])));
   }
   return res;
+}
+
+// holdsInterruptPackage(actorFormId): whether the actor's running package was
+// an interrupt package as of the last "Actor animation" stage
+// (Puppets::HoldsInterruptPackage), read on the JS thread with no game call;
+// false for an actor out of high process (skymp5-client PuppetService's
+// promote placement)
+Napi::Value PuppetApi::HoldsInterruptPackage(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  return Napi::Boolean::New(info.Env(),
+                            Puppets::HoldsInterruptPackage(actorFormId));
 }
 
 // setPuppetLocomotion(actorFormId, speed, directionDeg, turnRateDeg,

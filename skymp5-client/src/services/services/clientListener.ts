@@ -341,6 +341,10 @@ declare module "skyrimPlatform" {
     // the cells the actor's running package names as its
     // location, the game thread's latest snapshot (PuppetService's demote)
     function getPackageDestinationCells(actorFormId: number): number[];
+    // whether the actor's running package is an interrupt package (the
+    // engine's own reaction: an alarm, a steal warning), the game thread's
+    // latest snapshot (PuppetService's promote placement)
+    function holdsInterruptPackage(actorFormId: number): boolean;
     // ADR-050: the hosted set the fork's
     // action hook reads (the server's word per actor, HostService), and the
     // mark that the engine's action entry is open on an actor right now

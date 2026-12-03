@@ -12,5 +12,7 @@ export const runsActorHere = (f: { hostedHere: boolean; bodyOwnedElsewhere: bool
 // its body: the follow's end already set the copy at the owner's rest (the
 // stream's last root), and the record's sample is where it stood before the
 // grip or the throw. Not a seated actor either: its furniture places it.
-export const placesAtPromote = (f: { heldForBody: boolean; hasSample: boolean; seated: boolean }): boolean =>
+// interrupted: the copy's engine runs an interrupt package (an alarm, a steal
+// warning), which the platform's holdsInterruptPackage reads.
+export const placesAtPromote = (f: { heldForBody: boolean; hasSample: boolean; seated: boolean; interrupted: boolean }): boolean =>
   f.hasSample && !f.seated && !f.heldForBody;

@@ -13037,14 +13037,22 @@ void ActionListener::OnSpellHit(MpActor* aggressor,
     partOne.ClaimScriptedKill(*aggressor, *targetActorPtr, hitData.source,
                               effects);
   }
+  const float healthBefore = targetActorPtr->GetActorValues().healthPercentage;
   targetActorPtr->ApplyEffects(hitData.source, effects, scale,
                                aggressor->GetFormId(), stream, dualCast, 0.f,
                                reached);
   // ADR-048's B: the hit the server
   // numbered, a death report's evidence (a self cast is no hit taken)
   if (aggressor != targetActorPtr) {
-    targetActorPtr->NoteHitBy(aggressor->GetFormId(),
-                              std::chrono::steady_clock::now());
+    const auto hitTime = std::chrono::steady_clock::now();
+    targetActorPtr->NoteHitBy(aggressor->GetFormId(), hitTime);
+    // the server lowered the target's Health by the spell's own number, as
+    // OnWeaponHit does by the weapon's: a host's higher report inside the
+    // hold (wire-rules hosted_state.rs, LOWERED_HOLD_MS) is its engine
+    // before the hit, or its regeneration since, and is dropped
+    if (targetActorPtr->GetActorValues().healthPercentage < healthBefore) {
+      targetActorPtr->SetLastHitTakenTime(hitTime);
+    }
   }
   // "Reanimation is any player's, on any
   // body", ADR-060: a reanimate's accepted hit on a dead body hands the

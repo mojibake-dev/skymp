@@ -4380,3 +4380,84 @@ TEST_CASE("A thrall fights the other player while its commander's fight "
   p.DestroyActor(kC2);
   p.worldState.npcEnabled = npcWas;
 }
+
+// A spell's damage holds as a weapon's does: the server lowers a hosted
+// actor's Health by the spell's own number at the hit it accepted, and the
+// host's higher report inside the hold (wire-rules hosted_state.rs,
+// LOWERED_HOLD_MS) is its engine before the hit, or its regeneration since,
+// and is dropped; its lower one is taken. Skyrim.esm's Firebolt 0x12FD0
+// (fire-and-forget, FireDamageFFAimed 25) on a recorded base health of 250
+// leaves 0.9
+TEST_CASE("A host's report raising a spell-hit actor's health inside the "
+          "hold is dropped, as after a weapon hit",
+          "[CellHost][HostedState][espm]")
+{
+  auto& p = GetPartOne();
+  constexpr uint32_t kActor = 0xff000c1e;
+  constexpr uint32_t kFirebolt = 0x00012fd0;
+  const NiPoint3 kAt{ 117786.f, -81400.f, 10997.f };
+  Player(p, 0, kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f });
+  auto& c2 = Player(p, 1, kC2, kAt + NiPoint3{ 60.f, 0.f, 0.f });
+  p.CreateActor(kActor, kAt + NiPoint3{ 30.f, 0.f, 0.f }, 0, kTamriel);
+  auto& actor = p.worldState.GetFormAt<MpActor>(kActor);
+  actor.SetPos(actor.GetPos());
+  ActorValueRecord record;
+  record.bases = { { 24, 250.f } };
+  REQUIRE(actor.SetActorValueRecord(record));
+  const auto cell = p.worldState.CellOf(actor);
+  REQUIRE(cell.has_value());
+  CellLoaded(p, 0, *cell);
+  REQUIRE(p.worldState.HostOf(actor) == &p.worldState.GetFormAt<MpActor>(kC1));
+  const auto health = [&]() {
+    return actor.GetActorValues().healthPercentage;
+  };
+
+  // c2's Firebolt at the actor: the cast its game reports, then the hit
+  Equipment eq;
+  eq.rightSpell = kFirebolt;
+  c2.SetEquipment(eq);
+  DoMessage(
+    p, 1,
+    nlohmann::json{ { "t", static_cast<int>(MsgType::SpellCast) },
+                    { "data",
+                      { { "caster", 0x14 },
+                        { "target", kActor },
+                        { "spell", kFirebolt },
+                        { "isDualCasting", false },
+                        { "interruptCast", false },
+                        { "castingSource", 1 },
+                        { "aimAngle", 0.f },
+                        { "aimHeading", 0.f },
+                        { "hasLaunch", false },
+                        { "originX", 0.f },
+                        { "originY", 0.f },
+                        { "originZ", 0.f },
+                        { "launchAngleX", 0.f },
+                        { "launchAngleZ", 0.f },
+                        { "actorAnimationVariables",
+                          { { "booleans", nlohmann::json::array() },
+                            { "floats", nlohmann::json::array() },
+                            { "integers", nlohmann::json::array() } } } } } });
+  RawMessageData raw;
+  raw.userId = 1;
+  HitMessage hit;
+  hit.data.aggressor = 0x14;
+  hit.data.target = kActor;
+  hit.data.source = kFirebolt;
+  p.GetActionListener().OnHit(raw, hit);
+  REQUIRE(health() == Catch::Approx(0.9f));
+
+  // the host's report from before the hit, or its regeneration since:
+  // dropped
+  State(p, 0, kActor, 1.f, 1.f, 1.f, kC2, 0);
+  REQUIRE(health() == Catch::Approx(0.9f));
+  // its lower one is taken
+  State(p, 0, kActor, 0.85f, 1.f, 1.f, kC2, 0);
+  REQUIRE(health() == Catch::Approx(0.85f));
+
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kActor);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}

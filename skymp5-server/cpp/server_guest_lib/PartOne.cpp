@@ -4026,32 +4026,56 @@ void PartOne::OnActorSighting(MpActor& reporter, uint32_t refrId,
   if (!host.hosted || host.player != reporter.GetFormId()) {
     // another game's cell, or nobody's yet: that host reports it, or the
     // grant comes first and replays what it held
+    // a record the server holds already, standing in another cell than the
+    // copy; an actor with no record is its host's roster's to create, never
+    // a sighter's (the loader's disabled filters yield to the host's engine
+    // alone)
+    const auto& sightedForm = worldState.LookupFormByIdNoLoad(refrId);
+    MpActor* sighted = sightedForm ? sightedForm->AsActor() : nullptr;
+    std::optional<uint32_t> recordCell;
+    if (sighted &&
+        serverState.UserByActor(sighted) == Networking::InvalidUserId) {
+      recordCell = worldState.CellOf(*sighted);
+    }
+    const bool recordElsewhere = recordCell && *recordCell != *cell;
+    // never the record's own host: its engine is the truth (branch (a)'s
+    // rule and the view's gate's, formView)
+    const MpActor* recordHost =
+      recordElsewhere ? worldState.HostOf(*sighted) : nullptr;
     if (!host.hosted) {
-      HoldSighting(reporter.GetFormId(), *cell, refrId, worldOrCell, pos, rot);
-    } else {
-      // c2's engine walked Hod through the inn's door after
-      // c2's demote and sighted him inside c1's inn while the record stayed
-      // at the porch outside; the copy follows the record, never the record
-      // the copy
-      // a record the server holds already; an actor with no record is its
-      // host's roster's to create (the loader's disabled filters yield to the
-      // host's engine alone)
-      const auto& sightedForm = worldState.LookupFormByIdNoLoad(refrId);
-      MpActor* sighted = sightedForm ? sightedForm->AsActor() : nullptr;
-      if (sighted &&
-          serverState.UserByActor(sighted) == Networking::InvalidUserId) {
-        const auto recordCell = worldState.CellOf(*sighted);
-        if (recordCell && *recordCell != *cell) {
-          const MpActor* recordHost = worldState.HostOf(*sighted);
-          // never the record's own host: its engine is the truth (branch (a)'s
-          // rule and the view's gate's, formView)
-          if (recordHost != &reporter) {
-            tellToMoveToRecord(*sighted, *recordCell,
-                               recordHost ? "another game's"
-                                          : "nobody's, frozen at the record");
+      // a copy in a cell nobody hosts while another game's engine runs the
+      // record in another cell, a worldspace apart or not: that engine owns
+      // the actor (ADR-063), so the copy goes to the record, and the sighting
+      // is not held, since a later grant of this cell would replay the copy's
+      // stale place over the record. A record no engine runs is held for the
+      // grant as before, the granted engine placing it (ADR-047)
+      if (recordElsewhere && recordHost && recordHost != &reporter) {
+        // and this reporter's earlier hold of the copy's place goes with it
+        if (auto it = pImpl->heldSightings.find(*cell);
+            it != pImpl->heldSightings.end()) {
+          auto& held = it->second;
+          held.erase(std::remove_if(held.begin(), held.end(),
+                                    [&](const Impl::HeldSighting& h) {
+                                      return h.reporter ==
+                                        reporter.GetFormId() &&
+                                        h.refrId == refrId;
+                                    }),
+                     held.end());
+          if (held.empty()) {
+            pImpl->heldSightings.erase(it);
           }
         }
+        tellToMoveToRecord(*sighted, *recordCell, "another game's");
+        return drop("the cell is nobody's yet, and its record stands in a "
+                    "cell another game hosts");
       }
+      HoldSighting(reporter.GetFormId(), *cell, refrId, worldOrCell, pos, rot);
+    } else if (recordElsewhere && recordHost != &reporter) {
+      // a copy in another game's cell while the record stands elsewhere: the
+      // copy follows the record, never the record the copy
+      tellToMoveToRecord(*sighted, *recordCell,
+                         recordHost ? "another game's"
+                                    : "nobody's, frozen at the record");
     }
     return drop(host.hosted ? "the cell is another game's"
                             : "the cell is nobody's yet");

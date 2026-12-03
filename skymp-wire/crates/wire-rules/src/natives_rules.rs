@@ -1979,7 +1979,7 @@ mod tests {
     fn the_table_scopes_its_rows_on_the_acting_player() {
         let on_player: Vec<&natives::Row> = natives::TABLE.iter().filter(|r| r.scoped == Scoped::OnActingPlayer).collect();
         assert_eq!(on_player.len(), 216);
-        assert_eq!(on_player.iter().filter(|r| !r.staged).count(), 44);
+        assert_eq!(on_player.iter().filter(|r| !r.staged).count(), 45);
         assert_eq!(on_player.iter().filter(|r| r.kind == Kind::Action).count(), 21);
         assert_eq!(on_player.iter().filter(|r| r.subject == Subject::Arg0).count(), 26);
         for r in &on_player {

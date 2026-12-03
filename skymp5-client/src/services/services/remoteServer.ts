@@ -32,7 +32,7 @@ import { nameof } from '../../lib/nameof';
 import { setActorValuePercentage } from '../../sync/actorvalues';
 import { applyAppearanceToPlayer } from '../../sync/appearance';
 import { withOverlayRace } from '../../sync/raceOverlay';
-import { applyEquipment, isBadMenuShown, applyPlayerHands, Equipment, equippedAmmoAmong, handsTouchedBy } from '../../sync/equipment';
+import { applyEquipment, isBadMenuShown, applyPlayerHands, Equipment, equippedAmmoAmong, handsTouchedBy, wearLoginDress } from '../../sync/equipment';
 import { Inventory, applyInventory, ApplyInventoryReport, getInventory, keepSurplus } from '../../sync/inventory';
 import { ownMoveHolds, stillReads } from '../../sync/ownMoves';
 import { holdBook, releaseBook, heldBookBases } from '../../sync/bookHold';
@@ -241,6 +241,16 @@ on('update', () => {
       // this loop pays per five seconds
       const login = loginHands !== undefined && Date.now() <= loginHands.until ? loginHands.eq : undefined;
       loginHands = undefined;
+      // the login's worn rows this apply laid plain, put on once its adds
+      // have landed (sync/equipment.ts wearLoginDress)
+      if (login) {
+        Utility.wait(0.1).then(() => {
+          const again = Game.getPlayer();
+          if (again) {
+            wearLoginDress(again, login);
+          }
+        });
+      }
       const hands = login ?? equippedAmmoAmong(player, report.changed);
       if (hands && handsTouchedBy(hands, report.changed)) {
         Utility.wait(0.1).then(() => {

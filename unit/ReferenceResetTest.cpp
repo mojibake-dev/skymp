@@ -137,10 +137,13 @@ void Reset(PartOne& p, Networking::UserId user, uint32_t epoch,
   p.GetActionListener().OnScriptCall(raw, msg);
 }
 
-// the chest rolled from its base's lists, then emptied by a player's take
+// the chest rolled from its base's lists, then emptied by a player's take.
+// Each list's chance of none is off (PartOne_ActivateTest's idiom): a roll of
+// the chest's lists can come up empty, and the cases read what a roll gives
 MpObjectReference& Looted(PartOne& p)
 {
   auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBanditChest);
+  chest.SetChanceNoneOverride(0);
   chest.RelootContainer();
   REQUIRE_FALSE(chest.GetInventory().IsEmpty());
   chest.RemoveAllItems();

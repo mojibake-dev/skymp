@@ -3048,6 +3048,100 @@ TEST_CASE("A guest's claim on a hosted NPC names the guest as the simulator "
   p.DestroyActor(kC2);
 }
 
+// ADR-063: an NPC leaving its furniture is its simulator's until it stands
+TEST_CASE("A claim on an NPC its simulator reports leaving its furniture "
+          "waits for the stand, which grants it, or for the exit's bound",
+          "[CellHost][Talk][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
+  REQUIRE(actor);
+  const NiPoint3 kAt = actor->GetPos();
+  const auto cell = p.worldState.CellOf(*actor);
+  REQUIRE(cell.has_value());
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 80.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  auto& c1 = p.worldState.GetFormAt<MpActor>(kC1);
+  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+  p.TickCellHosts(NowMs());
+  REQUIRE(p.worldState.HostOf(*actor) == &c1);
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  const auto claim = [&](Networking::UserId user, bool want) {
+    RawMessageData raw;
+    raw.userId = user;
+    raw.unparsed = unparsed;
+    raw.unparsedLength = sizeof(unparsed);
+    ActorClaimMessage msg;
+    msg.idx = actor->GetIdx();
+    msg.claim = want;
+    p.GetActionListener().OnActorClaim(raw, msg);
+  };
+  // a seat's report of the actor's sit state, the JSON its game sends
+  const auto sit = [&](Networking::UserId user, int state) {
+    DoMessage(p, user,
+              nlohmann::json{ { "t", MsgType::HostedActorState },
+                              { "idx", actor->GetIdx() },
+                              { "health", 1.0 },
+                              { "magicka", 1.0 },
+                              { "stamina", 1.0 },
+                              { "combatTarget", 0 },
+                              { "package", 0 },
+                              { "gazeTarget", 0 },
+                              { "gazeSlot", 0 },
+                              { "emotionType", 0 },
+                              { "emotionValue", 0 },
+                              { "sitState", state } });
+  };
+
+  // the host's engine seats the actor, then starts its exit (4, kWantToStand)
+  sit(0, 3);
+  sit(0, 4);
+  // the guest's claim waits: no word, the host still simulates
+  p.Messages().clear();
+  claim(1, true);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  REQUIRE(p.worldState.HostOf(*actor) == &c1);
+  REQUIRE(LastHostedWord(p, 0, *actor).empty());
+  REQUIRE(LastHostedWord(p, 1, *actor).empty());
+  // a report from a game that does not simulate the actor ends nothing
+  sit(1, 0);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  // the host's engine reports the stand: the claim is granted, the word
+  // names the guest on both seats
+  sit(0, 0);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(p.worldState.HostOf(*actor) == &c2);
+  REQUIRE(LastHostedWord(p, 1, *actor) == "false");
+  REQUIRE(LastHostedWord(p, 0, *actor) == "true");
+
+  // the release; another exit with no stand reported: the claim waits for
+  // the bound, then is granted
+  claim(1, false);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  sit(0, 4);
+  p.Messages().clear();
+  claim(1, true);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  p.TickCellHosts(NowMs() + 1000);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  p.TickCellHosts(NowMs() + 5000);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(LastHostedWord(p, 1, *actor) == "false");
+
+  claim(1, false);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}
+
 // ADR-073 step 5a (R-C2): the game
 // running a quest's own package on the quest's alias actor claims her for
 // the quest's lead, and a scene's starter its actors. Skyrim.esm as read on

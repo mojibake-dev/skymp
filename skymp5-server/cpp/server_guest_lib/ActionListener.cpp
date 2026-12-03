@@ -1209,6 +1209,14 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
     case PartOne::ClaimVerdict::NoPurpose:
       refuse("E_CLAIM_PURPOSE", "the rules know no such purpose");
       break;
+    case PartOne::ClaimVerdict::Waiting:
+      spdlog::info("[verb:npc-talk] {:x} claims {:x} in cell {:x}{}{}; it "
+                   "waits for the actor's furniture exit on {:x}'s engine "
+                   "(ADR-063)",
+                   myActor->GetFormId(), actor->GetFormId(),
+                   partOne.worldState.CellOf(*actor).value_or(0), what,
+                   fillWords, partOne.SimulatorOf(*actor));
+      break;
   }
 }
 
@@ -1296,6 +1304,11 @@ void ActionListener::OnHostedActorState(const RawMessageData& rawMsgData,
     ActorUpdatableBy(msg.idx, rawMsgData.userId, MsgType::HostedActorState);
   if (!actor) {
     return;
+  }
+  // ADR-063: the simulator's sit state for the actor (R2): a furniture exit
+  // holds a claim that would move it until it stands
+  if (msg.sitState.has_value()) {
+    partOne.NoteSitState(*actor, *myActor, *msg.sitState);
   }
 
   const ActorValues& recorded = actor->GetActorValues();

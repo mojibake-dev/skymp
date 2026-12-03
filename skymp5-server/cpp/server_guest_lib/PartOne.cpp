@@ -506,6 +506,8 @@ struct PartOne::Impl
   // player's last grid square (worldOrCell, floor x, floor y), so its reach
   // is recomputed only when the square moves
   rust::Box<skymp::rules::Cells> cells = skymp::rules::new_cells();
+  // each actor's last sit state its simulator reported (NoteSitState's lines)
+  std::unordered_map<uint32_t, uint8_t> sitStates;
   // `mp host`'s note of how each cell's grant came (GetCellGrantKind): held
   // from a grant or a stop until the cell goes unhosted, so a grant while it
   // is held is a hand-off
@@ -3474,6 +3476,30 @@ void ApplyHostDecisions(PartOne& partOne,
         }
         break;
       }
+      case skymp::rules::HostKind::ClaimWaited: {
+        // ADR-063: a claim that waited for the actor's furniture exit was
+        // judged again at the stand or at the bound; a grant moves the
+        // simulator as ClaimActor's does, the record ahead of the word
+        auto& form = partOne.worldState.LookupFormByIdNoLoad(d.actor);
+        MpActor* actor = form ? form->AsActor() : nullptr;
+        const auto verdict = static_cast<PartOne::ClaimVerdict>(d.why);
+        MpActor* claimant = PlayerActor(partOne, d.player);
+        if (verdict == PartOne::ClaimVerdict::Granted && actor && claimant) {
+          spdlog::info("[verb:npc-talk] {:x}'s claim on {:x} in cell {:x}, "
+                       "waited through its furniture exit, is granted (owner "
+                       "epoch {}): it simulates the actor",
+                       d.player, d.actor, d.cell, d.epoch);
+          partOne.SendActorKeyframe(*actor, *claimant);
+          actor->UpdateHoster(d.player);
+        } else {
+          spdlog::warn("[verb:npc-talk] {:x}'s claim on {:x} in cell {:x}, "
+                       "waited through its furniture exit, is judged again: "
+                       "verdict {}; {:x} simulates it",
+                       d.player, d.actor, d.cell, d.why,
+                       actor ? partOne.SimulatorOf(*actor) : 0u);
+        }
+        break;
+      }
       case skymp::rules::HostKind::HoldEnded: {
         // a hold in another host's cell (ADR-047's margin) ended with
         // its holder's unload of the cell or its departure: the cell's rule
@@ -4767,6 +4793,33 @@ PartOne::ClaimVerdict PartOne::ClaimActor(MpActor& claimant, MpActor& actor,
     actor.UpdateHoster(claimant.GetFormId());
   }
   return verdict;
+}
+
+void PartOne::NoteSitState(MpActor& actor, MpActor& reporter, uint8_t sit)
+{
+  const auto cell = worldState.CellOf(actor);
+  if (!cell) {
+    return;
+  }
+  // one line at an exit's start and at its end, the stand the hold waits on
+  auto& last = pImpl->sitStates[actor.GetFormId()];
+  const bool exit = sit == 4 || sit == 8;
+  const bool wasExit = last == 4 || last == 8;
+  if (exit != wasExit && SimulatorOf(actor) == reporter.GetFormId()) {
+    spdlog::info("[verb:npc-handoff] {:x} {} on its simulator {:x}'s engine "
+                 "(sit state {}){}",
+                 actor.GetFormId(),
+                 exit ? "leaves its furniture" : "stands out of its furniture",
+                 reporter.GetFormId(), sit,
+                 exit ? ": a claim that would move it waits for the stand "
+                        "(ADR-063)"
+                      : "");
+  }
+  last = sit;
+  ApplyHostDecisions(*this,
+                     pImpl->cells->sit_state(actor.GetFormId(),
+                                             reporter.GetFormId(), *cell, sit,
+                                             SteadyNowMs()));
 }
 
 PartOne::ClaimRelease PartOne::ReleaseClaim(MpActor& claimant, MpActor& actor,

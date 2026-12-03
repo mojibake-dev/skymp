@@ -2,6 +2,8 @@ import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { MsgType } from "../../messages";
 import { UpdateActionMessage } from "../messages/updateActionMessage";
 import { MessageWithRefrId } from "../events/sendMessageWithRefrIdEvent";
+import { HostedStateService } from "./hostedStateService";
+import { actionAsksStateRead } from "../../sync/sitState";
 import { localIdToRemoteId } from "../../view/worldViewMisc";
 import { isMovementControllerEvent } from "../../sync/animation";
 import { logTrace } from "../../logging";
@@ -133,6 +135,13 @@ export class ActionSyncService extends ClientListener {
         // a replayed moveStop would idle its graph against the fed speed
         if (!isPlayer && isMovementControllerEvent(e.eventName)) {
             return;
+        }
+        // ADR-063: an NPC's ActionActivate may start its furniture exit, so this
+        // game's hosted actors' state is read and sent at the next update, the
+        // server holding a claim through the exit from its first frame (a JS
+        // flag alone: the event's context allows no game call)
+        if (actionAsksStateRead(e.action, isPlayer)) {
+            this.controller.lookupListener(HostedStateService).readSoon();
         }
         // the event's context allows no game call, so the message is built
         // here and sent on the next update:

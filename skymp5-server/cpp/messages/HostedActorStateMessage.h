@@ -39,7 +39,8 @@ struct HostedActorStateMessage : public MessageBase<HostedActorStateMessage>
       .Serialize("gazeSlot", gazeSlot)
       .Serialize("emotionType", emotionType)
       .Serialize("emotionValue", emotionValue)
-      .Serialize("effects", effects);
+      .Serialize("effects", effects)
+      .Serialize("sitState", sitState);
   }
 
   uint32_t idx = 0;
@@ -64,4 +65,8 @@ struct HostedActorStateMessage : public MessageBase<HostedActorStateMessage>
   // the first report with the engine's read and on a change, absent when
   // unchanged (the record keeps the last set)
   std::optional<std::vector<uint32_t>> effects;
+  // the actor's sit state on the sender's engine (SIT_SLEEP_STATE, 0 to 8; 4
+  // and 8 a furniture exit under way), on every report of a sender that reads
+  // it; the simulator's is taken (R2), not relayed
+  std::optional<uint8_t> sitState;
 };

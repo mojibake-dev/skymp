@@ -245,6 +245,7 @@ server-build:
           - skyrim-platform/src/platform_se/skyrim_platform/BarkTarget.h
           - skyrim-platform/src/platform_se/skyrim_platform/ForceGreet.h
           - skyrim-platform/src/platform_se/skyrim_platform/CrimeClaim.h
+          - skyrim-platform/src/platform_se/skyrim_platform/InterruptPackage.h
           - skyrim-platform/src/platform_se/skyrim_platform/FigurePerks.h
           - skyrim-platform/src/platform_se/skyrim_platform/FatePick.h
           - skyrim-platform/src/platform_se/skyrim_platform/ScopeArm.h

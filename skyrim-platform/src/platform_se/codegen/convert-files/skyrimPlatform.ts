@@ -1984,6 +1984,8 @@ export declare function getDetectionLevels(detectorFormIds: number[], targetForm
 export declare function getHighProcessActors(): number[];
 // ADR-035 point 8, as amended: the cells the actor's running package names as its location (near a reference: that reference's cell; in a cell: the cell), as of the last "Actor animation" stage, read with no game call; empty for an actor out of high process or a package that names none. The destination's host keeps the actor live on its way there
 export declare function getPackageDestinationCells(actorFormId: number): number[];
+// whether the actor's running package is an interrupt package (the engine's own reaction, which EvaluatePackage keeps: an alarm, a steal warning, a flee), as of the last "Actor animation" stage, read with no game call; false for an actor out of high process
+export declare function holdsInterruptPackage(actorFormId: number): boolean;
 // ADR-050: the server's word that this game simulates the actor, kept in the hosted set the hook on the engine's action entry reads: a hosted actor's actions are reported (actionPerformed, actorId) and travel as UpdateAction under its own id; false for 0 and for the player's own id. Stored on the JS thread, no game call
 export declare function setHosted(actorFormId: number, hosted: boolean): boolean;
 export declare function isHosted(actorFormId: number): boolean;
@@ -2083,7 +2085,7 @@ export declare function refreshContainerMenu(refId: number): boolean;
 export declare function consumeActivatePress(): boolean;
 // the form ids of the actors whose force-greet started on this game since the last take, oldest first (the force-greet hook at Actor::SetDialogueWithPlayer); the take empties them
 export declare function takeForceGreetStarts(): number[];
-// a crime's witnesses (CrimeClaim.h): from the last scan after the frame's AI update, the copies to claim as witnesses of this game's player's crime (each holds it, its host relayed seeing this player; each crime once) or as guards that would arrest this game's wanted player on sight (once until the guard's test answers no), and the candidates still reacting (a crime held, a steal warning or an alarm package run); queues a new scan of the candidates
+// a crime's witnesses (CrimeClaim.h): from the last scan after the frame's AI update, the copies to claim (each copy this game's alarm handed its own player's crime to, or a guard that would arrest this game's wanted player on sight, once until the guard's test answers no), and the candidates still reacting (a crime held, a steal warning or an alarm package run); queues a new scan of the candidates
 export declare function takeCrimeWitnesses(candidateFormIds: number[]): { claim: number[]; holding: number[] };
 // how near a player must stand to the actor for the package to force-greet that player: the nearest of its places near the player when its procedure tree holds a ForceGreet procedure; 0 for any other package or an unknown id
 export declare function forceGreetReach(packageId: number): number;

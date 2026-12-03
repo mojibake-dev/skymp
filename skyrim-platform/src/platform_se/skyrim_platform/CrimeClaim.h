@@ -13,31 +13,6 @@
 // crime's dialogue).
 namespace CrimeClaim {
 
-// whether this game claims an actor as a witness of its player's crime: a
-// copy (this game's engine does not simulate it) holding a crime to react to
-// whose criminal is this game's player, and seen by the actor as its host
-// last relayed (a level above 0)
-inline bool Claims(bool simulatedHere, bool holdsCrime,
-                   bool criminalIsThisPlayer, bool relayed,
-                   std::int32_t relayedLevel)
-{
-  return !simulatedHere && holdsCrime && criminalIsThisPlayer && relayed &&
-    relayedLevel > 0;
-}
-
-// whether this game claims an actor as the owner warning its player of a
-// theft: a copy running a steal warning (the interrupt package a day's first
-// theft its owner saw puts on him, Address Library 37556, aimed at this
-// game's own player; CommonLibSSE-NG include/RE/T/TESPackage.h:71
-// kStealWarning), seen by it as its host last relayed. The crime waits on
-// that package's end (37474) and never reaches crimeToReactTo, and a copy's
-// AI is off, so only this game's alarm puts one there
-inline bool ClaimsWarner(bool simulatedHere, bool runsStealWarning,
-                         bool relayed, std::int32_t relayedLevel)
-{
-  return !simulatedHere && runsStealWarning && relayed && relayedLevel > 0;
-}
-
 // whether this game claims a guard as one that would stop its wanted player:
 // a copy whose arrest-on-sight test of this game's player (Address Library
 // 39748, asked here; it reads only the engine's own player and that player's
@@ -57,6 +32,29 @@ inline bool ClaimsWanted(bool simulatedHere, bool arrestsOnSight, bool relayed,
 inline bool Holds(bool holdsCrime, bool runsStealWarning, bool runsAlarm)
 {
   return holdsCrime || runsStealWarning || runsAlarm;
+}
+
+// whether this game claims a copy at its own alarm's call on it: the thief's
+// alarm hands the copy its own player's crime (the steal warning, Address
+// Library 37556; the owner's reaction, 37554; the crime handed, 39557), and a
+// copy's AI is off, so only the game that takes it can run the reaction. The
+// alarm's own detection test decided who saw (ADR-094), so no detection gate
+inline bool ClaimsAtAlarm(bool isPuppet, bool criminalIsThisPlayer)
+{
+  return isPuppet && criminalIsThisPlayer;
+}
+
+// whether an EndInterruptPackage (Address Library 37474) on an actor is
+// refused: a puppet this game claimed at its alarm keeps the package the
+// alarm put on it until the claim's promote, whatever ends it meanwhile (a
+// quest's alias applied at its promote task, 24011; ReferenceAlias.ForceRefTo,
+// 55288). insideCrimePath: the call is made on a thread inside this game's
+// own crime path (Actor::StealAlarm 37422, the steal warning 37556, the crime
+// reaction 37554, the crime handed to a witness's process 39557)
+inline bool RefusesInterruptEnd(bool isPuppet, bool pendingCrimeClaim,
+                                bool insideCrimePath)
+{
+  return isPuppet && pendingCrimeClaim && !insideCrimePath;
 }
 
 // each crime an actor holds, claimed once: First is true for a crime (its

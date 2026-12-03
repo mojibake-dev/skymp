@@ -59,6 +59,14 @@ std::optional<HitNumber::Number> TakeHitNumber(std::uint32_t attacker,
 // empties them
 std::vector<std::uint32_t> TakeForceGreetStarts();
 
+// ADR-063: the copies this game's alarm handed its own player's crime to
+// since the last take, each once while it is pending (CrimeClaim.h), and
+// empties them
+std::vector<std::uint32_t> TakeAlarmCrimeClaims();
+
+// an actor's pending crime claim ends at its promote
+void ClearPendingCrimeClaim(std::uint32_t formId);
+
 // this game takes the actor (setHosted true): true once when the hook refused
 // its force-greet while no game's word named its simulation
 // (ForceGreet::Deferred), so its package is picked again

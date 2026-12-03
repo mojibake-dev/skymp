@@ -44,6 +44,9 @@ Napi::Value GetHighProcessActors(const Napi::CallbackInfo& info);
 // package names as its location, the game thread's latest snapshot
 // (Puppets.h)
 Napi::Value GetPackageDestinationCells(const Napi::CallbackInfo& info);
+// holdsInterruptPackage(actorFormId): whether the actor's running package is
+// an interrupt package, the game thread's latest snapshot (Puppets.h)
+Napi::Value HoldsInterruptPackage(const Napi::CallbackInfo& info);
 // ADR-050: setHosted(actorFormId, hosted),
 // the server's word that this game simulates the actor (true) or not
 // (false), kept in the hosted set the hook on the engine's action entry
@@ -370,9 +373,10 @@ Napi::Value ConsumeActivatePress(const Napi::CallbackInfo& info);
 // them
 Napi::Value TakeForceGreetStarts(const Napi::CallbackInfo& info);
 // takeCrimeWitnesses(candidateFormIds) answers, from the last scan after the
-// frame's AI update (CrimeClaim.h), the copies to claim as witnesses of this
-// game's player's crime (each crime once) or as guards that would arrest this
-// game's wanted player on sight (once until the guard's test answers no),
+// frame's AI update (CrimeClaim.h), the copies to claim: each copy this
+// game's alarm handed its own player's crime to (Hooks::TakeAlarmCrimeClaims)
+// or a guard that would arrest this game's wanted player on sight (once until
+// the guard's test answers no),
 // and the candidates still reacting (a crime held, a steal warning or an
 // alarm package run), as { claim, holding }, and queues a new scan of the
 // candidates
@@ -449,6 +453,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
     "getPackageDestinationCells",
     Napi::Function::New(
       env, NapiHelper::WrapCppExceptions(GetPackageDestinationCells)));
+  exports.Set("holdsInterruptPackage",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(HoldsInterruptPackage)));
   exports.Set(
     "setPuppet",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPuppet)));

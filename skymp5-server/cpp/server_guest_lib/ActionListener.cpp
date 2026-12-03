@@ -1084,20 +1084,13 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
     }
   }
   if (kind == 4) {
-    // a crime's witness: the claimant's own engine handed its player's crime
+    // a crime's witness: the claimant's own alarm handed its player's crime
     // to its copy of the actor, which reacts only where its AI runs. No
     // reach, no combat gate (a witness may fight the thief), the claimant's
-    // cell or world; the gate is the actor's host's last word that its
-    // engine sees the claimant (HostedActorState's detects, R2)
+    // cell or world; who saw is the claimant's alarm's own test (ADR-094),
+    // and the server arbitrates the hand-off alone (ADR-063)
     if (myActor->GetCellOrWorld() != actor->GetCellOrWorld()) {
       refuse("E_CLAIM_REACH", "another cell or world");
-      return;
-    }
-    const int32_t level = actor->HostedDetectionOf(myActor->GetFormId());
-    if (level <= 0) {
-      refuse(
-        "E_CLAIM_UNSEEN",
-        fmt::format("its host's last detection of the claimant is {}", level));
       return;
     }
   } else if (kind == 3) {

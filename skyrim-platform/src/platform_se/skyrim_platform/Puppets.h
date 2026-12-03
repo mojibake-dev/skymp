@@ -112,6 +112,15 @@ void SetPackageCells(
   std::unordered_map<uint32_t, std::vector<uint32_t>> cells);
 std::vector<uint32_t> GetPackageCells(uint32_t formId);
 
+// the high-process actors whose running package is an interrupt package
+// (InterruptPackage.h; Actor::GetCurrentPackage, CommonLibSSE-NG
+// include/RE/A/Actor.h:536, and TESPackage::packData's packType,
+// include/RE/T/TESPackage.h:149), snapshotted beside the high-process list on
+// the game thread and read by the holdsInterruptPackage export with no game
+// call
+void SetInterrupted(std::vector<uint32_t> ids);
+bool HoldsInterruptPackage(uint32_t formId);
+
 // the two detours (Frida Gum replacements through FridaHookHandler::Replace,
 // the DamageActor hook's shape), AE only (ADR-025's 1.6.1170)
 // a puppet's detection of this game's

@@ -4673,14 +4673,13 @@ TEST_CASE("A guest's theft in full view of an NPC the host's game runs "
   }
 }
 
-// a crime's witness (ActorClaim purpose 4): the claimant's own engine
-// handed its player's crime to its copy of the actor, and the actor's host's
-// last word on its detection of the claimant is the gate; granted, the
-// claimant's game simulates the actor while it reacts, held as a talk is
-TEST_CASE("A guest's crime claim on a hosted NPC its host reported seeing "
-          "the guest names the guest as the simulator; one its host never "
-          "reported, or reported not seeing it, is refused",
-          "[CellHost][HostedDetects][Talk][espm]")
+// a crime's witness (ActorClaim purpose 4): the claimant's own alarm handed
+// its player's crime to its copy of the actor, and who saw is that alarm's
+// test (ADR-094); granted, the claimant's game simulates the actor while it
+// reacts, held as a talk is (ADR-063)
+TEST_CASE("A guest's crime claim on a hosted NPC is granted with no "
+          "detection report from its host",
+          "[CellHost][Talk][espm]")
 {
   auto& p = GetPartOne();
   p.worldState.npcEnabled = true;
@@ -4689,7 +4688,6 @@ TEST_CASE("A guest's crime claim on a hosted NPC its host reported seeing "
   const NiPoint3 kAt = actor->GetPos();
   const auto cell = p.worldState.CellOf(*actor);
   REQUIRE(cell.has_value());
-  // the host beside the actor, the guest 900 units off, past a talk's reach
   DoConnect(p, 0);
   p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
   p.SetUserActor(0, kC1);
@@ -4706,42 +4704,23 @@ TEST_CASE("A guest's crime claim on a hosted NPC its host reported seeing "
   REQUIRE(p.SimulatorOf(*actor) == kC1);
 
   static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
-  const auto claim = [&](Networking::UserId user, bool want) {
-    RawMessageData raw;
-    raw.userId = user;
-    raw.unparsed = unparsed;
-    raw.unparsedLength = sizeof(unparsed);
-    ActorClaimMessage msg;
-    msg.idx = actor->GetIdx();
-    msg.claim = want;
-    msg.purpose = 4;
-    p.GetActionListener().OnActorClaim(raw, msg);
-  };
-  using Detects = std::vector<HostedActorStateMessage::PlayerDetection>;
-
-  // no report of its detection yet: refused
-  claim(1, true);
-  REQUIRE(p.SimulatorOf(*actor) == kC1);
-
-  // its host's engine sees the host's own player and not the guest: refused
-  State(p, 0, kCow, 1.f, 1.f, 1.f, 0, 0, 0, 0, 0, 0, std::nullopt,
-        Detects{ { kC1, 80 }, { kC2, -1000 } });
-  claim(1, true);
-  REQUIRE(p.SimulatorOf(*actor) == kC1);
-
-  // it sees the guest: the guest's game simulates it, the word naming it on
-  // both seats
-  State(p, 0, kCow, 1.f, 1.f, 1.f, 0, 0, 0, 0, 0, 0, std::nullopt,
-        Detects{ { kC1, 80 }, { kC2, 57 } });
+  RawMessageData raw;
+  raw.userId = 1;
+  raw.unparsed = unparsed;
+  raw.unparsedLength = sizeof(unparsed);
+  ActorClaimMessage msg;
+  msg.idx = actor->GetIdx();
+  msg.claim = true;
+  msg.purpose = 4;
+  // the thief's own alarm decided who saw: no word of detection from the
+  // host is asked
   p.Messages().clear();
-  claim(1, true);
+  p.GetActionListener().OnActorClaim(raw, msg);
   REQUIRE(p.SimulatorOf(*actor) == kC2);
   REQUIRE(p.worldState.HostOf(*actor) == &c2);
-  REQUIRE(LastHostedWord(p, 1, *actor) == "false");
-  REQUIRE(LastHostedWord(p, 0, *actor) == "true");
 
-  // the release: the host again
-  claim(1, false);
+  msg.claim = false;
+  p.GetActionListener().OnActorClaim(raw, msg);
   REQUIRE(p.SimulatorOf(*actor) == kC1);
 
   DoDisconnect(p, 1);

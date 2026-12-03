@@ -19,6 +19,7 @@
 #include "Puppets.h"
 #include "QuestCause.h"
 #include "ScriptNatives.h"
+#include "ScriptShapes.h"
 #include "ScriptState.h"
 #include "SkyrimPlatform.h"
 #include "StringHolder.h"
@@ -115,6 +116,9 @@ std::string LowerAscii(const char* s)
 
 void LoadAdmittedScripts()
 {
+  // the script shapes laid beside the admitted names, read by the same
+  // load (ScriptShapes.h)
+  ScriptShapes::Load();
   g_admittedScripts.clear();
   g_neverAdmitted.clear();
   std::ifstream file("Data/Platform/papyrus-scripts.txt");

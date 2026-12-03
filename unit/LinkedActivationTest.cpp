@@ -556,6 +556,54 @@ TEST_CASE("A pull of Bleak Falls Temple's puzzle lever makes the server "
   Leave(p);
 }
 
+// Ansilvund's puzzle lever 0xf13ad (ACTI 0xf13ac) carries another pillar
+// lever script than Bleak Falls Temple's, its object properties
+// refActOnFailure01 and refActOnFailure02 the dart ports 0xb726c and
+// 0xb7271 its doorOrDarts activates on a failed pull, refActOnSuccess01 and
+// puzzleDoorActivator both the portcullis 0x3d78d. No XAPR names the lever.
+// All of them stand in the interior Ansilvund01 0x152c0 (Skyrim.esm).
+namespace {
+constexpr uint32_t kAnsilvund = 0x152c0;
+constexpr uint32_t kAnsilvundLever = 0xf13ad;
+constexpr uint32_t kAnsilvundDarts[] = { 0xb726c, 0xb7271 };
+const NiPoint3 kByTheAnsilvundLever{ 1751.f, 2048.f, -911.f };
+}
+
+TEST_CASE("The host's report of another pillar lever script's activation "
+          "of a dart port its object property names is a link the server "
+          "knows",
+          "[Traps][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto counter = std::make_shared<ActivationCounter>();
+  p.AddListener(counter);
+  DoConnect(p, 0);
+  p.CreateActor(kHostActor, kByTheAnsilvundLever, 0, kAnsilvund);
+  p.SetUserActor(0, kHostActor);
+  DoConnect(p, 1);
+  p.CreateActor(kGuestActor, kByTheAnsilvundLever, 0, kAnsilvund);
+  p.SetUserActor(1, kGuestActor);
+  p.worldState.GetFormAt<MpObjectReference>(kAnsilvundLever);
+  for (uint32_t port : kAnsilvundDarts) {
+    p.worldState.GetFormAt<MpObjectReference>(port);
+  }
+  Place(p, kHostActor, kByTheAnsilvundLever);
+  Place(p, kGuestActor, kByTheAnsilvundLever);
+  Host(p, 0, kAnsilvund);
+  p.Messages().clear();
+
+  {
+    LogCapture log;
+    REQUIRE_NOTHROW(Activation(p, 0, kAnsilvundLever, kAnsilvundDarts[1]));
+    REQUIRE(log.Count("[verb:traps] f13ad activates b7271 in cell 152c0 "
+                      "(its host ff000ff1 reports)") == 1);
+    REQUIRE(log.Count("E_TRAP_") == 0);
+  }
+  REQUIRE(counter->activated[kAnsilvundDarts[1]] == 1);
+  REQUIRE(counter->activated[kAnsilvundDarts[0]] == 0);
+  Leave(p);
+}
+
 TEST_CASE("The host's report of its engine's activation of a parent-only "
           "reference through a script link is recorded and relayed, never "
           "refused by the player's parent-only rule",

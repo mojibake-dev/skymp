@@ -10,6 +10,8 @@ import type { ScriptStateService as ScriptStateServiceClass } from "../src/servi
 
 // Bleak Falls Temple's third puzzle pillar (base 0xaa8ce) and its cell
 const PILLAR = 0xaa8cd;
+// the stand-in's base: Bleak Falls' pillar's, or the NoFurn pillar's 0xf13ae (the same graph under another script)
+let pillarBase = 0xaa8ce;
 const TEMPLE = 0x371de;
 
 // every property of the stand-in a function that returns the stand-in, so module-level reads load and a call made
@@ -37,13 +39,21 @@ const pillar = {
     return true;
   },
   getParentCell: () => ({ getFormID: () => TEMPLE }),
-  getBaseObject: () => ({ getFormID: () => 0xaa8ce, getType: () => 0 }),
+  getBaseObject: () => ({ getFormID: () => pillarBase, getType: () => 0 }),
 };
+
+// the pillar's attached script as the game's VM holds it (each class of its chain with its properties and named
+// states: Skyrim Platform's getScriptShapes) and the shape table laid beside papyrus-scripts.txt (
+// getShapeTable): a pillar by its script's shape, whatever its base
+const PILLAR_SCRIPTS = [[{ name: "defaultPuzzlePillarNoFurn", properties: ["initialState", "solveState"], states: ["busy", "position01", "position02", "position03"] }]];
+const SHAPE_TABLE = [{ shape: "pillar", properties: ["initialState", "solveState"], states: ["busy", "position01", "position02", "position03"] }];
 
 const platform = new Proxy({
   storage: {},
   ObjectReference: { from: (f: unknown) => (f === pillar ? pillar : null) },
   FormType: { Furniture: -1 },
+  getScriptShapes: (formId: number) => (formId === pillar.getFormID() ? PILLAR_SCRIPTS : []),
+  getShapeTable: () => SHAPE_TABLE,
 }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
 
 const Module = require("module");
@@ -152,4 +162,16 @@ test("a grant feeds a pillar's script no turn once a script record of it was app
   assert.equal(fed, 0);
   // the graph is put on the script's side, the record's, with its jump
   assert.deepEqual(sentToGraph, ["Trigger01", "StartState02"]);
+});
+
+test("a grant feeds a pillar of another base than Bleak Falls' the turn to the record's side when no script record of it was applied here", async () => {
+  pillarBase = 0xf13ae;
+  try {
+    const { relay, grant } = seat();
+    relay("Trigger01", 5);
+    await grant();
+    assert.equal(fed, 1);
+  } finally {
+    pillarBase = 0xaa8ce;
+  }
 });

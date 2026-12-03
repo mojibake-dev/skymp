@@ -429,6 +429,11 @@ declare module "skyrimPlatform" {
     // setTriggerPresserExempt, so the presser rule passes its non-owned
     // presses and every seat fires it)
     function getTrapRole(formId: number): { family: boolean; playerOnly: boolean; destroyed: boolean; trigger?: boolean; exempt?: boolean } | null;
+    // a world object known by the data its scripts carry (src/sync/scriptShape.ts): each script attached to the
+    // reference as the game's VM holds it, its class chain from its own class up with each class's property names and
+    // named states, [] for none; and the shape table laid beside papyrus-scripts.txt, as the platform last read it
+    function getScriptShapes(formId: number): { name: string; properties: string[]; states: string[] }[][];
+    function getShapeTable(): { shape: string; properties: string[]; states: string[] }[];
     function setPropFollowed(formId: number, followed: boolean): boolean;
     function setRecordApplying(formId: number, applying: boolean): boolean;
     // ADR-071 rung 2 (the sample v2; a prop's place is its body's, never

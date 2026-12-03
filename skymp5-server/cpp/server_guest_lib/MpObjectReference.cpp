@@ -2580,39 +2580,25 @@ void MpObjectReference::Init(WorldState* parent, uint32_t formId,
       parent->activationChildsByActivationParent[activationParent].insert(
         { refrId, info.delay });
     }
-    // a link a script carries as an object property goes into its own table
-    // (WorldState::scriptActivationLinks), never the XAPR one: the script
-    // picks which of them to activate and when (defaultPillarPuzzleLever's
-    // doorOrDarts: refActOnSuccess01, the portcullis, through
-    // puzzleDoorActivator on a solved puzzle, or refActOnFailure01..04, the
-    // dart ports, on a failed one), so ActivateChilds must not fire them with
-    // the object's activation. The table lets the host's report of the
-    // script's own Activate on one pass ActionListener::OnLinkedActivation's
-    // link check.
+    // every object property of the reference's attached scripts is a link
+    // its scripts may activate, whatever the script or the property is named
+    // (ADR-063: what a record carries decides, never a name). It goes into
+    // its own table (WorldState::scriptActivationLinks), never the XAPR one:
+    // the script picks which of them to activate and when (a puzzle lever's
+    // gate on a solved puzzle, its dart ports on a failed one), so
+    // ActivateChilds must not fire them with the object's activation. The
+    // table lets the host's report of the script's own Activate on one pass
+    // ActionListener::OnLinkedActivation's link check.
     if (lookupRes.rec) {
       espm::ScriptData scriptData;
       lookupRes.rec->GetScriptData(&scriptData, parent->GetEspmCache());
-      const auto lower = [](const std::string& text) {
-        std::string out = text;
-        for (auto& c : out) {
-          c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        }
-        return out;
-      };
       for (const auto& script : scriptData.scripts) {
-        if (script.status == 3 ||
-            Utils::stricmp(script.scriptName.data(),
-                           "defaultPillarPuzzleLever") != 0) {
+        if (script.status == 3) {
           continue;
         }
         for (const auto& property : script.properties) {
           if (property.type != espm::Property::Type::Object ||
               !property.value.formId) {
-            continue;
-          }
-          const std::string name = lower(property.name);
-          if (name.rfind("refacton", 0) != 0 &&
-              name != "puzzledooractivator") {
             continue;
           }
           parent->scriptActivationLinks[refrId].insert(

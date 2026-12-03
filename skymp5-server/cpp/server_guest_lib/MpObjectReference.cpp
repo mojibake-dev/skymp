@@ -693,6 +693,10 @@ void MpObjectReference::SetPos(const NiPoint3& newPos, SetPosMode setPosMode)
   EditChangeForm(
     [&newPos](MpChangeFormREFR& changeForm) { changeForm.position = newPos; },
     MakeMode(IsLocationSavingNeeded(), setPosMode));
+  // ADR-093 item 6: an actor's recorded positions, for the melee hit rule
+  if (MpActor* actor = AsActor()) {
+    actor->NotePosition(newPos, std::chrono::steady_clock::now());
+  }
 
   if (oldGridPos != newGridPos || !everSubscribedOrListened) {
     // ADR-049: a player's fate pass before

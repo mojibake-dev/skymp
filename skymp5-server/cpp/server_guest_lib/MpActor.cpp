@@ -206,6 +206,9 @@ struct MpActor::Impl
   std::vector<std::pair<uint32_t, std::chrono::steady_clock::time_point>>
     hitsTaken;
   std::deque<std::pair<std::chrono::steady_clock::time_point, float>> heights;
+  // ADR-093 item 6: the recorded positions, MpActor::kPositionsKept of them
+  std::deque<std::pair<std::chrono::steady_clock::time_point, NiPoint3>>
+    positions;
 
   // the percentages the server raised that
   // the client has not reported yet (wire-rules attributes); the former
@@ -3994,6 +3997,34 @@ std::optional<std::chrono::milliseconds> MpActor::HitByAgo(
     }
   }
   return ago;
+}
+
+void MpActor::NotePosition(const NiPoint3& pos,
+                           std::chrono::steady_clock::time_point now)
+{
+  auto& positions = pImpl->positions;
+  positions.emplace_back(now, pos);
+  while (positions.size() > kPositionsKept) {
+    positions.pop_front();
+  }
+}
+
+NiPoint3 MpActor::NearestPositionSince(
+  const NiPoint3& point, std::chrono::steady_clock::time_point since) const
+{
+  NiPoint3 nearest = GetPos();
+  float best = (nearest - point).Length();
+  for (const auto& [at, pos] : pImpl->positions) {
+    if (at < since) {
+      continue;
+    }
+    const float d = (pos - point).Length();
+    if (d < best) {
+      best = d;
+      nearest = pos;
+    }
+  }
+  return nearest;
 }
 
 std::optional<uint32_t> MpActor::LastHitBy(

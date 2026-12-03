@@ -1802,8 +1802,10 @@ void HelloReplacement(RE::AIProcess* a_process, RE::Actor* a_speaker)
  * a quest's reference alias applied at its promote task, 24011, ends one, as
  * does ReferenceAlias.ForceRefTo) is refused, so the package the alarm put on
  * it is the one its engine runs once live (EvaluatePackage 37401 keeps an
- * interrupt package at the promote). A pending entry lapses after kPendingMs
- * with no promote.
+ * interrupt package at the promote). An end made inside this game's own crime
+ * path runs: the reaction ends the warning's package itself before it hands
+ * the alarm's (37474 under 37554, under StealAlarm). A pending entry lapses
+ * after kPendingMs with no promote.
  */
 namespace {
 constexpr std::uint64_t kPendingMs = 15000;
@@ -1815,6 +1817,11 @@ std::mutex g_alarmMutex;
 std::vector<std::uint32_t> g_alarmClaims;
 std::unordered_map<std::uint32_t, std::uint64_t> g_pendingUntil;
 thread_local bool t_playerStealAlarm = false;
+// how deep this thread is inside this game's own crime path (StealAlarm, the
+// warning, the reaction, the crime handed to a process): the reaction ends
+// the warning's package itself (37474 under 37554) before it hands the
+// alarm's, and that end is never refused
+thread_local int t_crimePathDepth = 0;
 std::atomic<std::uint64_t> g_endInterruptRefused{ 0 };
 using EndInterruptFn = void (*)(RE::Actor*, bool);
 EndInterruptFn g_endInterruptOriginal = nullptr;
@@ -1881,8 +1888,14 @@ bool PendingCrimeClaim(std::uint32_t id)
   return it != g_pendingUntil.end() && it->second >= AlarmNowMs();
 }
 
+void OnCrimePathLeave(GumInvocationContext*)
+{
+  --t_crimePathDepth;
+}
+
 void OnStealAlarmEnter(GumInvocationContext* ic)
 {
+  ++t_crimePathDepth;
   auto* thief =
     static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 0));
   t_playerStealAlarm = thief && thief == RE::PlayerCharacter::GetSingleton();
@@ -1890,11 +1903,13 @@ void OnStealAlarmEnter(GumInvocationContext* ic)
 
 void OnStealAlarmLeave(GumInvocationContext*)
 {
+  --t_crimePathDepth;
   t_playerStealAlarm = false;
 }
 
 void OnStealWarningEnter(GumInvocationContext* ic)
 {
+  ++t_crimePathDepth;
   if (!t_playerStealAlarm) {
     return;
   }
@@ -1905,6 +1920,7 @@ void OnStealWarningEnter(GumInvocationContext* ic)
 
 void OnCrimeReactionEnter(GumInvocationContext* ic)
 {
+  ++t_crimePathDepth;
   auto* actor =
     static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 0));
   const void* crime = gum_invocation_context_get_nth_argument(ic, 1);
@@ -1920,6 +1936,7 @@ void OnCrimeReactionEnter(GumInvocationContext* ic)
 
 void OnReactToCrimeEnter(GumInvocationContext* ic)
 {
+  ++t_crimePathDepth;
   auto* process = static_cast<RE::AIProcess*>(
     gum_invocation_context_get_nth_argument(ic, 0));
   const void* crime = gum_invocation_context_get_nth_argument(ic, 1);
@@ -1944,7 +1961,7 @@ void EndInterruptPackageReplacement(RE::Actor* a_actor, bool a_skipDialogue)
   if (a_actor &&
       CrimeClaim::RefusesInterruptEnd(Puppets::Is(a_actor->formID),
                                       PendingCrimeClaim(a_actor->formID),
-                                      false)) {
+                                      t_crimePathDepth > 0)) {
     const std::uint64_t n = ++g_endInterruptRefused;
     if (n <= 5 || n % 100 == 0) {
       logger::info("[verb:guest-witness] {:x}: an interrupt package's end "
@@ -1971,14 +1988,14 @@ void InstallCrimeAlarmHooks()
     std::make_shared<Frida::Hook>(OnStealAlarmEnter, OnStealAlarmLeave));
   handler->Install(
     Frida::HookID::HOOK_CRIME_WARNING, Offsets::Hooks::StealWarning.address(),
-    std::make_shared<Frida::Hook>(OnStealWarningEnter, nullptr));
+    std::make_shared<Frida::Hook>(OnStealWarningEnter, OnCrimePathLeave));
   handler->Install(
     Frida::HookID::HOOK_CRIME_REACTION,
     Offsets::Hooks::CrimeReaction.address(),
-    std::make_shared<Frida::Hook>(OnCrimeReactionEnter, nullptr));
+    std::make_shared<Frida::Hook>(OnCrimeReactionEnter, OnCrimePathLeave));
   handler->Install(
     Frida::HookID::HOOK_CRIME_REACT_TO, Offsets::Hooks::ReactToCrime.address(),
-    std::make_shared<Frida::Hook>(OnReactToCrimeEnter, nullptr));
+    std::make_shared<Frida::Hook>(OnReactToCrimeEnter, OnCrimePathLeave));
   const bool replaced =
     handler->Replace(Offsets::Hooks::EndInterruptPackage.address(),
                      reinterpret_cast<void*>(&EndInterruptPackageReplacement),

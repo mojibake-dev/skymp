@@ -54,8 +54,7 @@ inline bool ClaimsAtAlarm(bool isPuppet, bool criminalIsThisPlayer)
 inline bool RefusesInterruptEnd(bool isPuppet, bool pendingCrimeClaim,
                                 bool insideCrimePath)
 {
-  (void)insideCrimePath;
-  return isPuppet && pendingCrimeClaim;
+  return isPuppet && pendingCrimeClaim && !insideCrimePath;
 }
 
 // each crime an actor holds, claimed once: First is true for a crime (its

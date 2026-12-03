@@ -264,6 +264,54 @@ TEST_CASE("A lock's change reaches the cell's host out of its listeners as "
   Leave(p);
 }
 
+TEST_CASE("A door's open reaches a game with its cell loaded and out of its "
+          "listeners as the call on the game-file door",
+          "[OwnerRelay][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& door = p.worldState.GetFormAt<MpObjectReference>(kDoor);
+  // the host's player by the door, the guest's at the entrance with the
+  // cell loaded
+  Enter(p, kAtTheEntrance, kTemple,
+        door.GetPos() + NiPoint3{ 100.f, 0.f, 0.f });
+  REQUIRE(Listens(p, door, kOwnerHost));
+  REQUIRE_FALSE(Listens(p, door, kOwnerGuest));
+  door.SetOpen(true);
+  const auto toGuest = CallsTo(p, 1, "SetOpen", kDoor);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["arguments"][0] == true);
+  REQUIRE(CallsTo(p, 0, "SetOpen", kDoor).empty());
+  p.Messages().clear();
+  door.SetOpen(false);
+  const auto shut = CallsTo(p, 1, "SetOpen", kDoor);
+  REQUIRE(shut.size() == 1);
+  REQUIRE(shut[0]["arguments"][0] == false);
+  Leave(p);
+}
+
+TEST_CASE("A lock's change reaches a game with its cell loaded and out of its "
+          "listeners as the call on the game-file reference",
+          "[OwnerRelay][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kChest);
+  chest.SetLock(MpChangeFormREFR::Lock{});
+  Enter(p, kAtTheEntrance, kTemple,
+        chest.GetPos() + NiPoint3{ 100.f, 0.f, 0.f });
+  REQUIRE(Listens(p, chest, kOwnerHost));
+  REQUIRE_FALSE(Listens(p, chest, kOwnerGuest));
+  MpChangeFormREFR::Lock lock;
+  lock.level = 25;
+  lock.locked = true;
+  chest.SetLock(lock);
+  const auto toGuest = CallsTo(p, 1, "Lock", kChest);
+  REQUIRE(toGuest.size() == 1);
+  REQUIRE(toGuest[0]["arguments"][0] == true);
+  REQUIRE(CallsTo(p, 0, "Lock", kChest).empty());
+  chest.SetLock(MpChangeFormREFR::Lock{});
+  Leave(p);
+}
+
 TEST_CASE("A prop's owner word reaches the cell's host though the host's "
           "player stands across the temple",
           "[OwnerRelay][espm]")

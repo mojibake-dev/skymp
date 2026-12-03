@@ -1862,6 +1862,9 @@ void PartOne::Init()
     const auto host = pImpl->cells->host_of(cell);
     return host.hosted ? host.player : 0u;
   };
+  worldState.cellLoadersOf = [this](uint32_t cell) {
+    return GetCellLoaders(cell);
+  };
 
   pImpl->onSubscribe = [this](PartOneSendTargetWrapper* sendTarget,
                               MpObjectReference* emitter,

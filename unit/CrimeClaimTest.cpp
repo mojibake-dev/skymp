@@ -97,3 +97,25 @@ TEST_CASE("An actor holding no crime, warning nobody and running no alarm "
   REQUIRE(CrimeClaim::Holds(true, false, false));
   REQUIRE(CrimeClaim::Holds(false, true, false));
 }
+
+TEST_CASE("A copy the thief's alarm hands its own player's crime to is "
+          "claimed at the alarm with no detection gate",
+          "[CrimeClaim]")
+{
+  // a puppet here, the crime its own player's: claimed at the alarm's call
+  REQUIRE(CrimeClaim::ClaimsAtAlarm(true, true));
+  // an actor this game runs reacts on its own engine; another's crime is
+  // not this game's
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, true));
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(true, false));
+}
+
+TEST_CASE("An interrupt package's end on a puppet pending a crime claim is "
+          "refused until its promote and runs on any other actor",
+          "[CrimeClaim]")
+{
+  REQUIRE(CrimeClaim::RefusesInterruptEnd(true, true));
+  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(true, false));
+  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(false, true));
+  REQUIRE_FALSE(CrimeClaim::RefusesInterruptEnd(false, false));
+}

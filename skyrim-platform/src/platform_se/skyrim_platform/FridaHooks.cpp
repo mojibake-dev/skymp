@@ -77,10 +77,9 @@
 
 // Under skymp5-client's Papyrus event block (blockPapyrusEventsService.ts,
 // set at the client's first tick), the SendEvent hook below blanks every
-// event a script would receive unless the script is admitted. Two ways in:
-// by class chain (the script or any class it extends is
-// SkyUI's, SKI_*: a mod's MCM extends SKI_ConfigBase, MCM Helper's
-// MCM_ConfigBase extends it too), and by plugin (Data/Platform/
+// event a script would receive unless the script is admitted: the script or
+// any class it extends is named by the admitted-scripts table (a mod's MCM
+// extends SkyUI's config base, so SkyUI's line admits it) (Data/Platform/
 // papyrus-scripts.txt, laid by the mod layer: one line per admitted plugin,
 // "<plugin>: <class> <class> ...", a plugin's script class names as its
 // VMAD and .pex spell them; the Survival Mode Creation first). The file is
@@ -92,6 +91,9 @@
 // no script admitted by plugin. Names compare without case (Papyrus's rule).
 namespace {
 std::unordered_set<std::string> g_admittedScripts;
+// the table's never rows: classes whose events stay blocked in every game
+// whatever admits them, because the server owns their one consequence
+std::unordered_set<std::string> g_neverAdmitted;
 // ADR-059 decision 1, ADR-062 decision 1: the cells this game hosts
 // (SetCellHosted), where every world script runs
 std::mutex g_hostedCellsMutex;
@@ -109,6 +111,7 @@ std::string LowerAscii(const char* s)
 void LoadAdmittedScripts()
 {
   g_admittedScripts.clear();
+  g_neverAdmitted.clear();
   std::ifstream file("Data/Platform/papyrus-scripts.txt");
   if (!file.is_open()) {
     logger::info("[verb:papyrus-events] no Data/Platform/papyrus-scripts.txt: "
@@ -117,15 +120,18 @@ void LoadAdmittedScripts()
   }
   auto table = AdmittedScriptsTable::Parse(file);
   g_admittedScripts = std::move(table.admitted);
+  g_neverAdmitted = std::move(table.never);
   logger::info(
     "[verb:papyrus-events] {} script class name(s) admitted from {} "
-    "plugin line(s) in Data/Platform/papyrus-scripts.txt, {} host-scoped "
-    "row(s) skipped (ADR-062 decision 1)",
-    g_admittedScripts.size(), table.plugins, table.hostRows);
+    "plugin line(s) and {} never admitted from {} never row(s) in "
+    "Data/Platform/papyrus-scripts.txt, {} host-scoped row(s) skipped "
+    "(ADR-062 decision 1)",
+    g_admittedScripts.size(), table.plugins, g_neverAdmitted.size(),
+    table.neverRows, table.hostRows);
 }
 
-// A script passes if it, or any class it extends, is SkyUI's (SKI_*) or is
-// named by an admitted plugin's line. The chain is ObjectTypeInfo's
+// A script passes if it, or any class it extends, is named by an admitted
+// plugin's line. The chain is ObjectTypeInfo's
 // parentTypeInfo (CommonLibSSE-NG include/RE/O/ObjectTypeInfo.h:127-128,
 // :178); it ends at a null parent, and the walk stops at 16 either way.
 // ADR-059 decision 1's lifecycle events: the engine telling a script the
@@ -162,9 +168,6 @@ bool AdmittedByChain(const RE::BSScript::ObjectTypeInfo* info)
 {
   for (int depth = 0; info && depth < 16; ++depth, info = info->GetParent()) {
     auto name = LowerAscii(info->GetName());
-    if (name.size() >= 4 && name.compare(0, 4, "ski_") == 0) {
-      return true;
-    }
     if (!g_admittedScripts.empty() && g_admittedScripts.count(name)) {
       return true;
     }
@@ -172,29 +175,15 @@ bool AdmittedByChain(const RE::BSScript::ObjectTypeInfo* info)
   return false;
 }
 
-// The blocked scripts:
-// scripts whose events stay blocked in every game whatever the rules below
-// admit, because the server owns their one consequence. Apocalypse's
-// WB_InvisProcTeleport_Script polls both bonded actors' invisibility every
-// 0.2 s and swaps their places itself the first time either is visible; with
-// the player as the caster the ADR-031 effect rule would run it, and the
-// server's own dispel at a bond's run-out tripped its swap (the caster moved
-// to the target's place, the figure to the
-// box, 131 units carried to the server as movement). The server casts the
-// procs, swaps at a break and dispels at the run-out (PartOne::RecordBond,
-// BreakBondsOf, TickBonds); the script's sound and visual effects at the
-// swap are the caster's loss until a snippet carries them. Names compare
-// without case, through the parent chain, as the admitted ones do.
-const char* const kNeverAdmitted[] = { "wb_invisprocteleport_script" };
-
+// The never-admitted scripts (the table's never rows, g_neverAdmitted):
+// their events stay blocked in every game whatever the rules below admit.
+// Names compare without case, through the parent chain, as the admitted ones
+// do.
 bool NeverAdmittedByChain(const RE::BSScript::ObjectTypeInfo* info)
 {
   for (int depth = 0; info && depth < 16; ++depth, info = info->GetParent()) {
-    auto name = LowerAscii(info->GetName());
-    for (auto never : kNeverAdmitted) {
-      if (name == never) {
-        return true;
-      }
+    if (g_neverAdmitted.count(LowerAscii(info->GetName()))) {
+      return true;
     }
   }
   return false;
@@ -2023,16 +2012,16 @@ void OnSendEventEnter(GumInvocationContext* ic)
   // ADR-073 decision 9, the everyone pass (above,
   // beside the presser rule's switch): under its switch, an event to a
   // quest's or an alias's handle passes here on every seat whose engine
-  // raises it, whatever its class, counted, before rung 5's player quests,
-  // the class chain and the RaceMenu prefix below could pass it. Those three
-  // stay as the off path until the switch's flip, and delete there once the
-  // pass table reads them passing nothing outside the quest and alias kinds
-  // over one stage and one playtest. An
-  // actor's or a reference's event (selfId resolved above) never asks; a
-  // handle the pass leaves is counted by its kind and goes on to the rules
-  // below. The record, pending and never-admitted blanks, the spent trap and
-  // the platform pass returned above, and PlayersEffect's pass came just
-  // before, so each stays as it was. Off, nothing here is asked
+  // raises it, whatever its class, counted, before rung 5's player quests
+  // and the admitted-scripts table's class chain below could pass it. Those
+  // two stay as the off path until the switch's flip, and delete there once
+  // the pass table reads them passing nothing outside the quest and alias
+  // kinds. An actor's or a reference's event
+  // (selfId resolved above) never asks; a handle the pass leaves is counted by
+  // its kind and goes on to the rules below. The record, pending and
+  // never-admitted blanks, the spent trap and the platform pass returned
+  // above, and PlayersEffect's pass came just before, so each stays as it was.
+  // Off, nothing here is asked
   if (blockEvents && selfId == 0 && policy &&
       g_scriptEveryoneEvents.load(std::memory_order_relaxed) &&
       EveryonePasses(vm, policy, handle, eventNameStr)) {
@@ -2107,37 +2096,6 @@ void OnSendEventEnter(GumInvocationContext* ic)
         auto name = info->GetName();
 
         if (hostedWorldScript || AdmittedByChain(info)) {
-          blockEvents = false;
-          break;
-        } else if (!strnicmp(name, "RaceMenu", 8)) {
-          // RaceMenu's menu is glued to the game by its scripts (RaceMenu,
-          // RaceMenuBase, RaceMenuLoad and its slider plugins such as
-          // RaceMenuMorphsCBBE): the menu's tint, hair color and body morph
-          // sliders reach the actor through their mod events
-          // (OnTintColorChange, OnHairColorChange and the rest). Blocked,
-          // the sliders do nothing and a preset loaded in the menu lands
-          // half applied.
-          // Like SkyUI's, these scripts run UI, not game state.
-          blockEvents = false;
-          break;
-        } else if (!stricmp(name, "GRIM_ALT_TeleportationMarker")) {
-          // Lost Grimoire's Teleportation:
-          // the marker its cast places moves the caster onto itself when it
-          // loads. It exists only in the caster's game,
-          // since the server relays no teleport cast, and the server takes
-          // the jump within the spell's reach of the cast (R1). Blocked, the
-          // cast spends its magicka and moves nobody.
-          blockEvents = false;
-          break;
-        } else if (!stricmp(name, "WB_DestroyAfterDelay_Script")) {
-          // Apocalypse's placed visuals (target location):
-          // Lightning Strike's bolt and Fingers of the Mountain's are
-          // activators an explosion places, whose one script waits WB_Delay
-          // (0.3 s) at OnLoad, then disables and deletes the reference.
-          // Blocked, the bolt stays in the sky of whichever game placed it
-          // and hangs there.
-          // The script touches no state but its own reference's
-          // life: R3, visual, in every game
           blockEvents = false;
           break;
         } else if (!stricmp(name, "defaultDisableHavokOnLoad")) {

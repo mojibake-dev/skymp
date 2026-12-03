@@ -8,7 +8,9 @@
 // The admitted-scripts table (ADR-044): Data/Platform/papyrus-scripts.txt,
 // laid by the mod layer, read once at Skyrim Platform's load. One line per
 // plugin, "<plugin>: <class> <class> ...", a plugin's script class names;
-// a line starting with # is a comment. Names compare without case
+// a line starting with # is a comment. A "<plugin> never: ..." row names
+// classes whose events stay blocked in every game whatever admits them,
+// because the server owns their one consequence. Names compare without case
 // (Papyrus's rule), so the table keeps them lowercase. A "<plugin> host:"
 // row was ADR-059's host scope, retired by ADR-062 decision 1: it is
 // skipped, and counted, so an older layer file admits nothing through it.
@@ -39,6 +41,29 @@ inline bool EndsWith(const std::string& s, const char* tail, size_t n)
   return s.size() > n && s.compare(s.size() - n, n, tail) == 0;
 }
 
+// each space-separated name of `rest`, lowercase, into `into`
+inline void Names(const std::string& rest,
+                  std::unordered_set<std::string>& into)
+{
+  size_t pos = 0;
+  while (pos < rest.size()) {
+    auto end = rest.find(' ', pos);
+    if (end == std::string::npos) {
+      end = rest.size();
+    }
+    if (end > pos) {
+      auto name = rest.substr(pos, end - pos);
+      while (!name.empty() && (name.back() == '\r' || name.back() == '\t')) {
+        name.pop_back();
+      }
+      if (!name.empty()) {
+        into.insert(Lower(name));
+      }
+    }
+    pos = end + 1;
+  }
+}
+
 inline Table Parse(std::istream& in)
 {
   Table table;
@@ -60,25 +85,17 @@ inline Table Parse(std::istream& in)
       ++table.hostRows;
       continue;
     }
-    ++table.plugins;
-    std::string rest = line.substr(colon + 2);
-    size_t pos = 0;
-    while (pos < rest.size()) {
-      auto end = rest.find(' ', pos);
-      if (end == std::string::npos) {
-        end = rest.size();
-      }
-      if (end > pos) {
-        auto name = rest.substr(pos, end - pos);
-        while (!name.empty() && (name.back() == '\r' || name.back() == '\t')) {
-          name.pop_back();
-        }
-        if (!name.empty()) {
-          table.admitted.insert(Lower(name));
-        }
-      }
-      pos = end + 1;
+    if (EndsWith(plugin, " never", 6)) {
+      ++table.neverRows;
+      Names(line.substr(colon + 2), table.never);
+      continue;
     }
+    ++table.plugins;
+    Names(line.substr(colon + 2), table.admitted);
+  }
+  // a class a never row names is never admitted, whichever line admits it
+  for (const auto& name : table.never) {
+    table.admitted.erase(name);
   }
   return table;
 }

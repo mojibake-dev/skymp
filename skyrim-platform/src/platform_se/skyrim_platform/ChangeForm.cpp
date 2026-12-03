@@ -148,6 +148,31 @@ bool ChangeForm::CompletingRecordDeath()
   return t_recordDeathDepth > 0;
 }
 
+int ChangeForm::CompleteDying(std::uint32_t formId)
+{
+  auto* actor = RE::TESForm::LookupByID<RE::Actor>(formId);
+  if (!actor) {
+    return 0;
+  }
+  const auto before = actor->AsActorState()->GetLifeState();
+  if (before == RE::ACTOR_LIFE_STATE::kDead) {
+    return 3;
+  }
+  if (before != RE::ACTOR_LIFE_STATE::kDying) {
+    return 1;
+  }
+  {
+    RecordDeathScope recordDeath;
+    actor->KillImmediate();
+  }
+  logger::info(
+    "[verb:change-form] completed {:#x}'s dying death at the "
+    "server's word: lifeState {} -> {}",
+    formId, static_cast<std::uint32_t>(before),
+    static_cast<std::uint32_t>(actor->AsActorState()->GetLifeState()));
+  return 2;
+}
+
 namespace {
 
 // The thread premise's switch (H1). false: reported; true: a refusal.

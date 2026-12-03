@@ -639,6 +639,8 @@ declare module "skyrimPlatform" {
     function takeHitNumber(aggressorFormId: number, targetFormId: number): { damage: number; blockedShare: number } | null;
     // ADR-028: whether DamageActor's replacement went in, the player's cut of another actor's damage with it
     function isDamageActorReplaced(): boolean;
+    // ADR-050 decision 2: posts the completion of a killed copy's dying death to the game thread, once
+    function completeDying(formId: number): void;
     // ADR-052: the player's activation of its crosshair pick on the game thread
     function activatePickRef(): boolean;
 

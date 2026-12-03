@@ -8928,8 +8928,17 @@ void ActionListener::OnDestructionStage(const RawMessageData& rawMsgData,
   refrPtr->SetDestruction(after);
   // a recorded step of a trap or a
   // destructible (a lamp's fall, a pool's burn) is a hazard death's evidence
-  // beside it, the trap's own record now that its pair is never reported
-  NoteActivation(*refrPtr, std::chrono::steady_clock::now(), true);
+  // beside it, the trap's own record now that its pair is never reported.
+  // ADR-048's B: a trap's script names the actor that set it off as its cause
+  // (SetActorCause) on the game that set it off alone, so the player whose
+  // report takes the trap from rest is its setter, whoever reports its later
+  // stages, and a death its note backs credits that player
+  if (before.stage == 0 && !before.destroyed) {
+    trapSetters[refrPtr->GetFormId()] = reporter->GetFormId();
+  }
+  const auto setter = trapSetters.find(refrPtr->GetFormId());
+  NoteActivation(*refrPtr, std::chrono::steady_clock::now(), true,
+                 setter == trapSetters.end() ? 0u : setter->second);
   DestructionStageMessage relay;
   relay.refr = msg.refr;
   relay.stage = after.stage;
@@ -10206,11 +10215,12 @@ const char* DeathCauseName(uint32_t cause)
 
 void ActionListener::NoteActivation(const MpObjectReference& target,
                                     std::chrono::steady_clock::time_point now,
-                                    bool trap)
+                                    bool trap, uint32_t setter)
 {
   constexpr size_t kActivationsKept = 256;
-  recentActivations.push_back(RecentActivation{
-    now, target.GetCellOrWorld(), target.GetPos(), target.GetFormId(), trap });
+  recentActivations.push_back(
+    RecentActivation{ now, target.GetCellOrWorld(), target.GetPos(),
+                      target.GetFormId(), trap, setter });
   while (recentActivations.size() > kActivationsKept ||
          (!recentActivations.empty() &&
           now - recentActivations.front().at > kDeathTrapWindow)) {
@@ -10537,6 +10547,17 @@ void ActionListener::OnActorDeath(const RawMessageData& rawMsgData,
           fmt::format("a drop of {:.0f} units in the host's samples", *drop);
       } else if (hazardSeen) {
         evidence = hazardEvidence();
+        // ADR-048's B: the trap's setter, its cause actor, is the killer
+        if (!killer && hazard->trap && hazard->setter) {
+          auto& setterForm =
+            partOne.worldState.LookupFormByIdNoLoad(hazard->setter);
+          killer = setterForm ? setterForm->AsActor() : nullptr;
+          if (killer) {
+            evidence += fmt::format(", the killer {:x} credited as the "
+                                    "trap's setter",
+                                    killer->GetFormId());
+          }
+        }
       } else if (partOne.CommanderOf(*actor) == reporter->GetFormId()) {
         // ADR-060: a
         // commanded thrall dies when its commander's engine ends the effect,

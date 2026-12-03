@@ -69,7 +69,15 @@ enum HookID
   // ADR-094: the second say wrapper (Address Library 39162) a greeting
   // speaks to its game's player through, spoken to the player nearest the
   // speaker (BarkTarget.h, Hooks.cpp)
-  HOOK_GREETING_SAY
+  HOOK_GREETING_SAY,
+  // ADR-063: a crime's reaction claimed at this game's alarm (CrimeClaim.h,
+  // Hooks.cpp): Actor::StealAlarm (37422) for its thief, the steal warning
+  // (37556), the crime reaction (37554) and the crime handed to a
+  // witness's process (39557)
+  HOOK_CRIME_STEAL_ALARM,
+  HOOK_CRIME_WARNING,
+  HOOK_CRIME_REACTION,
+  HOOK_CRIME_REACT_TO
 };
 
 struct Hook

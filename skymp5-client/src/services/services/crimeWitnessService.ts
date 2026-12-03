@@ -53,7 +53,7 @@ export class CrimeWitnessService extends ClientListener {
             if (!remoteId) {
                 continue;
             }
-            claimOutbox.push(claimMessage(remoteId, true, { purpose: CLAIM_CRIME }), `crime witness ${hex(remoteId)} (local ${hex(localId)}) claimed: it holds this player's crime and its host relayed seeing this player`);
+            claimOutbox.push(claimMessage(remoteId, true, { purpose: CLAIM_CRIME }), `crime witness ${hex(remoteId)} (local ${hex(localId)}) claimed: this game's alarm handed it this player's crime`);
         }
         const holding = new Set(scan.holding);
         for (const localId of this.claims.release(now, (id) => holding.has(id) || this.fightsOrTalks(id))) {

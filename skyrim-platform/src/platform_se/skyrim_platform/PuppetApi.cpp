@@ -170,6 +170,7 @@ void Demote(RE::Actor& actor)
 // and heading are written by skymp5-client before this call.
 void Promote(RE::Actor& actor)
 {
+  Hooks::ClearPendingCrimeClaim(actor.formID);
   // the puppet's block lifted with the AI: the host's residents can be
   // talked to after a handoff, with no dead Talk prompt
   actor.SetActivationBlocked(false);
@@ -3632,11 +3633,6 @@ std::vector<std::uint32_t> g_crimeHolding;
 CrimeClaim::Once g_crimeOnce;
 std::atomic<bool> g_crimeScanQueued{ false };
 
-// a crime's criminal: its handle at +0xC, the upper half of Crime's unk08
-// (CommonLibSSE-NG include/RE/C/Crime.h:39), as the witness's reaction
-// (Address Library 39631) reads it, read from Ghidra's decompile
-constexpr std::size_t kCrimeCriminalHandle = 0xC;
-
 // the key a wanted player's guard is claimed once under (CrimeClaim::Once),
 // until his arrest-on-sight test answers no again; no crime's address is 1
 constexpr std::uintptr_t kWantedKey = 1;
@@ -3668,8 +3664,6 @@ bool ArrestsOnSight(RE::Actor* guard, RE::PlayerCharacter* player)
 void ScanCrimeWitnesses(const std::vector<std::uint32_t>& candidates)
 {
   auto* player = RE::PlayerCharacter::GetSingleton();
-  const std::uint32_t playerHandle =
-    player ? player->CreateRefHandle().native_handle() : 0;
   std::vector<std::uint32_t> claims;
   std::vector<std::uint32_t> holding;
   for (const std::uint32_t id : candidates) {
@@ -3711,33 +3705,6 @@ void ScanCrimeWitnesses(const std::vector<std::uint32_t>& candidates)
       continue;
     }
     holding.push_back(id);
-    std::uint32_t criminal = 0;
-    if (crime) {
-      std::memcpy(&criminal,
-                  reinterpret_cast<const std::uint8_t*>(crime) +
-                    kCrimeCriminalHandle,
-                  sizeof(criminal));
-    }
-    const Puppets::DetectionRead read = Puppets::ReadDetection(id);
-    const bool witness = crime &&
-      CrimeClaim::Claims(simulated, true,
-                         playerHandle != 0 && criminal == playerHandle,
-                         read.relayed.has, read.relayed.level);
-    const bool warner = !witness && warns &&
-      CrimeClaim::ClaimsWarner(simulated, true, read.relayed.has,
-                               read.relayed.level);
-    const std::uintptr_t key = witness
-      ? reinterpret_cast<std::uintptr_t>(crime)
-      : reinterpret_cast<std::uintptr_t>(running);
-    if ((witness || warner) && g_crimeOnce.First(id, key)) {
-      claims.push_back(id);
-      logger::info("[verb:guest-witness] {:x} {} and its host relayed seeing "
-                   "this player (level {}): claimed as the crime's witness",
-                   id,
-                   witness ? "holds this game's player's crime"
-                           : "warns this game's player of a theft",
-                   read.relayed.level);
-    }
   }
   std::lock_guard lock(g_crimeMutex);
   g_crimeClaims.insert(g_crimeClaims.end(), claims.begin(), claims.end());
@@ -3770,6 +3737,9 @@ Napi::Value PuppetApi::TakeCrimeWitnesses(const Napi::CallbackInfo& info)
     std::lock_guard lock(g_crimeMutex);
     claims.swap(g_crimeClaims);
     holding = g_crimeHolding;
+  }
+  for (const std::uint32_t id : Hooks::TakeAlarmCrimeClaims()) {
+    claims.push_back(id);
   }
   if (!candidates.empty() && !g_crimeScanQueued.exchange(true)) {
     auto* tasks = SKSE::GetTaskInterface();

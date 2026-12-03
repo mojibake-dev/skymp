@@ -1,5 +1,6 @@
 #include "Hooks.h"
 #include "BarkTarget.h"
+#include "CrimeClaim.h"
 #include "DetectionReach.h"
 #include "EventHandler.h"
 #include "EventsApi.h"
@@ -1789,6 +1790,218 @@ void HelloReplacement(RE::AIProcess* a_process, RE::Actor* a_speaker)
 }
 }
 
+/**
+ * A crime's reaction claimed at this game's alarm (ADR-063, ADR-094; the
+ * tests in CrimeClaim.h): the alarm this game's engine raises for its own
+ * player's crime hands each witness its reaction (the steal warning, Address
+ * Library 37556, inside Actor::StealAlarm 37422; the crime reaction 37554;
+ * the crime handed to a witness's process 39557), and on a copy whose AI is
+ * off (a puppet) that reaction runs only on the game that takes it. Each such
+ * copy is claimed at the call and stays pending until its promote; while it
+ * does, an interrupt package's end on it (Actor::EndInterruptPackage, 37474:
+ * a quest's reference alias applied at its promote task, 24011, ends one, as
+ * does ReferenceAlias.ForceRefTo) is refused, so the package the alarm put on
+ * it is the one its engine runs once live (EvaluatePackage 37401 keeps an
+ * interrupt package at the promote). A pending entry lapses after kPendingMs
+ * with no promote.
+ */
+namespace {
+constexpr std::uint64_t kPendingMs = 15000;
+// a crime's criminal: its handle at +0xC, the upper half of Crime's unk08
+// (CommonLibSSE-NG include/RE/C/Crime.h:39), as the witness's reaction
+// (Address Library 39631) reads it, read from Ghidra's decompile
+constexpr std::size_t kCrimeCriminal = 0xC;
+std::mutex g_alarmMutex;
+std::vector<std::uint32_t> g_alarmClaims;
+std::unordered_map<std::uint32_t, std::uint64_t> g_pendingUntil;
+thread_local bool t_playerStealAlarm = false;
+std::atomic<std::uint64_t> g_endInterruptRefused{ 0 };
+using EndInterruptFn = void (*)(RE::Actor*, bool);
+EndInterruptFn g_endInterruptOriginal = nullptr;
+
+std::uint64_t AlarmNowMs()
+{
+  return static_cast<std::uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count());
+}
+
+bool IsThisPlayersHandle(std::uint32_t handle)
+{
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  return player && handle != 0 &&
+    handle == player->CreateRefHandle().native_handle();
+}
+
+bool CrimeIsThisPlayers(const void* crime)
+{
+  if (!crime) {
+    return false;
+  }
+  std::uint32_t handle = 0;
+  std::memcpy(&handle,
+              static_cast<const std::uint8_t*>(crime) + kCrimeCriminal,
+              sizeof(handle));
+  return IsThisPlayersHandle(handle);
+}
+
+void NoteAlarmReaction(RE::Actor* actor, const char* what)
+{
+  if (!actor) {
+    return;
+  }
+  const std::uint32_t id = actor->formID;
+  if (!CrimeClaim::ClaimsAtAlarm(Puppets::Is(id), true)) {
+    return;
+  }
+  bool fresh = false;
+  {
+    std::lock_guard lock(g_alarmMutex);
+    const std::uint64_t now = AlarmNowMs();
+    auto it = g_pendingUntil.find(id);
+    fresh = it == g_pendingUntil.end() || it->second < now;
+    g_pendingUntil[id] = now + kPendingMs;
+    if (fresh) {
+      g_alarmClaims.push_back(id);
+    }
+  }
+  if (fresh) {
+    logger::info("[verb:guest-witness] {:x}: this game's alarm hands its "
+                 "copy this game's player's crime ({}): claimed at the "
+                 "alarm, its interrupt package held until the promote",
+                 id, what);
+  }
+}
+
+bool PendingCrimeClaim(std::uint32_t id)
+{
+  std::lock_guard lock(g_alarmMutex);
+  auto it = g_pendingUntil.find(id);
+  return it != g_pendingUntil.end() && it->second >= AlarmNowMs();
+}
+
+void OnStealAlarmEnter(GumInvocationContext* ic)
+{
+  auto* thief =
+    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 0));
+  t_playerStealAlarm = thief && thief == RE::PlayerCharacter::GetSingleton();
+}
+
+void OnStealAlarmLeave(GumInvocationContext*)
+{
+  t_playerStealAlarm = false;
+}
+
+void OnStealWarningEnter(GumInvocationContext* ic)
+{
+  if (!t_playerStealAlarm) {
+    return;
+  }
+  NoteAlarmReaction(
+    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 0)),
+    "the steal warning");
+}
+
+void OnCrimeReactionEnter(GumInvocationContext* ic)
+{
+  auto* actor =
+    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 0));
+  const void* crime = gum_invocation_context_get_nth_argument(ic, 1);
+  auto* criminal =
+    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 4));
+  const bool ours =
+    (criminal && criminal == RE::PlayerCharacter::GetSingleton()) ||
+    CrimeIsThisPlayers(crime);
+  if (ours) {
+    NoteAlarmReaction(actor, "the crime reaction");
+  }
+}
+
+void OnReactToCrimeEnter(GumInvocationContext* ic)
+{
+  auto* process = static_cast<RE::AIProcess*>(
+    gum_invocation_context_get_nth_argument(ic, 0));
+  const void* crime = gum_invocation_context_get_nth_argument(ic, 1);
+  if (!process || !CrimeIsThisPlayers(crime)) {
+    return;
+  }
+  auto* lists = RE::ProcessLists::GetSingleton();
+  if (!lists) {
+    return;
+  }
+  for (auto& handle : lists->highActorHandles) {
+    auto actor = handle.get();
+    if (actor && actor->GetActorRuntimeData().currentProcess == process) {
+      NoteAlarmReaction(actor.get(), "the crime handed to it");
+      return;
+    }
+  }
+}
+
+void EndInterruptPackageReplacement(RE::Actor* a_actor, bool a_skipDialogue)
+{
+  if (a_actor &&
+      CrimeClaim::RefusesInterruptEnd(Puppets::Is(a_actor->formID),
+                                      PendingCrimeClaim(a_actor->formID))) {
+    const std::uint64_t n = ++g_endInterruptRefused;
+    if (n <= 5 || n % 100 == 0) {
+      logger::info("[verb:guest-witness] {:x}: an interrupt package's end "
+                   "refused while its crime claim is pending ({})",
+                   a_actor->formID, n);
+    }
+    return;
+  }
+  g_endInterruptOriginal(a_actor, a_skipDialogue);
+}
+}
+
+void InstallCrimeAlarmHooks()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:guest-witness] the crime alarm's claim installs on "
+                 "AE only");
+    return;
+  }
+  auto* handler = Frida::HookHandler::GetSingleton();
+  handler->Install(
+    Frida::HookID::HOOK_CRIME_STEAL_ALARM,
+    Offsets::Hooks::StealAlarm.address(),
+    std::make_shared<Frida::Hook>(OnStealAlarmEnter, OnStealAlarmLeave));
+  handler->Install(
+    Frida::HookID::HOOK_CRIME_WARNING, Offsets::Hooks::StealWarning.address(),
+    std::make_shared<Frida::Hook>(OnStealWarningEnter, nullptr));
+  handler->Install(
+    Frida::HookID::HOOK_CRIME_REACTION,
+    Offsets::Hooks::CrimeReaction.address(),
+    std::make_shared<Frida::Hook>(OnCrimeReactionEnter, nullptr));
+  handler->Install(
+    Frida::HookID::HOOK_CRIME_REACT_TO, Offsets::Hooks::ReactToCrime.address(),
+    std::make_shared<Frida::Hook>(OnReactToCrimeEnter, nullptr));
+  const bool replaced =
+    handler->Replace(Offsets::Hooks::EndInterruptPackage.address(),
+                     reinterpret_cast<void*>(&EndInterruptPackageReplacement),
+                     reinterpret_cast<void**>(&g_endInterruptOriginal));
+  logger::info("[verb:guest-witness] the crime alarm's claim installed: "
+               "StealAlarm, the warning, the reaction and the crime handed "
+               "attached; EndInterruptPackage replaced {}",
+               replaced);
+}
+
+std::vector<std::uint32_t> Hooks::TakeAlarmCrimeClaims()
+{
+  std::lock_guard lock(g_alarmMutex);
+  std::vector<std::uint32_t> out;
+  out.swap(g_alarmClaims);
+  return out;
+}
+
+void Hooks::ClearPendingCrimeClaim(std::uint32_t formId)
+{
+  std::lock_guard lock(g_alarmMutex);
+  g_pendingUntil.erase(formId);
+}
+
 void InstallHelloHook()
 {
   if (!REL::Module::IsAE()) {
@@ -2279,6 +2492,7 @@ void Hooks::Install()
   InstallHelloHook();
   InstallForceGreetHook();
   InstallRunOnceHook();
+  InstallCrimeAlarmHooks();
   InstallFigurePerksHook();
 
   logger::info("CommonLib hooks installed.");

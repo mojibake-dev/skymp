@@ -2074,7 +2074,7 @@ export declare function refreshContainerMenu(refId: number): boolean;
 export declare function consumeActivatePress(): boolean;
 // the form ids of the actors whose force-greet started on this game since the last take, oldest first (the force-greet hook at Actor::SetDialogueWithPlayer); the take empties them
 export declare function takeForceGreetStarts(): number[];
-// a crime's witnesses (CrimeClaim.h): from the last scan after the frame's AI update, the copies to claim as witnesses of this game's player's crime (each holds it, its host relayed seeing this player; each crime once) or as guards that would arrest this game's wanted player on sight (once until the guard's test answers no), and the candidates still reacting (a crime held, a steal warning or an alarm package run); queues a new scan of the candidates
+// a crime's witnesses (CrimeClaim.h): from the last scan after the frame's AI update, the copies to claim (each copy this game's alarm handed its own player's crime to, or a guard that would arrest this game's wanted player on sight, once until the guard's test answers no), and the candidates still reacting (a crime held, a steal warning or an alarm package run); queues a new scan of the candidates
 export declare function takeCrimeWitnesses(candidateFormIds: number[]): { claim: number[]; holding: number[] };
 // how near a player must stand to the actor for the package to force-greet that player: the nearest of its places near the player when its procedure tree holds a ForceGreet procedure; 0 for any other package or an unknown id
 export declare function forceGreetReach(packageId: number): number;

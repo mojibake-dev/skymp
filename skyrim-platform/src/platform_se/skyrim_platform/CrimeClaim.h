@@ -13,31 +13,6 @@
 // crime's dialogue).
 namespace CrimeClaim {
 
-// whether this game claims an actor as a witness of its player's crime: a
-// copy (this game's engine does not simulate it) holding a crime to react to
-// whose criminal is this game's player, and seen by the actor as its host
-// last relayed (a level above 0)
-inline bool Claims(bool simulatedHere, bool holdsCrime,
-                   bool criminalIsThisPlayer, bool relayed,
-                   std::int32_t relayedLevel)
-{
-  return !simulatedHere && holdsCrime && criminalIsThisPlayer && relayed &&
-    relayedLevel > 0;
-}
-
-// whether this game claims an actor as the owner warning its player of a
-// theft: a copy running a steal warning (the interrupt package a day's first
-// theft its owner saw puts on him, Address Library 37556, aimed at this
-// game's own player; CommonLibSSE-NG include/RE/T/TESPackage.h:71
-// kStealWarning), seen by it as its host last relayed. The crime waits on
-// that package's end (37474) and never reaches crimeToReactTo, and a copy's
-// AI is off, so only this game's alarm puts one there
-inline bool ClaimsWarner(bool simulatedHere, bool runsStealWarning,
-                         bool relayed, std::int32_t relayedLevel)
-{
-  return !simulatedHere && runsStealWarning && relayed && relayedLevel > 0;
-}
-
 // whether this game claims a guard as one that would stop its wanted player:
 // a copy whose arrest-on-sight test of this game's player (Address Library
 // 39748, asked here; it reads only the engine's own player and that player's
@@ -66,9 +41,7 @@ inline bool Holds(bool holdsCrime, bool runsStealWarning, bool runsAlarm)
 // alarm's own detection test decided who saw (ADR-094), so no detection gate
 inline bool ClaimsAtAlarm(bool isPuppet, bool criminalIsThisPlayer)
 {
-  (void)isPuppet;
-  (void)criminalIsThisPlayer;
-  return false;
+  return isPuppet && criminalIsThisPlayer;
 }
 
 // whether an EndInterruptPackage (Address Library 37474) on an actor is
@@ -78,9 +51,7 @@ inline bool ClaimsAtAlarm(bool isPuppet, bool criminalIsThisPlayer)
 // 55288)
 inline bool RefusesInterruptEnd(bool isPuppet, bool pendingCrimeClaim)
 {
-  (void)isPuppet;
-  (void)pendingCrimeClaim;
-  return false;
+  return isPuppet && pendingCrimeClaim;
 }
 
 // each crime an actor holds, claimed once: First is true for a crime (its

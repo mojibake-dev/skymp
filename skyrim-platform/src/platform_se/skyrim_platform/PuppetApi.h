@@ -368,9 +368,10 @@ Napi::Value ConsumeActivatePress(const Napi::CallbackInfo& info);
 // them
 Napi::Value TakeForceGreetStarts(const Napi::CallbackInfo& info);
 // takeCrimeWitnesses(candidateFormIds) answers, from the last scan after the
-// frame's AI update (CrimeClaim.h), the copies to claim as witnesses of this
-// game's player's crime (each crime once) or as guards that would arrest this
-// game's wanted player on sight (once until the guard's test answers no),
+// frame's AI update (CrimeClaim.h), the copies to claim: each copy this
+// game's alarm handed its own player's crime to (Hooks::TakeAlarmCrimeClaims)
+// or a guard that would arrest this game's wanted player on sight (once until
+// the guard's test answers no),
 // and the candidates still reacting (a crime held, a steal warning or an
 // alarm package run), as { claim, holding }, and queues a new scan of the
 // candidates

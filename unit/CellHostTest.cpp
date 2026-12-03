@@ -4673,10 +4673,10 @@ TEST_CASE("A guest's theft in full view of an NPC the host's game runs "
   }
 }
 
-// a crime's witness (ActorClaim purpose 4): the claimant's own engine
-// handed its player's crime to its copy of the actor, and the actor's host's
-// last word on its detection of the claimant is the gate; granted, the
-// claimant's game simulates the actor while it reacts, held as a talk is
+// a crime's witness (ActorClaim purpose 4): the claimant's own alarm handed
+// its player's crime to its copy of the actor, and who saw is that alarm's
+// test (ADR-094); granted, the claimant's game simulates the actor while it
+// reacts, held as a talk is (ADR-063)
 TEST_CASE("A guest's crime claim on a hosted NPC is granted with no "
           "detection report from its host",
           "[CellHost][Talk][espm]")
@@ -4721,79 +4721,6 @@ TEST_CASE("A guest's crime claim on a hosted NPC is granted with no "
 
   msg.claim = false;
   p.GetActionListener().OnActorClaim(raw, msg);
-  REQUIRE(p.SimulatorOf(*actor) == kC1);
-
-  DoDisconnect(p, 1);
-  DoDisconnect(p, 0);
-  p.DestroyActor(kC1);
-  p.DestroyActor(kC2);
-}
-
-TEST_CASE("A guest's crime claim on a hosted NPC its host reported seeing "
-          "the guest names the guest as the simulator; one its host never "
-          "reported, or reported not seeing it, is refused",
-          "[CellHost][HostedDetects][Talk][espm]")
-{
-  auto& p = GetPartOne();
-  p.worldState.npcEnabled = true;
-  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
-  REQUIRE(actor);
-  const NiPoint3 kAt = actor->GetPos();
-  const auto cell = p.worldState.CellOf(*actor);
-  REQUIRE(cell.has_value());
-  // the host beside the actor, the guest 900 units off, past a talk's reach
-  DoConnect(p, 0);
-  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
-  p.SetUserActor(0, kC1);
-  DoConnect(p, 1);
-  p.CreateActor(kC2, kAt + NiPoint3{ 900.f, 0.f, 0.f }, 0, kWhiterun);
-  p.SetUserActor(1, kC2);
-  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
-  CellLoaded(p, 0, *cell);
-  CellLoaded(p, 1, *cell);
-  p.TickCellHosts(static_cast<uint64_t>(
-    std::chrono::duration_cast<std::chrono::milliseconds>(
-      std::chrono::steady_clock::now().time_since_epoch())
-      .count()));
-  REQUIRE(p.SimulatorOf(*actor) == kC1);
-
-  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
-  const auto claim = [&](Networking::UserId user, bool want) {
-    RawMessageData raw;
-    raw.userId = user;
-    raw.unparsed = unparsed;
-    raw.unparsedLength = sizeof(unparsed);
-    ActorClaimMessage msg;
-    msg.idx = actor->GetIdx();
-    msg.claim = want;
-    msg.purpose = 4;
-    p.GetActionListener().OnActorClaim(raw, msg);
-  };
-  using Detects = std::vector<HostedActorStateMessage::PlayerDetection>;
-
-  // no report of its detection yet: refused
-  claim(1, true);
-  REQUIRE(p.SimulatorOf(*actor) == kC1);
-
-  // its host's engine sees the host's own player and not the guest: refused
-  State(p, 0, kCow, 1.f, 1.f, 1.f, 0, 0, 0, 0, 0, 0, std::nullopt,
-        Detects{ { kC1, 80 }, { kC2, -1000 } });
-  claim(1, true);
-  REQUIRE(p.SimulatorOf(*actor) == kC1);
-
-  // it sees the guest: the guest's game simulates it, the word naming it on
-  // both seats
-  State(p, 0, kCow, 1.f, 1.f, 1.f, 0, 0, 0, 0, 0, 0, std::nullopt,
-        Detects{ { kC1, 80 }, { kC2, 57 } });
-  p.Messages().clear();
-  claim(1, true);
-  REQUIRE(p.SimulatorOf(*actor) == kC2);
-  REQUIRE(p.worldState.HostOf(*actor) == &c2);
-  REQUIRE(LastHostedWord(p, 1, *actor) == "false");
-  REQUIRE(LastHostedWord(p, 0, *actor) == "true");
-
-  // the release: the host again
-  claim(1, false);
   REQUIRE(p.SimulatorOf(*actor) == kC1);
 
   DoDisconnect(p, 1);

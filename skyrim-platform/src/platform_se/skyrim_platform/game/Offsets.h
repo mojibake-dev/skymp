@@ -36,6 +36,21 @@ inline REL::Relocation<std::uintptr_t> CalculateDetection{ REL::ID(37774) };
 // the reference's AddChange with kGameOnlyExtra (TESObjectREFR.h:160), read
 // from Ghidra's listing. AE only: the SE id is unread.
 inline REL::Relocation<std::uintptr_t> RunOnceStamp{ REL::ID(37712) };
+// a crime's alarm and the reactions it hands out (by `just addr`, 1.6.1170):
+// Actor::StealAlarm (37422, 0x66f320; CommonLibSSE-NG
+// include/RE/A/Actor.h:625: the thief in rcx), the steal warning's start
+// (37556, 0x67dcc0: the owner in rcx), the crime reaction (37554, 0x67d0b0:
+// the actor in rcx, the crime or none in rdx, the criminal as the fifth
+// argument) and the crime handed to a witness's process (39557, 0x6ee750: the
+// AIProcess in rcx, the crime in rdx), read from Ghidra's decompiles. AE only:
+// the SE ids are unread.
+inline REL::Relocation<std::uintptr_t> StealAlarm{ REL::ID(37422) };
+inline REL::Relocation<std::uintptr_t> StealWarning{ REL::ID(37556) };
+inline REL::Relocation<std::uintptr_t> CrimeReaction{ REL::ID(37554) };
+inline REL::Relocation<std::uintptr_t> ReactToCrime{ REL::ID(39557) };
+// Actor::EndInterruptPackage (CommonLibSSE-NG src/RE/A/Actor.cpp:242-247,
+// RELOCATION_ID(36475, 37474)): the actor, skipDialogue
+inline REL::Relocation<std::uintptr_t> EndInterruptPackage{ REL::ID(37474) };
 // a guard's arrest-on-sight test of a target (Address Library 39748,
 // 0x70aad0 on 1.6.1170, by `just addr`): (the guard in rcx, the target in
 // rdx), a byte out, 1 for yes; it answers no for any target but the

@@ -14,10 +14,10 @@
 // SetAV row as amended), "world" a write to a form nobody owns (an everyone
 // row: a faction's relation, an actor base's essential flag), "destruction" an
 // owner's write to its reference's destruction (the destroyed flag lifted, the
-// destruction cleared), "contents" an owner's reset of a container (its
-// record rolled again); a placement's is none of them (W3: the platform never
-// batches it)
-export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "standing" | "own" | "marker" | "ai" | "world" | "destruction" | "contents" } = {
+// destruction cleared), "reset" an owner's reset of its reference (its
+// record returned to its cell's reset); a placement's is none of them (W3: the
+// platform never batches it)
+export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "standing" | "own" | "marker" | "ai" | "world" | "destruction" | "reset" } = {
   "ObjectReference.AddItem": "own",
   "ObjectReference.RemoveItem": "own",
   "ObjectReference.Enable": "ref",
@@ -46,7 +46,7 @@ export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: "ref" | "stand
   "Faction.SetReaction": "world",
   "ActorBase.SetEssential": "world",
   "ObjectReference.ClearDestruction": "destruction",
-  "ObjectReference.Reset": "contents",
+  "ObjectReference.Reset": "reset",
   "Game.TeachWord": "own",
 };
 

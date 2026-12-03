@@ -521,11 +521,11 @@ public:
   void RespawnWithDelay(bool shouldTeleport = true);
   // the deaths: every actor that is not a
   // player's, a game-file actor (an id under 0xff000000) or a server-made
-  // actor with an NPC base, keeps to the engine's
-  // reset clock: its body lies from fateDiedAt until
-  // WorldState::FateRespawnHours() later, then stands at its placement (a
-  // server-made actor at its spawn point) rolled anew (PartOne::
-  // TickFateRespawns); a unique base stays dead, the engine's rule
+  // actor with an NPC base, keeps to one clock, its cell's host's engine's
+  // (ADR-095 decision 1): its body lies until its cell's reset, which the
+  // host reports as its owner's ObjectReference.Reset on it, and then stands
+  // at its placement (a server-made actor at its spawn point) rolled anew
+  // (RespawnFated); a unique base stays dead, the engine's rule
   bool IsFateRespawned() const;
   // a summon never respawns and
   // never outlives the server that placed it; its end is its effect's own
@@ -534,7 +534,9 @@ public:
   // runtime form)
   bool IsSummon() const;
   void SetSummon();
-  void ScheduleFateRespawn();
+  // the death's game day stamped on the record (fateDiedAt), kept until the
+  // body stands again; nothing is scheduled by it
+  void StampFateDeath();
   void RespawnFated();
   // the engine's rule for a game-file base: essential never dies, protected
   // dies to a player's own hand alone; a player's or a runtime actor may

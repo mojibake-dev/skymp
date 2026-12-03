@@ -80,7 +80,6 @@ MpActor& Standing(PartOne& p, uint32_t refrId)
   if (actor->IsDead()) {
     actor->Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(refrId);
   return *actor;
 }
 
@@ -919,7 +918,6 @@ TEST_CASE("A host's change form for a body whose live row it holds is "
 
   actor.SetChangeFormRecord(std::nullopt);
   actor.Respawn(false);
-  p.worldState.fateRespawnDue.erase(kPredator);
   Leave(p, 0, kHost);
 }
 
@@ -995,7 +993,6 @@ TEST_CASE("A body's change form from the seat whose drag holds its row is "
   REQUIRE(!actor.GetChangeFormRecord().has_value());
 
   actor.Respawn(false);
-  p.worldState.fateRespawnDue.erase(kPredator);
   Leave(p, 0, kHost);
   Leave(p, 1, kOther);
 }

@@ -1638,11 +1638,6 @@ public:
   // the client leaves its engine's settle of that placement where it rests
   // (within propService.ts's FILE_SETTLE_UNITS).
   void SendPropRecord(Networking::UserId user, const MpObjectReference& prop);
-  // the deaths: the bodies whose deadline
-  // (fateDiedAt plus WorldState::FateRespawnHours()) the installed game
-  // clock has passed stand again; once a second from Tick, directly from a
-  // test with the clock it set
-  void TickFateRespawns();
   // ActorSightings, TES3MP's actor list: a
   // host's engine has a game-file actor the server holds no record of, or
   // holds elsewhere (a resident placed in its house, walked outside by its
@@ -1700,18 +1695,18 @@ public:
   static constexpr int64_t kStaleHostMs = 4'000;
   // Who hosts `cell` (hosted false while nobody; the epoch kept).
   skymp::rules::CellHost GetCellHost(uint32_t cell) const;
-  // ADR-095 decision 4: the grant epoch at which a container's record was
-  // last rolled by its cell's reset (0 for never), the once-per-grant bound
-  // of wire-rules contents' `reset`. In memory alone: a restart's next grant
-  // rolls it again, as the engine's next reset would
-  uint32_t GetContentsResetEpoch(uint32_t refrId) const
+  // ADR-095 decisions 1 and 4: the grant epoch at which a reference's
+  // record was last reset by its cell's reset (0 for never), the
+  // once-per-grant bound of wire-rules reset's `judge`. In memory alone: a
+  // restart's next grant resets it again, as the engine's next reset would
+  uint32_t GetResetEpoch(uint32_t refrId) const
   {
-    const auto it = contentsResetEpochs.find(refrId);
-    return it == contentsResetEpochs.end() ? 0 : it->second;
+    const auto it = resetEpochs.find(refrId);
+    return it == resetEpochs.end() ? 0 : it->second;
   }
-  void SetContentsResetEpoch(uint32_t refrId, uint32_t epoch)
+  void SetResetEpoch(uint32_t refrId, uint32_t epoch)
   {
-    contentsResetEpochs[refrId] = epoch;
+    resetEpochs[refrId] = epoch;
   }
   // `mp host`: how `cell`'s current
   // grant came, by the rule the lab reads the cell-host lines with
@@ -1846,7 +1841,7 @@ public:
   static MessageSerializer& GetMessageSerializerInstance();
 
 private:
-  std::unordered_map<uint32_t, uint32_t> contentsResetEpochs;
+  std::unordered_map<uint32_t, uint32_t> resetEpochs;
 
   // the hold behind OnActorSighting: `reporter`'s sighting of `refrId` in
   // `cell`, which has no host yet (ReplayHeldSightings above)
@@ -1873,7 +1868,6 @@ private:
   void TickGameTime();
   void TickFightsEverySecond();
   void TickCellHostsEverySecond();
-  void TickFateRespawnsEverySecond();
   // the release of every served sentence of a player in the world, once a
   // second
   void TickJailsEverySecond();

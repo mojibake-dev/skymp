@@ -376,7 +376,8 @@ const uint32_t& MpObjectReference::GetCount() const
   return ChangeForm().count;
 }
 
-std::chrono::system_clock::duration MpObjectReference::GetRelootTime() const
+std::optional<std::chrono::system_clock::duration>
+MpObjectReference::GetRelootTime() const
 {
   if (relootTimeOverride) {
     return *relootTimeOverride;
@@ -386,18 +387,13 @@ std::chrono::system_clock::duration MpObjectReference::GetRelootTime() const
     return *time;
   }
 
-  if (!std::strcmp(baseType.data(), "FLOR") ||
-      !std::strcmp(baseType.data(), "TREE")) {
-    return std::chrono::hours(1);
-  } else if (!std::strcmp(baseType.data(), "DOOR")) {
+  // a door's close is its own, no reset. An emptied container, a harvested
+  // flora and a taken item come back at their cell's reset alone, the
+  // host's engine's one clock (ADR-095 decision 1), never by the hour
+  if (!std::strcmp(baseType.data(), "DOOR")) {
     return std::chrono::seconds(3);
-  } else if (espm::utils::IsItem(espm::Type{ baseType.data() })) {
-    return std::chrono::hours(1);
-  } else if (!std::strcmp(baseType.data(), "CONT")) {
-    return std::chrono::hours(1);
   }
-
-  return std::chrono::hours(0);
+  return std::nullopt;
 }
 
 bool MpObjectReference::GetAnimationVariableBool(const char* name) const
@@ -2089,8 +2085,12 @@ void MpObjectReference::RequestReloot(
     return;
   }
 
-  if (!time)
+  if (!time) {
     time = GetRelootTime();
+  }
+  if (!time) {
+    return;
+  }
 
   if (!ChangeForm().nextRelootDatetime) {
     // the record keeps the moment asked for,
@@ -2205,7 +2205,9 @@ void MpObjectReference::ApplyChangeForm(const MpChangeForm& changeForm)
       }
     },
     Mode::NoRequestSave);
-  if (changeForm.nextRelootDatetime) {
+  // a moment saved for a reference with no wall-clock reloot (the hour's,
+  // before one clock) is dropped: its record returns at its cell's reset
+  if (changeForm.nextRelootDatetime && GetRelootTime()) {
     auto tp =
       std::chrono::system_clock::from_time_t(changeForm.nextRelootDatetime);
 

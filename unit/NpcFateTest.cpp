@@ -464,7 +464,6 @@ TEST_CASE("A game-file actor's death is told to every listening game as the "
   if (actor->IsDead()) {
     actor->Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator);
   p.Messages().clear();
 
   actor->Kill(nullptr);
@@ -480,19 +479,20 @@ TEST_CASE("A game-file actor's death is told to every listening game as the "
 
   // the shared world: the body stands again and leaves no deadline behind
   actor->Respawn(false);
-  p.worldState.fateRespawnDue.erase(kPredator);
   DoDisconnect(p, 0);
   p.DestroyActor(kViewer);
 }
 
 // the deaths: a game-file actor's body
-// keeps to the engine's reset clock. The death stamps the record with the
-// server's game day; the body lies, dead, until FateRespawnHours later;
-// then it stands at its placement, alive, its roll fresh and its fate sent
-// again. The clock is the test's: read it before arming, tick inside the
-// window and past it (CellHostTest's margins lesson).
-TEST_CASE("A game-file actor's body lies until the reset hours pass, then "
-          "stands at its placement rolled anew",
+// keeps to one clock, its cell's host's engine's (ADR-095 decision 1). The
+// death stamps the record with the server's game day; the body lies, dead,
+// however many days the server's clock runs, until its cell's host reports
+// the cell's reset (its owner's ObjectReference.Reset on the body, from the
+// reset pass); then it stands at its placement, alive, its roll fresh and its
+// fate sent again.
+TEST_CASE("A game-file actor's body lies however long the server's clock "
+          "runs, then stands at its placement rolled anew at its cell's "
+          "reset",
           "[NpcFate][espm]")
 {
   auto& p = GetPartOne();
@@ -501,7 +501,7 @@ TEST_CASE("A game-file actor's body lies until the reset hours pass, then "
   DoConnect(p, 0);
   p.CreateActor(kHunter, kForest, 0, kTamriel);
   p.SetUserActor(0, kHunter);
-  p.TickCellHosts(FateNowMs());
+  HostGrants(p, 0, kForestCell);
   auto& form = p.worldState.LookupFormByIdNoLoad(kPredator2);
   REQUIRE(form);
   MpActor* actor = form->AsActor();
@@ -512,7 +512,6 @@ TEST_CASE("A game-file actor's body lies until the reset hours pass, then "
   if (actor->IsDead()) {
     actor->Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator2);
 
   const auto savedClock = p.worldState.gameTime;
   float day = 100.f;
@@ -521,8 +520,6 @@ TEST_CASE("A game-file actor's body lies until the reset hours pass, then "
     t.daysPassed = day;
     return t;
   };
-  const float hours = p.worldState.FateRespawnHours();
-  REQUIRE(hours > 0.f);
 
   // the body falls away from the placement
   const auto placement = actor->GetEditorLocationalData();
@@ -532,45 +529,40 @@ TEST_CASE("A game-file actor's body lies until the reset hours pass, then "
   REQUIRE(actor->IsDead());
   REQUIRE(actor->GetChangeForm().fateDiedAt.has_value());
   REQUIRE(*actor->GetChangeForm().fateDiedAt == 100.f);
-  REQUIRE(p.worldState.fateRespawnDue.count(kPredator2) == 1);
+  REQUIRE_FALSE(actor->IsRespawning());
 
-  // inside the window: the body lies
-  day = 100.f + hours / 24.f - 0.01f;
-  p.TickFateRespawns();
+  // a year of the server's clock, ticked: the body lies
+  day = 465.f;
+  p.Tick();
   REQUIRE(actor->IsDead());
-  REQUIRE(p.worldState.fateRespawnDue.count(kPredator2) == 1);
 
-  // past it: alive at the placement, the stamp cleared, the fate sent again
-  day = 100.f + hours / 24.f + 0.01f;
+  // its cell's reset, from its host: alive at the placement, the stamp
+  // cleared, the fate sent again
+  const auto cell = p.worldState.CellOf(*actor);
+  REQUIRE(cell.has_value());
+  REQUIRE(p.GetCellHost(*cell).player == kHunter);
   p.Messages().clear();
-  p.TickFateRespawns();
+  ScriptCallMessage reset;
+  reset.epoch = p.GetCellHost(*cell).epoch;
+  reset.selfId = kPredator2;
+  reset.cls = "ObjectReference";
+  reset.fn = "Reset";
+  reset.args = { std::nullopt };
+  reset.caller = "ResetPass";
+  reset.handler = "Reset";
+  reset.latent = true;
+  RawMessageData raw;
+  raw.userId = 0;
+  p.GetActionListener().OnScriptCall(raw, reset);
   REQUIRE_FALSE(actor->IsDead());
   REQUIRE(std::abs(actor->GetPos().x - placement.pos.x) < 1.f);
   REQUIRE_FALSE(actor->GetChangeForm().fateDiedAt.has_value());
-  REQUIRE(p.worldState.fateRespawnDue.count(kPredator2) == 0);
   REQUIRE(actor->GetTemplateChain().size() >= 2);
   REQUIRE_FALSE(SentTo<ActorFateMessage>(p, 0).empty());
 
   p.worldState.gameTime = savedClock;
   DoDisconnect(p, 0);
   p.DestroyActor(kHunter);
-}
-
-// the deaths: the reset hours are the
-// master's GMST iHoursToRespawnCell (240 in Skyrim.esm, as the server
-// reads it), never the executable's compiled 72, unless the server setting
-// npcRespawnHours speaks
-TEST_CASE("The reset hours come from the master's GMST unless the server "
-          "setting speaks",
-          "[NpcFate][espm]")
-{
-  auto& p = GetPartOne();
-  const float saved = p.worldState.npcRespawnHours;
-  p.worldState.npcRespawnHours = 0.f;
-  REQUIRE(p.worldState.FateRespawnHours() == 240.f);
-  p.worldState.npcRespawnHours = 1.f;
-  REQUIRE(p.worldState.FateRespawnHours() == 1.f);
-  p.worldState.npcRespawnHours = saved;
 }
 
 // the deaths: a dead game-file actor is a
@@ -596,7 +588,6 @@ TEST_CASE("A dead game-file actor is a container to the player beside it",
   if (actor->IsDead()) {
     actor->Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator);
   auto& looter = p.worldState.GetFormAt<MpActor>(kLooter);
   looter.SetPos(actor->GetPos());
 
@@ -661,7 +652,6 @@ TEST_CASE("A dead game-file actor is a container to the player beside it",
   }
 
   actor->Respawn(false);
-  p.worldState.fateRespawnDue.erase(kPredator);
   DoDisconnect(p, 0);
   p.DestroyActor(kLooter);
 }
@@ -700,7 +690,6 @@ TEST_CASE("A take from a body drops the record's worn entry it empties, an "
   if (actor->IsDead()) {
     actor->Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator);
   auto& looter = p.worldState.GetFormAt<MpActor>(kLooter);
   looter.SetPos(actor->GetPos());
 
@@ -780,7 +769,6 @@ TEST_CASE("A take from a body drops the record's worn entry it empties, an "
   // the shared world: the body's equipment as found, the predator standing
   actor->SetEquipment(Equipment{});
   actor->Respawn(false);
-  p.worldState.fateRespawnDue.erase(kPredator);
   DoDisconnect(p, 0);
   DoDisconnect(p, 1);
   p.DestroyActor(kLooter);
@@ -834,7 +822,6 @@ TEST_CASE("A dead server-made NPC is a corpse to any player beside it, its "
   MpActor* made = form->AsActor();
   REQUIRE(made);
   REQUIRE_FALSE(made->IsCreatedAsPlayer());
-  p.worldState.fateRespawnDue.erase(kMade);
   looter.SetPos(made->GetPos() + NiPoint3{ 60.f, 0.f, 0.f });
   REQUIRE(p.worldState.HostOf(*made) == &host);
 
@@ -902,7 +889,6 @@ TEST_CASE("A dead server-made NPC is a corpse to any player beside it, its "
 
   // the shared world
   made->Respawn(false);
-  p.worldState.fateRespawnDue.erase(kMade);
   DoDisconnect(p, 1);
   p.DestroyActor(kMade);
   p.DestroyActor(kLooter);
@@ -968,9 +954,9 @@ TEST_CASE("A game-file base dies by the master's essential and protected "
 // the deaths: two
 // server-made bandits placed by the lab in Bleak Falls Temple (a 0xff id,
 // an NPC base, profileId -1) died to headshots and stood again 25 s later
-// by the players' rule, while the game-file bandit beside them lay for the
-// reset hours. A server-made actor with an NPC base is fated like a
-// game-file one: the death schedules the reset clock, no wall timer.
+// by the players' rule, while the game-file bandit beside them lay until
+// its cell's reset. A server-made actor with an NPC base is fated like a
+// game-file one: its body lies until its cell's reset, no wall timer.
 TEST_CASE("A server-made actor with an NPC base dies by the NPC rule, not "
           "the players' 25 s respawn",
           "[NpcFate][espm]")
@@ -997,17 +983,15 @@ TEST_CASE("A server-made actor with an NPC base dies by the NPC rule, not "
   REQUIRE(made->GetBaseId() == kBanditBase);
   REQUIRE_FALSE(made->IsCreatedAsPlayer());
   REQUIRE(made->IsFateRespawned());
-  p.worldState.fateRespawnDue.erase(kMade);
 
   made->Kill(nullptr);
   REQUIRE(made->IsDead());
-  // the reset clock, not the 25 s timer
-  REQUIRE(p.worldState.fateRespawnDue.count(kMade) == 1);
+  // its cell's reset, not the 25 s timer
+  REQUIRE_FALSE(made->IsRespawning());
   REQUIRE(made->GetChangeForm().fateDiedAt.has_value());
 
   // the shared world
   made->Respawn(false);
-  p.worldState.fateRespawnDue.erase(kMade);
   p.DestroyActor(kMade);
 }
 
@@ -1132,11 +1116,10 @@ TEST_CASE("A server-made NPC is fated at its placement, its fate goes ahead "
 // the ice wolf 0xff000003, disabled by the
 // console at 23:00Z, was killed at 23:01:00 and stood again enabled at
 // 23:01:25. A disabled actor is out of the world by the server's own word:
-// its death schedules no return, a body disabled while it lies waits, and
-// the enable resumes the clock (from the enable when the death left no
-// stamp, from the death otherwise).
-TEST_CASE("A disabled actor's death schedules no respawn, a body disabled "
-          "meanwhile waits, and the enable resumes the clock",
+// its death schedules no return, and neither its enable nor any number of
+// the server's hours stands it again; its cell's reset alone does.
+TEST_CASE("A disabled actor's death schedules no respawn, and neither its "
+          "enable nor the server's clock stands it",
           "[NpcFate][espm]")
 {
   auto& p = GetPartOne();
@@ -1157,7 +1140,6 @@ TEST_CASE("A disabled actor's death schedules no respawn, a body disabled "
   MpActor* made = form->AsActor();
   REQUIRE(made);
   REQUIRE(made->IsFateRespawned());
-  p.worldState.fateRespawnDue.erase(kOut);
 
   const auto savedClock = p.worldState.gameTime;
   float day = 200.f;
@@ -1166,42 +1148,29 @@ TEST_CASE("A disabled actor's death schedules no respawn, a body disabled "
     t.daysPassed = day;
     return t;
   };
-  const float hours = p.worldState.FateRespawnHours();
-  REQUIRE(hours > 0.f);
 
   // out of the world first: the death schedules nothing and stamps nothing
   made->Disable();
   REQUIRE(made->IsDisabled());
   made->Kill(nullptr);
   REQUIRE(made->IsDead());
-  REQUIRE(p.worldState.fateRespawnDue.count(kOut) == 0);
+  REQUIRE_FALSE(made->IsRespawning());
   REQUIRE_FALSE(made->GetChangeForm().fateDiedAt.has_value());
 
-  // the enable starts the clock from now
+  // back in the world: still dead, nothing scheduled
   made->Enable();
   REQUIRE_FALSE(made->IsDisabled());
-  REQUIRE(p.worldState.fateRespawnDue.count(kOut) == 1);
-  REQUIRE(made->GetChangeForm().fateDiedAt == std::optional<float>{ 200.f });
-
-  // disabled while the body lies: the sweep drops it and keeps the stamp
-  made->Disable();
-  day = 200.f + hours / 24.f + 0.01f;
-  p.TickFateRespawns();
   REQUIRE(made->IsDead());
-  REQUIRE(p.worldState.fateRespawnDue.count(kOut) == 0);
-  REQUIRE(made->GetChangeForm().fateDiedAt == std::optional<float>{ 200.f });
+  REQUIRE_FALSE(made->IsRespawning());
 
-  // back in the world past its hours: the enable puts it on the clock and
-  // the next sweep stands it
-  made->Enable();
-  REQUIRE(p.worldState.fateRespawnDue.count(kOut) == 1);
-  p.TickFateRespawns();
-  REQUIRE_FALSE(made->IsDead());
-  REQUIRE(p.worldState.fateRespawnDue.count(kOut) == 0);
+  // a year of the server's clock, ticked: the body lies
+  day = 565.f;
+  p.Tick();
+  REQUIRE(made->IsDead());
 
   // the shared world
   p.worldState.gameTime = savedClock;
-  p.worldState.fateRespawnDue.erase(kOut);
+  made->Respawn(false);
   p.DestroyActor(kOut);
 }
 
@@ -1254,7 +1223,6 @@ TEST_CASE("A hosted game-file actor's swing lands with the weapon its "
   if (predator.IsDead()) {
     predator.Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator);
   predator.SetPos(kForest + NiPoint3{ 100.f, 0.f, 0.f });
   HostGrants(p, 0, kForestCell);
   auto& host = p.worldState.GetFormAt<MpActor>(kHost);
@@ -1393,7 +1361,6 @@ TEST_CASE("A hosted actor's worn set loses what its host took off and "
   if (predator.IsDead()) {
     predator.Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator);
   predator.SetPos(kForest + NiPoint3{ 100.f, 0.f, 0.f });
   HostGrants(p, 0, kForestCell);
   REQUIRE(p.worldState.HostOf(predator) ==
@@ -1491,7 +1458,6 @@ TEST_CASE("An NPC's worn set stays inside its inventory: any removal drops "
   if (actor->IsDead()) {
     actor->Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator);
   actor->Kill(nullptr);
   REQUIRE(actor->IsDead());
 
@@ -1530,7 +1496,6 @@ TEST_CASE("An NPC's worn set stays inside its inventory: any removal drops "
   actor->RemoveItem(kHideHelmet,
                     actor->GetInventory().GetItemCount(kHideHelmet), nullptr);
   actor->Respawn(false);
-  p.worldState.fateRespawnDue.erase(kPredator);
   DoDisconnect(p, 0);
   p.DestroyActor(kVisitor);
 }
@@ -1584,7 +1549,6 @@ TEST_CASE("A removal the server makes from an NPC sends its fate again to "
   if (predator.IsDead()) {
     predator.Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator);
   // the premise: the predator is fated, as its create words to both games
   // fate it (onActorSubscribe); rolled here if this world has not yet
   if (!predator.GetFateLevel().has_value()) {
@@ -1877,7 +1841,6 @@ TEST_CASE("A removal the server makes from an NPC sends its fate again to "
   REQUIRE(made);
   REQUIRE_FALSE(made->IsEspmForm());
   REQUIRE_FALSE(made->IsCreatedAsPlayer());
-  p.worldState.fateRespawnDue.erase(kMade);
   REQUIRE(p.worldState.HostOf(*made) == &host);
   made->AddItem(kHideHelmet, 1);
   const uint32_t madeHelmets = made->GetInventory().GetItemCount(kHideHelmet);
@@ -1906,7 +1869,6 @@ TEST_CASE("A removal the server makes from an NPC sends its fate again to "
   // one process, unit/CMakeLists.txt): each piece laid in again, then taken
   // out by no word of the server's
   predator.Respawn(false);
-  p.worldState.fateRespawnDue.erase(kPredator);
   predator.AddItem(kHideHelmet, 1);
   predator.AddItem(kHideBoots, 1);
   predator.RemoveAllItems();
@@ -1987,7 +1949,6 @@ TEST_CASE("A reanimate's accepted hit hands the body to the caster's seat "
   if (body.IsDead()) {
     body.Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator);
   body.SetPos(kForest + NiPoint3{ 100.f, 0.f, 0.f });
   HostGrants(p, 0, kForestCell);
   // the caster's game has the cell loaded too, as its client reports it: a
@@ -3048,7 +3009,6 @@ TEST_CASE("A reanimate's accepted hit hands the body to the caster's seat "
   // deadline, the fight a hit may have begun forgotten, the players gone
   p.ReleaseAnyClaim(body);
   body.Respawn(false);
-  p.worldState.fateRespawnDue.erase(kPredator);
   p.GetFights().forget(kCaster);
   p.GetFights().forget(kHost);
   DoDisconnect(p, 0);
@@ -3135,7 +3095,6 @@ TEST_CASE("A full thrall (Dead Thrall) dies at its commander's disconnect, "
   MpActor* bodyPtr = form->AsActor();
   REQUIRE(bodyPtr);
   MpActor& body = *bodyPtr;
-  p.worldState.fateRespawnDue.erase(kBody);
   auto& host = p.worldState.GetFormAt<MpActor>(kHost);
   auto& caster = p.worldState.GetFormAt<MpActor>(kCaster);
   REQUIRE(p.worldState.CellOf(body) == kForestCell);
@@ -3442,7 +3401,6 @@ TEST_CASE("A full thrall (Dead Thrall) dies at its commander's disconnect, "
   // have begun forgotten, the players gone
   p.ReleaseAnyClaim(body);
   body.Respawn(false);
-  p.worldState.fateRespawnDue.erase(kBody);
   p.GetFights().forget(kCaster);
   p.GetFights().forget(kHost);
   DoDisconnect(p, 0);
@@ -3585,7 +3543,6 @@ TEST_CASE("A protected base's thrall ends at its commander's report of the "
   // fight a hit may have begun forgotten, the players gone
   p.ReleaseAnyClaim(body);
   body.Respawn(false);
-  p.worldState.fateRespawnDue.erase(kJenassa);
   p.GetFights().forget(kCaster);
   p.GetFights().forget(kHost);
   DoDisconnect(p, 0);
@@ -3663,7 +3620,6 @@ TEST_CASE("A full thrall's look is the record's for the record's whole "
   MpActor* thrallPtr = form->AsActor();
   REQUIRE(thrallPtr);
   MpActor& thrall = *thrallPtr;
-  p.worldState.fateRespawnDue.erase(kThrall);
   auto& host = p.worldState.GetFormAt<MpActor>(kHost);
   auto& caster = p.worldState.GetFormAt<MpActor>(kCaster);
   REQUIRE(p.worldState.HostOf(thrall) == &host);
@@ -3791,7 +3747,6 @@ TEST_CASE("A full thrall's look is the record's for the record's whole "
   // the shared world
   p.ReleaseAnyClaim(thrall);
   thrall.Respawn(false);
-  p.worldState.fateRespawnDue.erase(kThrall);
   p.GetFights().forget(kCaster);
   p.GetFights().forget(kHost);
   DoDisconnect(p, 0);
@@ -3849,7 +3804,6 @@ TEST_CASE("At a restart every thrall's record dies by the server's word, a "
     saved.runningEffects = std::vector<RunningEffect>{ state };
     p.worldState.LoadChangeForm(saved, p.CreateFormCallbacks());
     p.worldState.LoadDeferredActors();
-    p.worldState.fateRespawnDue.erase(kThrall);
     return p.worldState.GetFormAt<MpActor>(kThrall);
   };
 
@@ -3906,7 +3860,6 @@ TEST_CASE("At a restart every thrall's record dies by the server's word, a "
   // the shared world
   auto& thrall = p.worldState.GetFormAt<MpActor>(kThrall);
   thrall.Respawn(false);
-  p.worldState.fateRespawnDue.erase(kThrall);
   p.DestroyActor(kThrall);
 }
 
@@ -3968,7 +3921,6 @@ TEST_CASE("After a restart a full thrall's record still names its caster "
   LogCapture log;
   p.worldState.LoadChangeForm(reread, p.CreateFormCallbacks());
   p.worldState.LoadDeferredActors();
-  p.worldState.fateRespawnDue.erase(kThrall);
   auto& thrall = p.worldState.GetFormAt<MpActor>(kThrall);
   REQUIRE_FALSE(thrall.IsDead());
   REQUIRE(thrall.GetReanimateCaster().caster == kCaster);
@@ -4013,7 +3965,6 @@ TEST_CASE("After a restart a full thrall's record still names its caster "
   // the shared world
   p.ReleaseAnyClaim(thrall);
   thrall.Respawn(false);
-  p.worldState.fateRespawnDue.erase(kThrall);
   DoDisconnect(p, 0);
   DoDisconnect(p, 1);
   p.DestroyActor(kOther);
@@ -4078,7 +4029,6 @@ TEST_CASE("A placed-dead body ignores its host's live sample until the "
   REQUIRE(body.IsDead());
   REQUIRE(body.IsPlacedDead());
   REQUIRE_FALSE(body.IsRespawning());
-  REQUIRE(p.worldState.fateRespawnDue.count(kFloorBody) == 0);
   REQUIRE(body.GetChangeForm().actorValues.healthPercentage == 0.f);
   REQUIRE(liveWords() == 0);
 
@@ -4126,13 +4076,11 @@ TEST_CASE("A placed-dead body ignores its host's live sample until the "
   State(p, 0, kFloorBody, 0.9f);
   REQUIRE_FALSE(body.IsDead());
   REQUIRE_FALSE(body.GetChangeForm().fateDiedAt.has_value());
-  REQUIRE(p.worldState.fateRespawnDue.count(kFloorBody) == 0);
 
   // its next death is still the placement's: no clock stands it again
   body.Kill(nullptr);
   REQUIRE(body.IsDead());
   REQUIRE_FALSE(body.IsRespawning());
-  REQUIRE(p.worldState.fateRespawnDue.count(kFloorBody) == 0);
 
   p.GetFights().forget(kHost);
   DoDisconnect(p, 0);
@@ -4819,7 +4767,6 @@ TEST_CASE("A living NPC's own items move by the game that simulates it, by "
   if (npc.IsDead()) {
     npc.Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(kPredator);
   npc.SetPos(kForest + NiPoint3{ 100.f, 0.f, 0.f });
   HostGrants(p, 0, kForestCell);
   auto& host = p.worldState.GetFormAt<MpActor>(kHost);

@@ -1,0 +1,350 @@
+#include "ActionListener.h"
+#include "Messages.h"
+#include "MpChangeForms.h"
+#include "SpSnippet.h"
+#include "TestUtils.hpp"
+#include "wire_bridge_cxx/rules.h"
+#include <algorithm>
+#include <catch2/catch_all.hpp>
+#include <chrono>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
+
+PartOne& GetPartOne();
+
+// A reference at its cell's reset (ADR-095 decisions 1 and 4), one clock: the
+// cell's host's engine resets the reference on its own game and reports it as
+// its owner's ObjectReference.Reset on it (the one script channel, ADR-068);
+// the server returns its record to the reset, once per grant: a container
+// whose base respawns rolled again from the base's lists (R0) and heard by
+// every game that watches it, a dead NPC stood at its placement, a taken item
+// back, a script record dropped. The chest is LockTest's: Bleak Falls Temple
+// 0x371de's bandit chest 0x371e9 (TreasBanditChest 0x3ac21, whose DATA flags
+// hold kRespawn). The players stand by it.
+namespace {
+using Arg = std::optional<
+  std::variant<bool, double, std::string, SpSnippetObjectArgument>>;
+
+constexpr uint32_t kHostActor = 0xff000e71;
+constexpr uint32_t kGuestActor = 0xff000e72;
+constexpr uint32_t kTemple = 0x371de;
+constexpr uint32_t kBanditChest = 0x371e9;
+// the temple's bandit (ObjectAnimationOwnerTest's) and its pillar lever, a
+// scripted reference
+constexpr uint32_t kBandit = 0x39fe1;
+constexpr uint32_t kLever = 0xaa8c3;
+// PartOne_ActivateTest's: a torch on a table in its interior, and Whiterun's
+// purple mountain flower and main gate in the exterior cell beside them
+constexpr uint32_t kTorchCell = 0x56c1b;
+constexpr uint32_t kTorch = 0x671a8;
+constexpr uint32_t kWhiterunCell = 0x1a26f;
+constexpr uint32_t kFlower = 0x0100122a;
+constexpr uint32_t kGate = 0x1b1f3;
+
+// the server's log lines while it lives, the debug ones too (AiVariablesTest's
+// idiom), so a failed case shows what the reset judged
+struct LogCapture
+{
+  std::shared_ptr<spdlog::logger> old = spdlog::default_logger();
+  std::ostringstream oss;
+  LogCapture()
+  {
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(oss);
+    auto logger =
+      std::make_shared<spdlog::logger>("reference-reset-test", sink);
+    logger->set_pattern("%v");
+    logger->set_level(spdlog::level::debug);
+    spdlog::set_default_logger(logger);
+  }
+  ~LogCapture() { spdlog::set_default_logger(old); }
+  std::string Text() const { return oss.str(); }
+};
+
+uint64_t NowMs()
+{
+  return static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count());
+}
+
+void Loaded(PartOne& p, Networking::UserId user, uint32_t cell, bool loaded)
+{
+  RawMessageData raw;
+  raw.userId = user;
+  CellLoadedMessage msg;
+  msg.cell = cell;
+  msg.loaded = loaded;
+  p.GetActionListener().OnCellLoaded(raw, msg);
+}
+
+// the host (user 0) and the guest (user 1) by `near` (the chest by default),
+// the host hosting `cell` and both games reporting it loaded; returns the
+// grant's epoch
+uint32_t Enter(PartOne& p, uint32_t cell = kTemple,
+               uint32_t near = kBanditChest)
+{
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(near);
+  const NiPoint3 by = chest.GetPos() + NiPoint3{ 100.f, 0.f, 0.f };
+  DoConnect(p, 0);
+  p.CreateActor(kHostActor, by, 0, cell);
+  p.SetUserActor(0, kHostActor);
+  DoConnect(p, 1);
+  p.CreateActor(kGuestActor, by, 0, cell);
+  p.SetUserActor(1, kGuestActor);
+  for (uint32_t id : { kHostActor, kGuestActor }) {
+    auto& actor = p.worldState.GetFormAt<MpActor>(id);
+    actor.SetPos(by);
+    actor.ForceSubscriptionsUpdate();
+  }
+  const auto past = NowMs() + skymp::rules::host_grace_ms() + 2'000;
+  p.TickCellHosts(past);
+  Loaded(p, 0, cell, true);
+  p.TickCellHosts(past);
+  Loaded(p, 1, cell, true);
+  REQUIRE(p.GetCellHost(cell).hosted);
+  REQUIRE(p.GetCellHost(cell).player == kHostActor);
+  REQUIRE(chest.GetActorListeners().size() >= 2);
+  p.Messages().clear();
+  return p.GetCellHost(cell).epoch;
+}
+
+void Leave(PartOne& p)
+{
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kHostActor);
+  p.DestroyActor(kGuestActor);
+}
+
+// `user`'s game reports its engine's reset of `self` (the chest by default):
+// the owner's ObjectReference.Reset on it, from the reset pass
+void Reset(PartOne& p, Networking::UserId user, uint32_t epoch,
+           uint32_t self = kBanditChest)
+{
+  ScriptCallMessage msg;
+  msg.epoch = epoch;
+  msg.selfId = self;
+  msg.cls = "ObjectReference";
+  msg.fn = "Reset";
+  msg.args = { Arg{} };
+  msg.caller = "ResetPass";
+  msg.handler = "Reset";
+  msg.latent = true;
+  RawMessageData raw;
+  raw.userId = user;
+  p.GetActionListener().OnScriptCall(raw, msg);
+}
+
+// the chest rolled from its base's lists, then emptied by a player's take.
+// Each list's chance of none is off (PartOne_ActivateTest's idiom): a roll of
+// the chest's lists can come up empty, and the cases read what a roll gives
+MpObjectReference& Looted(PartOne& p)
+{
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBanditChest);
+  chest.SetChanceNoneOverride(0);
+  chest.RelootContainer();
+  REQUIRE_FALSE(chest.GetInventory().IsEmpty());
+  chest.RemoveAllItems();
+  REQUIRE(chest.GetInventory().IsEmpty());
+  return chest;
+}
+}
+
+TEST_CASE("The cell's host's Reset of the emptied bandit chest rolls its "
+          "record again from its base's lists",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p);
+  auto& chest = Looted(p);
+  // the take asks no wall-clock reloot (ADR-095 decision 1): the cell's reset
+  // alone refills it
+  REQUIRE(chest.GetNextRelootMoment() == nullptr);
+
+  {
+    CAPTURE(chest.IsOpen(), p.GetResetEpoch(kBanditChest), epoch);
+    LogCapture log;
+    Reset(p, 0, epoch);
+    INFO(log.Text());
+    REQUIRE_FALSE(chest.GetInventory().IsEmpty());
+  }
+  // the reset's roll stands for the hour's: no second roll on top of it
+  REQUIRE(chest.GetNextRelootMoment() == nullptr);
+
+  // a second report in the same grant rolls nothing: the bound against a
+  // host rolling the same loot again and again
+  chest.RemoveAllItems();
+  REQUIRE(chest.GetInventory().IsEmpty());
+  Reset(p, 0, epoch);
+  REQUIRE(chest.GetInventory().IsEmpty());
+
+  Leave(p);
+}
+
+TEST_CASE("Every game that watches the chest is sent its rolled contents",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p);
+  auto& chest = Looted(p);
+  p.Messages().clear();
+
+  Reset(p, 0, epoch);
+  REQUIRE_FALSE(chest.GetInventory().IsEmpty());
+  const std::string rows = chest.GetInventory().ToJson().dump();
+  for (const Networking::UserId user :
+       { Networking::UserId{ 0 }, Networking::UserId{ 1 } }) {
+    const auto it = std::find_if(
+      p.Messages().begin(), p.Messages().end(), [&](PartOne::Message& m) {
+        return m.userId == user && m.j["t"] == MsgType::UpdateProperty &&
+          m.j["idx"] == chest.GetIdx() && m.j["propName"] == "inventory";
+      });
+    REQUIRE(it != p.Messages().end());
+    REQUIRE(it->j["dataDump"] == rows);
+  }
+
+  Leave(p);
+}
+
+TEST_CASE("A container whose base does not respawn is not rolled again, and "
+          "one that does is rolled again once per grant",
+          "[ReferenceReset]")
+{
+  // 0 reset, 1 reset at this grant already, 2 nothing its cell's reset
+  // returns (a base that does not respawn)
+  skymp::rules::ResetHeld held{};
+  REQUIRE(skymp::rules::reference_reset(held, 0, 3).verdict == 2);
+  held.respawning_container = true;
+  const auto rolled = skymp::rules::reference_reset(held, 0, 3);
+  REQUIRE(rolled.verdict == 0);
+  REQUIRE(rolled.roll);
+  REQUIRE(skymp::rules::reference_reset(held, 3, 3).verdict == 1);
+  REQUIRE(skymp::rules::reference_reset(held, 3, 4).verdict == 0);
+}
+
+// ADR-095 decision 1, one clock: the host's engine's. A dead NPC stands again
+// only by its cell's reset, the host's ObjectReference.Reset on it ending the
+// record's death; the server schedules nothing of its own
+TEST_CASE("The cell's host's Reset of a dead actor ends its death as the "
+          "host's write; a guest's changes nothing",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  p.worldState.npcSettings["Skyrim.esm"].spawnInInterior = true;
+  p.worldState.npcEnabled = true;
+  const uint32_t epoch = Enter(p);
+  auto& bandit = p.worldState.GetFormAt<MpActor>(kBandit);
+  if (bandit.IsDead()) {
+    bandit.Respawn(false);
+  }
+  bandit.Kill(nullptr);
+  REQUIRE(bandit.IsDead());
+
+  // the guest's word is no owner's: the body lies
+  Reset(p, 1, epoch, kBandit);
+  REQUIRE(bandit.IsDead());
+
+  // the host's: alive, the death's day cleared
+  Reset(p, 0, epoch, kBandit);
+  REQUIRE_FALSE(bandit.IsDead());
+  REQUIRE_FALSE(bandit.GetChangeForm().fateDiedAt.has_value());
+
+  Leave(p);
+}
+
+TEST_CASE("A dead NPC is never stood up by the server's own clock",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  p.worldState.npcSettings["Skyrim.esm"].spawnInInterior = true;
+  p.worldState.npcEnabled = true;
+  Enter(p);
+  auto& bandit = p.worldState.GetFormAt<MpActor>(kBandit);
+  if (bandit.IsDead()) {
+    bandit.Respawn(false);
+  }
+  bandit.Kill(nullptr);
+  REQUIRE(bandit.IsDead());
+  // the death's day is kept, and no respawn waits on it
+  REQUIRE(bandit.GetChangeForm().fateDiedAt.has_value());
+  REQUIRE_FALSE(bandit.IsRespawning());
+
+  Leave(p);
+}
+
+TEST_CASE("The cell's host's Reset of a reference drops its script-state "
+          "record",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p);
+  auto& lever = p.worldState.GetFormAt<MpObjectReference>(kLever);
+  ScriptStateRecord record;
+  record.epoch = epoch;
+  record.fnv1a = 0x1234;
+  record.seq = 1;
+  lever.SetScriptState(record);
+  REQUIRE(lever.GetScriptState().has_value());
+
+  Reset(p, 1, epoch, kLever);
+  REQUIRE(lever.GetScriptState().has_value());
+
+  // its next grant replays nothing from before the reset
+  Reset(p, 0, epoch, kLever);
+  REQUIRE_FALSE(lever.GetScriptState().has_value());
+
+  Leave(p);
+}
+
+TEST_CASE("An emptied container, a taken item and a harvested flora are "
+          "never brought back by the hour",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBanditChest);
+  auto& torch = p.worldState.GetFormAt<MpObjectReference>(kTorch);
+  auto& flower = p.worldState.GetFormAt<MpObjectReference>(kFlower);
+  for (MpObjectReference* ref : { &chest, &torch, &flower }) {
+    ref->RequestReloot();
+    REQUIRE(ref->GetNextRelootMoment() == nullptr);
+  }
+  // a door's close is no reset: its three seconds stay
+  auto& gate = p.worldState.GetFormAt<MpObjectReference>(kGate);
+  gate.RequestReloot();
+  REQUIRE(gate.GetNextRelootMoment() != nullptr);
+  gate.DoReloot();
+}
+
+TEST_CASE("The cell's host's Reset of a taken item puts it back",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p, kTorchCell, kTorch);
+  auto& torch = p.worldState.GetFormAt<MpObjectReference>(kTorch);
+  torch.SetHarvested(true);
+
+  Reset(p, 1, epoch, kTorch);
+  REQUIRE(torch.IsHarvested());
+
+  Reset(p, 0, epoch, kTorch);
+  REQUIRE_FALSE(torch.IsHarvested());
+
+  Leave(p);
+}
+
+TEST_CASE("A player's death still respawns the player after the server's "
+          "delay",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  auto& host = p.worldState.GetFormAt<MpActor>(kHostActor);
+  host.Kill(nullptr);
+  REQUIRE(host.IsDead());
+  // the gamemode's respawn, not a cell's reset
+  REQUIRE(host.IsRespawning());
+
+  Leave(p);
+}

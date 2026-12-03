@@ -92,7 +92,6 @@ MpActor& Standing(PartOne& p, uint32_t refrId)
   if (actor->IsDead()) {
     actor->Respawn(false);
   }
-  p.worldState.fateRespawnDue.erase(refrId);
   return *actor;
 }
 

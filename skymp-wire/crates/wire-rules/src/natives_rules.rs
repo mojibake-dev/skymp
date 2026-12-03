@@ -1278,10 +1278,10 @@ pub fn ts_source(generated: &Generated) -> String {
     out.push_str("// SetAV row as amended), \"world\" a write to a form nobody owns (an everyone\n");
     out.push_str("// row: a faction's relation, an actor base's essential flag), \"destruction\" an\n");
     out.push_str("// owner's write to its reference's destruction (the destroyed flag lifted, the\n");
-    out.push_str("// destruction cleared), \"contents\" an owner's reset of a container (its\n");
-    out.push_str("// record rolled again); a placement's is none of them (W3: the platform never\n");
-    out.push_str("// batches it)\n");
-    out.push_str("export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: \"ref\" | \"standing\" | \"own\" | \"marker\" | \"ai\" | \"world\" | \"destruction\" | \"contents\" } = {\n");
+    out.push_str("// destruction cleared), \"reset\" an owner's reset of its reference (its\n");
+    out.push_str("// record returned to its cell's reset); a placement's is none of them (W3: the\n");
+    out.push_str("// platform never batches it)\n");
+    out.push_str("export const NATIVE_RECORD_FAMILIES: { readonly [native: string]: \"ref\" | \"standing\" | \"own\" | \"marker\" | \"ai\" | \"world\" | \"destruction\" | \"reset\" } = {\n");
     for row in &rows {
         let family = match row.keep {
             Keep::Record(RecordKind::RefState) => "ref",
@@ -1291,7 +1291,7 @@ pub fn ts_source(generated: &Generated) -> String {
             Keep::Record(RecordKind::AiVariables) => "ai",
             Keep::Record(RecordKind::WorldForm) => "world",
             Keep::Record(RecordKind::Destruction) => "destruction",
-            Keep::Record(RecordKind::Contents) => "contents",
+            Keep::Record(RecordKind::Reset) => "reset",
             Keep::Record(RecordKind::Placement) | Keep::Nothing | Keep::Last | Keep::Evidence | Keep::Variable | Keep::Look(_) => continue,
         };
         out.push_str(&format!("  {}: {},\n", ts_text(&format!("{}.{}", row.cls, row.func)), ts_text(family)));
@@ -1824,7 +1824,7 @@ mod tests {
             ("Faction", &["SetAlly", "SetEnemy", "SetReaction"][..], "world"),
             ("ActorBase", &["SetEssential"][..], "world"),
             ("ObjectReference", &["SetDestroyed", "ClearDestruction"][..], "destruction"),
-            ("ObjectReference", &["Reset"][..], "contents"),
+            ("ObjectReference", &["Reset"][..], "reset"),
             ("Game", &["TeachWord"][..], "own"),
         ] {
             families.extend(funcs.iter().map(|f| format!("\"{cls}.{f}\": \"{family}\"")));

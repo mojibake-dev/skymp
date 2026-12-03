@@ -249,13 +249,6 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
     if (serverSettings.find("cellFollow") != serverSettings.end()) {
       partOne->SetFollowEnabled(serverSettings.at("cellFollow").get<bool>());
     }
-    // the deaths: the hours a game-file
-    // actor's body lies before its respawn; unset, the engine's
-    // iHoursToRespawnCell (WorldState::FateRespawnHours)
-    if (serverSettings.find("npcRespawnHours") != serverSettings.end()) {
-      partOne->worldState.npcRespawnHours =
-        serverSettings.at("npcRespawnHours").get<float>();
-    }
     // ADR-048's B: a host's checked death
     // report for a game-file actor; false restores A (the server's number
     // alone kills)

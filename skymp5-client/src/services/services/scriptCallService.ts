@@ -299,7 +299,7 @@ export class ScriptCallService extends ClientListener {
     // it, E_SCRIPTCALL_ROW), and its ref state is its seat's own (ADR-068
     // decision 6; a recorded disable of a player's actor would end its next
     // login, PartOne::SetUserActor)
-    private noteRecord(call: ScriptCall, family: "ref" | "standing" | "own" | "marker" | "ai" | "world" | "destruction" | "contents") {
+    private noteRecord(call: ScriptCall, family: "ref" | "standing" | "own" | "marker" | "ai" | "world" | "destruction" | "reset") {
         // ADR-062's SetAV row as amended: SetActorValue is a record row for
         // an NPC's AI variables alone; any other actor value stays here
         if (family === "ai" && aiVariableSlot(call.args[0]) === undefined) {
@@ -453,7 +453,7 @@ export class ScriptCallService extends ClientListener {
     // two of its inventory), by the table's spelling: the generated table's
     // keep column (ADR-073 step 4's S4, nativeRows.generated.ts), never
     // a list of names here
-    private static recordFamily(call: ScriptCall): "ref" | "standing" | "own" | "marker" | "ai" | "world" | "destruction" | "contents" | undefined {
+    private static recordFamily(call: ScriptCall): "ref" | "standing" | "own" | "marker" | "ai" | "world" | "destruction" | "reset" | undefined {
         const native = `${call.cls}.${call.fn}`;
         return Object.prototype.hasOwnProperty.call(NATIVE_RECORD_FAMILIES, native) ? NATIVE_RECORD_FAMILIES[native] : undefined;
     }
@@ -461,7 +461,7 @@ export class ScriptCallService extends ClientListener {
     // the piece of state a record row's call sets (noteRecord's key with its
     // self); undefined for ModFactionRank, a step that is never folded. A
     // quest marker's is the marker itself (S6: the frame's last call wins)
-    private static recordSlot(call: ScriptCall, family: "ref" | "standing" | "own" | "marker" | "ai" | "world" | "destruction" | "contents"): string | undefined {
+    private static recordSlot(call: ScriptCall, family: "ref" | "standing" | "own" | "marker" | "ai" | "world" | "destruction" | "reset"): string | undefined {
         if (family === "ref" || family === "marker") {
             return family;
         }

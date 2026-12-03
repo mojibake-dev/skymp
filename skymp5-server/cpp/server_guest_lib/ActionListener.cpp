@@ -1096,8 +1096,14 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
   } else if (kind == 3) {
     // a force-greet has no reach: the claimant's engine runs the actor's
     // ForceGreet package, which walks it up to the claimant's player. Its
-    // package must be the one the actor's host reports running (R2)
-    if (actor->GetHostedPackage() != package) {
+    // package must be the one the actor's host reports running (R2). The
+    // host's own claim, sent at its engine's force-greet start, is that
+    // report: its last state may still name the package before, and the
+    // claim records the new one. Held, it refuses another player's claim on
+    // the actor while it greets (ADR-063: one owner)
+    if (partOne.SimulatorOf(*actor) == myActor->GetFormId()) {
+      actor->SetHostedState(actor->GetHostedCombatTarget(), package);
+    } else if (actor->GetHostedPackage() != package) {
       refuse("E_CLAIM_PACKAGE",
              fmt::format("it names package {:x}, its host reports {:x}",
                          package, actor->GetHostedPackage()));

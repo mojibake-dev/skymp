@@ -314,7 +314,11 @@ TEST_CASE("A melee hit on a player from beyond reach does nothing", "[Hit]")
     return victim.GetChangeForm().actorValues.healthPercentage < 1.f;
   };
 
-  REQUIRE(hitFrom(target, { 0, 400, 0 }));
+  // inside the iron sword's edge and one report's slack (about 297 to 319
+  // by the race's height), then past it, then past the two actors' slack
+  // the bound held before
+  REQUIRE(hitFrom(target, { 0, 250, 0 }));
+  REQUIRE(!hitFrom(target, { 0, 370, 0 }));
   REQUIRE(!hitFrom(target, { 0, 500, 0 }));
   REQUIRE(!hitFrom(target, { 0, 2000, 0 }));
   // an actor no user plays is judged by the same reach (ADR-093 item 6)

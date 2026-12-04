@@ -1,8 +1,9 @@
-import { ObjectReference, Actor, Game, FormType, TextureSet, NetImmerse } from "skyrimPlatform";
+import { ObjectReference, Actor, Game, FormType, TextureSet, NetImmerse, getActivateParents } from "skyrimPlatform";
 import { Inventory, applyInventory } from "../sync/inventory";
 import { FormTypeEx } from "../extensions/formTypeEx";
 import { logError, logLab, logTrace } from "../logging";
 import { bookHeld } from "../sync/bookHold";
+import { activateParentsOf, parentToOpenWith } from "../sync/parentOnly";
 import { SetNodeScaleEntry, SetNodeTextureSetEntry } from "src/services/messages/createActorMessage";
 
 // For 0xff000000+ used from FormView
@@ -42,22 +43,27 @@ export class ModelApplyUtils {
       }
     }
 
-    // See also objectReferenceEx.ts
-    const caveGSecretDoor01 = 0x6f703;
-
-    // TODO: add more activators to support more cells
-    const parentActivatorId = 0x460ca;
-
-    if (refr.getBaseObject()?.getFormID() === caveGSecretDoor01) {
-      const openOrOpening = [1, 2].includes(refr.getOpenState());
-      if (openOrOpening) {
-        if (!isOpen) {
-          refr.activate(ObjectReference.from(Game.getForm(parentActivatorId)), false);
-        }
-      }
-      if (!openOrOpening) {
-        if (isOpen) {
-          refr.activate(ObjectReference.from(Game.getForm(parentActivatorId)), false);
+    // ADR-062: a door the engine lets only its activation parents activate
+    // (src/sync/parentOnly.ts) is not moved by SetOpen above, which activates
+    // it with no activator. It is activated with one of its own parents, as
+    // this game's engine holds them, for default processing only: the engine's
+    // own open of it, with no OnActivate and no activation event, so this
+    // game reports nothing back for the server's own state
+    const refrId = refr.getFormID();
+    const link = activateParentsOf(refrId, getActivateParents, (line) => logError("ModelApplyUtils", line));
+    const parent = parentToOpenWith(link, refr.getOpenState(), isOpen);
+    if (parent !== null) {
+      const activator = ObjectReference.from(Game.getFormEx(parent));
+      if (activator) {
+        refr.activate(activator, true);
+        // said once per state the server sets: an activation the engine
+        // refused is tried again at the next apply, not said again
+        if (ModelApplyUtils.parentOpenSaid.get(refrId) !== isOpen) {
+          if (ModelApplyUtils.parentOpenSaid.size > ModelApplyUtils.lidStateMax) {
+            ModelApplyUtils.parentOpenSaid.clear();
+          }
+          ModelApplyUtils.parentOpenSaid.set(refrId, isOpen);
+          logLab("verb:traps", `door ${refrId.toString(16)}: parent-only, activated with its parent ${parent.toString(16)} for the server's isOpen ${isOpen}`);
         }
       }
     }
@@ -117,6 +123,8 @@ export class ModelApplyUtils {
   // the isOpen last applied per container reference (the lid's animation
   // plays on a change alone)
   private static lidState = new Map<number, boolean>();
+  // the server's isOpen each parent-only door was last activated for, bounded as lidState is
+  private static parentOpenSaid = new Map<number, boolean>();
   private static readonly lidStateMax = 4096;
 
   static applyModelIsHarvested(refr: ObjectReference, isHarvested: boolean, isDisabled = false) {

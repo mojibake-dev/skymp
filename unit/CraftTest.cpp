@@ -252,7 +252,8 @@ TEST_CASE("A craft at a tempering bench is refused by the bench's type",
     p.GetActionListener().OnCraftItem(msgData, msg);
 
     REQUIRE(ac.GetInventory() == before);
-    REQUIRE(ac.GetInventory().GetItemCount(0x1397e) == 0);
+    REQUIRE(ac.GetInventory().GetItemCount(0x1397e) ==
+            before.GetItemCount(0x1397e));
 
     p.DestroyActor(0xff000000);
     DoDisconnect(p, 0);

@@ -187,3 +187,18 @@ TEST_CASE("DLC Hearthfires recipes are working", "[Craft][espm]")
   REQUIRE(form.size() > 0);
   REQUIRE(form[0].rec->GetId() == 0x0200306d);
 }
+
+TEST_CASE("A tempering recipe's items match by its inputs and output alone: "
+          "the bench in hand, not the recipe's keyword, makes it a temper",
+          "[Craft][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto craftService = p.GetActionListener().GetCraftService();
+
+  // TemperWeaponIronDagger 0xadb7e: one iron ingot 0x5ace4 for the iron
+  // dagger 0x1397e, its bench keyword the sharpening wheel's (its BNAM)
+  auto recipe = p.GetEspm().GetBrowser().LookupById(0xadb7e);
+  REQUIRE(recipe.rec);
+  REQUIRE(craftService->RecipeItemsMatch(
+    recipe, Inventory().AddItem(0x5ace4, 1), 0x1397e));
+}

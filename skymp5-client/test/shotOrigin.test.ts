@@ -87,3 +87,93 @@ test("each bow shot of the player's says its origin, its source and the player's
     "[verb:marksman] shot of 1397d from the launch at (130, 240, 150), 112 units from the player at (100, 200, 50)",
   ]);
 });
+
+// the frame the shot's origin is in: the worldspace the player stands in outdoors, the interior cell indoors, read on
+// the game the shot leaves (the server measures the origin only against a recorded place in that frame)
+const shotFrom = (player: object) => {
+  const on: Record<string, ((e: any) => void)[]> = {};
+  const sent: any[] = [];
+  const controller: any = {
+    on: (name: string, cb: (e: any) => void) => (on[name] = on[name] ?? []).push(cb),
+    once: () => undefined,
+    emitter: {
+      on: () => undefined,
+      emit: (name: string, e: any) => (name === "sendMessageWithRefrId" ? sent.push(e.message) : undefined),
+    },
+    lookupListener: () => anything,
+  };
+  const sp: any = new Proxy({ Game: { getPlayer: () => player } }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
+  new PlayerBowShotService(sp, controller);
+  const fire = (name: string, e: unknown) => (on[name] ?? []).forEach((cb) => cb(e));
+  fire("projectileLaunched", { shooter: 0x14, ammo: ARROW, weapon: 0x12eb7, power: 1, originX: 130, originY: 240, originZ: 150, angleX: 0.1, angleZ: 1.2 });
+  fire("projectileFlight", { shooter: 0x14, ammo: ARROW, x: 140, y: 250, z: 150, angleX: 0.1, angleZ: 1.2 });
+  fire("playerBowShot", { weapon: { getFormID: () => 0x12eb7 }, ammo: { getFormID: () => ARROW }, power: 1, isSunGazing: false });
+  return sent;
+};
+
+test("a bow shot outdoors names the worldspace its game holds the player in, the frame of its origin", () => {
+  const sent = shotFrom({
+    getPositionX: () => 100, getPositionY: () => 200, getPositionZ: () => 50,
+    getWorldSpace: () => ({ getFormID: () => 0x3c }), getParentCell: () => ({ getFormID: () => 0x9732 }),
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].worldOrCell, 0x3c);
+});
+
+test("a bow shot indoors names the interior cell, and one whose game reads neither names none", () => {
+  const inside = shotFrom({
+    getPositionX: () => 100, getPositionY: () => 200, getPositionZ: () => 50,
+    getWorldSpace: () => null, getParentCell: () => ({ getFormID: () => 0x371dd }),
+  });
+  assert.equal(inside[0].worldOrCell, 0x371dd);
+  const nowhere = shotFrom({
+    getPositionX: () => 100, getPositionY: () => 200, getPositionZ: () => 50,
+    getWorldSpace: () => null, getParentCell: () => null,
+  });
+  assert.equal(nowhere[0].worldOrCell, undefined);
+});
+
+test("a shot whose game's frame read fails still goes, with no frame", () => {
+  const sent = shotFrom({
+    getPositionX: () => 100, getPositionY: () => 200, getPositionZ: () => 50,
+    getWorldSpace: () => { throw new Error("no 3D"); }, getParentCell: () => null,
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].worldOrCell, undefined);
+});
+
+test("a hosted archer's shot names the cell its game holds the archer in", () => {
+  const on: Record<string, ((e: any) => void)[]> = {};
+  const queued: (() => void)[] = [];
+  const sent: any[] = [];
+  const host = new Proxy({ isReportable: () => true, isHeld: () => false }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
+  const controller: any = {
+    on: (name: string, cb: (e: any) => void) => (on[name] = on[name] ?? []).push(cb),
+    once: (_name: string, cb: () => void) => queued.push(cb),
+    emitter: {
+      on: () => undefined,
+      emit: (name: string, e: any) => (name === "sendMessageWithRefrId" ? sent.push(e.message) : undefined),
+    },
+    lookupListener: (cls: { name: string }) => (cls.name === "HostService" ? host : anything),
+  };
+  const archer = {
+    getWorldSpace: () => null, getParentCell: () => ({ getFormID: () => 0x371dd }),
+    getAnimationVariableBool: () => false, getAnimationVariableFloat: () => 0, getAngleX: () => 0, getAngleZ: () => 90,
+    getEquippedWeapon: () => ({ getFormID: () => 0x302ca }),
+  };
+  const sp: any = new Proxy(
+    { Game: { getPlayer: () => anything, getFormEx: () => archer }, Actor: { from: (f: unknown) => f } },
+    { get: (t, k) => (k in t ? (t as any)[k] : anything) },
+  );
+  new PlayerBowShotService(sp, controller);
+  (on["projectileLaunched"] ?? []).forEach((cb) =>
+    cb({ shooter: 0x38e5f, ammo: ARROW, weapon: 0x302ca, power: 1, originX: 10, originY: 20, originZ: 30, angleX: 0.1, angleZ: 1.2 }));
+  queued.splice(0).forEach((cb) => cb());
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].worldOrCell, 0x371dd);
+});
+
+test("no actor, no frame", () => {
+  assert.equal(PlayerBowShotService.frameOf(null), undefined);
+  assert.equal(PlayerBowShotService.frameOf(undefined), undefined);
+});

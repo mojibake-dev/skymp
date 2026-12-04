@@ -1,6 +1,7 @@
 #pragma once
 #include "MessageBase.h"
 #include "MsgType.h"
+#include <optional>
 #include <type_traits>
 
 struct PlayerBowShotMessage : public MessageBase<PlayerBowShotMessage>
@@ -24,7 +25,8 @@ struct PlayerBowShotMessage : public MessageBase<PlayerBowShotMessage>
       .Serialize("originY", originY)
       .Serialize("originZ", originZ)
       .Serialize("launchAngleX", launchAngleX)
-      .Serialize("launchAngleZ", launchAngleZ);
+      .Serialize("launchAngleZ", launchAngleZ)
+      .Serialize("worldOrCell", worldOrCell);
   }
 
   // the shooter, as CreateActor named it: the sender's own idx for its own
@@ -47,4 +49,7 @@ struct PlayerBowShotMessage : public MessageBase<PlayerBowShotMessage>
   float originZ = 0.f;
   float launchAngleX = 0.f;
   float launchAngleZ = 0.f;
+  // the worldspace or interior cell the shooter's game held the shooter in
+  // at the shot, the frame the origin is in; absent from an older client
+  std::optional<uint32_t> worldOrCell;
 };

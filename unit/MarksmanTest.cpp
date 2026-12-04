@@ -229,6 +229,48 @@ TEST_CASE("A shot launched far from the shooter changes nothing",
   Leave(p);
 }
 
+// the shot as its game sends it, naming the cell or worldspace its game held
+// the shooter in (`worldOrCell`), with a launch from `origin`
+void ShootFrom(PartOne& p, uint32_t worldOrCell, NiPoint3 origin)
+{
+  DoMessage(p, 0,
+            nlohmann::json{ { "t", MsgType::PlayerBowShot },
+                            { "idx", p.serverState.ActorByUser(0)->GetIdx() },
+                            { "weaponId", kLongBow },
+                            { "ammoId", kIronArrow },
+                            { "power", 1.f },
+                            { "isSunGazing", false },
+                            { "aimAngle", 0.125f },
+                            { "aimHeading", 1.5f },
+                            { "hasLaunch", true },
+                            { "originX", origin.x },
+                            { "originY", origin.y },
+                            { "originZ", origin.z },
+                            { "launchAngleX", 0.1f },
+                            { "launchAngleZ", 1.57f },
+                            { "worldOrCell", worldOrCell } });
+}
+
+TEST_CASE("A shot its game launched in another cell than the server has the "
+          "shooter in is recorded, its origin not measured against that place",
+          "[Marksman][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& shooter = Range(p, true);
+  const auto arrows = shooter.GetInventory().GetItemCount(kIronArrow);
+  p.Messages().clear();
+
+  // its game holds the shooter in the interior cell 0x371dd, while the
+  // server's record still has it at (0, 0, 0) in Tamriel 0x3c: an origin 600
+  // units off that place is in another frame, so the shot is taken
+  ShootFrom(p, 0x371dd, { 0, 600, 0 });
+
+  REQUIRE(shooter.GetInventory().GetItemCount(kIronArrow) == arrows - 1);
+  REQUIRE(Relays(p).size() == 1);
+
+  Leave(p);
+}
+
 // the record's
 // hands are the client's last accepted report and lag it (a report refused
 // for one entry, the hands a login re-dresses); the inventory is the

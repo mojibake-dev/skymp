@@ -47,9 +47,10 @@ const guest = (copy: { puppet: boolean; sitState: number; furniture: number }) =
   const stored: Array<[number, number, number]> = [];
   const listeners: Record<string, unknown> = {
     // the server's idx 4 names Belethor's reference in this game's world model
+    // and idx 5 a server-made actor this game has no form for (no view maps 0xff000123 here)
     RemoteServer: standIn({
-      getIdManager: () => ({ getId: (idx: number) => (idx === 4 ? 0 : -1) }),
-      getWorldModel: () => ({ forms: [{ refrId: BELETHOR }] }),
+      getIdManager: () => ({ getId: (idx: number) => (idx === 4 ? 0 : idx === 5 ? 1 : -1) }),
+      getWorldModel: () => ({ forms: [{ refrId: BELETHOR }, { refrId: 0xff000123 }] }),
     }),
   };
   const controller: any = {
@@ -81,12 +82,28 @@ const guest = (copy: { puppet: boolean; sitState: number; furniture: number }) =
     },
   });
   new PuppetFurnitureService(sp, controller);
-  const relay = (furniture: number, marker: number) =>
+  const send = (fields: Record<string, number>, idx = 4) =>
     (emitted['hostedActorStateMessage'] ?? []).forEach((fn) =>
-      fn({ message: { t: 53, idx: 4, health: 1, magicka: 1, stamina: 1, combatTarget: 0, package: 0, furniture, furnitureMarker: marker } }),
+      fn({ message: { t: 53, idx, health: 1, magicka: 1, stamina: 1, combatTarget: 0, package: 0, ...fields } }),
     );
-  const update = () => (handlers['update'] ?? []).forEach((fn) => fn());
-  return { relay, update, stored };
+  const relay = (furniture: number, marker: number, idx = 4) => send({ furniture, furnitureMarker: marker }, idx);
+  // each update a check apart, past the service's few-a-second throttle
+  let clock = 1_000_000;
+  const update = () => {
+    const realNow = Date.now;
+    clock += 1000;
+    Date.now = () => clock;
+    try {
+      (handlers['update'] ?? []).forEach((fn) => fn());
+    } finally {
+      Date.now = realNow;
+    }
+  };
+  const sit = (sitState: number, furniture: number) => {
+    copy.sitState = sitState;
+    copy.furniture = furniture;
+  };
+  return { send, relay, update, stored, sit };
 };
 
 test("the host's reported furniture is stored on this game's leaning puppet copy at the next update, once", () => {
@@ -108,4 +125,38 @@ test('a copy already in the furniture, a standing copy, or a copy this game runs
     g.update();
     assert.deepEqual(g.stored, [], JSON.stringify(copy));
   }
+});
+
+test('the copy is asked once per furniture across checks, and again after it held it and lost it', () => {
+  const g = guest({ puppet: true, sitState: 3, furniture: 0 });
+  g.relay(LEAN, 0);
+  g.update();
+  g.update();
+  assert.deepEqual(g.stored, [[BELETHOR, LEAN, 0]]);
+  // the store landed: nothing asked; then the copy's lean played again with none
+  g.sit(3, LEAN);
+  g.update();
+  g.sit(3, 0);
+  g.update();
+  assert.deepEqual(g.stored, [[BELETHOR, LEAN, 0], [BELETHOR, LEAN, 0]]);
+});
+
+test("an older sender's report keeps the host's last furniture, and a report of none forgets it", () => {
+  const g = guest({ puppet: true, sitState: 3, furniture: 0 });
+  g.relay(LEAN, 0);
+  g.send({});
+  g.update();
+  assert.deepEqual(g.stored, [[BELETHOR, LEAN, 0]]);
+  g.relay(0, 0xffffffff);
+  g.sit(3, 0);
+  g.update();
+  assert.deepEqual(g.stored, [[BELETHOR, LEAN, 0]]);
+});
+
+test('a report for an actor this game has no form or no copy of stores nothing', () => {
+  const g = guest({ puppet: true, sitState: 3, furniture: 0 });
+  g.relay(LEAN, 0, 9);
+  g.relay(LEAN, 0, 5);
+  g.update();
+  assert.deepEqual(g.stored, []);
 });

@@ -27,6 +27,7 @@
 #include "libespm/GMST.h"
 #include "libespm/HDPT.h"
 #include "libespm/LVLI.h"
+#include "libespm/MOVT.h"
 #include "libespm/NPC_.h"
 #include "libespm/ObjectBounds.h"
 #include "libespm/PACK.h"
@@ -12086,6 +12087,47 @@ bool HumanoidNpc(const MpActor& actor, WorldState& worldState)
 // ADR-093 item 6: half an NPC's bound's length (its base's OBND, before
 // scale), 0 for a player or a base with no bounds, whose extent is the rule's
 // humanoid one
+// ADR-096: the fastest an actor's body moves, units a second: the largest
+// linear speed among the movement types its race names (MOVT SPED; a
+// deer's 833, a dragon's flight 7400). A race that names none (the playable
+// races) moves by the engine's default types, a sprint of 500 at most, and
+// is held to the fastest a player's movement allows (wire-rules movement
+// MAX_SPEED, 660), as is an actor whose records can't be read. Read once
+// per race
+float TopSpeed(const MpActor& actor, WorldState& worldState)
+{
+  static std::unordered_map<uint32_t, float> byRace;
+  constexpr float kFallback = 660.f;
+  const uint32_t raceId = actor.GetRaceId();
+  if (auto it = byRace.find(raceId); it != byRace.end()) {
+    return it->second;
+  }
+  float top = 0.f;
+  try {
+    auto& browser = worldState.GetEspm().GetBrowser();
+    auto& cache = worldState.GetEspmCache();
+    const auto race = browser.LookupById(raceId);
+    if (auto record = espm::Convert<espm::RACE>(race.rec)) {
+      for (const uint32_t local : record->GetData(cache).movementTypes) {
+        if (local == 0) {
+          continue;
+        }
+        const auto type = browser.LookupById(race.ToGlobalId(local));
+        if (auto movt = espm::Convert<espm::MOVT>(type.rec)) {
+          top = std::max(top, movt->GetData(cache).TopSpeed());
+        }
+      }
+    }
+  } catch (std::exception& e) {
+    spdlog::warn("TopSpeed - race {:x}: {}", raceId, e.what());
+  }
+  if (!(top > 0.f)) {
+    top = kFallback;
+  }
+  byRace[raceId] = top;
+  return top;
+}
+
 float ForwardExtent(const MpActor& actor)
 {
   if (actor.IsCreatedAsPlayer()) {
@@ -12544,11 +12586,15 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
       const auto seenAt = now - std::chrono::milliseconds(rewindMs);
       const auto halfSpacing =
         std::chrono::milliseconds(WorldState::kPositionSpacingMs / 2);
-      const NiPoint3 targetPos = targetActor->PositionAt(seenAt);
-      const float tolerance = targetActor->TravelBetween(
-                                seenAt - halfSpacing, seenAt + halfSpacing) +
+      const float targetTop = TopSpeed(*targetActor, partOne.worldState);
+      const float aggressorTop = TopSpeed(*aggressor, partOne.worldState);
+      const NiPoint3 targetPos = targetActor->PositionAt(seenAt, targetTop);
+      const float tolerance =
+        targetActor->TravelBetween(seenAt - halfSpacing, seenAt + halfSpacing,
+                                   targetTop) +
         aggressor->TravelSinceRecord(
-          now, std::chrono::milliseconds(WorldState::kPositionSpacingMs));
+          now, std::chrono::milliseconds(WorldState::kPositionSpacingMs),
+          aggressorTop);
       if (auto facts = MeleeFacts(*aggressor, *targetActor, targetPos,
                                   partOne.worldState)) {
         facts->tolerance = tolerance;

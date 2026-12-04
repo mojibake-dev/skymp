@@ -11,6 +11,10 @@
 #include <string>
 #include <thread>
 
+#include "libespm/Convert.h"
+#include "libespm/MOVT.h"
+#include "libespm/RACE.h"
+
 PartOne& GetPartOne();
 
 // ADR-096: a melee hit counts when the attacker's game registers it and the
@@ -331,4 +335,34 @@ TEST_CASE("A player's hit on a player walking out of its reach counts when "
   WalkNorth(victim, { 0.f, 0.f, 0.f }, 5.f, 405.f);
   REQUIRE(Hit(p, 0, kC1, victim, kIronSword, 0x14));
   Leave(p);
+}
+
+TEST_CASE("A race's body moves at most its fastest movement type: a deer's "
+          "833 units a second, and a Nord's race names none",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& browser = p.GetEspm().GetBrowser();
+  espm::CompressedFieldsCache cache;
+  const auto topOf = [&](uint32_t raceId) {
+    const auto race = browser.LookupById(raceId);
+    const auto record = espm::Convert<espm::RACE>(race.rec);
+    REQUIRE(record);
+    float top = 0.f;
+    for (const uint32_t local : record->GetData(cache).movementTypes) {
+      if (local == 0) {
+        continue;
+      }
+      const auto movt = espm::Convert<espm::MOVT>(
+        browser.LookupById(race.ToGlobalId(local)).rec);
+      REQUIRE(movt);
+      top = std::max(top, movt->GetData(cache).TopSpeed());
+    }
+    return top;
+  };
+  // DeerRace 0xcf89b names Deer_Default_MT, whose forward run is 833
+  REQUIRE(topOf(0xcf89b) == 833.f);
+  // NordRace 0x13746 names none: the engine's default types move it, and
+  // the server holds it to the fastest a player's movement allows
+  REQUIRE(topOf(0x13746) == 0.f);
 }

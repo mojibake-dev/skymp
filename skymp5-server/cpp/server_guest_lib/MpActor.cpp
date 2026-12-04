@@ -4033,7 +4033,8 @@ void MpActor::NotePosition(const NiPoint3& pos,
   }
 }
 
-NiPoint3 MpActor::PositionAt(std::chrono::steady_clock::time_point at) const
+NiPoint3 MpActor::PositionAt(std::chrono::steady_clock::time_point at,
+                             float topSpeed) const
 {
   const auto& positions = pImpl->positions;
   if (positions.empty()) {
@@ -4055,6 +4056,11 @@ NiPoint3 MpActor::PositionAt(std::chrono::steady_clock::time_point at) const
     if (span <= 0.f) {
       return p1;
     }
+    const float reach =
+      topSpeed * (span + std::chrono::duration<float>(kJumpSlack).count());
+    if ((p1 - p0).Length() > reach) {
+      return at < t1 ? p0 : p1;
+    }
     const float k = std::chrono::duration<float>(at - t0).count() / span;
     return p0 + (p1 - p0) * k;
   }
@@ -4062,13 +4068,18 @@ NiPoint3 MpActor::PositionAt(std::chrono::steady_clock::time_point at) const
 }
 
 float MpActor::TravelBetween(std::chrono::steady_clock::time_point from,
-                             std::chrono::steady_clock::time_point to) const
+                             std::chrono::steady_clock::time_point to,
+                             float topSpeed) const
 {
-  return (PositionAt(to) - PositionAt(from)).Length();
+  const float most =
+    topSpeed * std::max(0.f, std::chrono::duration<float>(to - from).count());
+  return std::min(
+    (PositionAt(to, topSpeed) - PositionAt(from, topSpeed)).Length(), most);
 }
 
 float MpActor::TravelSinceRecord(std::chrono::steady_clock::time_point now,
-                                 std::chrono::milliseconds span) const
+                                 std::chrono::milliseconds span,
+                                 float topSpeed) const
 {
   const auto& positions = pImpl->positions;
   if (positions.size() < 2) {
@@ -4080,7 +4091,7 @@ float MpActor::TravelSinceRecord(std::chrono::steady_clock::time_point now,
   if (gap <= 0.f) {
     return 0.f;
   }
-  const float speed = (p1 - p0).Length() / gap;
+  const float speed = std::min((p1 - p0).Length() / gap, topSpeed);
   const auto age = std::min<std::chrono::steady_clock::duration>(
     std::max<std::chrono::steady_clock::duration>(now - t1, {}), span);
   return speed * std::chrono::duration<float>(age).count();

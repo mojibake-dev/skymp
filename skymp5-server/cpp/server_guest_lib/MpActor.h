@@ -553,16 +553,25 @@ public:
                     std::chrono::steady_clock::time_point now);
   // where the actor stood at `at` by its recorded positions: the two around
   // it interpolated, the oldest before them and the newest after; its
-  // current position with none recorded
-  NiPoint3 PositionAt(std::chrono::steady_clock::time_point at) const;
-  // how far it moved between `from` and `to` by those positions
+  // current position with none recorded. Two records farther apart than
+  // `topSpeed` (units a second) covers over their gap and one report spacing
+  // more (kJumpSlack, the arrival's jitter) straddle a jump (a load door, a
+  // teleport, a lag spike): the record at or before `at` stands, never a
+  // place between them
+  NiPoint3 PositionAt(std::chrono::steady_clock::time_point at,
+                      float topSpeed) const;
+  static constexpr std::chrono::milliseconds kJumpSlack{ 130 };
+  // how far it moved between `from` and `to` by those positions, never more
+  // than `topSpeed` covers in that time
   float TravelBetween(std::chrono::steady_clock::time_point from,
-                      std::chrono::steady_clock::time_point to) const;
+                      std::chrono::steady_clock::time_point to,
+                      float topSpeed) const;
   // how far it may have moved since its newest record, at the speed its two
-  // newest records give, over that record's age up to `span`; 0 with fewer
-  // than two
+  // newest records give (never past `topSpeed`), over that record's age up
+  // to `span`; 0 with fewer than two
   float TravelSinceRecord(std::chrono::steady_clock::time_point now,
-                          std::chrono::milliseconds span) const;
+                          std::chrono::milliseconds span,
+                          float topSpeed) const;
   // the highest sample within the window minus `z`; nothing without samples
   std::optional<float> DropTo(float z,
                               std::chrono::steady_clock::time_point now) const;

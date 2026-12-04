@@ -28,6 +28,20 @@ RACE::Data RACE::GetData(
         result.unarmedDamage = *reinterpret_cast<const float*>(data + 96);
         result.unarmedReach = *reinterpret_cast<const float*>(data + 100);
         result.baseMass = *reinterpret_cast<const float*>(data + 52);
+      } else if (size >= sizeof(uint32_t) &&
+                 (!std::memcmp(type, "WKMV", 4) ||
+                  !std::memcmp(type, "RNMV", 4) ||
+                  !std::memcmp(type, "SWMV", 4) ||
+                  !std::memcmp(type, "FLMV", 4) ||
+                  !std::memcmp(type, "SNMV", 4) ||
+                  !std::memcmp(type, "SPMV", 4))) {
+        static constexpr const char* kSlots[6] = { "WKMV", "RNMV", "SWMV",
+                                                   "FLMV", "SNMV", "SPMV" };
+        for (size_t i = 0; i < 6; ++i) {
+          if (!std::memcmp(type, kSlots[i], 4)) {
+            std::memcpy(&result.movementTypes[i], data, sizeof(uint32_t));
+          }
+        }
       } else if (!std::memcmp(type, "SPLO", 4)) {
         result.spells.emplace(*reinterpret_cast<const uint32_t*>(data));
       } else if (!std::memcmp(type, "ATKD", 4) && size >= 24) {

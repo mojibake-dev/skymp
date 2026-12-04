@@ -326,7 +326,6 @@ export class PlayerBowShotService extends ClientListener {
             originZ: 0,
             launchAngleX: 0,
             launchAngleZ: 0,
-            worldOrCell: PlayerBowShotService.frameOf(actor),
         };
         this.controller.emitter.emit("sendMessageWithRefrId", { message, reliability: "reliable" });
 

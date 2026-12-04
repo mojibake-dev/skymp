@@ -53,3 +53,28 @@ TEST_CASE("A script's activation of another reference with its script "
   REQUIRE(!ScopeArm::Carries(false, true, 1));
   REQUIRE(!ScopeArm::Carries(false, false, 0));
 }
+
+TEST_CASE("An activation's acting scope admits the scripts of the quest "
+          "aliases its reference fills, and a stage's scope still admits its "
+          "quest's aliases",
+          "[ScopeArm]")
+{
+  const std::uint32_t lever = 0xb6c8c;
+  const std::uint32_t quest = 0xb6fef;
+  // a stack rooted at a quest alias the lever fills tries the lever, then
+  // its quest
+  const auto alias = ScopeArm::JoinSubjects(true, lever, quest);
+  REQUIRE(alias.first == lever);
+  REQUIRE(alias.second == quest);
+  // an empty alias names no reference: its quest alone
+  const auto empty = ScopeArm::JoinSubjects(true, 0, quest);
+  REQUIRE(empty.first == 0);
+  REQUIRE(empty.second == quest);
+  // a stack rooted at the reference itself tries its own form alone
+  const auto own = ScopeArm::JoinSubjects(false, 0, lever);
+  REQUIRE(own.first == lever);
+  REQUIRE(own.second == 0);
+  // the arm admits the aliases' scripts beside the reference's own
+  REQUIRE(ScopeArm::JoinCap(2, 1) == 3);
+  REQUIRE(ScopeArm::JoinCap(2, 0) == 2);
+}

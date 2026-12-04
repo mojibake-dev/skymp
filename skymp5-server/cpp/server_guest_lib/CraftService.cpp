@@ -8,6 +8,8 @@
 #include "SetInventoryMessage.h"
 #include "WorldState.h"
 #include "gamemode_events/CraftEvent.h"
+#include "libespm/Convert.h"
+#include "libespm/FURN.h"
 #include <algorithm>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -33,11 +35,24 @@ void CraftService::OnCraftItem(const RawMessageData& rawMsgData,
   spdlog::info("User {} tries to craft {:#x} on workbench {:#x}",
                rawMsgData.userId, resultObjectId, workbenchId);
 
-  bool isFurnitureOrActivator =
-    base.rec->GetType() == "FURN" || base.rec->GetType() == "ACTI";
-  if (!isFurnitureOrActivator) {
+  // A craft makes a new item from a recipe, which the engine does only in
+  // the menu a create-object bench opens (its FURN record's WBDT). A
+  // tempering, enchanting or alchemy bench makes none, and a recipe whose
+  // keyword such a bench carries is a temper there: the bench in hand
+  // decides, never a keyword named in code (ADR-063)
+  const auto furniture =
+    base.rec ? espm::Convert<espm::FURN>(base.rec) : nullptr;
+  if (!furniture) {
     return spdlog::error("Unable to use {} as workbench",
-                         base.rec->GetType().ToString());
+                         base.rec ? base.rec->GetType().ToString()
+                                  : std::string("no record"));
+  }
+  const auto benchType = furniture->GetData(cache).benchType;
+  if (benchType != espm::FURN::BenchType::kCreateObject) {
+    return spdlog::error(
+      "Unable to craft at workbench {:#x}: its bench type is {}, not a "
+      "create-object bench",
+      workbenchId, static_cast<int>(benchType));
   }
 
   MpActor* me = partOne.serverState.ActorByUser(rawMsgData.userId);
@@ -82,17 +97,6 @@ bool CraftService::RecipeItemsMatch(const espm::LookupResult& lookupRes,
 
   espm::CompressedFieldsCache dummyCache;
   auto recipeData = recipe->GetData(dummyCache);
-
-  enum
-  {
-    ArmorTable = 0xadb78,
-    SharpeningWheel = 0x88108
-  };
-  const bool isTemper = recipeData.benchKeywordId == ArmorTable ||
-    recipeData.benchKeywordId == SharpeningWheel;
-  if (isTemper) {
-    return false;
-  }
 
   auto thisInputObjects = recipeData.inputObjects;
   for (auto& entry : thisInputObjects) {

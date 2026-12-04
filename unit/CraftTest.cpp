@@ -3,6 +3,8 @@
 
 #include "CraftItemMessage.h"
 #include "PacketParser.h"
+#include "libespm/Convert.h"
+#include "libespm/FURN.h"
 
 using Catch::Matchers::ContainsSubstring;
 
@@ -201,4 +203,58 @@ TEST_CASE("A tempering recipe's items match by its inputs and output alone: "
   REQUIRE(recipe.rec);
   REQUIRE(craftService->RecipeItemsMatch(
     recipe, Inventory().AddItem(0x5ace4, 1), 0x1397e));
+}
+
+TEST_CASE("A workbench's bench type is its FURN record's WBDT",
+          "[Craft][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& br = p.GetEspm().GetBrowser();
+  espm::CompressedFieldsCache cache;
+  auto benchType = [&](uint32_t baseId) {
+    auto furniture = espm::Convert<espm::FURN>(br.LookupById(baseId).rec);
+    REQUIRE(furniture);
+    return furniture->GetData(cache).benchType;
+  };
+
+  // CraftingBlacksmithSharpeningWheel, CraftingBlacksmithArmorWorkbench,
+  // CraftingBlackSmithForge and the Skyforge (CraftingBlackSmithForgeSkyforge)
+  REQUIRE(benchType(0x6e9c2) == espm::FURN::BenchType::kSmithingWeapon);
+  REQUIRE(benchType(0xd932f) == espm::FURN::BenchType::kSmithingArmor);
+  REQUIRE(benchType(0xcae0b) == espm::FURN::BenchType::kCreateObject);
+  REQUIRE(benchType(0xbbcf1) == espm::FURN::BenchType::kCreateObject);
+}
+
+TEST_CASE("A craft at a tempering bench is refused by the bench's type",
+          "[Craft][espm]")
+{
+  PartOne& p = GetPartOne();
+
+  // a smithy with all four benches in one interior cell: the sharpening
+  // wheel 0x1048be and the armor workbench 0x1048bb; one iron ingot 0x5ace4,
+  // TemperWeaponIronDagger's input, for its iron dagger 0x1397e
+  for (uint32_t workbenchId : { 0x1048beu, 0x1048bbu }) {
+    auto& workbench = p.worldState.GetFormAt<MpObjectReference>(workbenchId);
+    DoConnect(p, 0);
+    p.CreateActor(0xff000000, workbench.GetPos(), 0,
+                  workbench.GetCellOrWorld().ToFormId(p.worldState.espmFiles));
+    p.SetUserActor(0, 0xff000000);
+    auto& ac = p.worldState.GetFormAt<MpActor>(0xff000000);
+    ac.AddItem(0x5ace4, 1);
+    const Inventory before = ac.GetInventory();
+
+    RawMessageData msgData;
+    msgData.userId = 0;
+    CraftItemMessage msg;
+    msg.data.craftInputObjects = Inventory().AddItem(0x5ace4, 1);
+    msg.data.workbench = workbenchId;
+    msg.data.resultObjectId = 0x1397e;
+    p.GetActionListener().OnCraftItem(msgData, msg);
+
+    REQUIRE(ac.GetInventory() == before);
+    REQUIRE(ac.GetInventory().GetItemCount(0x1397e) == 0);
+
+    p.DestroyActor(0xff000000);
+    DoDisconnect(p, 0);
+  }
 }

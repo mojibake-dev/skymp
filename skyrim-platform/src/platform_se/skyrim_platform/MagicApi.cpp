@@ -868,6 +868,62 @@ Napi::Value MagicApi::CastReady(const Napi::CallbackInfo& info)
                             Frida::TakeCastReady(actorFormId, hand));
 }
 
+// An enchanted weapon's hit applies the enchantment by contact: the hit's
+// magic (38748) calls the contact apply (34409) on the attacker's caster for
+// the hand, the struck reference as its target and the weapon as its source;
+// it sets the caster's spell and desired target and reaches
+// MagicCaster::FindTargets (34410, CommonLibSSE-NG
+// src/RE/M/MagicCaster.cpp:16-21), which applies the effects to the target
+// with nothing launched and no reach checked (1.6.1170: the caster in RCX, the
+// MagicItem in RDX, the target in R8, the source in R9, a flag false). A
+// relayed hit is applied here the same way, from the attacker's copy
+Napi::Value MagicApi::ApplyHitEnchantment(const Napi::CallbackInfo& info)
+{
+  const auto attackerId = NapiHelper::ExtractUInt32(info[0], "attackerFormId");
+  const bool leftHand = NapiHelper::ExtractBoolean(info[1], "leftHand");
+  const auto enchantmentId =
+    NapiHelper::ExtractUInt32(info[2], "enchantmentFormId");
+  const auto targetId = NapiHelper::ExtractUInt32(info[3], "targetFormId");
+  const auto weaponId = NapiHelper::ExtractUInt32(info[4], "weaponFormId");
+
+  g_nativeCallRequirements.gameThrQ->AddTask(
+    [attackerId, leftHand, enchantmentId, targetId, weaponId](Viet::Void) {
+      auto* attacker = RE::TESForm::LookupByID<RE::Actor>(attackerId);
+      auto* enchantment =
+        RE::TESForm::LookupByID<RE::MagicItem>(enchantmentId);
+      auto* target = RE::TESForm::LookupByID<RE::TESObjectREFR>(targetId);
+      auto* weapon = weaponId
+        ? RE::TESForm::LookupByID<RE::TESBoundObject>(weaponId)
+        : nullptr;
+      if (!attacker || !enchantment || !target ||
+          enchantment->GetSpellType() !=
+            RE::MagicSystem::SpellType::kEnchantment) {
+        logger::warn("[verb:magic-effects] hit enchantment {:x} of {:x} at "
+                     "{:x}: not applied, a form is missing or no enchantment",
+                     enchantmentId, attackerId, targetId);
+        return;
+      }
+      auto* caster = attacker->GetMagicCaster(
+        leftHand ? RE::MagicSystem::CastingSource::kLeftHand
+                 : RE::MagicSystem::CastingSource::kRightHand);
+      if (!caster) {
+        return;
+      }
+      using ContactApply =
+        bool (*)(RE::MagicCaster*, RE::MagicItem*, RE::TESObjectREFR*,
+                 RE::TESBoundObject*, bool);
+      const auto contactApply =
+        reinterpret_cast<ContactApply>(REL::ID(34409).address());
+      const bool applied =
+        contactApply(caster, enchantment, target, weapon, false);
+      logger::info("[verb:magic-effects] hit enchantment {:x} of {:x} applied "
+                   "by contact at {:x} from the {} hand, source {:x}: {}",
+                   enchantmentId, attackerId, targetId,
+                   leftHand ? "left" : "right", weaponId, applied);
+    });
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 Napi::Value MagicApi::ApplyAnimationVariablesToActor(
   const Napi::CallbackInfo& info)
 {
@@ -894,6 +950,9 @@ void MagicApi::Register(Napi::Env env, Napi::Object& exports)
   exports.Set("castSpellImmediate",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(CastSpellImmediate)));
+  exports.Set("applyHitEnchantment",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(ApplyHitEnchantment)));
   exports.Set(
     "interruptCast",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(InterruptCast)));

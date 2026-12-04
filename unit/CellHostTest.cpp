@@ -2386,6 +2386,130 @@ TEST_CASE("The host's running effects are recorded, relayed reliable to the "
   p.DestroyActor(kC3);
 }
 
+// ADR-063: the furniture the host's engine has its actor occupy and its
+// marker are that engine's (R2); the server records the host's report,
+// relays a change reliable to the actor's other games (never the host) and an
+// unchanged report unreliable, keeps the record through a report without
+// them (an older sender), serves it to a game that subscribes later, and
+// drops a non-host's at the gate. Belethor's counter lean, CounterLeanMarker
+// 0xcab88, marker 0
+TEST_CASE("The host's report of the furniture its actor occupies and its "
+          "marker is recorded, relayed reliable on a change and unreliable "
+          "unchanged, and served to a later game; a non-host's is dropped",
+          "[CellHost][HostedState][HostedFurniture]")
+{
+  auto& p = GetPartOne();
+  constexpr uint32_t kActor = 0xff000c0b;
+  constexpr uint32_t kCounterLean = 0xcab88;
+  constexpr uint32_t kNone = 0xffffffff;
+  const NiPoint3 kAt{ 117786.f, -81400.f, 10997.f };
+  Player(p, 0, kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f });
+  Player(p, 1, kC2, kAt + NiPoint3{ 60.f, 0.f, 0.f });
+  p.CreateActor(kActor, kAt + NiPoint3{ 30.f, 0.f, 0.f }, 0, kTamriel);
+  auto& actor = p.worldState.GetFormAt<MpActor>(kActor);
+  actor.SetPos(actor.GetPos());
+  const auto cell = p.worldState.CellOf(actor);
+  REQUIRE(cell.has_value());
+  CellLoaded(p, 0, *cell);
+  auto& c1 = p.worldState.GetFormAt<MpActor>(kC1);
+  REQUIRE(p.worldState.HostOf(actor) == &c1);
+  REQUIRE(actor.GetHostedFurniture() ==
+          std::pair<uint32_t, uint32_t>{ 0, kNone });
+
+  const auto report = [&](Networking::UserId user,
+                          std::optional<uint32_t> furniture,
+                          std::optional<uint32_t> marker) {
+    static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+    RawMessageData raw;
+    raw.userId = user;
+    raw.unparsed = unparsed;
+    raw.unparsedLength = sizeof(unparsed);
+    HostedActorStateMessage msg;
+    msg.idx = actor.GetIdx();
+    msg.sitState = 3;
+    msg.furniture = furniture;
+    msg.furnitureMarker = marker;
+    p.GetActionListener().OnHostedActorState(raw, msg);
+  };
+  // the states a user was sent for the actor, with their reliability
+  const auto statesTo = [&](Networking::UserId user) {
+    std::vector<std::pair<HostedActorStateMessage, bool>> out;
+    for (auto& m : p.Messages()) {
+      if (m.userId != user) {
+        continue;
+      }
+      if (auto typed = dynamic_cast<HostedActorStateMessage*>(m.message.get());
+          typed && typed->idx == actor.GetIdx()) {
+        out.emplace_back(*typed, m.reliable);
+      }
+    }
+    return out;
+  };
+
+  // the host's report of the lean: recorded, relayed reliable to the other
+  // game with the furniture and its marker, never to the host
+  p.Messages().clear();
+  report(0, kCounterLean, 0);
+  REQUIRE(actor.GetHostedFurniture() ==
+          std::pair<uint32_t, uint32_t>{ kCounterLean, 0 });
+  {
+    const auto toC2 = statesTo(1);
+    REQUIRE(toC2.size() == 1);
+    REQUIRE(toC2.front().second);
+    REQUIRE(toC2.front().first.furniture ==
+            std::optional<uint32_t>(kCounterLean));
+    REQUIRE(toC2.front().first.furnitureMarker == std::optional<uint32_t>(0));
+    REQUIRE(statesTo(0).empty());
+  }
+
+  // the same report again: the record stands, the relay is unreliable
+  p.Messages().clear();
+  report(0, kCounterLean, 0);
+  REQUIRE(statesTo(1).size() == 1);
+  REQUIRE_FALSE(statesTo(1).front().second);
+
+  // a report without them (an older sender): the record keeps the lean
+  p.Messages().clear();
+  report(0, std::nullopt, std::nullopt);
+  REQUIRE(actor.GetHostedFurniture() ==
+          std::pair<uint32_t, uint32_t>{ kCounterLean, 0 });
+
+  // the other game's report of the same actor: dropped at the gate
+  report(1, 0x12345, 1);
+  REQUIRE(actor.GetHostedFurniture() ==
+          std::pair<uint32_t, uint32_t>{ kCounterLean, 0 });
+
+  // a game that subscribes later hears the record, reliable; the host is
+  // never served its own
+  p.Messages().clear();
+  Player(p, 2, kC3, kAt + NiPoint3{ 80.f, 0.f, 0.f });
+  {
+    const auto toC3 = statesTo(2);
+    REQUIRE(toC3.size() == 1);
+    REQUIRE(toC3.front().second);
+    REQUIRE(toC3.front().first.furniture ==
+            std::optional<uint32_t>(kCounterLean));
+    REQUIRE(toC3.front().first.furnitureMarker == std::optional<uint32_t>(0));
+    REQUIRE(statesTo(0).empty());
+  }
+
+  // he stands: the record names none, relayed reliable
+  p.Messages().clear();
+  report(0, 0, kNone);
+  REQUIRE(actor.GetHostedFurniture() ==
+          std::pair<uint32_t, uint32_t>{ 0, kNone });
+  REQUIRE(statesTo(1).size() == 1);
+  REQUIRE(statesTo(1).front().second);
+
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 2);
+  p.DestroyActor(kActor);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+  p.DestroyActor(kC3);
+}
+
 // a player's own game names the effects
 // with a look its engine runs on its player, as a host does its actor's; the
 // server records the set on the player, relays it reliable to the player's

@@ -160,6 +160,23 @@ TEST_CASE("A resident's hit on a player whose own reports stood within her "
   Leave(p);
 }
 
+TEST_CASE("A resident's hit on a player who stood 370 units from her, past "
+          "her sword's edge and one report's slack, is refused",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& sigrid = HostedSigrid(p);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+  Arm(sigrid, kIronSword);
+
+  // its own reports all 370 north of her, within the tolerance: past her
+  // iron sword's edge (fCombatDistance times its reach 1, plus both
+  // bodies' extents) and the one report's slack her own position carries
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 370.f, 0.f });
+  REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));
+  Leave(p);
+}
+
 TEST_CASE("A refused hit with an enchanted weapon runs none of its "
           "enchantment on the victim",
           "[HitRule][espm]")

@@ -640,7 +640,7 @@ Napi::Value PuppetApi::SetPuppetFurniture(const Napi::CallbackInfo& info)
     RE::ObjectRefHandle handle = furniture->CreateRefHandle();
     REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*, std::uint32_t,
                              RE::ObjectRefHandle*, std::uint32_t)>
-      setSitSleepState{ Offsets::Hooks::SitSleepStateSet };
+      setSitSleepState{ Offsets::Hooks::SitSleepStateSet.address() };
     setSitSleepState(process, actor, static_cast<std::uint32_t>(state),
                      &handle, marker);
     const auto held = process->GetOccupiedFurniture().get();

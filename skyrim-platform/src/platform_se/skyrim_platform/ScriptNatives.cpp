@@ -2427,7 +2427,9 @@ void PackFigure(RE::BSScript::Variable& v, RE::Actor* figure)
 // the quest's object as self; the alias half is AliasIdOfHandle's
 // encoding), a trigger's script the trigger's; 0 for a root with no object,
 // or one whose handle is of a kind other than 0 (an inventory item's or an
-// active effect's, per ScriptState.cpp), which no arm's subject names
+// active effect's, per ScriptState.cpp), which no arm's subject names. An
+// alias's stack joins first by the reference that fills the alias
+// (JoinSubjectsOf, below)
 constexpr std::uint32_t kMaxRootFrames = 1024;
 
 // the walk, one for both the join's key and the quest cause's root
@@ -2454,9 +2456,47 @@ std::uint32_t SubjectOfFrame(const RE::BSScript::StackFrame* frame)
   return (handle >> 48) == 0 ? FormIdOfHandle(handle) : 0;
 }
 
-std::uint32_t RootSubjectOf(const RE::BSScript::Stack* stack)
+// the reference that fills a quest's alias by the alias's id (BGSBaseAlias::
+// aliasID, BGSBaseAlias.h:77; the quest's aliases under its aliasAccessLock,
+// TESQuest.h:259 and :262; BGSRefAlias::GetReference, BGSRefAlias.h:149),
+// 0 for an empty alias, a quest the form table does not know or an alias that
+// is no reference alias
+std::uint32_t FilledRefOf(std::uint32_t questId, std::uint16_t aliasId)
 {
-  return SubjectOfFrame(RootFrameOf(stack));
+  auto* quest = RE::TESForm::LookupByID<RE::TESQuest>(questId);
+  if (!quest) {
+    return 0;
+  }
+  const RE::BGSRefAlias* refAlias = nullptr;
+  {
+    RE::BSReadLockGuard guard{ quest->aliasAccessLock };
+    for (const auto* alias : quest->aliases) {
+      if (alias && alias->aliasID == aliasId &&
+          alias->GetVMTypeID() == RE::BGSRefAlias::VMTYPEID) {
+        refAlias = static_cast<const RE::BGSRefAlias*>(alias);
+        break;
+      }
+    }
+  }
+  const RE::TESObjectREFR* ref = refAlias ? refAlias->GetReference() : nullptr;
+  return ref ? ref->formID : 0;
+}
+
+// the subjects a stack joins an acting scope's arm by
+// (ScopeArm::JoinSubjects): a quest alias's stack by the reference that
+// fills the alias, then by its quest; any other by its root's own form
+ScopeArm::Subjects JoinSubjectsOf(const RE::BSScript::Stack* stack)
+{
+  const RE::BSScript::StackFrame* root = RootFrameOf(stack);
+  const RE::BSScript::Object* object = root ? ObjectOf(root->self) : nullptr;
+  if (!object) {
+    return {};
+  }
+  const RE::VMHandle handle = object->GetHandle();
+  const std::optional<std::uint16_t> alias = AliasIdOfHandle(handle);
+  const std::uint32_t form = (handle >> 48) == 0 ? FormIdOfHandle(handle) : 0;
+  return ScopeArm::JoinSubjects(alias.has_value(),
+                                alias ? FilledRefOf(form, *alias) : 0, form);
 }
 
 // a scope as the lines name it: its acting player's, or a relay's that names
@@ -2518,8 +2558,13 @@ std::optional<ActingScope::Scope> ScopeOfStack(
       PlatformCall::IsLiveCallback(stack->callback.get())) {
     return std::nullopt;
   }
-  const std::uint32_t root = RootSubjectOf(stack);
-  const auto joined = ActingScope::Join(stack->stackID, root);
+  const ScopeArm::Subjects subjects = JoinSubjectsOf(stack);
+  std::uint32_t root = subjects.first;
+  auto joined = ActingScope::Join(stack->stackID, root);
+  if (!joined) {
+    root = subjects.second;
+    joined = ActingScope::Join(stack->stackID, root);
+  }
   if (!joined) {
     return std::nullopt;
   }
@@ -2754,7 +2799,7 @@ void CarryScope(std::size_t row, const RowInfo& info,
     return;
   }
   ActingScope::Arm(ref->formID, scope.player, ActingScope::kArmMs, scope.root,
-                   scripts);
+                   ScriptState::ArmCapOn(ref));
   if (ActingScope::LineDue(scope.seq, ActingScope::Line::kChain)) {
     logger::info("[verb:quests] {}.{} on {:x} inside {}, stack {}: the scope "
                  "armed over its {} script(s) (carried)",

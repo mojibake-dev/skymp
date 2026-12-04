@@ -63,9 +63,10 @@ struct Subjects
 inline Subjects JoinSubjects(bool aliasStack, std::uint32_t aliasRef,
                              std::uint32_t rootForm)
 {
-  (void)aliasStack;
-  (void)aliasRef;
-  return { rootForm, 0 };
+  if (!aliasStack) {
+    return { rootForm, 0 };
+  }
+  return { aliasRef, rootForm };
 }
 
 // How many stacks an arm on a reference admits: one per script its event
@@ -74,8 +75,7 @@ inline Subjects JoinSubjects(bool aliasStack, std::uint32_t aliasRef,
 inline std::uint32_t JoinCap(std::uint32_t ownScripts,
                              std::uint32_t aliasScripts)
 {
-  (void)aliasScripts;
-  return ownScripts;
+  return ownScripts + aliasScripts;
 }
 
 }

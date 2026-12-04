@@ -198,6 +198,10 @@ struct MpActor::Impl
   // actor's combat target and running package, 0 for none
   uint32_t hostedCombatTarget = 0;
   uint32_t hostedPackage = 0;
+  // ADR-063: the furniture the host's engine has this actor occupy (a game
+  // file's reference, 0 for none) and its marker (0xffffffff for none)
+  uint32_t hostedFurniture = 0;
+  uint32_t hostedFurnitureMarker = 0xffffffff;
 
   // TGM and TIM for the session
   bool godMode = false;
@@ -517,7 +521,10 @@ int32_t MpActor::HostedDetectionOf(uint32_t player) const
 
 void MpActor::SendHostedEffectsTo(MpActor& listener)
 {
-  if (pImpl->hostedEffects.empty() || &listener == this ||
+  // the effects and the furniture are the record's to serve; with neither
+  // there is nothing a later game would miss
+  const bool seated = pImpl->hostedFurniture != 0;
+  if ((pImpl->hostedEffects.empty() && !seated) || &listener == this ||
       listener.GetUserId() == Networking::InvalidUserId ||
       HostedBy() == &listener) {
     return;
@@ -543,11 +550,16 @@ void MpActor::SendHostedEffectsTo(MpActor& listener)
   msg.emotionType = pImpl->hostedEmotionType;
   msg.emotionValue = pImpl->hostedEmotionValue;
   msg.effects = pImpl->hostedEffects;
+  if (seated) {
+    msg.furniture = pImpl->hostedFurniture;
+    msg.furnitureMarker = pImpl->hostedFurnitureMarker;
+  }
   listener.SendToUser(msg, true);
   spdlog::info(
     "[verb:npc-puppet] effects {:x}: the record's {} served to {:x} "
-    "at its subscription",
-    GetFormId(), pImpl->hostedEffects.size(), listener.GetFormId());
+    "at its subscription, furniture {:x} marker {}",
+    GetFormId(), pImpl->hostedEffects.size(), listener.GetFormId(),
+    pImpl->hostedFurniture, pImpl->hostedFurnitureMarker);
 }
 
 uint32_t MpActor::GetHostedCombatTarget() const
@@ -560,14 +572,20 @@ uint32_t MpActor::GetHostedPackage() const
   return pImpl->hostedPackage;
 }
 
-bool MpActor::SetHostedFurniture(uint32_t, uint32_t)
+bool MpActor::SetHostedFurniture(uint32_t furniture, uint32_t marker)
 {
-  return false;
+  if (pImpl->hostedFurniture == furniture &&
+      pImpl->hostedFurnitureMarker == marker) {
+    return false;
+  }
+  pImpl->hostedFurniture = furniture;
+  pImpl->hostedFurnitureMarker = marker;
+  return true;
 }
 
 std::pair<uint32_t, uint32_t> MpActor::GetHostedFurniture() const
 {
-  return { 0, 0xffffffff };
+  return { pImpl->hostedFurniture, pImpl->hostedFurnitureMarker };
 }
 
 void MpActor::SetRaceMenuOpen(bool isOpen)

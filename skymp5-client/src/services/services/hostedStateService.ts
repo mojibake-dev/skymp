@@ -178,9 +178,17 @@ export class HostedStateService extends ClientListener {
                 message.sitState = sample.sitState;
             }
             const sitChanged = last !== undefined && last.sitState !== sample.sitState;
+            // ADR-063: the furniture its engine has the actor occupy and its marker on every report the platform
+            // answers; a change goes reliable, since another game's copy stores it (PuppetFurnitureService)
+            if (sample.furniture !== undefined && sample.furnitureMarker !== undefined) {
+                message.furniture = sample.furniture;
+                message.furnitureMarker = sample.furnitureMarker;
+            }
+            const furnitureChanged = last !== undefined
+                && (last.furniture !== sample.furniture || last.furnitureMarker !== sample.furnitureMarker);
             this.controller.emitter.emit("sendMessageWithRefrId", {
                 message,
-                reliability: last && !stoodUp && !fellDead && !effectsChanged && detects === undefined && !sitChanged ? "unreliable" : "reliable",
+                reliability: last && !stoodUp && !fellDead && !effectsChanged && detects === undefined && !sitChanged && !furnitureChanged ? "unreliable" : "reliable",
             });
             if (detects !== undefined) {
                 this.lastDetects.set(localId, detects);
@@ -353,6 +361,18 @@ export class HostedStateService extends ClientListener {
         return typeof pkg === "number" ? pkg : this.packages.get(localId) ?? 0;
     }
 
+    // the furniture the actor's engine has it occupy and its marker, the platform's snapshot: a game file's
+    // reference alone crosses games (a runtime one names nothing elsewhere and reads as none)
+    private occupiedFurniture(localId: number): { furniture: number; furnitureMarker: number } | undefined {
+        const read = this.sp.currentFurniture;
+        const got = typeof read === "function" ? read(localId) : undefined;
+        if (!Array.isArray(got) || typeof got[0] !== "number" || typeof got[1] !== "number") {
+            return undefined;
+        }
+        const furniture = got[0] > 0 && got[0] < 0xff000000 ? got[0] : 0;
+        return { furniture, furnitureMarker: furniture ? got[1] : 0xffffffff };
+    }
+
     private read(actor: Actor, localId: number): HostedStateSample {
         // a dead actor reads 0 (sync/actorvalues.ts's rule); the engine's
         // deferred kill can leave a living value under 0 or over 1
@@ -380,6 +400,7 @@ export class HostedStateService extends ClientListener {
             emotionType: gaze ? Math.min(7, Math.max(0, Math.floor(gaze[2]))) : 0,
             emotionValue: gaze ? Math.min(100, Math.max(0, Math.floor(gaze[3]))) : 0,
             sitState: sitStateOf(actor.getSitState()),
+            ...this.occupiedFurniture(localId),
         };
     }
 
@@ -518,7 +539,8 @@ export class HostedStateService extends ClientListener {
             && a.combatTarget === b.combatTarget && a.package === b.package
             && a.gazeTarget === b.gazeTarget && a.gazeSlot === b.gazeSlot
             && a.emotionType === b.emotionType && Math.abs(a.emotionValue - b.emotionValue) < 10
-            && a.sitState === b.sitState;
+            && a.sitState === b.sitState
+            && a.furniture === b.furniture && a.furnitureMarker === b.furnitureMarker;
     }
 
     // ADR-063: an action that may start a furniture exit (sync/sitState.ts) has the next update read and send
@@ -609,4 +631,8 @@ interface HostedStateSample {
     emotionValue: number;
     // the engine's sit state (sync/sitState.ts), undefined when the read is none
     sitState?: number;
+    // the furniture the engine has the actor occupy (a game file's reference, 0 for none) and its marker
+    // (0xffffffff for none), from the platform's snapshot; undefined when the platform has no answer
+    furniture?: number;
+    furnitureMarker?: number;
 }

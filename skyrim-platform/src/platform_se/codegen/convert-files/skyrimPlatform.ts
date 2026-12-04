@@ -1987,6 +1987,8 @@ export declare function getPackageDestinationCells(actorFormId: number): number[
 // whether the actor's running package is an interrupt package (the engine's own reaction, which EvaluatePackage keeps: an alarm, a steal warning, a flee), as of the last "Actor animation" stage, read with no game call; false for an actor out of high process
 export declare function holdsInterruptPackage(actorFormId: number): boolean;
 export declare function currentPackage(actorFormId: number): number | undefined;
+export declare function currentFurniture(actorFormId: number): number[] | undefined;
+export declare function setPuppetFurniture(actorFormId: number, furnitureFormId: number, marker: number): boolean;
 // ADR-050: the server's word that this game simulates the actor, kept in the hosted set the hook on the engine's action entry reads: a hosted actor's actions are reported (actionPerformed, actorId) and travel as UpdateAction under its own id; false for 0 and for the player's own id. Stored on the JS thread, no game call
 export declare function setHosted(actorFormId: number, hosted: boolean): boolean;
 export declare function isHosted(actorFormId: number): boolean;

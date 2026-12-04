@@ -231,6 +231,8 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
     std::unordered_map<uint32_t, std::vector<uint32_t>> packageCells;
     std::vector<uint32_t> interrupted;
     std::unordered_map<uint32_t, uint32_t> currentPackages;
+    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>>
+      currentFurniture;
     std::vector<Puppets::FigureAt> figures;
     for (const auto& handle : lists->highActorHandles) {
       auto actor = handle.get();
@@ -247,6 +249,18 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
         }
         const auto* package = actor->GetCurrentPackage();
         currentPackages.emplace(actor->formID, package ? package->formID : 0u);
+        uint32_t furnitureId = 0;
+        uint32_t marker = 0xffffffff;
+        if (auto* process = actor->GetActorRuntimeData().currentProcess) {
+          if (auto occupied = process->GetOccupiedFurniture().get()) {
+            furnitureId = occupied->formID;
+            if (process->middleHigh) {
+              marker = process->middleHigh->currentFurnitureMarkerID;
+            }
+          }
+        }
+        currentFurniture.emplace(actor->formID,
+                                 std::make_pair(furnitureId, marker));
         if (package &&
             InterruptPackage::Is(package->packData.packType.get())) {
           interrupted.push_back(actor->formID);
@@ -257,6 +271,7 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
     Puppets::SetPackageCells(std::move(packageCells));
     Puppets::SetInterrupted(std::move(interrupted));
     Puppets::SetCurrentPackages(std::move(currentPackages));
+    Puppets::SetCurrentFurniture(std::move(currentFurniture));
     Puppets::SetFigures(std::move(figures));
   }
   if (!jobs || Puppets::Count() == 0) {

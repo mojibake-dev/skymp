@@ -1557,9 +1557,26 @@ void ActionListener::OnHostedActorState(const RawMessageData& rawMsgData,
     }
     actor->SetHostedDetects(std::move(levels));
   }
+  // ADR-063: the furniture the host's engine has the actor occupy and its
+  // marker are that engine's too (R2, the wire's shape checked): recorded in
+  // memory, and a report that changes the record relays reliable, so another
+  // game's copy stores the furniture its relayed lean or seat shows (its
+  // engine's furniture exit runs when that game takes it); a report without
+  // them (an older sender) keeps the record
+  const bool furnitureChanged = msg.furniture.has_value() &&
+    actor->SetHostedFurniture(*msg.furniture,
+                              msg.furnitureMarker.value_or(0xffffffff));
+  if (furnitureChanged) {
+    spdlog::info("[verb:npc-puppet] furniture {:x} by {:x}: {:x} marker {}, "
+                 "recorded and relayed reliable to its other listeners",
+                 actor->GetFormId(), myActor->GetFormId(), *msg.furniture,
+                 msg.furnitureMarker.value_or(0xffffffff));
+  }
   // the message itself to every listener with a user but the host, whose
-  // puppets aim, make the face and play the effects' looks; unreliable but
-  // for a report that carries the effects or the detection
+  // puppets aim, make the face, play the effects' looks and store the
+  // furniture; unreliable but for a report that carries the effects or the
+  // detection or changes the furniture
+  const bool reliable = carriesEffects || carriesDetects || furnitureChanged;
   const auto relay = [&]() {
     HostedActorStateMessage out = msg;
     out.idx = actor->GetIdx();
@@ -1568,7 +1585,7 @@ void ActionListener::OnHostedActorState(const RawMessageData& rawMsgData,
           listener->GetUserId() == Networking::InvalidUserId) {
         continue;
       }
-      listener->SendToUser(out, carriesEffects || carriesDetects);
+      listener->SendToUser(out, reliable);
     }
   };
 
@@ -1582,7 +1599,7 @@ void ActionListener::OnHostedActorState(const RawMessageData& rawMsgData,
     // the values are dropped; a change of the effects or the detection
     // still reaches the other games (their gaze and face read a puppet's, and
     // a body here is released from the puppet state after its ragdoll)
-    if (carriesEffects || carriesDetects) {
+    if (reliable) {
       relay();
     }
   } else {

@@ -91,6 +91,9 @@ struct
   std::vector<uint32_t> interrupted;
   // each high-process actor's running package (Puppets::SetCurrentPackages)
   std::unordered_map<uint32_t, uint32_t> currentPackages;
+  // each high-process actor's occupied furniture and its marker
+  // (Puppets::SetCurrentFurniture)
+  std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> currentFurniture;
   // each puppet's detection of this game's
   // player as its host relayed it (Puppets::SetDetection)
   std::unordered_map<uint32_t, PuppetDetection::Relayed> detection;
@@ -430,6 +433,24 @@ std::optional<uint32_t> Puppets::CurrentPackage(uint32_t formId)
   return it->second;
 }
 
+void Puppets::SetCurrentFurniture(
+  std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> furniture)
+{
+  std::lock_guard l(g_puppets.m);
+  g_puppets.currentFurniture = std::move(furniture);
+}
+
+std::optional<std::pair<uint32_t, uint32_t>> Puppets::CurrentFurniture(
+  uint32_t formId)
+{
+  std::lock_guard l(g_puppets.m);
+  const auto it = g_puppets.currentFurniture.find(formId);
+  if (it == g_puppets.currentFurniture.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
 Napi::Value PuppetApi::SetPuppet(const Napi::CallbackInfo& info)
 {
   const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
@@ -548,6 +569,90 @@ Napi::Value PuppetApi::HoldsInterruptPackage(const Napi::CallbackInfo& info)
 // runs as of the last "Actor animation" stage (Puppets::CurrentPackage), 0 for
 // none, read on the JS thread with no game call; undefined for an actor out of
 // high process (skymp5-client HostedStateService's package report)
+// currentFurniture(actorFormId): [the occupied furniture's form id, its
+// marker] as of the last "Actor animation" stage (Puppets::CurrentFurniture),
+// [0, 0xffffffff] for none, read on the JS thread with no game call; undefined
+// for an actor out of high process (skymp5-client HostedStateService's report)
+Napi::Value PuppetApi::CurrentFurniture(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  const auto furniture = Puppets::CurrentFurniture(actorFormId);
+  if (!furniture) {
+    return info.Env().Undefined();
+  }
+  auto out = Napi::Array::New(info.Env(), 2);
+  out.Set(0u, Napi::Number::New(info.Env(), furniture->first));
+  out.Set(1u, Napi::Number::New(info.Env(), furniture->second));
+  return out;
+}
+
+// setPuppetFurniture(actorFormId, furnitureFormId, marker): ADR-063, the
+// host's reported furniture stored on this game's puppet copy whose lean or
+// seat the relay played. The graph's furniture response
+// (ChairEnterHandler, 42831) sets such a copy's sit state through 39912 with
+// the copy's own furniture, none, so the engine's furniture exit (39865)
+// finds none when this game takes the actor and drops the state with no
+// get-up, the graph left seated.
+// On SKSE's task queue (AddTask: the engine's task drain runs after the
+// process lists' job, never beside the AI update that reads these). The task
+// looks both forms up again and stores nothing unless the actor is still a
+// puppet, sitting, with no occupied furniture; it passes 39912 the actor's own
+// state, so only the furniture and the marker change. True when queued
+Napi::Value PuppetApi::SetPuppetFurniture(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  const auto furnitureFormId =
+    NapiHelper::ExtractUInt32(info[1], "furnitureFormId");
+  const auto marker = NapiHelper::ExtractUInt32(info[2], "marker");
+  auto* tasks = SKSE::GetTaskInterface();
+  if (!tasks || actorFormId == 0 || furnitureFormId == 0 ||
+      furnitureFormId >= 0xff000000) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  tasks->AddTask([actorFormId, furnitureFormId, marker]() {
+    auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+    auto* furniture =
+      RE::TESForm::LookupByID<RE::TESObjectREFR>(furnitureFormId);
+    if (!actor || !furniture || !Puppets::Is(actorFormId)) {
+      logger::info("[verb:npc-puppet] furniture {:x}: {:x} not stored: {}",
+                   actorFormId, furnitureFormId,
+                   !actor         ? "no such actor"
+                     : !furniture ? "no such furniture"
+                                  : "no longer a puppet");
+      return;
+    }
+    auto* process = actor->GetActorRuntimeData().currentProcess;
+    if (!process || !process->middleHigh) {
+      logger::info("[verb:npc-puppet] furniture {:x}: {:x} not stored: no "
+                   "high process",
+                   actorFormId, furnitureFormId);
+      return;
+    }
+    const auto state = actor->AsActorState()->GetSitSleepState();
+    const bool occupied = static_cast<bool>(process->GetOccupiedFurniture());
+    if (state != RE::SIT_SLEEP_STATE::kIsSitting || occupied) {
+      logger::info("[verb:npc-puppet] furniture {:x}: {:x} not stored: sit "
+                   "state {}, {}",
+                   actorFormId, furnitureFormId, static_cast<uint32_t>(state),
+                   occupied ? "a furniture held" : "no furniture");
+      return;
+    }
+    RE::ObjectRefHandle handle = furniture->CreateRefHandle();
+    REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*, std::uint32_t,
+                             RE::ObjectRefHandle*, std::uint32_t)>
+      setSitSleepState{ Offsets::Hooks::SitSleepStateSet };
+    setSitSleepState(process, actor, static_cast<std::uint32_t>(state),
+                     &handle, marker);
+    const auto held = process->GetOccupiedFurniture().get();
+    logger::info("[verb:npc-puppet] furniture {:x}: {:x} marker {} stored on "
+                 "the copy (sit state {}); it holds {:x} marker {}",
+                 actorFormId, furnitureFormId, marker,
+                 static_cast<uint32_t>(state), held ? held->formID : 0u,
+                 process->middleHigh->currentFurnitureMarkerID);
+  });
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 Napi::Value PuppetApi::CurrentPackage(const Napi::CallbackInfo& info)
 {
   const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");

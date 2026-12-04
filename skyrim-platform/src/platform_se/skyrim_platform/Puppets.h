@@ -130,6 +130,17 @@ bool HoldsInterruptPackage(uint32_t formId);
 void SetCurrentPackages(std::unordered_map<uint32_t, uint32_t> packages);
 std::optional<uint32_t> CurrentPackage(uint32_t formId);
 
+// the furniture each high-process actor occupies and its marker
+// (AIProcess::GetOccupiedFurniture, CommonLibSSE-NG
+// include/RE/A/AIProcess.h:170;
+// MiddleHighProcessData::currentFurnitureMarkerID,
+// include/RE/M/MiddleHighProcessData.h:213), {0, 0xffffffff} for none,
+// snapshotted beside the high-process list on the game thread and read by the
+// currentFurniture export with no game call; nullopt out of high process
+void SetCurrentFurniture(
+  std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> furniture);
+std::optional<std::pair<uint32_t, uint32_t>> CurrentFurniture(uint32_t formId);
+
 // the two detours (Frida Gum replacements through FridaHookHandler::Replace,
 // the DamageActor hook's shape), AE only (ADR-025's 1.6.1170)
 // a puppet's detection of this game's

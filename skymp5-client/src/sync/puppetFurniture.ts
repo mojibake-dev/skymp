@@ -14,12 +14,19 @@ export interface ReportedFurniture {
     marker: number;
 }
 
+// SIT_SLEEP_STATE kIsSitting (CommonLibSSE-NG include/RE/A/ActorState.h:71), as Papyrus GetSitState reads it
+export const SIT_STATE_SITTING = 3;
+
 // whether this game stores the host's furniture on its copy now, and which:
 // a puppet seated by the relay (sit state 3) whose engine holds another
 // furniture or none, while its host reports one
-export const furnitureToStore = (_r: {
+export const furnitureToStore = (r: {
     puppet: boolean;
     sitState: number;
     occupied: number;
     reported?: ReportedFurniture;
-}): ReportedFurniture | null => null;
+}): ReportedFurniture | null =>
+    r.puppet && r.sitState === SIT_STATE_SITTING && r.reported && r.reported.furniture
+        && r.occupied !== r.reported.furniture
+        ? { furniture: r.reported.furniture, marker: r.reported.marker }
+        : null;

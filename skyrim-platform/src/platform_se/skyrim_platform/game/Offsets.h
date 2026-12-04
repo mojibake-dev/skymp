@@ -51,6 +51,15 @@ inline REL::Relocation<std::uintptr_t> ReactToCrime{ REL::ID(39557) };
 // Actor::EndInterruptPackage (CommonLibSSE-NG src/RE/A/Actor.cpp:242-247,
 // RELOCATION_ID(36475, 37474)): the actor, skipDialogue
 inline REL::Relocation<std::uintptr_t> EndInterruptPackage{ REL::ID(37474) };
+// the sit and sleep state's setter (Address Library 39912, 0x711b60 on
+// 1.6.1170, by `just addr`): the process in rcx, the actor in rdx, the state,
+// a pointer to the furniture's handle and the furniture marker (0xffffffff
+// for none), as its callers pass them, read from Ghidra's decompiles; it
+// stores the handle as the process's occupied furniture
+// (MiddleHighProcessData +0x208) and the marker (+0x2E8) only when the
+// handle is not null, and changes the state only when it differs. AE only:
+// the SE id is unread
+inline REL::Relocation<std::uintptr_t> SitSleepStateSet{ REL::ID(39912) };
 // a guard's arrest-on-sight test of a target (Address Library 39748,
 // 0x70aad0 on 1.6.1170, by `just addr`): (the guard in rcx, the target in
 // rdx), a byte out, 1 for yes; it answers no for any target but the

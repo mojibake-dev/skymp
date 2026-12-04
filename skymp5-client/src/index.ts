@@ -61,6 +61,7 @@ import { DamageCauseService } from './services/services/damageCauseService';
 import { NodeOverridesService } from './services/services/nodeOverridesService';
 import { PuppetFaceService } from './services/services/puppetFaceService';
 import { TalkService } from './services/services/talkService';
+import { PuppetFurnitureService } from './services/services/puppetFurnitureService';
 import { LeadClaimService } from './services/services/leadClaimService';
 import { SceneClaimService } from './services/services/sceneClaimService';
 import { CrimeWitnessService } from './services/services/crimeWitnessService';
@@ -179,6 +180,7 @@ const main = () => {
       new NodeOverridesService(sp, controller),
       new PuppetFaceService(sp, controller),
       new TalkService(sp, controller),
+      new PuppetFurnitureService(sp, controller),
       new LeadClaimService(sp, controller),
       new SceneClaimService(sp, controller),
       new CrimeWitnessService(sp, controller),

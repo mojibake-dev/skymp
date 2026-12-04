@@ -89,9 +89,9 @@ const guest = (copy: { puppet: boolean; sitState: number; furniture: number }) =
   const relay = (furniture: number, marker: number, idx = 4) => send({ furniture, furnitureMarker: marker }, idx);
   // each update a check apart, past the service's few-a-second throttle
   let clock = 1_000_000;
-  const update = () => {
+  const update = (later = 1000) => {
     const realNow = Date.now;
-    clock += 1000;
+    clock += later;
     Date.now = () => clock;
     try {
       (handlers['update'] ?? []).forEach((fn) => fn());
@@ -159,4 +159,15 @@ test('a report for an actor this game has no form or no copy of stores nothing',
   g.relay(LEAN, 0, 5);
   g.update();
   assert.deepEqual(g.stored, []);
+});
+
+test("an update within the check's interval reads no copy", () => {
+  const g = guest({ puppet: true, sitState: 0, furniture: 0 });
+  g.relay(LEAN, 0);
+  g.update();
+  g.sit(3, 0);
+  g.update(100);
+  assert.deepEqual(g.stored, []);
+  g.update();
+  assert.deepEqual(g.stored, [[BELETHOR, LEAN, 0]]);
 });

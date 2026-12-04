@@ -100,13 +100,15 @@ test("a hosted cast event held for its launch still goes ahead of its hit, from 
   assert.equal((magic as any).heldHostedCasts.length, 0);
 });
 
-test("a waiting launch its cast event already reported sends nothing more at its hit's turn", () => {
+test("a waiting launch whose cast event came after it sends nothing more at its hit's turn", () => {
   const { magic, launch, casts } = service();
+  launch();
+  // the cast event, sent at once by its own handler, arrives while the launch waits
   const key = (MagicSyncService as any).castKey(BOSS, SHOUT_SPELL);
   (magic as any).hostedEventCasts.set(key, Date.now());
-  launch();
   magic.flushHeldHostedCastBeforeHit(BOSS, SHOUT_SPELL);
   assert.deepEqual(casts(), []);
+  assert.equal((magic as any).pendingHostedLaunches.length, 1);
 });
 
 test("a waiting launch of a cast that already ended is dropped at its hit's turn, not sent", () => {

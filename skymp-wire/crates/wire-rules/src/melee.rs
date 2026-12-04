@@ -25,9 +25,13 @@ pub const EYE_CAST_REACH: f32 = 150.0 + 12.0;
 /// Half the actor bound's length (28, read live), before scale.
 pub const FORWARD_EXTENT: f32 = 14.0;
 /// Positions reach the server every 130 ms per actor (skymp5-client
-/// sendInputsService.ts): room for two actors moving at sprint speed since
-/// their last report.
-pub const STALE_SLACK: f32 = 256.0;
+/// sendInputsService.ts): room for one actor moving at sprint speed since
+/// its last report, half the two actors' 256 this held before. The
+/// defender is judged by the nearest of its own reports over the server's
+/// tolerance (hitReachToleranceMs, ADR-093 item 6), whose window already
+/// holds its own staleness; the attacker is judged from its latest
+/// report, up to one report old at the strike.
+pub const STALE_SLACK: f32 = 128.0;
 
 /// fCombatHitConeAngle (35): the cone half angle of a swing without attack
 /// data, an executable default read live in the lab.
@@ -183,18 +187,29 @@ mod tests {
     }
 
     #[test]
-    fn a_nord_with_a_sword_reaches_447() {
+    fn a_nord_with_a_sword_reaches_319() {
+        // 141 * 1.03 + 2 * 14 * 1.03 + 128
         let b = bound(nord_with(1.0, 0.0));
-        assert!((b - 446.84).abs() < 0.01, "{b}");
-        assert!(within_reach(nord_with(1.0, 400.0)).allowed);
-        assert!(!within_reach(nord_with(1.0, 500.0)).allowed);
+        assert!((b - 318.84).abs() < 0.01, "{b}");
+        assert!(within_reach(nord_with(1.0, 300.0)).allowed);
+        assert!(!within_reach(nord_with(1.0, 370.0)).allowed);
     }
 
     #[test]
     fn a_greatsword_reaches_farther() {
-        // 141 * 1.3 * 1.03 + 2 * 14 * 1.03 + 256
+        // 141 * 1.3 * 1.03 + 2 * 14 * 1.03 + 128
         let b = bound(nord_with(1.3, 0.0));
-        assert!((b - 473.63).abs() < 0.01, "{b}");
+        assert!((b - 345.63).abs() < 0.01, "{b}");
+    }
+
+    #[test]
+    fn the_slack_is_one_actor_s_share_of_a_report() {
+        // the defender's own staleness is the tolerance window's, so only
+        // the attacker's one report remains: half of the two actors' 256
+        assert!((STALE_SLACK - 128.0).abs() < f32::EPSILON);
+        let b = bound(nord_with(1.0, 0.0));
+        assert!(!within_reach(nord_with(1.0, b + 1.0)).allowed);
+        assert!(within_reach(nord_with(1.0, b - 1.0)).allowed);
     }
 
     #[test]

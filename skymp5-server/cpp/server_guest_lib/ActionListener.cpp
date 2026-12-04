@@ -12543,6 +12543,13 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
                        facts->distance, verdict.bound);
           return;
         }
+        // the counted hit's distance beside its bound, the refused one's
+        // pair above: the tolerance (hitReachToleranceMs) is tuned from
+        // both (ADR-093 item 6)
+        spdlog::info("ActionListener::OnHit - within reach: {:x} hits {:x} "
+                     "from {:.0f} units, reach {:.0f}",
+                     aggressor->GetFormId(), targetActor->GetFormId(),
+                     facts->distance, verdict.bound);
       }
       const bool humanoids =
         (playerSwing || HumanoidNpc(*aggressor, partOne.worldState)) &&

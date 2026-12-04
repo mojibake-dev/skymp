@@ -4,8 +4,8 @@
 // what the platform's getTrapRole says of the reference: a trigger (a script reaching TrapTriggerBase), and
 // whether its class is one the presser rule's exempt list names
 export interface TrapGraceRole {
-  trigger: boolean;
-  exempt: boolean;
+  trigger?: boolean;
+  exempt?: boolean;
 }
 
 let presserRuleOn = false;
@@ -17,13 +17,13 @@ export const setPresserRule = (on: boolean): void => {
 
 export const presserRule = (): boolean => presserRuleOn;
 
-// whether the record's destroyed flag waits for this game's own copy; a reference the platform could not
-// read keeps the wait
+// whether the record's destroyed flag waits for this game's own copy: it may still fire where every seat fires the
+// family itself (the presser rule off, or a class the exempt list names) and for a family reference that is no trigger
+// (a later link each seat fires); under the presser rule a trigger fires only on the game whose player set it off, so
+// another game's copy never fires and the record applies at once. A reference the platform could not read, or a
+// platform that does not say trigger, keeps the wait
 export const destroyedWaitsForOwnCopy = (
   presser: boolean,
   role: TrapGraceRole | null,
-): boolean => {
-  void presser;
-  void role;
-  return true;
-};
+): boolean =>
+  !presser || role === null || role.trigger !== true || role.exempt === true;

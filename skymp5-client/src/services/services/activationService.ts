@@ -3,6 +3,7 @@ import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { MsgType } from "../../messages";
 import { getInventory } from "../../sync/inventory";
+import { setPresserRule } from "../../sync/trapGrace";
 import { toWireInventory } from "../../sync/createdForms";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { SpSnippetMessage } from "../messages/spSnippetMessage";
@@ -63,6 +64,7 @@ export class ActivationService extends ClientListener {
         // off the snippet as it lands (JS state alone, a message's context)
         this.controller.emitter.on("spSnippetMessage", (e) => this.onArrivalSnippet(e));
         this.presserRule = this.startPresserRule();
+        setPresserRule(this.presserRule);
         this.startTriggerLook(this.presserRule);
         if (this.presserRule) {
             this.controller.on("update", () => this.replayHeldEntries());

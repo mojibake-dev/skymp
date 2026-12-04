@@ -33,6 +33,8 @@ test('a live destroyed record of a trap trigger is applied at once under the pre
   );
   // a reference the platform could not read keeps the wait
   assert.equal(destroyedWaitsForOwnCopy(true, null), true);
+  // a platform that does not say trigger keeps the wait
+  assert.equal(destroyedWaitsForOwnCopy(true, {}), true);
 });
 
 test('the presser rule the client took is the one the grace reads', () => {

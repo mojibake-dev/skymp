@@ -49,6 +49,11 @@ export class ModelApplyUtils {
     // this game's engine holds them, for default processing only: the engine's
     // own open of it, with no OnActivate and no activation event, so this
     // game reports nothing back for the server's own state
+    // A door's alone: the activators that carry the flag (a portcullis, a
+    // trap's body) are their parents' to activate, never this apply's
+    if (refr.getBaseObject()?.getType() !== FormType.Door) {
+      return;
+    }
     const refrId = refr.getFormID();
     const link = activateParentsOf(refrId, getActivateParents, (line) => logError("ModelApplyUtils", line));
     const parent = parentToOpenWith(link, refr.getOpenState(), isOpen);

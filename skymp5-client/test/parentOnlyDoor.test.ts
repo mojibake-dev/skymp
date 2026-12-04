@@ -19,6 +19,7 @@ const BROKEN_HELM_PARENTS = [0xc2816, 0xc2811];
 const GEIRMUND_WALL = 0xa5ada;
 const GEIRMUND_LEVER = 0xa5df2;
 const DOOR_TYPE = 29;
+const ACTIVATOR_TYPE = 24;
 // Skyrim Platform's open states: 0 none, 1 open, 2 opening, 3 closed, 4 closing
 const OPEN = 1;
 const OPENING = 2;
@@ -126,6 +127,13 @@ test("the server shuts Bleak Falls Sanctum's open wall: activated with its pull 
   const opening = door(SANCTUM_WALL, OPENING);
   ModelApplyUtils.applyModelIsOpen(opening.refr, true);
   assert.deepEqual(activations(opening.calls), []);
+});
+
+test("a parent-only activator the server's isOpen reaches is never activated through its parent", () => {
+  const { refr, calls } = door(SANCTUM_WALL, 0);
+  refr.getBaseObject = () => ({ getType: () => ACTIVATOR_TYPE, getFormID: () => 0x23a32 });
+  ModelApplyUtils.applyModelIsOpen(refr, true);
+  assert.deepEqual(activations(calls), []);
 });
 
 test("Geirmund's Hall's wall has no parent-only flag: SetOpen alone applies the server's isOpen", () => {

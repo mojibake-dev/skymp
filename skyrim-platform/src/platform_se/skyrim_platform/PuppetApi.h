@@ -459,9 +459,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("holdsInterruptPackage",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(HoldsInterruptPackage)));
-  exports.Set("currentPackage",
-              Napi::Function::New(
-                env, NapiHelper::WrapCppExceptions(CurrentPackage)));
+  exports.Set(
+    "currentPackage",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(CurrentPackage)));
   exports.Set(
     "setPuppet",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPuppet)));

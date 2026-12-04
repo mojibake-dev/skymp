@@ -246,8 +246,7 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
           packageCells.emplace(actor->formID, std::move(cells));
         }
         const auto* package = actor->GetCurrentPackage();
-        currentPackages.emplace(actor->formID,
-                                package ? package->formID : 0u);
+        currentPackages.emplace(actor->formID, package ? package->formID : 0u);
         if (package &&
             InterruptPackage::Is(package->packData.packType.get())) {
           interrupted.push_back(actor->formID);

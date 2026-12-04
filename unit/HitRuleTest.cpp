@@ -272,6 +272,32 @@ TEST_CASE("A creature's hit its host reports, on a player whose own reports "
   p.DestroyActor(kCow);
 }
 
+TEST_CASE("A resident's hit on a player who jumped 3000 units between two "
+          "reports, struck from beyond her reach, is refused",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& sigrid = HostedSigrid(p);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+  Arm(sigrid, kIronSword);
+  RoundTrip(p, 50);
+
+  // the player's reports 3100 north of her, then 100 north of her (a load
+  // door, a teleport, a lag spike): no body covers 3000 units in 150 ms, so
+  // the reports straddle a jump. Her host's game saw the player 210 ms
+  // before the report came, still at 3100: no motion between the two
+  // reports widens her reach to it
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 3100.f, 0.f });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 3100.f, 0.f });
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 100.f, 0.f });
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 100.f, 0.f });
+  REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));
+  Leave(p);
+}
+
 TEST_CASE(
   "A resident's hit on a player walking out of her reach counts "
   "when her host's game, a long round trip away, saw it still in reach",

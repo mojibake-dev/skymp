@@ -57,7 +57,7 @@ Module._resolveFilename = function (request: string, ...rest: unknown[]) {
   return PLATFORM_NAMES.includes(request) ? "skyrimPlatform" : resolve.call(this, request, ...rest);
 };
 require.cache["skyrimPlatform"] = { id: "skyrimPlatform", filename: "skyrimPlatform", loaded: true, exports: platform } as any;
-const { parentToOpenWith, isParentOnly, activateParentsOf } = require("../src/sync/parentOnly") as typeof import("../src/sync/parentOnly");
+const { parentToOpenWith, isParentOnly, activateParentsOf, firstForState } = require("../src/sync/parentOnly") as typeof import("../src/sync/parentOnly");
 const { ModelApplyUtils } = require("../src/view/modelApplyUtils") as { ModelApplyUtils: typeof ModelApplyUtilsClass };
 const { ObjectReferenceEx } = require("../src/extensions/objectReferenceEx") as { ObjectReferenceEx: typeof ObjectReferenceExClass };
 
@@ -141,4 +141,15 @@ test("a parent-only door keeps the engine's own activation at its creation; a do
   const geirmund = door(GEIRMUND_WALL, CLOSED);
   ObjectReferenceEx.dealWithRef(geirmund.refr, { getType: () => DOOR_TYPE } as any);
   assert.deepEqual(geirmund.calls.filter((c) => c[0] === "blockActivation"), [["blockActivation", true]]);
+});
+
+test("each state the server sets for a door is said once; the map clears whole at its bound", () => {
+  const said = new Map<number, boolean>();
+  assert.equal(firstForState(said, SANCTUM_WALL, true, 2), true);
+  assert.equal(firstForState(said, SANCTUM_WALL, true, 2), false);
+  assert.equal(firstForState(said, SANCTUM_WALL, false, 2), true);
+  assert.equal(firstForState(said, BROKEN_HELM_WALL, true, 2), true);
+  assert.equal(said.size, 2);
+  assert.equal(firstForState(said, GEIRMUND_WALL, true, 2), true);
+  assert.deepEqual([...said.entries()], [[GEIRMUND_WALL, true]]);
 });

@@ -843,7 +843,8 @@ Napi::Value PuppetApi::GetActivateParents(const Napi::CallbackInfo& info)
   const auto formId = NapiHelper::ExtractUInt32(info[0], "formId");
   auto* refr =
     formId != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(formId) : nullptr;
-  auto* link = refr ? refr->extraList.GetByType<RE::ExtraActivateRef>() : nullptr;
+  auto* link =
+    refr ? refr->extraList.GetByType<RE::ExtraActivateRef>() : nullptr;
   if (!link) {
     return info.Env().Null();
   }
@@ -858,8 +859,8 @@ Napi::Value PuppetApi::GetActivateParents(const Napi::CallbackInfo& info)
   }
   auto res = Napi::Object::New(info.Env());
   res.Set("parentOnly",
-          Napi::Boolean::New(info.Env(),
-                             (link->activateFlags & kParentActivateOnly) != 0));
+          Napi::Boolean::New(
+            info.Env(), (link->activateFlags & kParentActivateOnly) != 0));
   auto ids = Napi::Array::New(info.Env(), parents.size());
   for (uint32_t i = 0; i < parents.size(); ++i) {
     ids.Set(i, Napi::Number::New(info.Env(), parents[i]));

@@ -3,7 +3,7 @@ import { Inventory, applyInventory } from "../sync/inventory";
 import { FormTypeEx } from "../extensions/formTypeEx";
 import { logError, logLab, logTrace } from "../logging";
 import { bookHeld } from "../sync/bookHold";
-import { activateParentsOf, parentToOpenWith } from "../sync/parentOnly";
+import { activateParentsOf, firstForState, parentToOpenWith } from "../sync/parentOnly";
 import { SetNodeScaleEntry, SetNodeTextureSetEntry } from "src/services/messages/createActorMessage";
 
 // For 0xff000000+ used from FormView
@@ -56,13 +56,7 @@ export class ModelApplyUtils {
       const activator = ObjectReference.from(Game.getFormEx(parent));
       if (activator) {
         refr.activate(activator, true);
-        // said once per state the server sets: an activation the engine
-        // refused is tried again at the next apply, not said again
-        if (ModelApplyUtils.parentOpenSaid.get(refrId) !== isOpen) {
-          if (ModelApplyUtils.parentOpenSaid.size > ModelApplyUtils.lidStateMax) {
-            ModelApplyUtils.parentOpenSaid.clear();
-          }
-          ModelApplyUtils.parentOpenSaid.set(refrId, isOpen);
+        if (firstForState(ModelApplyUtils.parentOpenSaid, refrId, isOpen, ModelApplyUtils.lidStateMax)) {
           logLab("verb:traps", `door ${refrId.toString(16)}: parent-only, activated with its parent ${parent.toString(16)} for the server's isOpen ${isOpen}`);
         }
       }

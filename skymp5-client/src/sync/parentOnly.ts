@@ -32,6 +32,20 @@ export const parentToOpenWith = (link: ActivateParents | null, openState: number
   return link!.parents.length > 0 ? link!.parents[0] : null;
 };
 
+// whether the server's isOpen differs from the one a door was last activated for, noting it in a map bounded at
+// `max` entries (cleared whole past it): the call site says each state once, and an activation the engine refused is
+// tried again at the next apply without saying it again
+export const firstForState = (said: Map<number, boolean>, refrId: number, isOpen: boolean, max: number): boolean => {
+  if (said.get(refrId) === isOpen) {
+    return false;
+  }
+  if (said.size >= max) {
+    said.clear();
+  }
+  said.set(refrId, isOpen);
+  return true;
+};
+
 let unavailableSaid = false;
 
 // the platform's read of a reference's parents; a platform without the export (an older dist) answers null, said once

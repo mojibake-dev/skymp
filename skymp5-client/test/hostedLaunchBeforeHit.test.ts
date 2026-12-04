@@ -88,3 +88,33 @@ test("a hit of another spell leaves the waiting launch to its own wait", () => {
   }
   assert.deepEqual(casts(), [[BOSS, SHOUT_SPELL]]);
 });
+
+test("a hosted cast event held for its launch still goes ahead of its hit, from its event", () => {
+  const { magic, casts } = service();
+  (magic as any).heldHostedCasts.push({
+    casterLocal: BOSS, at: Date.now(),
+    msg: { caster: BOSS, target: 0, spell: SHOUT_SPELL, castingSource: VOICE, interruptCast: false, isDualCasting: false },
+  });
+  magic.flushHeldHostedCastBeforeHit(BOSS, SHOUT_SPELL);
+  assert.deepEqual(casts(), [[BOSS, SHOUT_SPELL]]);
+  assert.equal((magic as any).heldHostedCasts.length, 0);
+});
+
+test("a waiting launch its cast event already reported sends nothing more at its hit's turn", () => {
+  const { magic, launch, casts } = service();
+  const key = (MagicSyncService as any).castKey(BOSS, SHOUT_SPELL);
+  (magic as any).hostedEventCasts.set(key, Date.now());
+  launch();
+  magic.flushHeldHostedCastBeforeHit(BOSS, SHOUT_SPELL);
+  assert.deepEqual(casts(), []);
+});
+
+test("a waiting launch of a cast that already ended is dropped at its hit's turn, not sent", () => {
+  const { magic, launch, casts } = service();
+  launch();
+  const key = (MagicSyncService as any).castKey(BOSS, SHOUT_SPELL);
+  (magic as any).hostedCastEnds.set(key, Date.now() + 10);
+  magic.flushHeldHostedCastBeforeHit(BOSS, SHOUT_SPELL);
+  assert.deepEqual(casts(), []);
+  assert.equal((magic as any).pendingHostedLaunches.length, 0);
+});

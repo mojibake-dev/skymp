@@ -7,6 +7,7 @@
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <string>
+#include <thread>
 
 #include "GetBaseActorValues.h"
 #include "HitMessage.h"
@@ -271,8 +272,9 @@ TEST_CASE("A melee hit on a player from beyond reach does nothing", "[Hit]")
   // so the hit cone never decides here but
   // for the two cases at the end.
   PartOne& p = GetPartOne();
-  const uint32_t tolerance = p.worldState.hitReachToleranceMs;
-  p.worldState.hitReachToleranceMs = 0;
+  // no rewind: the target judged where it stands now
+  const uint32_t smoothing = p.worldState.hitInterpolationMs;
+  p.worldState.hitInterpolationMs = 0;
   DoConnect(p, 0);
   DoConnect(p, 1);
   const uint32_t aggressor = 0xff000000;
@@ -295,6 +297,10 @@ TEST_CASE("A melee hit on a player from beyond reach does nothing", "[Hit]")
   rawMsgData.userId = 0;
   const auto hitFrom = [&](uint32_t victimId, NiPoint3 pos) {
     auto& victim = p.worldState.GetFormAt<MpActor>(victimId);
+    // standing at `pos`: two reports there, so the samples' own motion
+    // around the hit leaves no room
+    victim.SetPos(pos);
+    std::this_thread::sleep_for(std::chrono::milliseconds(70));
     victim.SetPos(pos);
     ActorValues full;
     full.healthPercentage = 1.f;
@@ -314,10 +320,9 @@ TEST_CASE("A melee hit on a player from beyond reach does nothing", "[Hit]")
     return victim.GetChangeForm().actorValues.healthPercentage < 1.f;
   };
 
-  // inside the iron sword's edge and one report's slack (about 297 to 319
-  // by the race's height), then past it, then past the two actors' slack
-  // the bound held before
-  REQUIRE(hitFrom(target, { 0, 250, 0 }));
+  // inside the iron sword's edge (about 190 by the race's height), then
+  // past it, then farther
+  REQUIRE(hitFrom(target, { 0, 150, 0 }));
   REQUIRE(!hitFrom(target, { 0, 370, 0 }));
   REQUIRE(!hitFrom(target, { 0, 500, 0 }));
   REQUIRE(!hitFrom(target, { 0, 2000, 0 }));
@@ -331,7 +336,7 @@ TEST_CASE("A melee hit on a player from beyond reach does nothing", "[Hit]")
   REQUIRE(!hitFrom(target, { 0, -100, 0 }));
   REQUIRE(hitFrom(target, { 50, 86.6f, 0 }));
 
-  p.worldState.hitReachToleranceMs = tolerance;
+  p.worldState.hitInterpolationMs = smoothing;
   p.DestroyActor(aggressor);
   p.DestroyActor(target);
   p.DestroyActor(npc);

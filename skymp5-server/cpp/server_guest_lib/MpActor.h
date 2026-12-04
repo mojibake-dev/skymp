@@ -544,16 +544,25 @@ public:
   std::optional<uint32_t> LastHitBy(std::chrono::steady_clock::time_point now,
                                     std::chrono::milliseconds window) const;
   void RecordHeight(float z, std::chrono::steady_clock::time_point now);
-  // ADR-093 item 6: the positions the server recorded for this actor (its
-  // own game's reports for a player, its host's for an NPC), the last
-  // kPositionsKept with when each came, for the melee hit rule
+  // ADR-096: the positions the server recorded for this actor (its own
+  // game's reports for a player, its host's for an NPC), the last
+  // kPositionsKept with when each came (about 2 s at the reports' 130 ms),
+  // for the melee hit rule
   static constexpr size_t kPositionsKept = 16;
   void NotePosition(const NiPoint3& pos,
                     std::chrono::steady_clock::time_point now);
-  // of the positions recorded at or after `since` and the current one, the
-  // nearest to `point`
-  NiPoint3 NearestPositionSince(
-    const NiPoint3& point, std::chrono::steady_clock::time_point since) const;
+  // where the actor stood at `at` by its recorded positions: the two around
+  // it interpolated, the oldest before them and the newest after; its
+  // current position with none recorded
+  NiPoint3 PositionAt(std::chrono::steady_clock::time_point at) const;
+  // how far it moved between `from` and `to` by those positions
+  float TravelBetween(std::chrono::steady_clock::time_point from,
+                      std::chrono::steady_clock::time_point to) const;
+  // how far it may have moved since its newest record, at the speed its two
+  // newest records give, over that record's age up to `span`; 0 with fewer
+  // than two
+  float TravelSinceRecord(std::chrono::steady_clock::time_point now,
+                          std::chrono::milliseconds span) const;
   // the highest sample within the window minus `z`; nothing without samples
   std::optional<float> DropTo(float z,
                               std::chrono::steady_clock::time_point now) const;

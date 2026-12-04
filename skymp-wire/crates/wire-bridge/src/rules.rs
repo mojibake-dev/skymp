@@ -54,6 +54,9 @@ mod ffi {
         aggressor_extent: f32,
         /// Half the target's, likewise.
         target_extent: f32,
+        /// The room the recorded samples' own motion leaves (ADR-096), 0 for
+        /// two actors standing still.
+        tolerance: f32,
     }
 
     /// A prop returned to its cell's host by a departure or an unload
@@ -4248,6 +4251,7 @@ fn melee_within_reach(f: &MeleeFacts) -> Verdict {
         target_scale: f.target_scale,
         aggressor_extent: f.aggressor_extent,
         target_extent: f.target_extent,
+        tolerance: f.tolerance,
     }))
 }
 
@@ -7916,6 +7920,7 @@ mod tests {
             target_scale: 1.03,
             aggressor_extent: 0.0,
             target_extent: 0.0,
+            tolerance: 0.0,
         });
         assert!(!v.allowed);
         let behind = melee_within_cone(&ConeFacts {

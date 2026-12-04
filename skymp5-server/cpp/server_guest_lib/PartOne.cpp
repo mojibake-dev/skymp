@@ -4497,6 +4497,11 @@ void PartOne::SetRoundTripSource(
   pImpl->roundTripSource = std::move(source);
 }
 
+int64_t PartOne::RoundTripMs(Networking::UserId userId) const
+{
+  return pImpl->roundTripSource ? pImpl->roundTripSource(userId) : -1;
+}
+
 void PartOne::SetSilenceSource(
   std::function<int64_t(Networking::UserId)> source)
 {

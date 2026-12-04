@@ -13,12 +13,12 @@
 
 PartOne& GetPartOne();
 
-// ADR-093 item 6: a melee hit counts when the attacker's game registers it
-// and the defender's own game doesn't contradict it, one rule for an NPC's
-// hit and a player's: the defender's own reported positions within the
-// tolerance (a round trip and the copies' follow, the server setting
-// hitReachToleranceMs) put it within the attacker's reach. The defender's
-// engine is not asked to detect the hit.
+// ADR-096: a melee hit counts when the attacker's game registers it and the
+// defender, placed where the reporting game saw it (its recorded positions
+// rewound by that game's measured round trip and its figures' smoothing,
+// the server setting hitInterpolationMs), stands within the attacker's
+// reach, one rule for an NPC's hit and a player's. The defender's engine is
+// not asked to detect the hit.
 namespace {
 constexpr uint32_t kTamriel = 0x3c;
 constexpr uint32_t kC1 = 0xff000f71;
@@ -193,8 +193,7 @@ TEST_CASE("A resident's hit on a player whose own reports stood within her "
 
   // in her reach, then well past the tolerance, then far north
   victim.SetPos(kSigridPos + NiPoint3{ 0.f, 60.f, 0.f });
-  std::this_thread::sleep_for(
-    std::chrono::milliseconds(p.worldState.hitReachToleranceMs + 300));
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));
   victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
   REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));
   Leave(p);
@@ -273,24 +272,27 @@ TEST_CASE("A creature's hit its host reports, on a player whose own reports "
   p.DestroyActor(kCow);
 }
 
-TEST_CASE("A resident's hit on a player who stood within her reach within "
-          "the tolerance counts, though its latest report is out of it",
-          "[HitRule][espm]")
+TEST_CASE(
+  "A resident's hit on a player walking out of her reach counts "
+  "when her host's game, a long round trip away, saw it still in reach",
+  "[HitRule][espm]")
 {
   auto& p = GetPartOne();
   auto& sigrid = HostedSigrid(p);
   auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
   Arm(sigrid, kIronSword);
+  RoundTrip(p, 600);
 
-  // its own reports: in her reach, then far north a moment later
-  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 60.f, 0.f });
-  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
+  // the same walk, 5 to 405 off her: her host's game, 600 ms away with its
+  // figures' smoothing, saw the player about 25 off when it struck, though
+  // the player's latest report is 405 off
+  WalkNorth(victim, kSigridPos, 5.f, 405.f);
   REQUIRE(Hit(p, 0, kSigrid, victim, kIronSword));
   Leave(p);
 }
 
-TEST_CASE("A player's hit on a player who stood within its reach within the "
-          "tolerance counts, though its latest report is out of it",
+TEST_CASE("A player's hit on a player walking out of its reach counts when "
+          "its game, a long round trip away, saw it still in reach",
           "[HitRule][espm]")
 {
   auto& p = GetPartOne();
@@ -298,9 +300,9 @@ TEST_CASE("A player's hit on a player who stood within its reach within the "
   auto& attacker = Player(p, 0, kC1, { 0.f, 0.f, 0.f });
   auto& victim = Player(p, 1, kC2, { 0.f, 3000.f, 0.f });
   Arm(attacker, kIronSword);
+  RoundTrip(p, 600);
 
-  victim.SetPos({ 0.f, 100.f, 0.f });
-  victim.SetPos({ 0.f, 3000.f, 0.f });
+  WalkNorth(victim, { 0.f, 0.f, 0.f }, 5.f, 405.f);
   REQUIRE(Hit(p, 0, kC1, victim, kIronSword, 0x14));
   Leave(p);
 }

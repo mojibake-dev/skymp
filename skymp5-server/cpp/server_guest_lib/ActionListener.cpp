@@ -12517,39 +12517,56 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
       hitData.isBashAttack = kept.bash;
     }
 
-    // ADR-093 item 6, one rule for every melee hit: a player's own and an
-    // NPC's its host reports, on any actor, count when the defender's own
-    // recorded positions within the tolerance (hitReachToleranceMs) put it
-    // within the attacker's reach, each actor's body extent its bound's
-    // (ForwardExtent); a humanoid's hit on a humanoid also within its cone
-    // (HumanoidNpc)
+    // ADR-096, one rule for every melee hit: a player's own and an NPC's its
+    // host reports, on any actor, count when the defender, placed where the
+    // reporting game saw it, stands within the attacker's reach. The
+    // defender's positions are stamped as they arrive, so what the reporting
+    // game showed at the strike is the defender as recorded that game's
+    // round trip (the server's measured one) and its figures' smoothing
+    // (hitInterpolationMs) before the report came, capped at
+    // kMaxHitRewindMs; the defender is interpolated there. The bound is the
+    // engine's edge, each actor's body extent its bound's (ForwardExtent),
+    // plus the samples' own motion: the defender's travel across one report
+    // spacing around that time and the attacker's since its newest record.
+    // A humanoid's hit on a humanoid is also within its cone (HumanoidNpc)
     MpActor* targetActor = targetRef->AsActor();
     const bool playerSwing = aggressor == myActor;
     const bool hostedSwing =
       !playerSwing && partOne.worldState.HostOf(*aggressor) == myActor;
     if ((playerSwing || hostedSwing) && targetActor &&
         !IsBowOrCrossbowShot(hitData, &partOne.worldState)) {
-      const NiPoint3 targetPos = targetActor->NearestPositionSince(
-        aggressor->GetPos(),
-        std::chrono::steady_clock::now() -
-          std::chrono::milliseconds(partOne.worldState.hitReachToleranceMs));
+      const auto now = std::chrono::steady_clock::now();
+      const int64_t roundTripMs = partOne.RoundTripMs(rawMsgData.userId);
+      const int64_t smoothingMs = partOne.worldState.hitInterpolationMs;
+      const int64_t rewindMs =
+        std::min<int64_t>(std::max<int64_t>(roundTripMs, 0) + smoothingMs,
+                          WorldState::kMaxHitRewindMs);
+      const auto seenAt = now - std::chrono::milliseconds(rewindMs);
+      const auto halfSpacing =
+        std::chrono::milliseconds(WorldState::kPositionSpacingMs / 2);
+      const NiPoint3 targetPos = targetActor->PositionAt(seenAt);
+      const float tolerance = targetActor->TravelBetween(
+                                seenAt - halfSpacing, seenAt + halfSpacing) +
+        aggressor->TravelSinceRecord(
+          now, std::chrono::milliseconds(WorldState::kPositionSpacingMs));
       if (auto facts = MeleeFacts(*aggressor, *targetActor, targetPos,
                                   partOne.worldState)) {
+        facts->tolerance = tolerance;
         const auto verdict = skymp::rules::melee_within_reach(*facts);
+        const std::string line = fmt::format(
+          "{:x} hits {:x}, judged by {:x}'s game (round trip {} ms, smoothing "
+          "{} ms, rewind {} ms): the defender then at ({:.0f}, {:.0f}, "
+          "{:.0f}), {:.0f} units off, edge {:.0f}, tolerance {:.0f}",
+          aggressor->GetFormId(), targetActor->GetFormId(),
+          myActor->GetFormId(), roundTripMs, smoothingMs, rewindMs,
+          targetPos.x, targetPos.y, targetPos.z, facts->distance,
+          verdict.bound - tolerance, tolerance);
         if (!verdict.allowed) {
-          spdlog::warn("ActionListener::OnHit - E_HIT_REACH: {:x} hits {:x} "
-                       "from {:.0f} units, reach {:.0f}; refused",
-                       aggressor->GetFormId(), targetActor->GetFormId(),
-                       facts->distance, verdict.bound);
+          spdlog::warn("ActionListener::OnHit - E_HIT_REACH: {}; refused",
+                       line);
           return;
         }
-        // the counted hit's distance beside its bound, the refused one's
-        // pair above: the tolerance (hitReachToleranceMs) is tuned from
-        // both (ADR-093 item 6)
-        spdlog::info("ActionListener::OnHit - within reach: {:x} hits {:x} "
-                     "from {:.0f} units, reach {:.0f}",
-                     aggressor->GetFormId(), targetActor->GetFormId(),
-                     facts->distance, verdict.bound);
+        spdlog::info("ActionListener::OnHit - within reach: {}", line);
       }
       const bool humanoids =
         (playerSwing || HumanoidNpc(*aggressor, partOne.worldState)) &&

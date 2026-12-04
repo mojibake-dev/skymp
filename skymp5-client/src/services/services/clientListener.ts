@@ -345,6 +345,9 @@ declare module "skyrimPlatform" {
     // engine's own reaction: an alarm, a steal warning), the game thread's
     // latest snapshot (PuppetService's promote placement)
     function holdsInterruptPackage(actorFormId: number): boolean;
+    // the package the actor's engine runs, the game thread's latest
+    // snapshot; undefined out of high process (HostedStateService's report)
+    function currentPackage(actorFormId: number): number | undefined;
     // ADR-050: the hosted set the fork's
     // action hook reads (the server's word per actor, HostService), and the
     // mark that the engine's action entry is open on an actor right now

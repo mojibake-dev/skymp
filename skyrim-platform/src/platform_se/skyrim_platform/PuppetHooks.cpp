@@ -230,6 +230,7 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
     ids.reserve(lists->highActorHandles.size());
     std::unordered_map<uint32_t, std::vector<uint32_t>> packageCells;
     std::vector<uint32_t> interrupted;
+    std::unordered_map<uint32_t, uint32_t> currentPackages;
     std::vector<Puppets::FigureAt> figures;
     for (const auto& handle : lists->highActorHandles) {
       auto actor = handle.get();
@@ -245,6 +246,8 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
           packageCells.emplace(actor->formID, std::move(cells));
         }
         const auto* package = actor->GetCurrentPackage();
+        currentPackages.emplace(actor->formID,
+                                package ? package->formID : 0u);
         if (package &&
             InterruptPackage::Is(package->packData.packType.get())) {
           interrupted.push_back(actor->formID);
@@ -254,6 +257,7 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
     Puppets::SetHighActors(std::move(ids));
     Puppets::SetPackageCells(std::move(packageCells));
     Puppets::SetInterrupted(std::move(interrupted));
+    Puppets::SetCurrentPackages(std::move(currentPackages));
     Puppets::SetFigures(std::move(figures));
   }
   if (!jobs || Puppets::Count() == 0) {

@@ -89,6 +89,8 @@ struct
   std::unordered_map<uint32_t, std::vector<uint32_t>> packageCells;
   // the actors running an interrupt package (Puppets::SetInterrupted)
   std::vector<uint32_t> interrupted;
+  // each high-process actor's running package (Puppets::SetCurrentPackages)
+  std::unordered_map<uint32_t, uint32_t> currentPackages;
   // each puppet's detection of this game's
   // player as its host relayed it (Puppets::SetDetection)
   std::unordered_map<uint32_t, PuppetDetection::Relayed> detection;
@@ -411,6 +413,23 @@ bool Puppets::HoldsInterruptPackage(uint32_t formId)
                    formId) != g_puppets.interrupted.end();
 }
 
+void Puppets::SetCurrentPackages(
+  std::unordered_map<uint32_t, uint32_t> packages)
+{
+  std::lock_guard l(g_puppets.m);
+  g_puppets.currentPackages = std::move(packages);
+}
+
+std::optional<uint32_t> Puppets::CurrentPackage(uint32_t formId)
+{
+  std::lock_guard l(g_puppets.m);
+  const auto it = g_puppets.currentPackages.find(formId);
+  if (it == g_puppets.currentPackages.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
 Napi::Value PuppetApi::SetPuppet(const Napi::CallbackInfo& info)
 {
   const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
@@ -523,6 +542,20 @@ Napi::Value PuppetApi::HoldsInterruptPackage(const Napi::CallbackInfo& info)
   const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
   return Napi::Boolean::New(info.Env(),
                             Puppets::HoldsInterruptPackage(actorFormId));
+}
+
+// currentPackage(actorFormId): the form id of the package the actor's engine
+// runs as of the last "Actor animation" stage (Puppets::CurrentPackage), 0 for
+// none, read on the JS thread with no game call; undefined for an actor out of
+// high process (skymp5-client HostedStateService's package report)
+Napi::Value PuppetApi::CurrentPackage(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  const auto package = Puppets::CurrentPackage(actorFormId);
+  if (!package) {
+    return info.Env().Undefined();
+  }
+  return Napi::Number::New(info.Env(), *package);
 }
 
 // setPuppetLocomotion(actorFormId, speed, directionDeg, turnRateDeg,

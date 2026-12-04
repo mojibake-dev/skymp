@@ -47,6 +47,9 @@ Napi::Value GetPackageDestinationCells(const Napi::CallbackInfo& info);
 // holdsInterruptPackage(actorFormId): whether the actor's running package is
 // an interrupt package, the game thread's latest snapshot (Puppets.h)
 Napi::Value HoldsInterruptPackage(const Napi::CallbackInfo& info);
+// currentPackage(actorFormId): the package the actor's engine runs, the game
+// thread's latest snapshot (Puppets.h); undefined out of high process
+Napi::Value CurrentPackage(const Napi::CallbackInfo& info);
 // ADR-050: setHosted(actorFormId, hosted),
 // the server's word that this game simulates the actor (true) or not
 // (false), kept in the hosted set the hook on the engine's action entry
@@ -456,6 +459,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("holdsInterruptPackage",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(HoldsInterruptPackage)));
+  exports.Set("currentPackage",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(CurrentPackage)));
   exports.Set(
     "setPuppet",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPuppet)));

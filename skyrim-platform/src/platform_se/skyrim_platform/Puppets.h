@@ -121,6 +121,15 @@ std::vector<uint32_t> GetPackageCells(uint32_t formId);
 void SetInterrupted(std::vector<uint32_t> ids);
 bool HoldsInterruptPackage(uint32_t formId);
 
+// the package each high-process actor's engine runs (Actor::GetCurrentPackage,
+// CommonLibSSE-NG src/RE/A/Actor.cpp:353, AIProcess::GetRunningPackage at
+// src/RE/A/AIProcess.cpp:116: the run-once package, else the current one),
+// 0 for none, snapshotted beside the high-process list on the game thread and
+// read by the currentPackage export with no game call; nullopt for an actor
+// the snapshot does not hold (out of high process)
+void SetCurrentPackages(std::unordered_map<uint32_t, uint32_t> packages);
+std::optional<uint32_t> CurrentPackage(uint32_t formId);
+
 // the two detours (Frida Gum replacements through FridaHookHandler::Replace,
 // the DamageActor hook's shape), AE only (ADR-025's 1.6.1170)
 // a puppet's detection of this game's

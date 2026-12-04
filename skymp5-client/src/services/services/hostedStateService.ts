@@ -33,12 +33,16 @@ import { sitStateOf } from "../../sync/sitState";
 // unchanged: it is the server's one notice that the body stands
 // (ActionListener::OnHostedActorState clears the record's death on it).
 //
-// The package: no native reads it (Actor.getCurrentPackage answered one id
-// for every resident), so the package events
+// The package: the one the actor's engine runs, read from the platform's
+// game-thread snapshot (currentPackage; Papyrus's Actor.getCurrentPackage
+// answered one id for every resident), so a package already running when
+// this game took the actor is named at the first report (a guest's
+// force-greet claim waits on it). For an actor the snapshot does not hold
+// (out of high process) or a platform without the export, the package events
 // name it: packageStart and packageChange for any actor, kept per local id
-// and pruned to the hosted list at each poll. The events have no native
-// filter (a cost accepted: a package change is minutes apart per
-// actor), assumed to fire at every package switch.
+// and pruned to the hosted list at each poll (LeadClaimService reads them
+// too). The events have no native filter (a cost accepted: a package change
+// is minutes apart per actor).
 //
 // The equipment (slice 3, ADR-063: the engine that
 // simulates an actor owns what it wears): the same poll reads what each
@@ -341,6 +345,14 @@ export class HostedStateService extends ClientListener {
         logTrace(this, `equipment ${remoteId.toString(16)}: ${entries.length} worn, right ${right.toString(16)} left ${left.toString(16)}, numChanges ${numChanges}`);
     }
 
+    // the package the actor's engine runs: the platform's snapshot, else the
+    // package events' last word
+    private runningPackage(localId: number): number {
+        const read = this.sp.currentPackage;
+        const pkg = typeof read === "function" ? read(localId) : undefined;
+        return typeof pkg === "number" ? pkg : this.packages.get(localId) ?? 0;
+    }
+
     private read(actor: Actor, localId: number): HostedStateSample {
         // a dead actor reads 0 (sync/actorvalues.ts's rule); the engine's
         // deferred kill can leave a living value under 0 or over 1
@@ -362,7 +374,7 @@ export class HostedStateService extends ClientListener {
             magicka: pct("magicka"),
             stamina: pct("stamina"),
             combatTarget: targetLocal ? localIdToRemoteId(targetLocal, true) : 0,
-            package: this.packages.get(localId) ?? 0,
+            package: this.runningPackage(localId),
             gazeTarget: gazeLocal ? localIdToRemoteId(gazeLocal, true) : 0,
             gazeSlot: gaze ? Math.min(5, Math.max(0, Math.floor(gaze[1]))) : 0,
             emotionType: gaze ? Math.min(7, Math.max(0, Math.floor(gaze[2]))) : 0,

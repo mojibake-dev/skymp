@@ -4468,6 +4468,11 @@ void PartOne::SetRoundTripSource(
   pImpl->roundTripSource = std::move(source);
 }
 
+int64_t PartOne::RoundTripMs(Networking::UserId userId) const
+{
+  return pImpl->roundTripSource ? pImpl->roundTripSource(userId) : -1;
+}
+
 void PartOne::SetSilenceSource(
   std::function<int64_t(Networking::UserId)> source)
 {
@@ -9714,6 +9719,14 @@ std::optional<uint32_t> PartOne::AbilityReaching(const MpActor& actor,
   }
   for (const uint32_t ability : actor.KnownBaseSpells()) {
     try {
+      // an actor's record lists its shouts beside its spells (an NPC_'s
+      // SPLO names a SHOU, a draugr's Unrelenting Force); a shout is no
+      // constant-effect ability, so it is passed over, not read as a SPEL
+      const auto rec =
+        worldState.GetEspm().GetBrowser().LookupById(ability).rec;
+      if (!rec || rec->GetType() != "SPEL") {
+        continue;
+      }
       const auto data = espm::GetData<espm::SPEL>(ability, &worldState);
       if (!data.spellItem ||
           data.spellItem->castType != espm::SPEL::CastType::ConstantEffect) {

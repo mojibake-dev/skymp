@@ -30,6 +30,7 @@
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 PartOne& GetPartOne();
@@ -3830,6 +3831,10 @@ TEST_CASE("A hosted resident's melee hit its host reports is gated by reach",
     sigrid.SetEquipment(eq);
   };
   const auto hitFrom = [&](const NiPoint3& victimPos) {
+    // the victim stands there past the rewind to where her host's game saw
+    // it (its figures' smoothing, ADR-096): two reports 200 ms apart
+    victim.SetPos(victimPos);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
     victim.SetPos(victimPos);
     arm();
     ActorValues full;

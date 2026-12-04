@@ -407,12 +407,43 @@ export class MagicSyncService extends ClientListener {
     flushHeldHostedCastBeforeHit(casterLocal: number, spell: number) {
         this.mergeHeldHostedCasts();
         const i = this.heldHostedCasts.findIndex((held) => held.casterLocal === casterLocal && held.msg.spell === spell);
-        if (i < 0) {
+        if (i >= 0) {
+            const held = this.heldHostedCasts.splice(i, 1)[0];
+            this.sendCast(held.msg);
+            logTrace(this, `hosted cast ${spell.toString(16)} by ${casterLocal.toString(16)}: its hit came within the launch's window, sent from its event ahead of the hit`);
             return;
         }
-        const held = this.heldHostedCasts.splice(i, 1)[0];
-        this.sendCast(held.msg);
-        logTrace(this, `hosted cast ${spell.toString(16)} by ${casterLocal.toString(16)}: its hit came within the launch's window, sent from its event ahead of the hit`);
+        this.flushPendingLaunchBeforeHit(casterLocal, spell);
+    }
+
+    // A cast that comes as its launch alone (a hosted creature's shout raises
+    // the projectile's launch and no cast event) waits launchWaitUpdates
+    // updates for its cast event, longer than its hit waits
+    // (HitService.spellHitDelayUpdates), so its hit reached the server first
+    // and was refused (E_SPELL_NO_CAST). At the hit's turn the launch takes
+    // the outcome flushHostedLaunches would give it, without the rest of its
+    // wait: a cast event of it already sent leaves nothing to send, a stream's
+    // open or ended hand withholds it, else it goes now as its cast, ahead of
+    // the hit on the one ordered channel
+    private flushPendingLaunchBeforeHit(casterLocal: number, spell: number) {
+        const j = this.pendingHostedLaunches.findIndex((pending) => pending.casterLocal === casterLocal && pending.spell === spell);
+        if (j < 0) {
+            return;
+        }
+        const pending = this.pendingHostedLaunches[j];
+        const key = MagicSyncService.castKey(casterLocal, spell);
+        const eventAt = this.hostedEventCasts.get(key);
+        if (eventAt !== undefined && Math.abs(eventAt - pending.at) <= MagicSyncService.launchMatchMs) {
+            return;
+        }
+        this.pendingHostedLaunches.splice(j, 1);
+        const drop = this.streamDrop(pending, key);
+        if (drop !== null) {
+            this.sayHostedLaunch(drop, pending);
+            return;
+        }
+        this.sendHostedLaunchCast(pending);
+        logTrace(this, `hosted launch of ${spell.toString(16)} by ${casterLocal.toString(16)}: its hit came before its wait for a cast event ended, sent as its cast ahead of the hit`);
     }
 
     private sendHeldHostedCast(held: HeldHostedCast, launch: PendingHostedLaunch) {

@@ -24,10 +24,6 @@ use crate::Verdict;
 pub const EYE_CAST_REACH: f32 = 150.0 + 12.0;
 /// Half the actor bound's length (28, read live), before scale.
 pub const FORWARD_EXTENT: f32 = 14.0;
-/// Positions reach the server every 130 ms per actor (skymp5-client
-/// sendInputsService.ts): room for two actors moving at sprint speed since
-/// their last report.
-pub const STALE_SLACK: f32 = 256.0;
 
 /// fCombatHitConeAngle (35): the cone half angle of a swing without attack
 /// data, an executable default read live in the lab.
@@ -112,16 +108,21 @@ pub struct MeleeFacts {
     pub aggressor_extent: f32,
     /// Half the target's, likewise.
     pub target_extent: f32,
+    /// The room the recorded samples' own motion leaves (ADR-096): the
+    /// defender's travel across one sample spacing around the time the
+    /// hitting game saw it, plus the attacker's travel since its latest
+    /// record. 0 for two actors standing still.
+    pub tolerance: f32,
 }
 
 fn finite_or_zero(v: f32) -> f32 {
     if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
-/// The largest center distance the game lets the attacker hit from, plus
-/// the room for stale positions. Each actor's forward extent is half its
-/// bound's length, never less than a humanoid's.
-pub fn bound(f: MeleeFacts) -> f32 {
+/// The largest center distance the game lets the attacker hit from: the
+/// engine's edge, the reach and both actors' forward extents. Each actor's
+/// forward extent is half its bound's length, never less than a humanoid's.
+pub fn edge(f: MeleeFacts) -> f32 {
     let scale_a = finite_or_zero(f.aggressor_scale);
     let scale_t = finite_or_zero(f.target_scale);
     let base = finite_or_zero(f.bash_reach)
@@ -130,7 +131,14 @@ pub fn bound(f: MeleeFacts) -> f32 {
     let reach = (scale_a * base).max(EYE_CAST_REACH);
     let extent_a = finite_or_zero(f.aggressor_extent).max(FORWARD_EXTENT);
     let extent_t = finite_or_zero(f.target_extent).max(FORWARD_EXTENT);
-    reach + extent_a * scale_a + extent_t * scale_t + STALE_SLACK
+    reach + extent_a * scale_a + extent_t * scale_t
+}
+
+/// The engine's edge plus the samples' tolerance: the largest center
+/// distance a hit is counted from, the defender placed where the hitting
+/// game saw it (ADR-096).
+pub fn bound(f: MeleeFacts) -> f32 {
+    edge(f) + finite_or_zero(f.tolerance)
 }
 
 /// Whether the hit is within reach.
@@ -155,14 +163,14 @@ mod tests {
             target_scale: 1.03,
             aggressor_extent: 0.0,
             target_extent: 0.0,
+            tolerance: 0.0,
         }
     }
 
     #[test]
     fn a_creature_reaches_by_its_own_bound() {
         // a body 120 units long (half 60) at scale 1, unarmed reach 150
-        // (under the eye cast's 162), on a Nord: 162 + 60 + 14 x 1.03 + the
-        // slack
+        // (under the eye cast's 162), on a Nord: 162 + 60 + 14 x 1.03
         let cow = MeleeFacts {
             distance: 0.0,
             combat_distance: 141.0,
@@ -173,35 +181,54 @@ mod tests {
             target_scale: 1.03,
             aggressor_extent: 60.0,
             target_extent: 0.0,
+            tolerance: 0.0,
         };
         let b = bound(cow);
-        assert!((b - (162.0 + 60.0 + FORWARD_EXTENT * 1.03 + STALE_SLACK)).abs() < 0.01, "{b}");
+        assert!((b - (162.0 + 60.0 + FORWARD_EXTENT * 1.03)).abs() < 0.01, "{b}");
         // a bound smaller than a humanoid's counts as a humanoid's
         let small = MeleeFacts { aggressor_extent: 5.0, ..cow };
-        assert!((bound(small) - (162.0 + FORWARD_EXTENT + FORWARD_EXTENT * 1.03 + STALE_SLACK)).abs() < 0.01);
+        assert!((bound(small) - (162.0 + FORWARD_EXTENT + FORWARD_EXTENT * 1.03)).abs() < 0.01);
         assert!(!within_reach(MeleeFacts { distance: 2000.0, ..cow }).allowed);
     }
 
     #[test]
-    fn a_nord_with_a_sword_reaches_447() {
+    fn a_nord_with_a_sword_reaches_its_edge_191() {
+        // the eye cast's 162 (over 141 * 1.03) + 2 * 14 * 1.03, no slack
         let b = bound(nord_with(1.0, 0.0));
-        assert!((b - 446.84).abs() < 0.01, "{b}");
-        assert!(within_reach(nord_with(1.0, 400.0)).allowed);
-        assert!(!within_reach(nord_with(1.0, 500.0)).allowed);
+        assert!((b - 190.84).abs() < 0.01, "{b}");
+        assert!(within_reach(nord_with(1.0, 185.0)).allowed);
+        assert!(!within_reach(nord_with(1.0, 230.0)).allowed);
     }
 
     #[test]
     fn a_greatsword_reaches_farther() {
-        // 141 * 1.3 * 1.03 + 2 * 14 * 1.03 + 256
+        // 141 * 1.3 * 1.03 + 2 * 14 * 1.03
         let b = bound(nord_with(1.3, 0.0));
-        assert!((b - 473.63).abs() < 0.01, "{b}");
+        assert!((b - 217.63).abs() < 0.01, "{b}");
+    }
+
+    #[test]
+    fn the_bound_is_the_edge_plus_the_samples_tolerance() {
+        // the room the recorded motion leaves is added as given, and a
+        // tolerance that is not a number adds nothing
+        let still = nord_with(1.0, 0.0);
+        assert!((bound(still) - edge(still)).abs() < f32::EPSILON);
+        let moving = MeleeFacts { tolerance: 40.0, ..still };
+        assert!((bound(moving) - (edge(still) + 40.0)).abs() < 0.01);
+        assert!(within_reach(MeleeFacts { distance: 225.0, ..moving }).allowed);
+        assert!(!within_reach(MeleeFacts { distance: 225.0, ..still }).allowed);
+        let junk = MeleeFacts { tolerance: f32::NAN, ..still };
+        assert!((bound(junk) - edge(still)).abs() < f32::EPSILON);
     }
 
     #[test]
     fn every_measured_hit_is_inside_the_bound() {
-        // the lab's hits (sword to 185, greatsword to 220) never refused
+        // the lab's measured hits on a still target (sword at 185,
+        // greatsword at about 215) inside the edge, and its greatsword miss
+        // at 230 outside it
         assert!(within_reach(nord_with(1.0, 185.0)).allowed);
-        assert!(within_reach(nord_with(1.3, 220.0)).allowed);
+        assert!(within_reach(nord_with(1.3, 215.0)).allowed);
+        assert!(!within_reach(nord_with(1.3, 230.0)).allowed);
     }
 
     fn nord_facing(heading: f32, bearing: f32, power: bool) -> ConeFacts {

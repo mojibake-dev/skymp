@@ -312,9 +312,9 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
     }
     // ADR-093 item 6: how far back a melee hit's defender's own reported
     // positions count toward the attacker's reach; default 400
-    if (serverSettings.find("hitReachToleranceMs") != serverSettings.end()) {
-      partOne->worldState.hitReachToleranceMs =
-        serverSettings.at("hitReachToleranceMs").get<uint32_t>();
+    if (serverSettings.find("hitInterpolationMs") != serverSettings.end()) {
+      partOne->worldState.hitInterpolationMs =
+        serverSettings.at("hitInterpolationMs").get<uint32_t>();
     }
     // the ranged sneak attack multiplier the engine uses, measured by the lab;
     // absent or 0, SkyMP's 1.3 stands

@@ -13,14 +13,18 @@
 #include <string>
 #include <thread>
 
+#include "libespm/Convert.h"
+#include "libespm/MOVT.h"
+#include "libespm/RACE.h"
+
 PartOne& GetPartOne();
 
-// ADR-093 item 6: a melee hit counts when the attacker's game registers it
-// and the defender's own game doesn't contradict it, one rule for an NPC's
-// hit and a player's: the defender's own reported positions within the
-// tolerance (a round trip and the copies' follow, the server setting
-// hitReachToleranceMs) put it within the attacker's reach. The defender's
-// engine is not asked to detect the hit.
+// ADR-096: a melee hit counts when the attacker's game registers it and the
+// defender, placed where the reporting game saw it (its recorded positions
+// rewound by that game's measured round trip and its figures' smoothing,
+// the server setting hitInterpolationMs), stands within the attacker's
+// reach, one rule for an NPC's hit and a player's. The defender's engine is
+// not asked to detect the hit.
 namespace {
 constexpr uint32_t kTamriel = 0x3c;
 constexpr uint32_t kC1 = 0xff000f71;
@@ -136,6 +140,7 @@ bool Hit(PartOne& p, Networking::UserId user, uint32_t aggressor,
 
 void Leave(PartOne& p)
 {
+  p.SetRoundTripSource({});
   DoDisconnect(p, 0);
   DoDisconnect(p, 1);
   p.DestroyActor(kC1);
@@ -146,8 +151,47 @@ void Leave(PartOne& p)
 }
 }
 
+// the round trip the server measures for user 0's game (renet's, through
+// PartOne's round-trip source), the game judging the hits here; Leave clears
+// it
+void RoundTrip(PartOne& p, int64_t ms)
+{
+  p.SetRoundTripSource(
+    [ms](Networking::UserId user) { return user == 0 ? ms : int64_t{ -1 }; });
+}
+
+// the player's own reports walking north from `fromY` to `toY` off
+// `origin`, 50 units every 100 ms (500 units a second), the last just sent
+void WalkNorth(MpActor& player, const NiPoint3& origin, float fromY, float toY)
+{
+  for (float y = fromY; y <= toY + 0.5f; y += 50.f) {
+    player.SetPos(origin + NiPoint3{ 0.f, y, 0.f });
+    if (y + 50.f <= toY + 0.5f) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+}
+
+TEST_CASE("A resident's hit on a player walking out of her reach is refused "
+          "when her host's game, a short round trip away, saw it already out",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& sigrid = HostedSigrid(p);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+  Arm(sigrid, kIronSword);
+  RoundTrip(p, 50);
+
+  // the player walks north from 5 to 405 off her: her host's game, 50 ms
+  // away with its figures' smoothing, saw the player about 300 off when it
+  // struck, past her sword's edge (about 190) and the 65 the walk leaves
+  WalkNorth(victim, kSigridPos, 5.f, 405.f);
+  REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));
+  Leave(p);
+}
+
 TEST_CASE("A resident's hit on a player whose own reports stood within her "
-          "reach only before the tolerance is refused",
+          "reach only before the moment her game saw is refused",
           "[HitRule][espm]")
 {
   auto& p = GetPartOne();
@@ -155,11 +199,31 @@ TEST_CASE("A resident's hit on a player whose own reports stood within her "
   auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
   Arm(sigrid, kIronSword);
 
-  // in her reach, then well past the tolerance, then far north
+  // in her reach, then far north and standing there well before the moment
+  // her game saw (the rewind, ADR-096): a jump holds its old place only
+  // until the report that ends it
   victim.SetPos(kSigridPos + NiPoint3{ 0.f, 60.f, 0.f });
-  std::this_thread::sleep_for(
-    std::chrono::milliseconds(p.worldState.hitReachToleranceMs + 300));
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));
   victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
+  REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));
+  Leave(p);
+}
+
+TEST_CASE("A resident's hit on a player who stood 370 units from her, past "
+          "her sword's edge and one report's slack, is refused",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& sigrid = HostedSigrid(p);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+  Arm(sigrid, kIronSword);
+
+  // its own reports all 370 north of her, within the tolerance: past her
+  // iron sword's edge (fCombatDistance times its reach 1, plus both
+  // bodies' extents) and the one report's slack her own position carries
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 370.f, 0.f });
   REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));
   Leave(p);
 }
@@ -227,24 +291,53 @@ TEST_CASE("A creature's hit its host reports, on a player whose own reports "
   p.DestroyActor(kCow);
 }
 
-TEST_CASE("A resident's hit on a player who stood within her reach within "
-          "the tolerance counts, though its latest report is out of it",
+TEST_CASE("A resident's hit on a player who jumped 3000 units between two "
+          "reports, struck from beyond her reach, is refused",
           "[HitRule][espm]")
 {
   auto& p = GetPartOne();
   auto& sigrid = HostedSigrid(p);
   auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
   Arm(sigrid, kIronSword);
+  RoundTrip(p, 50);
 
-  // its own reports: in her reach, then far north a moment later
-  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 60.f, 0.f });
-  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
+  // the player's reports 3100 north of her, then 100 north of her (a load
+  // door, a teleport, a lag spike): no body covers 3000 units in 150 ms, so
+  // the reports straddle a jump. Her host's game saw the player 210 ms
+  // before the report came, still at 3100: no motion between the two
+  // reports widens her reach to it
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 3100.f, 0.f });
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 3100.f, 0.f });
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 100.f, 0.f });
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 100.f, 0.f });
+  REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));
+  Leave(p);
+}
+
+TEST_CASE(
+  "A resident's hit on a player walking out of her reach counts "
+  "when her host's game, a long round trip away, saw it still in reach",
+  "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& sigrid = HostedSigrid(p);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+  Arm(sigrid, kIronSword);
+  RoundTrip(p, 600);
+
+  // the same walk, 5 to 405 off her: her host's game, 600 ms away with its
+  // figures' smoothing, saw the player about 25 off when it struck, though
+  // the player's latest report is 405 off
+  WalkNorth(victim, kSigridPos, 5.f, 405.f);
   REQUIRE(Hit(p, 0, kSigrid, victim, kIronSword));
   Leave(p);
 }
 
-TEST_CASE("A player's hit on a player who stood within its reach within the "
-          "tolerance counts, though its latest report is out of it",
+TEST_CASE("A player's hit on a player walking out of its reach counts when "
+          "its game, a long round trip away, saw it still in reach",
           "[HitRule][espm]")
 {
   auto& p = GetPartOne();
@@ -252,9 +345,39 @@ TEST_CASE("A player's hit on a player who stood within its reach within the "
   auto& attacker = Player(p, 0, kC1, { 0.f, 0.f, 0.f });
   auto& victim = Player(p, 1, kC2, { 0.f, 3000.f, 0.f });
   Arm(attacker, kIronSword);
+  RoundTrip(p, 600);
 
-  victim.SetPos({ 0.f, 100.f, 0.f });
-  victim.SetPos({ 0.f, 3000.f, 0.f });
+  WalkNorth(victim, { 0.f, 0.f, 0.f }, 5.f, 405.f);
   REQUIRE(Hit(p, 0, kC1, victim, kIronSword, 0x14));
   Leave(p);
+}
+
+TEST_CASE("A race's body moves at most its fastest movement type: a deer's "
+          "833 units a second, and a Nord's race names none",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& browser = p.GetEspm().GetBrowser();
+  espm::CompressedFieldsCache cache;
+  const auto topOf = [&](uint32_t raceId) {
+    const auto race = browser.LookupById(raceId);
+    const auto record = espm::Convert<espm::RACE>(race.rec);
+    REQUIRE(record);
+    float top = 0.f;
+    for (const uint32_t local : record->GetData(cache).movementTypes) {
+      if (local == 0) {
+        continue;
+      }
+      const auto movt = espm::Convert<espm::MOVT>(
+        browser.LookupById(race.ToGlobalId(local)).rec);
+      REQUIRE(movt);
+      top = std::max(top, movt->GetData(cache).TopSpeed());
+    }
+    return top;
+  };
+  // DeerRace 0xcf89b names Deer_Default_MT, whose forward run is 833
+  REQUIRE(topOf(0xcf89b) == 833.f);
+  // NordRace 0x13746 names none: the engine's default types move it, and
+  // the server holds it to the fastest a player's movement allows
+  REQUIRE(topOf(0x13746) == 0.f);
 }

@@ -4171,22 +4171,68 @@ void MpActor::NotePosition(const NiPoint3& pos,
   }
 }
 
-NiPoint3 MpActor::NearestPositionSince(
-  const NiPoint3& point, std::chrono::steady_clock::time_point since) const
+NiPoint3 MpActor::PositionAt(std::chrono::steady_clock::time_point at,
+                             float topSpeed) const
 {
-  NiPoint3 nearest = GetPos();
-  float best = (nearest - point).Length();
-  for (const auto& [at, pos] : pImpl->positions) {
-    if (at < since) {
+  const auto& positions = pImpl->positions;
+  if (positions.empty()) {
+    return GetPos();
+  }
+  if (at <= positions.front().first) {
+    return positions.front().second;
+  }
+  if (at >= positions.back().first) {
+    return positions.back().second;
+  }
+  for (size_t i = 1; i < positions.size(); ++i) {
+    const auto& [t1, p1] = positions[i];
+    if (at > t1) {
       continue;
     }
-    const float d = (pos - point).Length();
-    if (d < best) {
-      best = d;
-      nearest = pos;
+    const auto& [t0, p0] = positions[i - 1];
+    const auto span = std::chrono::duration<float>(t1 - t0).count();
+    if (span <= 0.f) {
+      return p1;
     }
+    const float reach =
+      topSpeed * (span + std::chrono::duration<float>(kJumpSlack).count());
+    if ((p1 - p0).Length() > reach) {
+      return at < t1 ? p0 : p1;
+    }
+    const float k = std::chrono::duration<float>(at - t0).count() / span;
+    return p0 + (p1 - p0) * k;
   }
-  return nearest;
+  return positions.back().second;
+}
+
+float MpActor::TravelBetween(std::chrono::steady_clock::time_point from,
+                             std::chrono::steady_clock::time_point to,
+                             float topSpeed) const
+{
+  const float most =
+    topSpeed * std::max(0.f, std::chrono::duration<float>(to - from).count());
+  return std::min(
+    (PositionAt(to, topSpeed) - PositionAt(from, topSpeed)).Length(), most);
+}
+
+float MpActor::TravelSinceRecord(std::chrono::steady_clock::time_point now,
+                                 std::chrono::milliseconds span,
+                                 float topSpeed) const
+{
+  const auto& positions = pImpl->positions;
+  if (positions.size() < 2) {
+    return 0.f;
+  }
+  const auto& [t1, p1] = positions.back();
+  const auto& [t0, p0] = positions[positions.size() - 2];
+  const float gap = std::chrono::duration<float>(t1 - t0).count();
+  if (gap <= 0.f) {
+    return 0.f;
+  }
+  const float speed = std::min((p1 - p0).Length() / gap, topSpeed);
+  const auto age = std::min<std::chrono::steady_clock::duration>(
+    std::max<std::chrono::steady_clock::duration>(now - t1, {}), span);
+  return speed * std::chrono::duration<float>(age).count();
 }
 
 std::optional<std::chrono::steady_clock::time_point> MpActor::LastPositionAt()

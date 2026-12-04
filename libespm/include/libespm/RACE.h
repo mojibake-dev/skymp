@@ -75,6 +75,9 @@ public:
     std::map<std::string, float> attackStaggerOffsets = {};
 
     std::set<uint32_t> spells = {};
+    // the race's movement types, file-local MOVT form ids, 0 for none: walk,
+    // run, swim, fly, sneak and sprint (WKMV, RNMV, SWMV, FLMV, SNMV, SPMV)
+    uint32_t movementTypes[6] = {};
   };
 
   Data GetData(CompressedFieldsCache& compressedFieldsCache) const noexcept;

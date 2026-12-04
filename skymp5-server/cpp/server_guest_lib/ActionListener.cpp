@@ -28,6 +28,7 @@
 #include "libespm/GMST.h"
 #include "libespm/HDPT.h"
 #include "libespm/LVLI.h"
+#include "libespm/MOVT.h"
 #include "libespm/NPC_.h"
 #include "libespm/ObjectBounds.h"
 #include "libespm/PACK.h"
@@ -13023,6 +13024,47 @@ bool HumanoidNpc(const MpActor& actor, WorldState& worldState)
 // ADR-093 item 6: half an NPC's bound's length (its base's OBND, before
 // scale), 0 for a player or a base with no bounds, whose extent is the rule's
 // humanoid one
+// ADR-096: the fastest an actor's body moves, units a second: the largest
+// linear speed among the movement types its race names (MOVT SPED; a
+// deer's 833, a dragon's flight 7400). A race that names none (the playable
+// races) moves by the engine's default types, a sprint of 500 at most, and
+// is held to the fastest a player's movement allows (wire-rules movement
+// MAX_SPEED, 660), as is an actor whose records can't be read. Read once
+// per race
+float TopSpeed(const MpActor& actor, WorldState& worldState)
+{
+  static std::unordered_map<uint32_t, float> byRace;
+  constexpr float kFallback = 660.f;
+  const uint32_t raceId = actor.GetRaceId();
+  if (auto it = byRace.find(raceId); it != byRace.end()) {
+    return it->second;
+  }
+  float top = 0.f;
+  try {
+    auto& browser = worldState.GetEspm().GetBrowser();
+    auto& cache = worldState.GetEspmCache();
+    const auto race = browser.LookupById(raceId);
+    if (auto record = espm::Convert<espm::RACE>(race.rec)) {
+      for (const uint32_t local : record->GetData(cache).movementTypes) {
+        if (local == 0) {
+          continue;
+        }
+        const auto type = browser.LookupById(race.ToGlobalId(local));
+        if (auto movt = espm::Convert<espm::MOVT>(type.rec)) {
+          top = std::max(top, movt->GetData(cache).TopSpeed());
+        }
+      }
+    }
+  } catch (std::exception& e) {
+    spdlog::warn("TopSpeed - race {:x}: {}", raceId, e.what());
+  }
+  if (!(top > 0.f)) {
+    top = kFallback;
+  }
+  byRace[raceId] = top;
+  return top;
+}
+
 float ForwardExtent(const MpActor& actor)
 {
   if (actor.IsCreatedAsPlayer()) {
@@ -13454,32 +13496,60 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
       hitData.isBashAttack = kept.bash;
     }
 
-    // ADR-093 item 6, one rule for every melee hit: a player's own and an
-    // NPC's its host reports, on any actor, count when the defender's own
-    // recorded positions within the tolerance (hitReachToleranceMs) put it
-    // within the attacker's reach, each actor's body extent its bound's
-    // (ForwardExtent); a humanoid's hit on a humanoid also within its cone
-    // (HumanoidNpc)
+    // ADR-096, one rule for every melee hit: a player's own and an NPC's its
+    // host reports, on any actor, count when the defender, placed where the
+    // reporting game saw it, stands within the attacker's reach. The
+    // defender's positions are stamped as they arrive, so what the reporting
+    // game showed at the strike is the defender as recorded that game's
+    // round trip (the server's measured one) and its figures' smoothing
+    // (hitInterpolationMs) before the report came, capped at
+    // kMaxHitRewindMs; the defender is interpolated there. The bound is the
+    // engine's edge, each actor's body extent its bound's (ForwardExtent),
+    // plus the samples' own motion: the defender's travel across one report
+    // spacing around that time and the attacker's since its newest record.
+    // A humanoid's hit on a humanoid is also within its cone (HumanoidNpc)
     MpActor* targetActor = targetRef->AsActor();
     const bool playerSwing = aggressor == myActor;
     const bool hostedSwing =
       !playerSwing && partOne.worldState.HostOf(*aggressor) == myActor;
     if ((playerSwing || hostedSwing) && targetActor &&
         !IsBowOrCrossbowShot(hitData, &partOne.worldState)) {
-      const NiPoint3 targetPos = targetActor->NearestPositionSince(
-        aggressor->GetPos(),
-        std::chrono::steady_clock::now() -
-          std::chrono::milliseconds(partOne.worldState.hitReachToleranceMs));
+      const auto now = std::chrono::steady_clock::now();
+      const int64_t roundTripMs = partOne.RoundTripMs(rawMsgData.userId);
+      const int64_t smoothingMs = partOne.worldState.hitInterpolationMs;
+      const int64_t rewindMs =
+        std::min<int64_t>(std::max<int64_t>(roundTripMs, 0) + smoothingMs,
+                          WorldState::kMaxHitRewindMs);
+      const auto seenAt = now - std::chrono::milliseconds(rewindMs);
+      const auto halfSpacing =
+        std::chrono::milliseconds(WorldState::kPositionSpacingMs / 2);
+      const float targetTop = TopSpeed(*targetActor, partOne.worldState);
+      const float aggressorTop = TopSpeed(*aggressor, partOne.worldState);
+      const NiPoint3 targetPos = targetActor->PositionAt(seenAt, targetTop);
+      const float tolerance =
+        targetActor->TravelBetween(seenAt - halfSpacing, seenAt + halfSpacing,
+                                   targetTop) +
+        aggressor->TravelSinceRecord(
+          now, std::chrono::milliseconds(WorldState::kPositionSpacingMs),
+          aggressorTop);
       if (auto facts = MeleeFacts(*aggressor, *targetActor, targetPos,
                                   partOne.worldState)) {
+        facts->tolerance = tolerance;
         const auto verdict = skymp::rules::melee_within_reach(*facts);
+        const std::string line = fmt::format(
+          "{:x} hits {:x}, judged by {:x}'s game (round trip {} ms, smoothing "
+          "{} ms, rewind {} ms): the defender then at ({:.0f}, {:.0f}, "
+          "{:.0f}), {:.0f} units off, edge {:.0f}, tolerance {:.0f}",
+          aggressor->GetFormId(), targetActor->GetFormId(),
+          myActor->GetFormId(), roundTripMs, smoothingMs, rewindMs,
+          targetPos.x, targetPos.y, targetPos.z, facts->distance,
+          verdict.bound - tolerance, tolerance);
         if (!verdict.allowed) {
-          spdlog::warn("ActionListener::OnHit - E_HIT_REACH: {:x} hits {:x} "
-                       "from {:.0f} units, reach {:.0f}; refused",
-                       aggressor->GetFormId(), targetActor->GetFormId(),
-                       facts->distance, verdict.bound);
+          spdlog::warn("ActionListener::OnHit - E_HIT_REACH: {}; refused",
+                       line);
           return;
         }
+        spdlog::info("ActionListener::OnHit - within reach: {}", line);
       }
       const bool humanoids =
         (playerSwing || HumanoidNpc(*aggressor, partOne.worldState)) &&

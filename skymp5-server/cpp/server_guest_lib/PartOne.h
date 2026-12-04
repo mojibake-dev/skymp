@@ -1675,6 +1675,9 @@ public:
   // unknown), read every tick for the table's ranking; none installed, no
   // round trip is known and the earliest loaded takes a cell.
   void SetRoundTripSource(std::function<int64_t(Networking::UserId)> source);
+  // the user's smoothed round trip in milliseconds through that source, -1
+  // while unknown or with none installed (ADR-096's rewind)
+  int64_t RoundTripMs(Networking::UserId userId) const;
   // Where each connection's silence comes from (IServer::GetSilenceMs, the
   // milliseconds since its last message, -1 while unknown), read every
   // tick: a user silent for kStaleHostMs is stale (its hosted cells start

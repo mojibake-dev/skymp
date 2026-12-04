@@ -507,12 +507,17 @@ public:
   // ones past it
   uint32_t bodySettleMs = 15000;
   std::unordered_set<uint32_t> settlingBodies;
-  // ADR-093 item 6: how far back a melee hit's defender's own reported
-  // positions count toward the attacker's reach (server setting
-  // hitReachToleranceMs): a round trip and the attacker's copy of the
-  // defender following its reports, sent every 130 ms
-  // (skymp5-client sendInputsService.ts)
-  uint32_t hitReachToleranceMs = 400;
+  // ADR-096: a melee hit's defender is placed where the hitting game saw it,
+  // its recorded positions rewound by that game's round trip and this
+  // smoothing (server setting hitInterpolationMs): the client's figures
+  // glide to each sample over followMargin times the smoothed sample
+  // spacing (skymp5-client movementApply.ts, 1.15 x 0.14 s), the rewind
+  // capped at kMaxHitRewindMs
+  uint32_t hitInterpolationMs = 160;
+  static constexpr uint32_t kMaxHitRewindMs = 1000;
+  // the spacing of an actor's position reports (skymp5-client
+  // sendInputsService.ts), the span the samples' tolerance is read over
+  static constexpr uint32_t kPositionSpacingMs = 130;
   // the sneak attack multiplier for bows, staffs and crossbows, which the
   // game names no setting for: measured against the engine
   // and set here (server setting sneakRangedMult); 0 keeps SkyMP's 1.3

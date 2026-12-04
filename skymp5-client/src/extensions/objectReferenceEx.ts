@@ -1,10 +1,11 @@
-import { Flora, Form, FormType, MotionType, ObjectReference, getTrapRole } from "skyrimPlatform";
+import { Flora, Form, FormType, MotionType, ObjectReference, getActivateParents, getTrapRole } from "skyrimPlatform";
 import { ModelApplyUtils } from "../view/modelApplyUtils";
 import { SpApiInteractor } from "../services/spApiInteractor";
 import { HostService } from "../services/services/hostService";
 import { NiPoint3 } from "../sync/movement";
 import { FormTypeEx } from "./formTypeEx";
 import { logError, logTrace } from "../logging";
+import { activateParentsOf, isParentOnly } from "../sync/parentOnly";
 
 export class ObjectReferenceEx {
   static getWorldOrCell(self: ObjectReference): number {
@@ -96,14 +97,18 @@ export class ObjectReferenceEx {
 
   private static trapRoleMissingSaid = false;
 
+  // ADR-062: a door the engine lets only its activation parents activate
+  // (src/sync/parentOnly.ts) keeps the engine's own activation: no player's
+  // press reaches it, so the block guards nothing, and its parent's activation
+  // on the game that runs the parent opens it there; the server's isOpen
+  // reaches every other game through ModelApplyUtils.applyModelIsOpen
+  static isParentOnlyDoor(self: ObjectReference): boolean {
+    return isParentOnly(activateParentsOf(self.getFormID(), getActivateParents, (line) => logError("ObjectReferenceEx", line)));
+  }
+
   static dealWithRef(self: ObjectReference, base: Form, lock?: { level: number; key: number; locked: boolean }): void {
     const t = base.getType();
     const isItem = FormTypeEx.isItem(t);
-
-    // BlackFallsBarrow02, door isn't opening via SetOpen so we're hacking it.
-    // Not blocking activation & asking parent to activate until will be in the correct state
-    // See also modelApplyUtils.ts
-    const caveGSecretDoor01 = 0x6f703;
 
     // You can also block for t === FormType.Flora || t === FormType.Tree, but I don't think it's necessary.
     // ADR-062 decision 1 (the flip of ADR-059's first
@@ -132,7 +137,7 @@ export class ObjectReferenceEx {
       || t === FormType.Container
       || isItem
       || t === FormType.NPC
-      || (t === FormType.Door && self.getBaseObject()?.getFormID() !== caveGSecretDoor01)) {
+      || (t === FormType.Door && !ObjectReferenceEx.isParentOnlyDoor(self))) {
       // ADR-062: lifted in a cell this game hosts for the scripted world
       // kinds (liftsInHostedCell), blocked everywhere else; the cell's host
       // state alone chooses

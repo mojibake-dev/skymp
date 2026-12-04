@@ -159,6 +159,14 @@ Napi::Value IsPerformingAction(const Napi::CallbackInfo& info);
 Napi::Value GetTrapRole(const Napi::CallbackInfo& info);
 Napi::Value GetScriptShapes(const Napi::CallbackInfo& info);
 Napi::Value GetShapeTable(const Napi::CallbackInfo& info);
+// ADR-062 (a door's open state is the server's, applied on every seat):
+// getActivateParents(formId) answers { parentOnly, parents } from the
+// reference's ExtraActivateRef, the engine's own record of its activation
+// parents: parentOnly is the flag under which TESObjectREFR::ActivateRef
+// (19796) admits an activator only when it is one of the parents, parents the
+// form id of each parent whose handle resolves; null for an id that names no
+// reference or a reference with no parent
+Napi::Value GetActivateParents(const Napi::CallbackInfo& info);
 // ADR-068 (the presser rule,
 // FridaHooks.h): setTriggerPresserRule(on), the Papyrus event gate's rule over
 // a world object's OnTriggerEnter and OnTriggerLeave on or off, off by
@@ -544,6 +552,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "getShapeTable",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(GetShapeTable)));
+  exports.Set("getActivateParents",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(GetActivateParents)));
   exports.Set("setTriggerPresserRule",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetTriggerPresserRule)));

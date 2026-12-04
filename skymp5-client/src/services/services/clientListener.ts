@@ -449,6 +449,11 @@ declare module "skyrimPlatform" {
     // named states, [] for none; and the shape table laid beside papyrus-scripts.txt, as the platform last read it
     function getScriptShapes(formId: number): { name: string; properties: string[]; states: string[] }[][];
     function getShapeTable(): { shape: string; properties: string[]; states: string[] }[];
+    // ADR-062: a reference's activation parents from the engine's own record
+    // of them (src/sync/parentOnly.ts): parentOnly the flag under which the
+    // engine admits only a parent's activation of it, parents each parent's
+    // form id that resolves; null with no reference or no parent
+    function getActivateParents(formId: number): { parentOnly: boolean; parents: number[] } | null;
     function setPropFollowed(formId: number, followed: boolean): boolean;
     function setRecordApplying(formId: number, applying: boolean): boolean;
     // ADR-071 rung 2 (the sample v2; a prop's place is its body's, never

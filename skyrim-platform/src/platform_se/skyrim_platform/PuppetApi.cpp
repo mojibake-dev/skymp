@@ -33,6 +33,7 @@
 #include <RE/C/CrosshairPickData.h>
 #include <RE/D/DialogueMenu.h>
 #include <RE/E/EffectSetting.h>
+#include <RE/E/ExtraActivateRef.h>
 #include <RE/E/ExtraTeleport.h>
 #include <RE/I/IProcedureTreeItem.h>
 #include <RE/I/InterfaceStrings.h>
@@ -42,6 +43,7 @@
 #include <RE/M/MenuTopicManager.h>
 #include <RE/P/PackageLocation.h>
 #include <RE/P/PlayerControls.h>
+#include <RE/R/RefActivateData.h>
 #include <RE/T/TESCustomPackageData.h>
 #include <RE/T/TESFaction.h>
 #include <RE/T/TESObjectCELL.h>
@@ -1305,6 +1307,48 @@ Napi::Value PuppetApi::GetShapeTable(const Napi::CallbackInfo& info)
   for (uint32_t i = 0; i < rows.size(); ++i) {
     res.Set(i, ShapeToJs(info.Env(), "shape", rows[i].shape, rows[i]));
   }
+  return res;
+}
+
+namespace {
+// bit 0 of ExtraActivateRef::activateFlags (the record's XAPD), the bit
+// Address Library 11794 tests before TESObjectREFR::ActivateRef (19796)
+// checks its activator against the parents (11789)
+constexpr std::uint8_t kParentActivateOnly = 1;
+}
+
+// the reference by its id, its ExtraActivateRef found under the extra list's
+// own lock (ExtraDataList::GetByType), read on the JS thread as getTrapRole's
+// reads are: the flag and each parent's handle, a parent that no longer
+// resolves left out
+Napi::Value PuppetApi::GetActivateParents(const Napi::CallbackInfo& info)
+{
+  const auto formId = NapiHelper::ExtractUInt32(info[0], "formId");
+  auto* refr =
+    formId != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(formId) : nullptr;
+  auto* link =
+    refr ? refr->extraList.GetByType<RE::ExtraActivateRef>() : nullptr;
+  if (!link) {
+    return info.Env().Null();
+  }
+  std::vector<uint32_t> parents;
+  for (const RE::REF_ACTIVATE_DATA* data : link->parents) {
+    if (!data) {
+      continue;
+    }
+    if (const auto parent = data->activateRef.get()) {
+      parents.push_back(parent->GetFormID());
+    }
+  }
+  auto res = Napi::Object::New(info.Env());
+  res.Set("parentOnly",
+          Napi::Boolean::New(
+            info.Env(), (link->activateFlags & kParentActivateOnly) != 0));
+  auto ids = Napi::Array::New(info.Env(), parents.size());
+  for (uint32_t i = 0; i < parents.size(); ++i) {
+    ids.Set(i, Napi::Number::New(info.Env(), parents[i]));
+  }
+  res.Set("parents", ids);
   return res;
 }
 

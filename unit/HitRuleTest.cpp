@@ -132,6 +132,7 @@ bool Hit(PartOne& p, Networking::UserId user, uint32_t aggressor,
 
 void Leave(PartOne& p)
 {
+  p.SetRoundTripSource({});
   DoDisconnect(p, 0);
   DoDisconnect(p, 1);
   p.DestroyActor(kC1);
@@ -140,6 +141,45 @@ void Leave(PartOne& p)
     p.DestroyActor(kSigrid);
   }
 }
+}
+
+// the round trip the server measures for user 0's game (renet's, through
+// PartOne's round-trip source), the game judging the hits here; Leave clears
+// it
+void RoundTrip(PartOne& p, int64_t ms)
+{
+  p.SetRoundTripSource(
+    [ms](Networking::UserId user) { return user == 0 ? ms : int64_t{ -1 }; });
+}
+
+// the player's own reports walking north from `fromY` to `toY` off
+// `origin`, 50 units every 100 ms (500 units a second), the last just sent
+void WalkNorth(MpActor& player, const NiPoint3& origin, float fromY, float toY)
+{
+  for (float y = fromY; y <= toY + 0.5f; y += 50.f) {
+    player.SetPos(origin + NiPoint3{ 0.f, y, 0.f });
+    if (y + 50.f <= toY + 0.5f) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+}
+
+TEST_CASE("A resident's hit on a player walking out of her reach is refused "
+          "when her host's game, a short round trip away, saw it already out",
+          "[HitRule][espm]")
+{
+  auto& p = GetPartOne();
+  auto& sigrid = HostedSigrid(p);
+  auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
+  Arm(sigrid, kIronSword);
+  RoundTrip(p, 50);
+
+  // the player walks north from 5 to 405 off her: her host's game, 50 ms
+  // away with its figures' smoothing, saw the player about 300 off when it
+  // struck, past her sword's edge (about 190) and the 65 the walk leaves
+  WalkNorth(victim, kSigridPos, 5.f, 405.f);
+  REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));
+  Leave(p);
 }
 
 TEST_CASE("A resident's hit on a player whose own reports stood within her "

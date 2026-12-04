@@ -187,7 +187,7 @@ TEST_CASE("A resident's hit on a player walking out of her reach is refused "
 }
 
 TEST_CASE("A resident's hit on a player whose own reports stood within her "
-          "reach only before the tolerance is refused",
+          "reach only before the moment her game saw is refused",
           "[HitRule][espm]")
 {
   auto& p = GetPartOne();
@@ -195,8 +195,12 @@ TEST_CASE("A resident's hit on a player whose own reports stood within her "
   auto& victim = p.worldState.GetFormAt<MpActor>(kC2);
   Arm(sigrid, kIronSword);
 
-  // in her reach, then well past the tolerance, then far north
+  // in her reach, then far north and standing there well before the moment
+  // her game saw (the rewind, ADR-096): a jump holds its old place only
+  // until the report that ends it
   victim.SetPos(kSigridPos + NiPoint3{ 0.f, 60.f, 0.f });
+  std::this_thread::sleep_for(std::chrono::milliseconds(700));
+  victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
   std::this_thread::sleep_for(std::chrono::milliseconds(700));
   victim.SetPos(kSigridPos + NiPoint3{ 0.f, 2000.f, 0.f });
   REQUIRE_FALSE(Hit(p, 0, kSigrid, victim, kIronSword));

@@ -394,8 +394,12 @@ use bounded::{String, Vec};
 /// 87: WordWall (MsgType 69) retired: wire id 77 is the dead row
 /// ReservedWordWall, MsgType 69 names nothing, and a client's report is
 /// refused by its direction. An 86 peer's word wall report is refused.
+/// 88: HostedActorState's optional `furniture` and `furniture_marker`, the
+/// furniture the actor occupies on the simulator's engine and its marker,
+/// so another game's copy holds the furniture its relayed lean or seat
+/// shows (ADR-063). An 87 peer would misread every HostedActorState.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 87;
+pub const SCHEMA_VERSION: u16 = 88;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1808,9 +1812,9 @@ mod tests {
     }
 
     // a host's state with its running effects and its
-    // detection of each player at their caps, and its sit state, fits the
-    // row's 512 bytes; an absent list or sit state costs its presence byte
-    // alone
+    // detection of each player at their caps, its sit state and its
+    // furniture with its marker, fits the row's 512 bytes; an absent list,
+    // sit state, furniture or marker costs its presence byte alone
     #[test]
     fn a_hosted_state_with_its_effects_at_the_cap_fits_its_byte_cap() {
         let widest = skymp::HostedActorState {
@@ -1831,16 +1835,25 @@ mod tests {
                 .try_into()
                 .ok(),
             sit_state: Some(u8::MAX),
+            furniture: Some(u32::MAX),
+            furniture_marker: Some(u32::MAX),
             ..Default::default()
         };
         assert_eq!(widest.effects.as_ref().map(|e| e.len()), Some(cap::MAGIC_EFFECTS));
         assert_eq!(widest.detects.as_ref().map(|d| d.len()), Some(cap::PLAYERS_DETECTED));
         let m = Message::HostedActorState(widest.clone());
         let bytes = postcard::to_allocvec(&m).unwrap_or_default();
-        assert_eq!(bytes.len(), 362);
+        assert_eq!(bytes.len(), 374);
         assert!(bytes.len() <= Message::max_len(m.wire_id()).unwrap_or(0));
-        let plain = Message::HostedActorState(skymp::HostedActorState { effects: None, detects: None, sit_state: None, ..widest });
-        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(39));
+        let plain = Message::HostedActorState(skymp::HostedActorState {
+            effects: None,
+            detects: None,
+            sit_state: None,
+            furniture: None,
+            furniture_marker: None,
+            ..widest
+        });
+        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(41));
     }
 
     #[test]

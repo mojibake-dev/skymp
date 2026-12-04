@@ -1886,6 +1886,14 @@ fn check_hosted_state(m: &skymp::HostedActorState) -> Result<(), Reject> {
     if m.sit_state.is_some_and(|s| s > 8) {
         return Err(Reject::Range);
     }
+    // the occupied furniture: a game file's reference (below 0xff000000) with
+    // a marker the engine names (TESFurniture::ActiveMarker kSit0 to kSit23
+    // and kSit28), or 0 with u32::MAX for none; the two ride together
+    match (m.furniture, m.furniture_marker) {
+        (None, None) | (Some(0), Some(u32::MAX)) => {}
+        (Some(f), Some(k)) if f != 0 && f < 0xff00_0000 && (k <= 23 || k == 28) => {}
+        _ => return Err(Reject::Range),
+    }
     Ok(())
 }
 
@@ -4127,6 +4135,37 @@ mod tests {
         assert_eq!(validate_server(&with(Some(4))), Ok(()));
         assert_eq!(validate_server(&with(Some(8))), Ok(()));
         assert_eq!(validate_server(&with(Some(9))), Err(Reject::Range));
+    }
+
+    // a hosted actor's occupied furniture is a game file's reference with a
+    // marker the engine names, or none (0 and u32::MAX), the two together
+    #[test]
+    fn a_hosted_states_furniture_is_a_game_files_reference_with_its_marker() {
+        use wire_schema::skymp::HostedActorState;
+        let with = |furniture, furniture_marker| {
+            Message::HostedActorState(HostedActorState {
+                idx: 7,
+                health: 1.0,
+                magicka: 1.0,
+                stamina: 1.0,
+                furniture,
+                furniture_marker,
+                ..Default::default()
+            })
+        };
+        // Belethor's counter lean, CounterLeanMarker 0xcab88, its marker 0
+        assert_eq!(validate_server(&with(Some(0xcab88), Some(0))), Ok(()));
+        assert_eq!(validate_server(&with(Some(0xcab88), Some(23))), Ok(()));
+        assert_eq!(validate_server(&with(Some(0xcab88), Some(28))), Ok(()));
+        assert_eq!(validate_server(&with(Some(0), Some(u32::MAX))), Ok(()));
+        assert_eq!(validate_server(&with(None, None)), Ok(()));
+        // a marker the engine does not name, a runtime reference, half a pair
+        assert_eq!(validate_server(&with(Some(0xcab88), Some(24))), Err(Reject::Range));
+        assert_eq!(validate_server(&with(Some(0xcab88), Some(u32::MAX))), Err(Reject::Range));
+        assert_eq!(validate_server(&with(Some(0xff00_0e25), Some(0))), Err(Reject::Range));
+        assert_eq!(validate_server(&with(Some(0), Some(0))), Err(Reject::Range));
+        assert_eq!(validate_server(&with(Some(0xcab88), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&with(None, Some(0))), Err(Reject::Range));
     }
 
     // a hosted actor's detection of each

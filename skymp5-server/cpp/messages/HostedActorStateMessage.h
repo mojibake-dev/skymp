@@ -41,7 +41,9 @@ struct HostedActorStateMessage : public MessageBase<HostedActorStateMessage>
       .Serialize("emotionValue", emotionValue)
       .Serialize("effects", effects)
       .Serialize("detects", detects)
-      .Serialize("sitState", sitState);
+      .Serialize("sitState", sitState)
+      .Serialize("furniture", furniture)
+      .Serialize("furnitureMarker", furnitureMarker);
   }
 
   // one player's detection by the actor: the player's actor as the server
@@ -97,4 +99,10 @@ struct HostedActorStateMessage : public MessageBase<HostedActorStateMessage>
   // and 8 a furniture exit under way), on every report of a sender that reads
   // it; the simulator's is taken (R2), not relayed
   std::optional<uint8_t> sitState;
+  // the furniture the actor occupies on the simulator's engine (a game
+  // file's reference, 0 for none) and its marker (0 to 23 or 28,
+  // 0xffffffff for none), on every report of a sender that reads them; the
+  // server records them and relays a change reliable (ADR-063)
+  std::optional<uint32_t> furniture;
+  std::optional<uint32_t> furnitureMarker;
 };

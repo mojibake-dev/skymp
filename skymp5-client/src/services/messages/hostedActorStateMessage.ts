@@ -47,4 +47,9 @@ export interface HostedActorStateMessage {
     // way), on every report (sync/sitState.ts); a change goes reliable; the server takes the simulator's and holds a
     // claim through an exit (ADR-063), not relayed
     sitState?: number;
+    // the furniture the actor occupies on this engine (a game file's reference, 0 for none) and its marker (0 to 23 or
+    // 28, 0xffffffff for none), on every report; the server records them and relays a change reliable, and another
+    // game's copy whose lean or seat the relay played stores them, so its engine's furniture exit runs (ADR-063)
+    furniture?: number;
+    furnitureMarker?: number;
 }

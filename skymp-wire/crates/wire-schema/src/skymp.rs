@@ -2235,6 +2235,26 @@ wire_struct! {
         /// leaving its furniture waits for its stand (ADR-063, wire-rules
         /// cells::EXIT_HOLD_MS). Not relayed.
         pub sit_state: Option<u8>,
+        /// Since SCHEMA_VERSION 88.
+        /// The furniture the actor occupies on the sender's engine: the
+        /// reference's form id (AIProcess::GetOccupiedFurniture,
+        /// CommonLibSSE-NG include/RE/A/AIProcess.h:170), a game file's
+        /// (below 0xff000000), 0 for none. Present on every report of a
+        /// sender that reads it, with `furniture_marker`; absent from an
+        /// older sender. Absolute, so safe to receive twice. The server
+        /// records the simulator's (R2) and relays a change reliable: a
+        /// puppet whose lean or seat the relay played holds no furniture on
+        /// its own engine, and its game stores this one, so the engine's
+        /// furniture exit runs when that game takes the actor (ADR-063).
+        pub furniture: Option<u32>,
+        /// Since SCHEMA_VERSION 88.
+        /// The furniture marker the actor uses
+        /// (MiddleHighProcessData::currentFurnitureMarkerID,
+        /// include/RE/M/MiddleHighProcessData.h:213): 0 to 23 or 28
+        /// (TESFurniture::ActiveMarker kSit0 to kSit23 and kSit28,
+        /// include/RE/T/TESFurniture.h:17-47), u32::MAX with no furniture.
+        /// Present with `furniture` alone.
+        pub furniture_marker: Option<u32>,
     }
 }
 

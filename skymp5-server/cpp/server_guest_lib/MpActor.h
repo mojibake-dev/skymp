@@ -569,6 +569,8 @@ public:
   // nearest to `point`
   NiPoint3 NearestPositionSince(
     const NiPoint3& point, std::chrono::steady_clock::time_point since) const;
+  // when the newest of those positions came; nothing before the first
+  std::optional<std::chrono::steady_clock::time_point> LastPositionAt() const;
   // the highest sample within the window minus `z`; nothing without samples
   std::optional<float> DropTo(float z,
                               std::chrono::steady_clock::time_point now) const;

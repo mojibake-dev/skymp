@@ -398,8 +398,13 @@ use bounded::{String, Vec};
 /// furniture the actor occupies on the simulator's engine and its marker,
 /// so another game's copy holds the furniture its relayed lean or seat
 /// shows (ADR-063). An 87 peer would misread every HostedActorState.
+/// 89: PlayerBowShot's optional `world_or_cell`, the worldspace or interior
+/// cell the shooter's game held the shooter in at the shot, the frame its
+/// launch's origin is in, so the server measures that origin only against a
+/// recorded place in the same frame (ADR-079). An 88 peer would misread every
+/// PlayerBowShot.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 88;
+pub const SCHEMA_VERSION: u16 = 89;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

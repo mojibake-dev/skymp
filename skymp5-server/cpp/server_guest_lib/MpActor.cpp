@@ -4189,6 +4189,15 @@ NiPoint3 MpActor::NearestPositionSince(
   return nearest;
 }
 
+std::optional<std::chrono::steady_clock::time_point> MpActor::LastPositionAt()
+  const
+{
+  if (pImpl->positions.empty()) {
+    return std::nullopt;
+  }
+  return pImpl->positions.back().first;
+}
+
 std::optional<uint32_t> MpActor::LastHitBy(
   std::chrono::steady_clock::time_point now,
   std::chrono::milliseconds window) const

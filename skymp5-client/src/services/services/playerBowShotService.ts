@@ -8,6 +8,7 @@ import { PlayerBowShotMessage } from "../messages/playerBowShotMessage";
 import { MessageWithRefrId } from "../events/sendMessageWithRefrIdEvent";
 import { HostService } from "./hostService";
 import { localIdToRemoteId } from "../../view/worldViewMisc";
+import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
 import { OriginSource, Point, shotOriginLine } from "../../sync/shotOrigin";
 
 // Skyrim Platform's shot event with the aim the fork adds to it
@@ -149,6 +150,7 @@ export class PlayerBowShotService extends ClientListener {
             originZ: launchOk ? e.originZ : 0,
             launchAngleX: launchOk ? PlayerBowShotService.pitch(e.angleX) : 0,
             launchAngleZ: launchOk ? e.angleZ : 0,
+            worldOrCell: PlayerBowShotService.frameOf(actor),
             _refrId: remoteId,
         };
         this.controller.emitter.emit("sendMessageWithRefrId", { message, reliability: "reliable" });
@@ -210,6 +212,7 @@ export class PlayerBowShotService extends ClientListener {
             originZ: withLaunch && launch ? launch.originZ : 0,
             launchAngleX: withLaunch && launch ? PlayerBowShotService.pitch(launch.angleX) : 0,
             launchAngleZ: withLaunch && launch ? launch.angleZ : 0,
+            worldOrCell: PlayerBowShotService.frameOf(this.sp.Game.getPlayer()),
         };
         this.controller.emitter.emit("sendMessageWithRefrId", { message, reliability: "reliable" });
         // each shot's origin and the player's place, read on the next update:
@@ -237,6 +240,23 @@ export class PlayerBowShotService extends ClientListener {
     // a launch or flight this close to the shot is the shot's; a shot waits
     // this many updates for the flight (the arrow's first update follows its
     // launch by a frame or two)
+    // the worldspace or interior cell the shooter stands in on this game, the
+    // frame its launch's origin is in (the server measures the origin only
+    // against a recorded place in the same frame); undefined when it reads
+    // none, or when the read fails: the shot goes without it, judged as
+    // before, never held back by it
+    static frameOf(actor: { getWorldSpace(): unknown; getParentCell(): unknown } | null | undefined): number | undefined {
+        if (!actor) {
+            return undefined;
+        }
+        try {
+            const frame = ObjectReferenceEx.getWorldOrCell(actor as any);
+            return frame ? frame : undefined;
+        } catch (e) {
+            return undefined;
+        }
+    }
+
     private static readonly launchMatchMs = 400;
     private static readonly launchWaitUpdates = 6;
 
@@ -306,6 +326,7 @@ export class PlayerBowShotService extends ClientListener {
             originZ: 0,
             launchAngleX: 0,
             launchAngleZ: 0,
+            worldOrCell: PlayerBowShotService.frameOf(actor),
         };
         this.controller.emitter.emit("sendMessageWithRefrId", { message, reliability: "reliable" });
 

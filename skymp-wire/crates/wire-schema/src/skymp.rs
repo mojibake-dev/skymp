@@ -1076,6 +1076,14 @@ wire_struct! {
         pub launch_angle_x: f32,
         /// The launch's heading, radians (LaunchData angleZ).
         pub launch_angle_z: f32,
+        /// Since SCHEMA_VERSION 89.
+        /// The worldspace or interior cell form id the shooter's game held
+        /// the shooter in at the shot: the frame `origin_x` to `origin_z`
+        /// are in. Absent from an older sender. The server measures the
+        /// origin against the shooter's recorded place only when that place
+        /// is in the same frame; across frames it records the shot and logs
+        /// the disagreement (ADR-079).
+        pub world_or_cell: Option<u32>,
     }
 }
 

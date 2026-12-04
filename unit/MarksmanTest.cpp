@@ -271,6 +271,25 @@ TEST_CASE("A shot its game launched in another cell than the server has the "
   Leave(p);
 }
 
+TEST_CASE("A shot its game launched in the cell the server has the shooter "
+          "in, far from its place there, changes nothing",
+          "[Marksman][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& shooter = Range(p, true);
+  const auto arrows = shooter.GetInventory().GetItemCount(kIronArrow);
+  p.Messages().clear();
+
+  // the same frame as the record, Tamriel 0x3c, and 600 units off its place
+  // (E_SHOT_ORIGIN): no arrow taken, nothing relayed
+  ShootFrom(p, 0x3c, { 0, 600, 0 });
+
+  REQUIRE(shooter.GetInventory().GetItemCount(kIronArrow) == arrows);
+  REQUIRE(Relays(p).empty());
+
+  Leave(p);
+}
+
 // the record's
 // hands are the client's last accepted report and lag it (a report refused
 // for one entry, the hands a login re-dresses); the inventory is the

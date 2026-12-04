@@ -22,5 +22,8 @@ export interface PlayerBowShotMessage {
     originY: number,
     originZ: number,
     launchAngleX: number,
-    launchAngleZ: number
+    launchAngleZ: number,
+    // since SCHEMA_VERSION 89: the worldspace or interior cell this game
+    // held the shooter in at the shot, the frame the origin is in
+    worldOrCell?: number
 };

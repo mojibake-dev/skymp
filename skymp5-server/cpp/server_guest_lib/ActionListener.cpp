@@ -12205,16 +12205,43 @@ void ActionListener::OnPlayerBowShot(const RawMessageData& rawMsgData,
   // the launch each neighbour's game replays
   // leaves from the shooter's bow, near where the server has the shooter;
   // one from farther off changes nothing, as a shot from a bow it does not
-  // hold
+  // hold. The origin is in the frame of the cell or worldspace the shooter's
+  // game held it in (worldOrCell, absent from an older client: the
+  // record's), and is measured only against a recorded place in that frame:
+  // a shot whose game has the shooter in another frame than the record (a
+  // cell its game entered before its next movement reached the server) is
+  // recorded with the disagreement logged, never refused (ADR-079)
   if (msg.hasLaunch) {
-    const float distance =
-      (NiPoint3(msg.originX, msg.originY, msg.originZ) - ac->GetPos())
-        .Length();
-    if (distance > kMaxLaunchOffsetUnits) {
-      return spdlog::warn("ActionListener::OnPlayerBowShot - E_SHOT_ORIGIN: "
-                          "{:x} launched {:.0f} units from its position; "
-                          "refused",
-                          ac->GetFormId(), distance);
+    const NiPoint3 origin(msg.originX, msg.originY, msg.originZ);
+    const NiPoint3 place = ac->GetPos();
+    const uint32_t recordedFrame =
+      ac->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles);
+    const uint32_t shotFrame = msg.worldOrCell.value_or(recordedFrame);
+    const auto recordedAt = ac->LastPositionAt();
+    const long long ageMs = recordedAt
+      ? static_cast<long long>(
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - *recordedAt)
+            .count())
+      : -1;
+    if (shotFrame != recordedFrame) {
+      spdlog::warn("ActionListener::OnPlayerBowShot - E_SHOT_FRAME: {:x} "
+                   "launched at ({:.0f}, {:.0f}, {:.0f}) in {:x}, while the "
+                   "server has it at ({:.0f}, {:.0f}, {:.0f}) in {:x}, "
+                   "recorded {} ms before; not measured, recorded (ADR-079)",
+                   ac->GetFormId(), origin.x, origin.y, origin.z, shotFrame,
+                   place.x, place.y, place.z, recordedFrame, ageMs);
+    } else {
+      const float distance = (origin - place).Length();
+      if (distance > kMaxLaunchOffsetUnits) {
+        return spdlog::warn(
+          "ActionListener::OnPlayerBowShot - E_SHOT_ORIGIN: {:x} launched "
+          "{:.0f} units from its position: at ({:.0f}, {:.0f}, {:.0f}) in "
+          "{:x}, the server's place ({:.0f}, {:.0f}, {:.0f}), recorded {} ms "
+          "before; refused",
+          ac->GetFormId(), distance, origin.x, origin.y, origin.z, shotFrame,
+          place.x, place.y, place.z, ageMs);
+      }
     }
   }
 

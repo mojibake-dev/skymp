@@ -560,6 +560,16 @@ uint32_t MpActor::GetHostedPackage() const
   return pImpl->hostedPackage;
 }
 
+bool MpActor::SetHostedFurniture(uint32_t, uint32_t)
+{
+  return false;
+}
+
+std::pair<uint32_t, uint32_t> MpActor::GetHostedFurniture() const
+{
+  return { 0, 0xffffffff };
+}
+
 void MpActor::SetRaceMenuOpen(bool isOpen)
 {
   if (isOpen) {

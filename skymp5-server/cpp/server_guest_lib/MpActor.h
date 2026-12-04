@@ -957,6 +957,12 @@ public:
   void SetHostedState(uint32_t combatTarget, uint32_t package);
   uint32_t GetHostedCombatTarget() const;
   uint32_t GetHostedPackage() const;
+  // ADR-063: the furniture the simulator's engine reports the actor
+  // occupying (a game file's reference, 0 for none) and its marker
+  // (0xffffffff for none), recorded in memory (R2); true when the report
+  // changed the record
+  bool SetHostedFurniture(uint32_t furniture, uint32_t marker);
+  std::pair<uint32_t, uint32_t> GetHostedFurniture() const;
   // slice 5: the host's reading of the actor's gaze and face, recorded (R2)
   void SetHostedGaze(uint32_t target, uint32_t slot, uint32_t emotionType,
                      uint32_t emotionValue);

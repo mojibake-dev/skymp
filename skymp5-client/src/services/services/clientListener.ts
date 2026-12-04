@@ -348,6 +348,14 @@ declare module "skyrimPlatform" {
     // the package the actor's engine runs, the game thread's latest
     // snapshot; undefined out of high process (HostedStateService's report)
     function currentPackage(actorFormId: number): number | undefined;
+    // the furniture the actor occupies and its marker, [reference, marker]
+    // ([0, 0xffffffff] for none), the game thread's latest snapshot; undefined
+    // out of high process (HostedStateService's report)
+    function currentFurniture(actorFormId: number): number[] | undefined;
+    // ADR-063: the host's reported furniture and marker stored on this game's
+    // puppet copy on the game thread (39912), so its engine's furniture exit
+    // runs when this game takes it; false when not queued (PuppetFurnitureService)
+    function setPuppetFurniture(actorFormId: number, furnitureFormId: number, marker: number): boolean;
     // ADR-050: the hosted set the fork's
     // action hook reads (the server's word per actor, HostService), and the
     // mark that the engine's action entry is open on an actor right now

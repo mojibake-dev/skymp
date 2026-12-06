@@ -21,8 +21,9 @@ import { RemoteServer } from "./remoteServer";
 // blocked activation, so the key is the trigger); when the server's word
 // names this game (the reconciler promotes the actor: AI on, activation
 // unblocked), one update later the player's own activation of its crosshair
-// pick runs through the fork's activatePickRef (PlayerCharacter::
-// ActivatePickRef), which opens the dialogue as the player's E would; at the
+// pick, while that pick is the claimed actor, runs through the fork's
+// activatePickRef (PlayerCharacter::ActivatePickRef), which opens the
+// dialogue as the player's E would; at the
 // Dialogue Menu's close the claim is released and the cell's rule names the
 // host again. A claim the word never answers is forgotten after 3 s (the
 // server's refusal is its log line). The setting npcTalk switches it; the
@@ -205,9 +206,7 @@ export class TalkService extends ClientListener {
             if (Date.now() - this.promotedAt < 100) {
                 return;
             }
-            const ref = Game.getCurrentCrosshairRef();
-            const under = ref ? ref.getFormID() : 0;
-            const queued = this.sp.activatePickRef();
+            const activation = this.activateClaimed(localId);
             // the promoted actor's package went on steering
             // under the claimed dialogue (NPC_TurnToWalkLeft180 1 s after the
             // promote, 80 units of drift in 20 s on the record, the watcher's
@@ -216,7 +215,7 @@ export class TalkService extends ClientListener {
             // cannot turn to face its partner, so the dialogue's head track
             // reads as gone; the wiggle it answered was unreproducible. The
             // engine's own in-dialogue word is still logged at the menu's open
-            logLab("verb:npc-talk", `claim ${remoteId.toString(16)} granted: activatePickRef ${queued ? "queued" : "refused"} (crosshair ${under.toString(16)})`);
+            logLab("verb:npc-talk", `claim ${remoteId.toString(16)} granted: ${activation.ran ? `activatePickRef ${activation.queued ? "queued" : "refused"}` : "no activation"} (crosshair ${activation.under.toString(16)})`);
             this.claimed = { localId, remoteId, since: Date.now(), renewedAt: Date.now(), menuSeen: false, retries: 0, held: false };
             this.pending = undefined;
             this.promotedAt = 0;
@@ -296,13 +295,29 @@ export class TalkService extends ClientListener {
         const waited = Date.now() - held.since;
         if (held.retries < TalkService.activateRetries && waited > 1000 * (held.retries + 1)) {
             held.retries += 1;
-            const queued = this.sp.activatePickRef();
-            logLab("verb:npc-talk", `claim ${held.remoteId.toString(16)}: no Dialogue Menu ${(waited / 1000).toFixed(1)} s after the grant, activatePickRef again (${queued ? "queued" : "refused"}, try ${held.retries})`);
+            const activation = this.activateClaimed(held.localId);
+            const asked = activation.ran
+                ? `activatePickRef again (${activation.queued ? "queued" : "refused"}, try ${held.retries})`
+                : `no activation, the crosshair's pick is ${activation.under.toString(16)} (try ${held.retries})`;
+            logLab("verb:npc-talk", `claim ${held.remoteId.toString(16)}: no Dialogue Menu ${(waited / 1000).toFixed(1)} s after the grant, ${asked}`);
             return;
         }
         if (waited > TalkService.menuWaitMs) {
             this.release(`no Dialogue Menu within ${TalkService.menuWaitMs} ms`);
         }
+    }
+
+    // PlayerCharacter::ActivatePickRef activates whatever the crosshair
+    // holds, so a claim's activation runs only while the claimed actor is the
+    // pick: another actor under the crosshair (a guard walking past) would
+    // have its own dialogue opened instead
+    private activateClaimed(localId: number): { ran: boolean; queued: boolean; under: number } {
+        const ref = Game.getCurrentCrosshairRef();
+        const under = ref ? ref.getFormID() : 0;
+        if (under !== localId) {
+            return { ran: false, queued: false, under };
+        }
+        return { ran: true, queued: !!this.sp.activatePickRef(), under };
     }
 
     private onMenuClose(e: MenuCloseEvent) {

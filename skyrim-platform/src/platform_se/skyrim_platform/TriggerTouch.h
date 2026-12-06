@@ -77,18 +77,103 @@ public:
                   bool& emptied)
   {
     emptied = false;
-    (void)trigger;
-    (void)presser;
-    (void)enter;
-    return own ? Verdict::kPass : Verdict::kBlank;
+    auto it = triggers.find(trigger);
+    if (it != triggers.end() && it->second.owned) {
+      // this game's trigger: every body's event runs and is counted, the
+      // other players' figures among them
+      Trigger& t = it->second;
+      if (enter) {
+        ++t.count;
+      } else if (t.count > 0) {
+        --t.count;
+      }
+      if (!enter && t.count == 0) {
+        t.owned = false;
+        emptied = true;
+      }
+      return Verdict::kPass;
+    }
+    if (it != triggers.end() && (it->second.pending || it->second.waiting)) {
+      // a claim in flight or waiting: an enter waits with it, a leave takes
+      // its own presser's held enter back
+      Trigger& t = it->second;
+      if (enter) {
+        t.held.emplace_back(presser, own);
+      } else {
+        auto at =
+          std::find_if(t.held.begin(), t.held.end(),
+                       [&](const auto& h) { return h.first == presser; });
+        if (at != t.held.end()) {
+          t.held.erase(at);
+        }
+      }
+      return Verdict::kHold;
+    }
+    if (enter && own) {
+      Trigger& t = triggers[trigger];
+      t.pending = true;
+      t.waiting = false;
+      t.count = 0;
+      t.held.assign(1, { presser, true });
+      return Verdict::kHoldAndClaim;
+    }
+    // a body this game does not own on a trigger nobody here waits for, or a
+    // leave from one: never run here
+    return Verdict::kBlank;
   }
 
   // the server's word on `trigger`
   WordResult OnWord(uint32_t trigger, Word word)
   {
-    (void)trigger;
-    (void)word;
-    return {};
+    WordResult res;
+    auto it = triggers.find(trigger);
+    if (it == triggers.end()) {
+      return res;
+    }
+    Trigger& t = it->second;
+    switch (word) {
+      case Word::kMine:
+        if (t.pending) {
+          // the grant: the held enters replay and are counted
+          t.pending = false;
+          t.waiting = false;
+          for (const auto& h : t.held) {
+            res.replay.push_back(h.first);
+          }
+          t.held.clear();
+          t.count = static_cast<uint32_t>(res.replay.size());
+          t.owned = t.count > 0;
+          res.emptied = t.count == 0;
+        }
+        break;
+      case Word::kOther:
+        if (t.pending) {
+          // refused: the held enters wait for the holder's release
+          t.pending = false;
+          t.waiting = true;
+        } else if (t.owned) {
+          // the holder's departure or unload took it back
+          t.owned = false;
+          t.count = 0;
+          t.held.clear();
+        }
+        break;
+      case Word::kNone:
+        if (t.waiting) {
+          t.waiting = false;
+          const bool ownWaits =
+            std::any_of(t.held.begin(), t.held.end(),
+                        [](const auto& h) { return h.second; });
+          if (ownWaits) {
+            t.pending = true;
+            res.reclaim = true;
+          } else {
+            t.held.clear();
+          }
+        }
+        break;
+    }
+    return res;
   }
 
   bool Owned(uint32_t trigger) const

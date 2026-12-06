@@ -165,6 +165,12 @@ String Function ApplyGraphState(ObjectReference refr, String graphHex) global na
 ; a None actionRef, an actor trigger and a reference with no attached script
 String Function SendTriggerEvent(ObjectReference trigger, String name, ObjectReference actionRef) global native
 
+; ADR-063's toucher: the server's word on a presser rule trigger (word 0 it
+; names this game's player, 1 another player, 2 nobody), a grant's held
+; enters replayed through SendTriggerEvent's body (a JSON string: formId,
+; applied, replayed, emptied, reclaim)
+String Function TriggerWord(ObjectReference trigger, Int word) global native
+
 ; a guest's press of a
 ; scripted reference relayed to the cell's host, the reference's acting scope
 ; armed for the guest's figure before the client's own activate call, when

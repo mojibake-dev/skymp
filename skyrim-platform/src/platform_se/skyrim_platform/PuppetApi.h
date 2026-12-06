@@ -175,6 +175,7 @@ Napi::Value GetActivateParents(const Napi::CallbackInfo& info);
 // a scripted trigger in a cell this seat does not host, raises triggerEntry
 // on the next tick. Stored with no game call; true when stored
 Napi::Value SetTriggerPresserRule(const Napi::CallbackInfo& info);
+Napi::Value SetTriggerToucher(const Napi::CallbackInfo& info);
 // (the furniture branch,
 // FridaHooks.h): setFurnitureAnimation(on), the animation hook's rule over a
 // furniture's own graph event on or off, off by default: on, an event the
@@ -558,6 +559,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("setTriggerPresserRule",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetTriggerPresserRule)));
+  exports.Set("setTriggerToucher",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetTriggerToucher)));
   exports.Set("setFurnitureAnimation",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetFurnitureAnimation)));

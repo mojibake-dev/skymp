@@ -267,6 +267,12 @@ RE::BSFixedString SendTriggerEvent(IVM* vm, StackID stackId,
                                    RE::TESObjectREFR* trigger,
                                    std::string_view name,
                                    RE::TESObjectREFR* actionRef);
+// ADR-063's toucher: the server's word on a presser rule trigger (0 it names
+// this game's player, 1 another, 2 nobody), a grant's held enters replayed
+// through SendTriggerEvent's body (a JSON string: formId, applied, replayed,
+// emptied, reclaim; FridaHooks.cpp Frida::TriggerWord)
+RE::BSFixedString TriggerWord(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
+                              RE::TESObjectREFR* trigger, int32_t word);
 // a guest's relayed press, the pressed reference's acting
 // scope armed for the presser's figure before the client's activate call
 // (a JSON string: formId, armed, scripts, reason; ScriptState.h)

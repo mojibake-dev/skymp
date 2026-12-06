@@ -9,6 +9,8 @@ import type { ActivationService as ActivationServiceClass } from "../src/service
 // Dustman's Cairn's dart plate, a rock beside it that is no trigger, and this game's player's server id
 const PLATE = 0x2a2b6;
 const ROCK = 0xb6d45;
+// a trigger of another cell, not loaded on this game
+const FAR_PLATE = 0x3ee05;
 const ME = 0xff000001;
 
 const anything: any = new Proxy(function () {
@@ -27,7 +29,7 @@ class ObjectReference {
 }
 const platform = new Proxy({
   ObjectReference,
-  getTrapRole: (id: number) => ({ family: id === PLATE, playerOnly: false, destroyed: false, trigger: id === PLATE, exempt: false }),
+  getTrapRole: (id: number) => ({ family: id === PLATE || id === FAR_PLATE, playerOnly: false, destroyed: false, trigger: id === PLATE || id === FAR_PLATE, exempt: false }),
 }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
 
 const Module = require("module");
@@ -114,8 +116,9 @@ test("the server's word on a family trigger reaches TriggerWord at the update as
   assert.equal(s.natives.length, 0);
   s.raise("update");
   assert.deepEqual(s.natives.map((n) => [n[0], n[2]]), [["TriggerWord", 0], ["TriggerWord", 1], ["TriggerWord", 2]]);
-  // a word on a server-made reference is no family trigger's
+  // a word on a server-made reference is no family trigger's, and one on a trigger not loaded here reaches nothing
   s.word(0xff000123, ME);
+  s.word(FAR_PLATE, ME);
   s.raise("update");
   assert.equal(s.natives.length, 3);
 });

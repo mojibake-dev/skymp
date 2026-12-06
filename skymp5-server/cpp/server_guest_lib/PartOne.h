@@ -1500,7 +1500,10 @@ public:
     // the claimant's game reported the prop's cell unloaded and not loaded
     // since, nor had it back in its reach: a late claim, refused until then
     // (the unload is a state, not a moment)
-    Away
+    Away,
+    // the holder's word that its trigger emptied (touch 5): the host's again
+    // at the epoch PropEpochOf reads, the word to every listener
+    Released
   };
   // A world body (since physics rung 4,
   // by any touch, ActionListener's PropKindOf) is claimed here like any prop

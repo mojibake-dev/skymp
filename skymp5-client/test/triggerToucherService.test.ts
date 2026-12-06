@@ -108,6 +108,9 @@ test("the gate's claim tell sends PropClaim touch 4 for the trigger, and its emp
 
 test("the server's word on a family trigger reaches TriggerWord at the update as mine, another's or nobody's, and a word on a reference that is no trigger calls nothing", () => {
   const s = seat();
+  // an update with no word waiting asks nothing
+  s.raise("update");
+  assert.equal(s.natives.length, 0);
   s.word(PLATE, ME);
   s.word(PLATE, 0xff000000);
   s.word(PLATE, 0);

@@ -579,6 +579,11 @@ declare module "skyrimPlatform" {
         presserId: number;
         enter: boolean;
         family: boolean;
+        // ADR-063's toucher (setTriggerToucher): this game's player entered
+        // a family trigger it does not hold, its enter held for the claim
+        claim?: boolean;
+        // the last body left a family trigger this game holds: the release
+        emptied?: boolean;
     }
     function on(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle;
     function once(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle;
@@ -593,6 +598,9 @@ declare module "skyrimPlatform" {
     function on(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle;
     function once(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle;
     function setTriggerPresserRule(enabled: boolean): boolean;
+    // ADR-063's toucher over the presser rule's triggers, off by default in
+    // the platform (FridaHooks.cpp, TriggerTouch.h)
+    function setTriggerToucher(enabled: boolean): boolean;
     // the plan's 7.2(a): the gate's look switch, off by default in
     // the platform and acting only with the presser rule on, turned on by
     // ActivationService from the client setting triggerLook; and the fallback

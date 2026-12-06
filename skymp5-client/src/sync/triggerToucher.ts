@@ -19,22 +19,40 @@ export interface ToucherTell {
 
 // the touch a triggerEntry tell asks for, or null for an entry the presser
 // rule tells as before
-export const touchOfTell = (e: ToucherTell): number | null => {
-  // stub: the toucher's tells are not read yet
-  void e;
-  return null;
-};
+export const touchOfTell = (e: ToucherTell): number | null =>
+  e.claim === true ? TOUCH_TRIGGER : e.emptied === true ? TOUCH_TRIGGER_EMPTY : null;
 
 // the word TriggerWord takes: 0 it names this game's player, 1 another
 // player, 2 nobody (player 0, the cell host's by default)
-export const wordOf = (player: number, myId: number): 0 | 1 | 2 => {
-  void player;
-  void myId;
-  return 1;
-};
+export const wordOf = (player: number, myId: number): 0 | 1 | 2 =>
+  player === 0 ? 2 : player === myId ? 0 : 1;
 
-// the touches TriggerWord's answer asks for
+// the touches TriggerWord's answer asks for (a JSON string): a reclaim asks
+// a claim, emptied the release; nothing for an answer not applied or
+// unreadable
 export const touchesOfAnswer = (raw: unknown): number[] => {
-  void raw;
-  return [];
+  if (typeof raw !== "string") {
+    return [];
+  }
+  let answer: unknown;
+  try {
+    answer = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (answer === null || typeof answer !== "object") {
+    return [];
+  }
+  const a = answer as { applied?: unknown; reclaim?: unknown; emptied?: unknown };
+  if (a.applied !== true) {
+    return [];
+  }
+  const touches: number[] = [];
+  if (a.reclaim === true) {
+    touches.push(TOUCH_TRIGGER);
+  }
+  if (a.emptied === true) {
+    touches.push(TOUCH_TRIGGER_EMPTY);
+  }
+  return touches;
 };

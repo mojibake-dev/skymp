@@ -21,8 +21,9 @@ import { RemoteServer } from "./remoteServer";
 // blocked activation, so the key is the trigger); when the server's word
 // names this game (the reconciler promotes the actor: AI on, activation
 // unblocked), one update later the player's own activation of its crosshair
-// pick runs through the fork's activatePickRef (PlayerCharacter::
-// ActivatePickRef), which opens the dialogue as the player's E would; at the
+// pick, while that pick is the claimed actor, runs through the fork's
+// activatePickRef (PlayerCharacter::ActivatePickRef), which opens the
+// dialogue as the player's E would; at the
 // Dialogue Menu's close the claim is released and the cell's rule names the
 // host again. A claim the word never answers is forgotten after 3 s (the
 // server's refusal is its log line). The setting npcTalk switches it; the
@@ -205,9 +206,7 @@ export class TalkService extends ClientListener {
             if (Date.now() - this.promotedAt < 100) {
                 return;
             }
-            const ref = Game.getCurrentCrosshairRef();
-            const under = ref ? ref.getFormID() : 0;
-            const queued = this.sp.activatePickRef();
+            const activation = this.activateClaimed(localId);
             // the promoted actor's package went on steering
             // under the claimed dialogue (NPC_TurnToWalkLeft180 1 s after the
             // promote, 80 units of drift in 20 s on the record, the watcher's
@@ -216,8 +215,8 @@ export class TalkService extends ClientListener {
             // cannot turn to face its partner, so the dialogue's head track
             // reads as gone; the wiggle it answered was unreproducible. The
             // engine's own in-dialogue word is still logged at the menu's open
-            logLab("verb:npc-talk", `claim ${remoteId.toString(16)} granted: activatePickRef ${queued ? "queued" : "refused"} (crosshair ${under.toString(16)})`);
-            this.claimed = { localId, remoteId, since: Date.now(), renewedAt: Date.now(), menuSeen: false, retries: 0, held: false };
+            logLab("verb:npc-talk", `claim ${remoteId.toString(16)} granted: ${activation.ran ? `activatePickRef ${activation.queued ? "queued" : "refused"}` : "no activation"} (crosshair ${activation.under.toString(16)})`);
+            this.claimed = { localId, remoteId, since: Date.now(), renewedAt: Date.now(), menuSeen: false, retries: 0, held: false, activated: activation.ran && activation.queued };
             this.pending = undefined;
             this.promotedAt = 0;
             return;
@@ -286,23 +285,40 @@ export class TalkService extends ClientListener {
             }
             return;
         }
-        // The claim can be
-        // granted, the actor live, activatePickRef run (the engine's activation
-        // fired), and no Dialogue Menu open, as when the resident had begun
-        // a greeting 33 ms before. The activation is asked again at one and two
-        // seconds after the grant while the menu stays shut (the assumed
-        // cause: a greeting in flight or the AI's first frame); the ten-second
-        // release stands after that
+        // An activation that ran is not asked again: the engine answers it
+        // with the dialogue, or, when the MenuTopicManager's start refuses an
+        // actor with no topics for the player, with the actor's Hello alone,
+        // and each further activation would be another Hello. One that did not
+        // run (another actor the crosshair's pick, or the export refused) is
+        // asked at one and two seconds after the grant; the ten-second release
+        // stands after that
         const waited = Date.now() - held.since;
-        if (held.retries < TalkService.activateRetries && waited > 1000 * (held.retries + 1)) {
+        if (!held.activated && held.retries < TalkService.activateRetries && waited > 1000 * (held.retries + 1)) {
             held.retries += 1;
-            const queued = this.sp.activatePickRef();
-            logLab("verb:npc-talk", `claim ${held.remoteId.toString(16)}: no Dialogue Menu ${(waited / 1000).toFixed(1)} s after the grant, activatePickRef again (${queued ? "queued" : "refused"}, try ${held.retries})`);
+            const activation = this.activateClaimed(held.localId);
+            held.activated = activation.ran && activation.queued;
+            const asked = activation.ran
+                ? `activatePickRef again (${activation.queued ? "queued" : "refused"}, try ${held.retries})`
+                : `no activation, the crosshair's pick is ${activation.under.toString(16)} (try ${held.retries})`;
+            logLab("verb:npc-talk", `claim ${held.remoteId.toString(16)}: no Dialogue Menu ${(waited / 1000).toFixed(1)} s after the grant, ${asked}`);
             return;
         }
         if (waited > TalkService.menuWaitMs) {
             this.release(`no Dialogue Menu within ${TalkService.menuWaitMs} ms`);
         }
+    }
+
+    // PlayerCharacter::ActivatePickRef activates whatever the crosshair
+    // holds, so a claim's activation runs only while the claimed actor is the
+    // pick: another actor under the crosshair (a guard walking past) would
+    // have its own dialogue opened instead
+    private activateClaimed(localId: number): { ran: boolean; queued: boolean; under: number } {
+        const ref = Game.getCurrentCrosshairRef();
+        const under = ref ? ref.getFormID() : 0;
+        if (under !== localId) {
+            return { ran: false, queued: false, under };
+        }
+        return { ran: true, queued: !!this.sp.activatePickRef(), under };
     }
 
     private onMenuClose(e: MenuCloseEvent) {
@@ -439,7 +455,7 @@ export class TalkService extends ClientListener {
     }
 
     private pending?: { localId: number; remoteId: number; since: number; forceGreet?: boolean };
-    private claimed?: { localId: number; remoteId: number; since: number; renewedAt: number; menuSeen: boolean; retries: number; closedAt?: number; held?: boolean };
+    private claimed?: { localId: number; remoteId: number; since: number; renewedAt: number; menuSeen: boolean; retries: number; closedAt?: number; held?: boolean; activated?: boolean };
     private promotedAt = 0;
     private readonly reportedPackages = new Map<number, number>();
     private readonly reaches = new Map<number, number>();

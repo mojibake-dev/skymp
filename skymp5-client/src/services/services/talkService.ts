@@ -216,7 +216,7 @@ export class TalkService extends ClientListener {
             // reads as gone; the wiggle it answered was unreproducible. The
             // engine's own in-dialogue word is still logged at the menu's open
             logLab("verb:npc-talk", `claim ${remoteId.toString(16)} granted: ${activation.ran ? `activatePickRef ${activation.queued ? "queued" : "refused"}` : "no activation"} (crosshair ${activation.under.toString(16)})`);
-            this.claimed = { localId, remoteId, since: Date.now(), renewedAt: Date.now(), menuSeen: false, retries: 0, held: false };
+            this.claimed = { localId, remoteId, since: Date.now(), renewedAt: Date.now(), menuSeen: false, retries: 0, held: false, activated: activation.ran && activation.queued };
             this.pending = undefined;
             this.promotedAt = 0;
             return;
@@ -285,17 +285,18 @@ export class TalkService extends ClientListener {
             }
             return;
         }
-        // The claim can be
-        // granted, the actor live, activatePickRef run (the engine's activation
-        // fired), and no Dialogue Menu open, as when the resident had begun
-        // a greeting 33 ms before. The activation is asked again at one and two
-        // seconds after the grant while the menu stays shut (the assumed
-        // cause: a greeting in flight or the AI's first frame); the ten-second
-        // release stands after that
+        // An activation that ran is not asked again: the engine answers it
+        // with the dialogue, or, when the MenuTopicManager's start refuses an
+        // actor with no topics for the player, with the actor's Hello alone,
+        // and each further activation would be another Hello. One that did not
+        // run (another actor the crosshair's pick, or the export refused) is
+        // asked at one and two seconds after the grant; the ten-second release
+        // stands after that
         const waited = Date.now() - held.since;
-        if (held.retries < TalkService.activateRetries && waited > 1000 * (held.retries + 1)) {
+        if (!held.activated && held.retries < TalkService.activateRetries && waited > 1000 * (held.retries + 1)) {
             held.retries += 1;
             const activation = this.activateClaimed(held.localId);
+            held.activated = activation.ran && activation.queued;
             const asked = activation.ran
                 ? `activatePickRef again (${activation.queued ? "queued" : "refused"}, try ${held.retries})`
                 : `no activation, the crosshair's pick is ${activation.under.toString(16)} (try ${held.retries})`;
@@ -454,7 +455,7 @@ export class TalkService extends ClientListener {
     }
 
     private pending?: { localId: number; remoteId: number; since: number; forceGreet?: boolean };
-    private claimed?: { localId: number; remoteId: number; since: number; renewedAt: number; menuSeen: boolean; retries: number; closedAt?: number; held?: boolean };
+    private claimed?: { localId: number; remoteId: number; since: number; renewedAt: number; menuSeen: boolean; retries: number; closedAt?: number; held?: boolean; activated?: boolean };
     private promotedAt = 0;
     private readonly reportedPackages = new Map<number, number>();
     private readonly reaches = new Map<number, number>();

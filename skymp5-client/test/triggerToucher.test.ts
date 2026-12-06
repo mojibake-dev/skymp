@@ -36,5 +36,7 @@ test("the platform's answer to a word asks a claim again for a reclaim, the rele
   // a refused or unreadable answer asks nothing
   assert.deepEqual(touchesOfAnswer(JSON.stringify({ formId: 0, applied: false, reason: 'no reference' })), []);
   assert.deepEqual(touchesOfAnswer('not json'), []);
+  assert.deepEqual(touchesOfAnswer('3'), []);
+  assert.deepEqual(touchesOfAnswer('null'), []);
   assert.deepEqual(touchesOfAnswer(undefined), []);
 });

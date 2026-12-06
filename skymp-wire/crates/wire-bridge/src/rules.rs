@@ -8101,6 +8101,12 @@ mod tests {
         assert_eq!(p.prop_owner_of(0x2ad9c, 0xff00_0002), 0xff00_0002);
         assert_eq!(p.claim_prop(0x2ad9c, 0xff00_0003, 0x9732, 0, 1_000), 0);
         assert_eq!(p.prop_epoch_of(0x2ad9c), 1);
+        // a trigger its player entered (touch 4) is held: another's claim is held (1); its holder's emptied word
+        // (touch 5) releases it (5), the host's again
+        assert_eq!(p.claim_prop(0x2a2b6, 0xff00_0003, 0x9732, 4, 1_000), 0);
+        assert_eq!(p.claim_prop(0x2a2b6, 0xff00_0002, 0x9732, 4, 1_010), 1);
+        assert_eq!(p.claim_prop(0x2a2b6, 0xff00_0003, 0x9732, 5, 1_020), 5);
+        assert_eq!(p.prop_live_owner(0x2a2b6), 0);
         assert_eq!(p.claim_prop(0x2ad9c, 0xff00_0003, 0x9732, 1, 1_100), 2);
         // c3's grab of another prop ends its hold of the first, which stays its awake row: a contact on it is moving (3)
         assert_eq!(p.claim_prop(0x54a44, 0xff00_0003, 0x9732, 1, 1_150), 0);

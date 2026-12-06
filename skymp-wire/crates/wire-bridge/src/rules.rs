@@ -3863,8 +3863,11 @@ mod ffi {
         /// seat streams it awake and the touch is no grab (a trap body's
         /// second firing among them: the first firing wins), 4 the
         /// claimant's game reported the prop's cell unloaded and has not
-        /// loaded or reached it since (Away); a grab ends the claimant's hold
-        /// of any other prop first (one hand per player).
+        /// loaded or reached it since (Away), 5 released (touch 5 from the
+        /// holder of a trigger it emptied: the host's again, the epoch
+        /// `prop_epoch_of`); a touch 4, a trigger its player entered, holds it
+        /// until that release (another's claim meanwhile is 1); a grab ends
+        /// the claimant's hold of any other prop first (one hand per player).
         fn claim_prop(self: &mut Props, refr: u32, player: u32, cell: u32, touch: u8, now_ms: u64) -> u8;
         /// `player` picks `refr` up at `now_ms` (its activation of the item
         /// reference, which gives the item and deletes a server-made one for
@@ -5855,7 +5858,9 @@ fn claim_end_name(why: u8) -> String {
 
 /// A claim's verdict as the core's code: 0 granted, 1 held, 2 the same
 /// simulator, 3 moving (another seat streams it awake, a trap body's first
-/// firing among them), 4 away (the claimant unloaded the cell).
+/// firing among them), 4 away (the claimant unloaded the cell), 5 released
+/// (the holder's word that its trigger emptied: the host's again, its epoch
+/// `epoch_of` reads).
 fn claim_code(verdict: props::ClaimVerdict) -> u8 {
     match verdict {
         props::ClaimVerdict::Granted(_) => 0,
@@ -5863,6 +5868,7 @@ fn claim_code(verdict: props::ClaimVerdict) -> u8 {
         props::ClaimVerdict::Same => 2,
         props::ClaimVerdict::Moving => 3,
         props::ClaimVerdict::Away => 4,
+        props::ClaimVerdict::Released(_) => 5,
     }
 }
 

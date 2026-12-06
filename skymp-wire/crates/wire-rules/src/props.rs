@@ -203,6 +203,16 @@ pub mod touch {
     /// touch on a world body,
     /// as on an item, so this is no longer a world body's only touch.
     pub const IMPULSE: u8 = 3;
+    /// The claimant's own player entered a trigger the presser rule covers:
+    /// the trigger is the claimant's while any body stands in it, and its
+    /// owner's game counts those bodies (ADR-063's toucher), so another
+    /// player's entry meanwhile is refused (Held) and no moving window ends
+    /// the hold.
+    pub const TRIGGER: u8 = 4;
+    /// The trigger the claimant holds emptied on its game: the last body in
+    /// it left. The release: the row goes back to the cell's host with the
+    /// word. From anyone but the holder it changes nothing.
+    pub const TRIGGER_EMPTY: u8 = 5;
 }
 
 /// One prop's row: who simulates it and on what terms.
@@ -232,6 +242,11 @@ pub struct PropRow {
     /// wire (A6), so its first held-false sample ends the hold and its asleep
     /// sample is a hold already ended too.
     pub grabbed: bool,
+    /// A trigger its owner's player entered (`touch::TRIGGER`), held until
+    /// its owner's game counts it empty (`touch::TRIGGER_EMPTY`), a departure
+    /// or an unload: another player's claim is refused as Held, whatever the
+    /// clock. A trigger has no body, so it is never sampled.
+    pub occupied: bool,
     /// The last accepted sample's time (the grant's before any): the moving
     /// window's clock.
     pub last_sample_ms: u64,
@@ -285,6 +300,10 @@ pub enum ClaimVerdict {
     /// (`unloaded`, `loaded`, `reached`; ADR-071): its 3D of the
     /// prop is gone, so a claim from it there is a late one; nothing changes.
     Away,
+    /// The holder's own word that its trigger emptied: the row is the
+    /// cell's host's again at this epoch, and the word (`PropOwner`, player
+    /// 0) goes to every listener.
+    Released(u32),
 }
 
 /// The answer to a pickup: a hand-off, as the engine takes a moving item into
@@ -398,6 +417,7 @@ impl PropRow {
             cell,
             asleep: false,
             grabbed: false,
+            occupied: false,
             last_sample_ms: now_ms,
             allowance: PROP_FIRST_SAMPLE_UNITS,
             allowance_ms: now_ms,
@@ -418,17 +438,17 @@ impl PropRow {
         self.last_t_ms = 0;
     }
 
-    /// Whether the row names its owner: held, or awake. A resting row and an
-    /// owner of 0 never do (the host's by default), and no clock lapses a
-    /// row (ADR-071 decision 2: A1 to A7 with no timers).
+    /// Whether the row names its owner: held, an occupied trigger, or awake.
+    /// A resting row and an owner of 0 never do (the host's by default), and
+    /// no clock lapses a row (ADR-071 decision 2: A1 to A7 with no timers).
     fn live(&self) -> bool {
-        self.owner != 0 && (self.grabbed || !self.asleep)
+        self.owner != 0 && (self.grabbed || self.occupied || !self.asleep)
     }
 
     /// Whether another seat streams the prop awake right now: live, not
     /// held, the last accepted sample inside the moving window.
     fn moving(&self, now_ms: u64) -> bool {
-        self.live() && !self.grabbed && now_ms < self.last_sample_ms.saturating_add(PROP_MOVING_MS)
+        self.live() && !self.grabbed && !self.occupied && now_ms < self.last_sample_ms.saturating_add(PROP_MOVING_MS)
     }
 
     /// The allowance for a sample arriving at `now_ms`, read at `t_ms` on its
@@ -560,8 +580,32 @@ impl Props {
         if self.away.contains(&(player, cell)) {
             return ClaimVerdict::Away;
         }
+        if touch == touch::TRIGGER_EMPTY {
+            // the holder's game counted its last body out: the release; from
+            // anyone else, nothing changes
+            return match self.rows.get_mut(&refr) {
+                Some(row) if row.live() && row.owner == player && row.occupied => {
+                    row.owner = 0;
+                    row.occupied = false;
+                    row.grabbed = false;
+                    row.asleep = true;
+                    let next = row.epoch.saturating_add(1);
+                    row.begin(next);
+                    self.epochs.insert(refr, next);
+                    ClaimVerdict::Released(next)
+                }
+                Some(row) if row.live() && row.owner != player => ClaimVerdict::Held,
+                _ => ClaimVerdict::Same,
+            };
+        }
         if let Some(row) = self.rows.get_mut(&refr) {
             if row.live() {
+                if row.owner == player && touch == touch::TRIGGER {
+                    // the holder's body enters its own trigger again: its
+                    // own row, its grab elsewhere untouched
+                    row.occupied = true;
+                    return ClaimVerdict::Same;
+                }
                 if row.owner == player {
                     row.grabbed = touch == touch::GRAB;
                     row.cell = cell;
@@ -571,7 +615,7 @@ impl Props {
                     row.last_sample_ms = now_ms;
                     return ClaimVerdict::Same;
                 }
-                if row.grabbed {
+                if row.grabbed || row.occupied {
                     return ClaimVerdict::Held;
                 }
                 if touch != touch::GRAB && row.moving(now_ms) {
@@ -588,7 +632,9 @@ impl Props {
             .rows
             .get(&refr)
             .map_or((PROP_FIRST_SAMPLE_UNITS, now_ms), |row| (row.allowance, row.allowance_ms));
-        self.rows.insert(refr, PropRow { grabbed: touch == touch::GRAB, allowance, allowance_ms, ..PropRow::new(player, epoch, cell, now_ms) });
+        let occupied = touch == touch::TRIGGER;
+        // a trigger has no body to stream: its row is held, never awake
+        self.rows.insert(refr, PropRow { grabbed: touch == touch::GRAB, occupied, asleep: occupied, allowance, allowance_ms, ..PropRow::new(player, epoch, cell, now_ms) });
         ClaimVerdict::Granted(epoch)
     }
 
@@ -665,6 +711,11 @@ impl Props {
             return TransformVerdict::NotOwner;
         }
         let row = self.rows.get(&refr);
+        // a held trigger has no body for any seat to stream: no sample moves
+        // its record, its holder's included (the claim's touch 5 releases it)
+        if row.is_some_and(|r| r.live() && r.occupied) {
+            return TransformVerdict::NotOwner;
+        }
         if !newer(seq, row.map_or(0, |r| r.last_seq)) {
             return TransformVerdict::Late;
         }
@@ -758,6 +809,7 @@ impl Props {
         for (&refr, row) in self.rows.iter_mut().filter(|(_, r)| r.cell == cell && r.owner == player) {
             row.owner = 0;
             row.grabbed = false;
+            row.occupied = false;
             row.asleep = true;
             let next = row.epoch.saturating_add(1);
             row.begin(next);
@@ -781,6 +833,7 @@ impl Props {
         for (&refr, row) in self.rows.iter_mut().filter(|(_, r)| r.owner == player) {
             row.owner = 0;
             row.grabbed = false;
+            row.occupied = false;
             row.asleep = true;
             let next = row.epoch.saturating_add(1);
             row.begin(next);
@@ -979,6 +1032,19 @@ mod tests {
         assert_eq!(p.claim(PLATE, C2, CELL, touch::TRIGGER, 1_400), ClaimVerdict::Same);
         assert!(p.held(0x54a44));
         assert!(!p.held(PLATE));
+    }
+
+    #[test]
+    fn a_held_trigger_takes_no_sample_its_holders_included() {
+        let mut p = Props::default();
+        assert_eq!(p.claim(PLATE, C2, CELL, touch::TRIGGER, 1_000), ClaimVerdict::Granted(1));
+        assert_eq!(p.sample(PLATE, C2, CELL, C1, false, 10.0, 1_100), TransformVerdict::NotOwner);
+        assert_eq!(p.sample(PLATE, C2, CELL, C1, true, 0.0, 1_200), TransformVerdict::NotOwner);
+        assert_eq!(p.sample(PLATE, C1, CELL, C1, false, 10.0, 1_300), TransformVerdict::NotOwner);
+        assert_eq!(p.live_owner(PLATE), C2);
+        // released, it is the host's to wake as any world body at rest
+        assert_eq!(p.claim(PLATE, C2, CELL, touch::TRIGGER_EMPTY, 1_400), ClaimVerdict::Released(2));
+        assert_eq!(p.sample(PLATE, C1, CELL, C1, false, 10.0, 1_500), TransformVerdict::Woken(3));
     }
 
     #[test]
@@ -2140,6 +2206,7 @@ mod tests {
                             prop_assert!(unloaded_here);
                             prop_assert_eq!(p.epoch_of(BASKET), epoch);
                         }
+                        ClaimVerdict::Released(_) => return Err(TestCaseError::fail("no trigger touch here")),
                     },
                     2 | 3 => {
                         let worded = epoch.saturating_add(epoch_at).saturating_sub(1);
@@ -2345,6 +2412,7 @@ mod tests {
                         ClaimVerdict::Held => PickupVerdict::Held,
                         ClaimVerdict::Moving | ClaimVerdict::Granted(_) | ClaimVerdict::Same => PickupVerdict::Taken,
                         ClaimVerdict::Away => return Err(TestCaseError::fail("no unload here")),
+                        ClaimVerdict::Released(_) => return Err(TestCaseError::fail("no trigger touch here")),
                     };
                     prop_assert_eq!(picked, read);
                 } else if what < 4 {

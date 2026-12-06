@@ -137,8 +137,13 @@ std::string ArmActivation(RE::TESObjectREFR* refr,
 
 // the scripts attached to a reference, counted under the VM's
 // attachedScriptsLock as ArmActivation counts them; 0 for none, a None
-// reference or no VM. The cap of an arm on the reference
+// reference or no VM. Its own alone: an arm's cap is ArmCapOn's
 std::uint32_t ScriptsOn(RE::TESObjectREFR* refr);
+
+// how many stacks an acting scope's arm on the reference admits: its own
+// attached scripts and those of the quest aliases it fills
+// (ScopeArm::JoinCap), 0 when it has no attached script of its own
+std::uint32_t ArmCapOn(RE::TESObjectREFR* refr);
 
 // SendObjectEvent(refr, event, actionRef, source, projectile, count, flags):
 // the one script channel's events. An act another seat made on a reference

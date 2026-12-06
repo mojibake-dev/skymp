@@ -2,10 +2,13 @@
 #include "ActingScope.h"
 #include "CallNativeApi.h"
 #include "PlatformCall.h"
+#include "ScopeArm.h"
 #include "TrapFamily.h"
 
 #include <RE/A/Array.h>
+#include <RE/B/BGSRefAlias.h>
 #include <RE/B/BSAtomic.h>
+#include <RE/E/ExtraAliasInstanceArray.h>
 #include <RE/F/FunctionArguments.h>
 #include <RE/I/IFunction.h>
 #include <RE/I/IObjectHandlePolicy.h>
@@ -1417,6 +1420,9 @@ struct EventTarget
   RE::SkyrimVM* skyrimVM = nullptr;
   RE::VMHandle handle = 0;
   std::uint32_t scripts = 0;
+  // the scripts attached to the quest aliases the reference fills, which the
+  // engine relays the reference's events to (SkyrimVM::RelayEvent)
+  std::uint32_t aliasScripts = 0;
 };
 
 // false, with the reason, when the event has nothing to reach
@@ -1436,6 +1442,27 @@ bool TargetOf(RE::TESObjectREFR* refr, EventTarget& target, std::string& why)
     const auto it = vm->attachedScripts.find(target.handle);
     if (it != vm->attachedScripts.end()) {
       target.scripts = it->second.size();
+    }
+  }
+  // each alias the reference fills by its handle (BGSRefAlias::VMTYPEID,
+  // BGSRefAlias.h:18), as FridaHooks' HasScriptOrAlias walks them
+  if (auto* aliases =
+        refr->extraList.GetByType<RE::ExtraAliasInstanceArray>()) {
+    RE::BSReadLockGuard aliasGuard{ aliases->lock };
+    for (const auto* data : aliases->aliases) {
+      if (!data || !data->alias) {
+        continue;
+      }
+      const RE::VMHandle aliasHandle =
+        policy->GetHandleForObject(RE::BGSRefAlias::VMTYPEID, data->alias);
+      if (aliasHandle == policy->EmptyHandle()) {
+        continue;
+      }
+      RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+      const auto it = vm->attachedScripts.find(aliasHandle);
+      if (it != vm->attachedScripts.end()) {
+        target.aliasScripts += static_cast<std::uint32_t>(it->second.size());
+      }
     }
   }
   if (target.scripts == 0) {
@@ -1591,7 +1618,8 @@ std::string SendTriggerImpl(RE::TESObjectREFR* refr, std::string_view name,
     // its joins capped at the trigger's own attached scripts, the handlers
     // this send starts
     ActingScope::Arm(formId, taken->player, ActingScope::kArmMs,
-                     ActingScope::RootKind::kTrigger, target.scripts);
+                     ActingScope::RootKind::kTrigger,
+                     ScopeArm::JoinCap(target.scripts, target.aliasScripts));
     if (LogThis(g_triggerArmLines)) {
       logger::info("[verb:quests] SendTriggerEvent {} to {:x} by {:x}: the "
                    "presser's scope armed for {} ms (acting player {:x})",
@@ -1674,7 +1702,8 @@ std::string ArmActivationImpl(RE::TESObjectREFR* refr,
   }
   const auto scope =
     ActingScope::Arm(formId, taken->player, ActingScope::kArmMs,
-                     ActingScope::RootKind::kTrigger, target.scripts);
+                     ActingScope::RootKind::kTrigger,
+                     ScopeArm::JoinCap(target.scripts, target.aliasScripts));
   answer["armed"] = true;
   answer["items"] = taken->player.items ? taken->player.items->size() : 0;
   if (LogThis(g_activationArmLines)) {
@@ -1763,7 +1792,8 @@ std::string SendObjectEventImpl(RE::TESObjectREFR* refr, std::int32_t event,
   if (const auto taken = ActingScope::Take(formId, ActingScope::kActivation);
       taken && taken->player.figure == actionRefId) {
     ActingScope::Arm(formId, taken->player, ActingScope::kArmMs,
-                     ActingScope::RootKind::kTrigger, target.scripts);
+                     ActingScope::RootKind::kTrigger,
+                     ScopeArm::JoinCap(target.scripts, target.aliasScripts));
     answer["armed"] = true;
   }
   RE::TESObjectREFR* actor = actionRef;
@@ -2348,6 +2378,18 @@ std::uint32_t ScriptState::ScriptsOn(RE::TESObjectREFR* refr)
   EventTarget target;
   std::string why;
   return TargetOf(refr, target, why) ? target.scripts : 0;
+}
+
+std::uint32_t ScriptState::ArmCapOn(RE::TESObjectREFR* refr)
+{
+  if (!refr) {
+    return 0;
+  }
+  EventTarget target;
+  std::string why;
+  return TargetOf(refr, target, why)
+    ? ScopeArm::JoinCap(target.scripts, target.aliasScripts)
+    : 0;
 }
 
 std::string ScriptState::ArmActivation(RE::TESObjectREFR* refr,

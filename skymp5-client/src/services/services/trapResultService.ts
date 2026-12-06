@@ -4,6 +4,7 @@ import { ObjectReferenceEx } from '../../extensions/objectReferenceEx';
 import { logError, logLab, logTrace } from '../../logging';
 import { MsgType } from '../../messages';
 import { afterWrite, servedPlan } from '../../sync/destructionRecord';
+import { destroyedWaitsForOwnCopy, presserRule } from '../../sync/trapGrace';
 import { localIdToRemoteId, remoteIdToLocalId } from '../../view/worldViewMisc';
 import { ConnectionMessage } from '../events/connectionMessage';
 import { CreateActorMessage } from '../messages/createActorMessage';
@@ -64,7 +65,10 @@ const SETTLE_MS = 500;
 // record (a late joiner, a restart) is applied at once, as before, and so are
 // a record that waited for its reference's 3D (a copy with no 3D saw no
 // figure: the spent blank's own case) and one that climbed a stage here (the
-// climb's own stage handler is that copy's firing)
+// climb's own stage handler is that copy's firing). Under the presser rule a
+// trigger fires only on the game whose player set it off, so this seat's copy
+// of a trigger never fires and its live record applies at once too
+// (src/sync/trapGrace.ts); the wait stands where this seat's copy may still fire
 const FIRE_GRACE_MS = 3000;
 const KNOWN_MAX = 4096;
 
@@ -507,7 +511,11 @@ export class TrapResultService extends ClientListener {
       const destroyedNow =
         ObjectReferenceEx.trapRole(localId)?.destroyed === true;
       if (rec.destroyed && !destroyedNow) {
-        if (rec.served || rec.late || here < rec.stage) {
+        const ownCopyFires = destroyedWaitsForOwnCopy(
+          presserRule(),
+          ObjectReferenceEx.trapRole(localId),
+        );
+        if (rec.served || rec.late || here < rec.stage || !ownCopyFires) {
           const ref = ObjectReference.from(this.sp.Game.getFormEx(localId));
           if (ref) {
             ref.setDestroyed(true);

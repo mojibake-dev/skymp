@@ -46,4 +46,36 @@ inline std::uint64_t LapsesAt(std::uint64_t joinedMs, std::uint64_t readMs,
   return (readMs > joinedMs ? readMs : joinedMs) + idleMs;
 }
 
+// The subjects a stack joins an arm by, the first that has one. The engine
+// relays an event sent to a reference to the quest aliases the reference
+// fills (SkyrimVM::RelayEvent), and an alias's script runs on a stack whose
+// root is the alias, whose handle names its quest. So a stack rooted at a
+// quest alias tries the reference that fills the alias (`aliasRef`, 0 for an
+// empty alias), where an event sent to that reference reached it, and then
+// its quest (`rootForm`), where a stage or a start of the quest reached it;
+// any other stack tries its root's own form alone.
+struct Subjects
+{
+  std::uint32_t first = 0;
+  std::uint32_t second = 0;
+};
+
+inline Subjects JoinSubjects(bool aliasStack, std::uint32_t aliasRef,
+                             std::uint32_t rootForm)
+{
+  if (!aliasStack) {
+    return { rootForm, 0 };
+  }
+  return { aliasRef, rootForm };
+}
+
+// How many stacks an arm on a reference admits: one per script its event
+// reaches, the reference's own attached scripts and those attached to the
+// quest aliases it fills.
+inline std::uint32_t JoinCap(std::uint32_t ownScripts,
+                             std::uint32_t aliasScripts)
+{
+  return ownScripts + aliasScripts;
+}
+
 }

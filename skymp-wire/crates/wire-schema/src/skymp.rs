@@ -2517,11 +2517,17 @@ wire_struct! {
     /// is one whose game unloaded the prop's cell and has not loaded or
     /// reached it since (E_PROP_AWAY); a refused claimant hears the current
     /// word. A grab ends the claimant's hold of any other prop (the engine
-    /// holds one grabbed object per player). The claimant's cell and distance
+    /// holds one grabbed object per player). A trigger the presser rule covers
+    /// is claimed the same way when the claimant's own player enters it
+    /// (touch 4, ADR-063's toucher): it is the claimant's while any body
+    /// stands in it, another player's claim is refused meanwhile
+    /// (E_PROP_HELD), and its game's word that it emptied (touch 5) returns
+    /// it to the cell's host with the word. The claimant's cell and distance
     /// are no gate. Safe to receive twice: a repeated claim on a row it
     /// granted is Same. Reason codes: `E_VAL_RANGE` (no reference, a refr of
-    /// 0, a reference named twice, a touch above 3), `E_VAL_RATE` (the
-    /// budget, one token a message).
+    /// 0, a reference named twice, a touch above 5, a trigger touch naming
+    /// other than one reference), `E_VAL_RATE` (the budget, one token a
+    /// message).
     pub struct PropClaim {
         /// `"t": 59`.
         #[serde(default)]
@@ -2531,8 +2537,10 @@ wire_struct! {
         /// How they were touched: 0 a contact of the character controller, 1
         /// a grab (sent while the claimant's engine holds the body), 2 a drop
         /// (an item dropped, or a hold let go), 3 a shout's or spell's
-        /// impulse, or a trap's world body its seat's own script set moving;
-        /// at most 3.
+        /// impulse, or a trap's world body its seat's own script set moving,
+        /// 4 a trigger the claimant's own player entered, 5 that trigger
+        /// emptied on the claimant's game (4 and 5 name one reference); at
+        /// most 5.
         pub touch: u8,
     }
 }

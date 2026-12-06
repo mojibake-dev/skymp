@@ -925,6 +925,72 @@ mod tests {
         }
     }
 
+    // Dustman's Cairn's dart plate 0x2a2b6: a trigger the presser rule covers,
+    // held by the player whose body is on it until its owner's game counts it
+    // empty (ADR-063's toucher)
+    const PLATE: u32 = 0x2a2b6;
+
+    #[test]
+    fn a_triggers_first_entry_holds_it_and_another_players_entry_is_held_off_until_its_owner_empties_it() {
+        let mut p = Props::default();
+        // c2 steps on: granted, and the plate is c2's while anyone stands on it
+        assert_eq!(p.claim(PLATE, C2, CELL, touch::TRIGGER, 1_000), ClaimVerdict::Granted(1));
+        assert_eq!(p.owner_of(PLATE, C1), C2);
+        assert_eq!(p.live_owner(PLATE), C2);
+        // c1 steps on beside it: refused however long after, since no moving
+        // window ends an occupied trigger
+        assert_eq!(p.claim(PLATE, C1, CELL, touch::TRIGGER, 1_100), ClaimVerdict::Held);
+        assert_eq!(p.claim(PLATE, C1, CELL, touch::TRIGGER, 601_000), ClaimVerdict::Held);
+        // nor does any other touch take it
+        assert_eq!(p.claim(PLATE, C1, CELL, touch::CONTACT, 601_100), ClaimVerdict::Held);
+        assert_eq!(p.claim(PLATE, C1, CELL, touch::GRAB, 601_200), ClaimVerdict::Held);
+        // the holder's own entry again is its own row
+        assert_eq!(p.claim(PLATE, C2, CELL, touch::TRIGGER, 601_300), ClaimVerdict::Same);
+        assert_eq!(p.epoch_of(PLATE), 1);
+        // another player's word that it emptied changes nothing
+        assert_eq!(p.claim(PLATE, C1, CELL, touch::TRIGGER_EMPTY, 601_400), ClaimVerdict::Held);
+        assert_eq!(p.live_owner(PLATE), C2);
+        // the holder's game counts its last body out: released, the host's
+        // again, with the word
+        assert_eq!(p.claim(PLATE, C2, CELL, touch::TRIGGER_EMPTY, 601_500), ClaimVerdict::Released(2));
+        assert_eq!(p.live_owner(PLATE), 0);
+        assert_eq!(p.owner_of(PLATE, C1), C1);
+        // and c1's next entry claims it
+        assert_eq!(p.claim(PLATE, C1, CELL, touch::TRIGGER, 601_600), ClaimVerdict::Granted(3));
+        // an emptied word for a trigger nobody holds changes nothing
+        let mut q = Props::default();
+        assert_eq!(q.claim(PLATE, C1, CELL, touch::TRIGGER_EMPTY, 1_000), ClaimVerdict::Same);
+        assert_eq!(q.epoch_of(PLATE), 0);
+        assert_eq!(q.live_owner(PLATE), 0);
+    }
+
+    #[test]
+    fn a_trigger_hold_and_a_grab_never_end_each_other() {
+        // one hand per player is the grab's; a player's body on a plate is no hand
+        let mut p = Props::default();
+        assert_eq!(p.claim(BASKET, C2, CELL, touch::GRAB, 1_000), ClaimVerdict::Granted(1));
+        assert_eq!(p.claim(PLATE, C2, CELL, touch::TRIGGER, 1_100), ClaimVerdict::Granted(1));
+        assert!(p.held(BASKET));
+        // a new grab elsewhere ends the basket's hold, not the plate's
+        assert_eq!(p.claim(0x54a44, C2, CELL, touch::GRAB, 1_200), ClaimVerdict::Granted(1));
+        assert!(!p.held(BASKET));
+        assert_eq!(p.claim(PLATE, C1, CELL, touch::TRIGGER, 1_300), ClaimVerdict::Held);
+        // the plate's holder entering it again keeps its grab elsewhere
+        assert_eq!(p.claim(PLATE, C2, CELL, touch::TRIGGER, 1_400), ClaimVerdict::Same);
+        assert!(p.held(0x54a44));
+        assert!(!p.held(PLATE));
+    }
+
+    #[test]
+    fn an_occupied_trigger_returns_to_the_host_when_its_holder_leaves_or_unloads_its_cell() {
+        let mut p = Props::default();
+        assert_eq!(p.claim(PLATE, C2, CELL, touch::TRIGGER, 1_000), ClaimVerdict::Granted(1));
+        assert_eq!(p.gone(C2), vec![(PLATE, 2)]);
+        assert_eq!(p.claim(PLATE, C1, CELL, touch::TRIGGER, 1_100), ClaimVerdict::Granted(3));
+        assert_eq!(p.unloaded(C1, CELL), vec![(PLATE, 4)]);
+        assert_eq!(p.live_owner(PLATE), 0);
+    }
+
     #[test]
     fn an_unclaimed_prop_is_the_hosts_and_nobodys_in_an_unhosted_cell() {
         let p = Props::default();

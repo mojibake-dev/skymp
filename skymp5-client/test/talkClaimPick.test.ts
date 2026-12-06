@@ -1,7 +1,9 @@
 // A guest's talk claim through TalkService's own paths (src/services/services/talkService.ts): the E on a puppet the
 // host simulates sends the claim, the grant promotes the actor here, and the player's activation of the crosshair's
-// pick opens the dialogue, asked again at one and two seconds while no Dialogue Menu is open. The activation acts on
-// whatever the crosshair holds (PlayerCharacter::ActivatePickRef), so it runs only while the claimed actor is the pick.
+// pick opens the dialogue. The activation acts on whatever the crosshair holds (PlayerCharacter::ActivatePickRef), so
+// it runs only while the claimed actor is the pick; one that did not run is asked again at one and two seconds, and
+// one that ran is never asked again: an actor with no topics for the player answers it with his Hello alone, the
+// MenuTopicManager's start refused, and each further activation is another Hello.
 // The platform module is a stand-in loaded under its name; the guard, a second guard beside him, the crosshair, the
 // clock and the services TalkService asks are this file's.
 import { test } from "node:test";
@@ -113,17 +115,38 @@ test("a retry while another actor is the crosshair's pick activates nothing; one
     const s = seat();
     s.press();
     assert.deepEqual(s.sent.map((m) => [m.claim, m._refrId]), [[true, GUARD]]);
+    // the other guard walks under the crosshair before the grant: the activation would open his dialogue
+    crosshair = other;
     s.grant(GUARD);
     const granted = now;
-    assert.deepEqual(s.activations, [guard]);
-    // the other guard walks under the crosshair: the one-second retry would open his dialogue
-    crosshair = other;
+    assert.deepEqual(s.activations, []);
     s.at(1100, granted);
-    assert.deepEqual(s.activations, [guard]);
+    assert.deepEqual(s.activations, []);
     // the claimed guard is the pick again at the two-second retry
     crosshair = guard;
     s.at(2100, granted);
-    assert.deepEqual(s.activations, [guard, guard]);
+    assert.deepEqual(s.activations, [guard]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("an activation that ran is never asked again while no Dialogue Menu opens, and the claim is released at ten seconds", () => {
+  Date.now = () => now;
+  try {
+    crosshair = guard;
+    const s = seat();
+    s.press();
+    s.grant(GUARD);
+    const granted = now;
+    assert.deepEqual(s.activations, [guard]);
+    // his start refused, his Hello said: no Dialogue Menu at one or two seconds, and nothing activates him again
+    s.at(1100, granted);
+    s.at(2100, granted);
+    s.at(5000, granted);
+    assert.deepEqual(s.activations, [guard]);
+    s.at(10100, granted);
+    assert.deepEqual(s.sent.map((m) => [m.claim, m._refrId]), [[true, GUARD], [false, GUARD]]);
   } finally {
     Date.now = realNow;
   }

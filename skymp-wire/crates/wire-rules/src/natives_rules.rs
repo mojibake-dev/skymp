@@ -34,17 +34,25 @@
 //! 5 class, and `natives-gen` names each rule once with one native and then
 //! counts it (decision 7's merge rule):
 //! - K1, a read: a native with a result whose first word asks (Get, Is, Has,
-//!   Can, Find, Will, Worn, Calculate) is Local. A stopgap: traced
+//!   Can, Find, Will, Worn, Calculate), or a computation, a member of Math or
+//!   StringUtil (each returns a value made from its arguments alone: SKSE's
+//!   PapyrusMath.cpp and PapyrusStringUtil.cpp), is Local. A stopgap: traced
 //!   AddChange evidence replaces it (the spec's G6).
 //! - K2, the VM's own: a registration (RegisterFor, UnregisterFor), a wait
 //!   (Wait, WaitFor), an inventory event filter, a profiling switch, a mod
-//!   event. Local, a declared R3 set (ADR-073 decision 5 (a); "VM registrations and
+//!   event, and a member of ModEvent (SKSE's PapyrusModEvent.cpp: Create
+//!   stores an event, Send queues it to each script this game's VM holds
+//!   registered for its name, as Form.SendModEvent's event reaches them).
+//!   Local, a declared R3 set (ADR-073 decision 5 (a); "VM registrations and
 //!   waits", ADR-073's R3 list).
 //! - K3, the screen and the sound: a Show, an Open, a Message or a
 //!   Notification (Debug.MessageBox's box, the spec's 2.2), or a member of a
-//!   Message, an ImageSpaceModifier, a MusicType or a SoundCategory. Local, a
-//!   declared R3 set (the same list's camera, screen, menus and music;
-//!   ADR-062's "the player's own screen"). It no longer
+//!   Message, an ImageSpaceModifier, a MusicType, a SoundCategory or UI
+//!   (SKSE's PapyrusUI.cpp: this game's menus, read and set through their
+//!   movie views, called through the UI manager's queue, a custom menu opened
+//!   and closed by its messages). Local, a declared R3 set (the same list's
+//!   camera, screen, menus and music; ADR-062's "the player's own screen";
+//!   ADR-073 decision 5 (a)'s "a player's own UI"). It no longer
 //!   takes a name for containing "Player" (the spec's New 1).
 //! - K4, a render: Play, Say, SendAnimationEvent, SetAnimationVariable and
 //!   SetSubGraph..Variable, and a Stop on another form's source, on an
@@ -380,7 +388,8 @@ impl Dump {
 /// Which rule set a row's kind ([`derive`] tries them in this order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
-    /// K1: a read, a native with a result whose first word asks.
+    /// K1: a read, a native with a result whose first word asks, or a
+    /// computation.
     Read,
     /// K2: the VM's own: registrations, waits, filters, profiling, mod events.
     Vm,
@@ -434,9 +443,9 @@ impl Rule {
     #[must_use]
     pub fn line(self) -> &'static str {
         match self {
-            Rule::Read => "a read by its name's question word: a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K1 row's evidence is a trace",
-            Rule::Vm => "VM registrations and waits: a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
-            Rule::Screen => "the screen, menus and music: a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
+            Rule::Read => "a read by its name's question word, or a computation by its class (Math, StringUtil): a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K1 row's evidence is a trace",
+            Rule::Vm => "VM registrations, waits and mod events (ModEvent by its class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
+            Rule::Screen => "the screen, menus and music (UI by its class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
             Rule::Render => "a render by its name's words: a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K4 row's evidence is a trace",
             Rule::OwnGame => "a static on no object: keyed on the subject, no list (the spec's New 1)",
             Rule::Creates => "a reference's creation by its result, a scene's start by its name: a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K6 row's evidence is a trace",
@@ -495,12 +504,19 @@ pub struct Derived {
 
 /// The classes nobody owns (a quest's, an alias's, a global's).
 const NOBODY: [&str; 3] = ["quest", "alias", "globalvariable"];
-/// K3's classes: a message box, an image space, music and a sound category.
-const SCREEN: [&str; 4] = [
+/// K1's classes: the computations, each native a value made from its
+/// arguments alone.
+const COMPUTES: [&str; 2] = ["math", "stringutil"];
+/// K2's class: a mod event built and sent to this game's own VM.
+const VM: [&str; 1] = ["modevent"];
+/// K3's classes: a message box, an image space, music, a sound category and
+/// the menus.
+const SCREEN: [&str; 5] = [
     "message",
     "imagespacemodifier",
     "musictype",
     "soundcategory",
+    "ui",
 ];
 /// K3's first words: a menu shown or opened, a message box, a notification.
 const SCREEN_WORDS: [&str; 4] = ["show", "open", "message", "notification"];
@@ -598,7 +614,9 @@ pub fn derive(dump: &Dump, native: &Native) -> Derived {
     let has_result = native.ret.raw != "None";
     let creates_reference =
         native.ret.raw == "Object" && native.ret.object.is_some_and(|o| dump.is_reference(o));
-    let (rule, kind) = if has_result && READ_WORDS.iter().any(|w| begins(name, &[*w])) {
+    let (rule, kind) = if has_result
+        && (READ_WORDS.iter().any(|w| begins(name, &[*w])) || in_lineage(&COMPUTES))
+    {
         (Rule::Read, Kind::Local)
     } else if begins(name, &["register", "for"])
         || begins(name, &["unregister", "for"])
@@ -606,6 +624,7 @@ pub fn derive(dump: &Dump, native: &Native) -> Derived {
         || contains_words(name, &["inventory", "event", "filter"])
         || contains_words(name, &["object", "profiling"])
         || contains_words(name, &["mod", "event"])
+        || in_lineage(&VM)
     {
         (Rule::Vm, Kind::Local)
     } else if SCREEN_WORDS.iter().any(|w| begins(name, &[*w])) || in_lineage(&SCREEN) {
@@ -1888,23 +1907,27 @@ mod tests {
         // AddToMap's quest marker Everyone (S6), CreateDetectionEvent and the
         // Undead FX build's four Actor look rows (SetEyeTexture, SetAlpha,
         // SetCriticalStage, AttachAshPile) actions, and the two placements
-        // state rows; PexNatives.txt's 275 add 74 Local, 196 State and 5
-        // Everyone, none of them overlaid
-        assert_eq!(kinds(&|r| r.derived.cells.kind), [874, 541, 244, 22, 5]);
-        assert_eq!(kinds(&|r| r.cells.kind), [875, 535, 246, 27, 3]);
+        // state rows; PexNatives.txt's 275 add 98 Local, 172 State and 5
+        // Everyone, none of them overlaid. SKSE's own scripts are Local
+        // (Math's 15, StringUtil's 3 and ModEvent's 6 of PexNatives.txt's,
+        // and UI's 14 of the dump's, that K5 read as State)
+        assert_eq!(kinds(&|r| r.derived.cells.kind), [912, 503, 244, 22, 5]);
+        assert_eq!(kinds(&|r| r.cells.kind), [913, 497, 246, 27, 3]);
         let by_rule: Vec<(&str, usize)> = rule_counts(&g)
             .iter()
             .map(|(r, n, _)| (r.code(), *n))
             .collect();
-        // PexNatives.txt's 275 by rule: K1 72, K2 2, K5 165, K7 5, K8 31
+        // PexNatives.txt's 275 by rule: K1 90, K2 8, K5 141, K7 5, K8 31;
+        // K1 takes Math's and StringUtil's 18, K2 ModEvent's 6 and K3 UI's
+        // 14, each from K5
         assert_eq!(
             by_rule,
             [
-                ("K1", 716),
-                ("K2", 129),
-                ("K3", 29),
+                ("K1", 734),
+                ("K2", 135),
+                ("K3", 43),
                 ("K4", 22),
-                ("K5", 300),
+                ("K5", 262),
                 ("K6", 5),
                 ("K7", 244),
                 ("K8", 241)

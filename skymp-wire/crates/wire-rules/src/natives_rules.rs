@@ -34,16 +34,21 @@
 //! 5 class, and `natives-gen` names each rule once with one native and then
 //! counts it (decision 7's merge rule):
 //! - K1, a read: a native with a result whose first word asks (Get, Is, Has,
-//!   Can, Find, Will, Worn, Calculate), or a computation, a member of Math or
-//!   StringUtil (each returns a value made from its arguments alone: SKSE's
-//!   PapyrusMath.cpp and PapyrusStringUtil.cpp), is Local. A stopgap: traced
+//!   Can, Find, Will, Worn, Calculate, Scan), or a computation, a member of
+//!   Math, StringUtil or PapyrusUtil (each returns a value made from its
+//!   arguments alone: SKSE's PapyrusMath.cpp and PapyrusStringUtil.cpp,
+//!   PapyrusUtil's array helpers in its PapyrusUtil.psc), is Local. A stopgap: traced
 //!   AddChange evidence replaces it (the spec's G6).
 //! - K2, the VM's own: a registration (RegisterFor, UnregisterFor), a wait
 //!   (Wait, WaitFor), an inventory event filter, a profiling switch, a mod
 //!   event, and a member of ModEvent (SKSE's PapyrusModEvent.cpp: Create
 //!   stores an event, Send queues it to each script this game's VM holds
-//!   registered for its name, as Form.SendModEvent's event reaches them).
-//!   Local, a declared R3 set (ADR-073 decision 5 (a); "VM registrations and
+//!   registered for its name, as Form.SendModEvent's event reaches them), and
+//!   a member of JsonUtil or MiscUtil, a script's own files on this game's
+//!   disk (PapyrusUtil's JsonUtil.psc: JSON files under the game's SKSE
+//!   plugin folder, saved with this game's save; its MiscUtil.psc: files
+//!   read and written under the game's folder), with MiscUtil's console line
+//!   and free camera, each this seat's alone. Local, a declared R3 set (ADR-073 decision 5 (a); "VM registrations and
 //!   waits", ADR-073's R3 list).
 //! - K3, the screen and the sound: a Show, an Open, a Message or a
 //!   Notification (Debug.MessageBox's box, the spec's 2.2), or a member of a
@@ -391,7 +396,8 @@ pub enum Rule {
     /// K1: a read, a native with a result whose first word asks, or a
     /// computation.
     Read,
-    /// K2: the VM's own: registrations, waits, filters, profiling, mod events.
+    /// K2: the VM's own: registrations, waits, filters, profiling, mod
+    /// events, a script's files on this game.
     Vm,
     /// K3: the screen and the sound.
     Screen,
@@ -443,8 +449,8 @@ impl Rule {
     #[must_use]
     pub fn line(self) -> &'static str {
         match self {
-            Rule::Read => "a read by its name's question word, or a computation by its class (Math, StringUtil): a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K1 row's evidence is a trace",
-            Rule::Vm => "VM registrations, waits and mod events (ModEvent by its class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
+            Rule::Read => "a read by its name's question word, or a computation by its class (Math, StringUtil, PapyrusUtil): a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K1 row's evidence is a trace",
+            Rule::Vm => "VM registrations, waits, mod events and a script's files on this game (ModEvent, JsonUtil, MiscUtil by class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
             Rule::Screen => "the screen, menus and music (UI by its class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
             Rule::Render => "a render by its name's words: a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K4 row's evidence is a trace",
             Rule::OwnGame => "a static on no object: keyed on the subject, no list (the spec's New 1)",
@@ -506,9 +512,10 @@ pub struct Derived {
 const NOBODY: [&str; 3] = ["quest", "alias", "globalvariable"];
 /// K1's classes: the computations, each native a value made from its
 /// arguments alone.
-const COMPUTES: [&str; 2] = ["math", "stringutil"];
-/// K2's class: a mod event built and sent to this game's own VM.
-const VM: [&str; 1] = ["modevent"];
+const COMPUTES: [&str; 3] = ["math", "stringutil", "papyrusutil"];
+/// K2's classes: a mod event built and sent to this game's own VM, and a
+/// script's own files on this game's disk.
+const VM: [&str; 3] = ["modevent", "jsonutil", "miscutil"];
 /// K3's classes: a message box, an image space, music, a sound category and
 /// the menus.
 const SCREEN: [&str; 5] = [
@@ -521,7 +528,7 @@ const SCREEN: [&str; 5] = [
 /// K3's first words: a menu shown or opened, a message box, a notification.
 const SCREEN_WORDS: [&str; 4] = ["show", "open", "message", "notification"];
 /// K1's question words.
-const READ_WORDS: [&str; 8] = [
+const READ_WORDS: [&str; 9] = [
     "get",
     "is",
     "has",
@@ -530,6 +537,7 @@ const READ_WORDS: [&str; 8] = [
     "will",
     "worn",
     "calculate",
+    "scan",
 ];
 /// The call's leading arguments, by index, for a twin's relay: at most
 /// [`natives::MAX_RELAYED_ARGS`], a row with more never relayed.
@@ -1971,30 +1979,33 @@ mod tests {
         // AddToMap's quest marker Everyone (S6), CreateDetectionEvent and the
         // Undead FX build's four Actor look rows (SetEyeTexture, SetAlpha,
         // SetCriticalStage, AttachAshPile) actions, and the two placements
-        // state rows; PexNatives.txt's 275 add 98 Local, 172 State and 5
-        // Everyone, none of them overlaid. SKSE's own scripts are Local
-        // (Math's 15, StringUtil's 3 and ModEvent's 6 of PexNatives.txt's,
-        // and UI's 14 of the dump's, that K5 read as State)
-        assert_eq!(kinds(&|r| r.derived.cells.kind), [912, 503, 244, 22, 5]);
-        assert_eq!(kinds(&|r| r.cells.kind), [913, 497, 246, 27, 3]);
+        // state rows; PexNatives.txt's 275 add 184 Local, 86 State and 5
+        // Everyone by the rules, and StorageUtil's four reads are overlaid
+        // Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
+        // ModEvent's 6 of PexNatives.txt's, and UI's 14 of the dump's, that K5
+        // read as State), and so are PapyrusUtil's (its array helpers 6 and
+        // MiscUtil's scan by K1, JsonUtil's 74 and MiscUtil's 5 files by K2)
+        assert_eq!(kinds(&|r| r.derived.cells.kind), [998, 417, 244, 22, 5]);
+        assert_eq!(kinds(&|r| r.cells.kind), [1003, 407, 246, 27, 3]);
         let by_rule: Vec<(&str, usize)> = rule_counts(&g)
             .iter()
             .map(|(r, n, _)| (r.code(), *n))
             .collect();
-        // PexNatives.txt's 275 by rule: K1 90, K2 8, K5 141, K7 5, K8 31;
-        // K1 takes Math's and StringUtil's 18, K2 ModEvent's 6 and K3 UI's
-        // 14, each from K5
+        // PexNatives.txt's 275 by rule: K1 97, K2 87, K5 56, K7 5, K8 30;
+        // K1 takes Math's and StringUtil's 18 and PapyrusUtil's 6 from K5 and
+        // MiscUtil's scan from K8, K2 ModEvent's 6 and JsonUtil's and
+        // MiscUtil's 79 and K3 UI's 14, each from K5
         assert_eq!(
             by_rule,
             [
-                ("K1", 734),
-                ("K2", 135),
+                ("K1", 741),
+                ("K2", 214),
                 ("K3", 43),
                 ("K4", 22),
-                ("K5", 262),
+                ("K5", 177),
                 ("K6", 5),
                 ("K7", 244),
-                ("K8", 241)
+                ("K8", 240)
             ]
         );
     }

@@ -93,6 +93,13 @@ const FIGURE_COMBAT: &str = "ADR-063: one engine owns each actor's combat, so wh
 /// Cited by Actor.HasLOS.
 const PLAYER_LOOK: &str = "ADR-086's look: a player's look is its own game's camera (R3), so a script another seat runs for that player asks that game through the server and answers from its reply";
 
+/// StorageUtil's reads (PapyrusUtil's StorageUtil.psc): a value keyed on a
+/// form, kept in this game's SKSE co-save and answered from it, which no
+/// channel carries, so the read is this seat's alone. Its replacing rule.
+const STORAGE_UTIL: &str = "a channel that carries StorageUtil's values keyed on a form with that form's own record, as ADR-065 decision 5's hand-off carries an object's script state";
+/// Its deleting condition.
+const STORAGE_UTIL_DELETES: &str = "when a script outside the mods that wrap StorageUtil calls one of its natives, which the census of the deployed scripts' calls refuses until that channel is decided";
+
 /// Every overlay entry: the live table's sixty-one rows in its order (rung
 /// 5's fifty, the two scene starts, AddToMap's quest marker, then the Undead
 /// FX build's eight look rows of an actor), then the derived rows' decided
@@ -1009,5 +1016,35 @@ pub const OVERLAY: &[Entry] = &[
             "attachments. Appended so no earlier row's place moves",
         ],
         cells: &[Cell::Keep(Keep::Record(RecordKind::PlayerOwn))],
+    },
+    // StorageUtil's reads answer this game's own co-save, which no channel
+    // carries: Local until that channel is decided
+    Entry {
+        native: "StorageUtil.FormListCount",
+        class: Class::Stopgap { replaced_by: STORAGE_UTIL, deletes: STORAGE_UTIL_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "StorageUtil.FormListFilterByTypes",
+        class: Class::Stopgap { replaced_by: STORAGE_UTIL, deletes: STORAGE_UTIL_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "StorageUtil.FormListGet",
+        class: Class::Stopgap { replaced_by: STORAGE_UTIL, deletes: STORAGE_UTIL_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "StorageUtil.FormListHas",
+        class: Class::Stopgap { replaced_by: STORAGE_UTIL, deletes: STORAGE_UTIL_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
     },
 ];

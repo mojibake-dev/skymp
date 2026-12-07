@@ -4383,9 +4383,11 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   // a static native on no object kept as the player's own record
   // (Game.TeachWord, the word a wall's script teaches) on the seat's own
   // act: no subject to read, the seat's own player its self (OwnRow.h)
-  if (OwnRow::QueuesAsOwnPlayer(native.subject == NativeSubject::None,
-                                info.record == RecordRow::PlayerOwn,
-                                scope.has_value())) {
+  const OwnRow::Path ownPath = OwnRow::PathOf(
+    native.subject == NativeSubject::None, info.record == RecordRow::PlayerOwn,
+    scope && ActingScope::Swaps(*scope),
+    scope && scope->root == ActingScope::RootKind::kTrigger);
+  if (ownPath == OwnRow::Path::kOwnPlayer) {
     std::optional<QueuedCall> call =
       CallFromFrame(row, info, stack, top, page, OwnRow::kPlayer);
     if (call) {
@@ -4393,6 +4395,16 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
       QueueCall(std::move(*call));
     }
     return marks;
+  }
+  // the same call inside another player's acting scope: an act on that
+  // player, never run here (OwnRow.h), its self the player
+  if (ownPath == OwnRow::Path::kForward || ownPath == OwnRow::Path::kSkip) {
+    const std::uint32_t frameSelf = SubjectOfFrame(top);
+    return OnAct(row, info, stack, top, scope,
+                 ownPath == OwnRow::Path::kForward ? ActRoute::Route::kForward
+                                                   : ActRoute::Route::kSkip,
+                 ActRoute::SelfOf(true, frameSelf, scope->player.figure),
+                 frameSelf, marks);
   }
   RE::TESObjectREFR* ref =
     subject ? RefOfObject(policy, ObjectOf(*subject)) : nullptr;

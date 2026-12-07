@@ -1953,6 +1953,34 @@ mod tests {
         assert_eq!(seen, 33);
     }
 
+    // MCM Helper runs a mod's configuration menu on this game (its
+    // MCM_ConfigBase answers SkyUI's menu events natively) and keeps each
+    // setting a player changes in a per-mod INI file on this game's disk:
+    // the player's own UI, never another game's or the world's (the rules
+    // read MCM_ConfigBase, a quest, as nobody's and ran it on every seat)
+    #[test]
+    fn mcm_helpers_menus_are_the_screen() {
+        let d = dump();
+        let k = |cls: &str, name: &str| {
+            let r = derived(&d, cls, name);
+            (r.rule, r.cells.kind, r.cells.audience)
+        };
+        use natives::Kind as K;
+        for name in ["SetModSettingInt", "SetModSettingBool", "RefreshMenu", "LoadConfig"] {
+            assert_eq!(k("MCM_ConfigBase", name), (Rule::Screen, K::Local, Audience::Nobody), "MCM_ConfigBase.{name}");
+        }
+        let mut seen = 0;
+        for n in d.natives() {
+            let cls = n.cls.to_ascii_lowercase();
+            if cls == "mcm_configbase" || cls == "mcm" {
+                seen += 1;
+                assert_eq!(derive(&d, n).cells.kind, K::Local, "{}.{}", n.cls, n.name);
+            }
+        }
+        // MCM_ConfigBase 8 and MCM 1
+        assert_eq!(seen, 9);
+    }
+
     #[test]
     fn four_twins_and_no_latent_row_relayed_as_itself() {
         let d = dump();

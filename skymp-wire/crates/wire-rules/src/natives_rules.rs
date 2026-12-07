@@ -2025,6 +2025,38 @@ mod tests {
         assert_eq!(seen, 9);
     }
 
+    // Dylbill's libraries and ConsoleUtil change nothing another game holds:
+    // DbSkseEvents registers a script for global events (the VM's own, K2);
+    // PapyrusUtilEx edits a script's own array property in place, a variable
+    // its object's script record carries (ADR-065 decision 5); the console's
+    // selected reference and the clipboard are this seat's; and a console
+    // command runs on this game alone, a stopgap until its commands are read
+    #[test]
+    fn dylbills_libraries_are_this_games() {
+        use natives::Kind as K;
+        let g = generated();
+        let mut seen = 0;
+        for r in &g.rows {
+            if !["DbSkseEvents", "DbSKSEFunctions", "ConsoleUtil", "PapyrusUtilEx"].contains(&r.cls) {
+                continue;
+            }
+            seen += 1;
+            let class = r.entry.map(|e| e.class);
+            assert_eq!((r.cells.kind, r.cells.relay), (K::Local, Relay::Never), "{}.{}", r.cls, r.func);
+            if r.cls == "DbSkseEvents" && !r.func.starts_with("Is") {
+                assert_eq!((r.derived.rule, class), (Rule::Vm, None), "{}", r.func);
+            } else if r.func.starts_with("Execute") {
+                assert!(matches!(class, Some(Class::Stopgap { .. })), "{}.{}", r.cls, r.func);
+            } else if ["SetSelectedReference", "SetClipBoardText", "RemoveFromArray", "ResizeArray", "SliceArrayOnto"].contains(&r.func) {
+                assert!(matches!(class, Some(Class::Decided { .. })), "{}.{}", r.cls, r.func);
+            } else {
+                assert_eq!((r.derived.rule, class), (Rule::Read, None), "{}.{}", r.cls, r.func);
+            }
+        }
+        // DbSkseEvents 9, DbSKSEFunctions 10, ConsoleUtil 4 and PapyrusUtilEx 4
+        assert_eq!(seen, 27);
+    }
+
     #[test]
     fn four_twins_and_no_latent_row_relayed_as_itself() {
         let d = dump();

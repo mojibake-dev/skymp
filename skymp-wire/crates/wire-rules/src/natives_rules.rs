@@ -1909,13 +1909,8 @@ mod tests {
                 // the rules read a static on no object as the player's own
                 // state; the overlay says what it is, and what replaces it
                 assert_eq!(r.derived.rule, Rule::OwnGame, "{}", r.func);
-                match r.entry.map(|e| e.class) {
-                    Some(Class::Stopgap { replaced_by, deletes }) => {
-                        assert!(replaced_by.contains("StorageUtil's values keyed on a form"), "{}", r.func);
-                        assert!(deletes.contains("census"), "{}", r.func);
-                    }
-                    other => panic!("StorageUtil.{}: {other:?}", r.func),
-                }
+                let class = r.entry.map(|e| e.class);
+                assert!(matches!(class, Some(Class::Stopgap { replaced_by, deletes }) if replaced_by.contains("StorageUtil's values keyed on a form") && deletes.contains("census")), "StorageUtil.{}: {class:?}", r.func);
             } else {
                 assert!(r.entry.is_none(), "{}.{}", r.cls, r.func);
             }

@@ -22,4 +22,27 @@ inline bool QueuesAsOwnPlayer(bool a_subjectNone, bool a_recordPlayerOwn,
 {
   return a_subjectNone && a_recordPlayerOwn && !a_inActingScope;
 }
+
+// where the seam takes a call: the seat's own player's queue, the acting
+// route (OnAct: forwarded with its acting player and cause, or skipped), or
+// the subject read every other row takes
+enum class Path
+{
+  kSubject,
+  kOwnPlayer,
+  kForward,
+  kSkip
+};
+
+// the call's path, `a_inActingScope` when an acting scope holds it and
+// `a_pressRoot` when that scope's root is a press or an entry this game runs
+// for its presser
+inline Path PathOf(bool a_subjectNone, bool a_recordPlayerOwn,
+                   bool a_inActingScope, bool a_pressRoot)
+{
+  (void)a_pressRoot;
+  return QueuesAsOwnPlayer(a_subjectNone, a_recordPlayerOwn, a_inActingScope)
+    ? Path::kOwnPlayer
+    : Path::kSubject;
+}
 }

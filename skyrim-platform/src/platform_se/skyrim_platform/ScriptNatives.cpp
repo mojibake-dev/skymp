@@ -4383,9 +4383,11 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   // a static native on no object kept as the player's own record
   // (Game.TeachWord, the word a wall's script teaches) on the seat's own
   // act: no subject to read, the seat's own player its self (OwnRow.h)
-  if (OwnRow::QueuesAsOwnPlayer(native.subject == NativeSubject::None,
-                                info.record == RecordRow::PlayerOwn,
-                                scope.has_value())) {
+  const OwnRow::Path ownPath = OwnRow::PathOf(
+    native.subject == NativeSubject::None,
+    info.record == RecordRow::PlayerOwn, scope.has_value(),
+    scope && scope->root == ActingScope::RootKind::kTrigger);
+  if (ownPath == OwnRow::Path::kOwnPlayer) {
     std::optional<QueuedCall> call =
       CallFromFrame(row, info, stack, top, page, OwnRow::kPlayer);
     if (call) {

@@ -1987,6 +1987,44 @@ mod tests {
         assert_eq!(seen, 9);
     }
 
+    // powerofthree's natives (its PO3_SKSEFunctions.psc and po3_Tweaks):
+    // two return a new array of a reference's items, a read that changes
+    // nothing (a stopgap the AddChange trace replaces); AddKeywordToForm
+    // writes a form nobody owns on this game alone, which the world forms'
+    // record would carry (a stopgap until a script outside the mods that wrap
+    // it calls it); UpdateCrosshairs is this game's screen; the detection
+    // switches stay the rules' state of the actor, run by its simulator
+    // (ADR-063), and the reads K1's
+    #[test]
+    fn powerofthrees_natives_are_read_where_they_change_nothing() {
+        use natives::Kind as K;
+        let g = generated();
+        let row = |func: &str| {
+            g.rows
+                .iter()
+                .find(|r| r.cls == "PO3_SKSEFunctions" && r.func == func)
+                .unwrap_or_else(|| panic!("{func}"))
+        };
+        for func in ["AddAllEquippedItemsToArray", "AddAllItemsToArray", "AddKeywordToForm"] {
+            let r = row(func);
+            assert_eq!((r.cells.kind, r.cells.relay), (K::Local, Relay::Never), "{func}");
+            assert!(matches!(r.entry.map(|e| e.class), Some(Class::Stopgap { .. })), "{func}");
+        }
+        assert!(matches!(row("AddKeywordToForm").entry.map(|e| e.class), Some(Class::Stopgap { replaced_by, .. }) if replaced_by.contains("world's record")));
+        let cross = row("UpdateCrosshairs");
+        assert!(cross.cells.kind == K::Local && matches!(cross.entry.map(|e| e.class), Some(Class::Decided { .. })));
+        for func in ["PreventActorDetecting", "ResetActorDetecting"] {
+            let r = row(func);
+            assert_eq!((r.derived.rule, r.cells.kind, r.cells.owner, r.entry.is_none()), (Rule::Owned, K::State, Owner::Asked, true), "{func}");
+        }
+        for func in ["GetAllFormsInMod", "GetParentLocation"] {
+            assert_eq!((row(func).cells.kind, row(func).derived.rule), (K::Local, Rule::Read), "{func}");
+        }
+        let seen = g.rows.iter().filter(|r| r.cls.eq_ignore_ascii_case("PO3_SKSEFunctions") || r.cls.eq_ignore_ascii_case("po3_Tweaks")).count();
+        // PO3_SKSEFunctions 8 and po3_Tweaks 1
+        assert_eq!(seen, 9);
+    }
+
     #[test]
     fn four_twins_and_no_latent_row_relayed_as_itself() {
         let d = dump();

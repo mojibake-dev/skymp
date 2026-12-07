@@ -48,7 +48,9 @@
 //!   disk (PapyrusUtil's JsonUtil.psc: JSON files under the game's SKSE
 //!   plugin folder, saved with this game's save; its MiscUtil.psc: files
 //!   read and written under the game's folder), with MiscUtil's console line
-//!   and free camera, each this seat's alone. Local, a declared R3 set (ADR-073 decision 5 (a); "VM registrations and
+//!   and free camera, each this seat's alone, and a member of DbSkseEvents
+//!   (Dylbill's global events: a form, an alias or an active effect
+//!   registered to receive them, its DbSkseEvents.psc). Local, a declared R3 set (ADR-073 decision 5 (a); "VM registrations and
 //!   waits", ADR-073's R3 list).
 //! - K3, the screen and the sound: a Show, an Open, a Message or a
 //!   Notification (Debug.MessageBox's box, the spec's 2.2), or a member of a
@@ -454,7 +456,7 @@ impl Rule {
     pub fn line(self) -> &'static str {
         match self {
             Rule::Read => "a read by its name's question word, or a computation by its class (Math, StringUtil, PapyrusUtil): a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K1 row's evidence is a trace",
-            Rule::Vm => "VM registrations, waits, mod events and a script's files on this game (ModEvent, JsonUtil, MiscUtil by class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
+            Rule::Vm => "VM registrations, waits, mod events and a script's files on this game (ModEvent, JsonUtil, MiscUtil, DbSkseEvents by class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
             Rule::Screen => "the screen, menus and music (UI, MCM_ConfigBase and MCM by class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
             Rule::Render => "a render by its name's words: a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K4 row's evidence is a trace",
             Rule::OwnGame => "a static on no object: keyed on the subject, no list (the spec's New 1)",
@@ -519,7 +521,7 @@ const NOBODY: [&str; 3] = ["quest", "alias", "globalvariable"];
 const COMPUTES: [&str; 3] = ["math", "stringutil", "papyrusutil"];
 /// K2's classes: a mod event built and sent to this game's own VM, and a
 /// script's own files on this game's disk.
-const VM: [&str; 3] = ["modevent", "jsonutil", "miscutil"];
+const VM: [&str; 4] = ["modevent", "jsonutil", "miscutil", "dbskseevents"];
 /// K3's classes: a message box, an image space, music, a sound category, the
 /// menus and a mod's configuration menu.
 const SCREEN: [&str; 7] = [
@@ -2112,33 +2114,36 @@ mod tests {
         // AddToMap's quest marker Everyone (S6), CreateDetectionEvent and the
         // Undead FX build's four Actor look rows (SetEyeTexture, SetAlpha,
         // SetCriticalStage, AttachAshPile) actions, and the two placements
-        // state rows; PexNatives.txt's 275 add 189 Local and 86 State by the
+        // state rows; PexNatives.txt's 275 add 195 Local and 80 State by the
         // rules, and StorageUtil's four reads, RaceMenu's
-        // preset save and its two tint cache switches, and powerofthree's two
-        // array reads, keyword write and crosshair are overlaid Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
+        // preset save and its two tint cache switches, powerofthree's two
+        // array reads, keyword write and crosshair, and Dylbill's console
+        // selection, clipboard, three array edits and two console commands
+        // are overlaid Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
         // ModEvent's 6 of PexNatives.txt's, and UI's 14 of the dump's, that K5
         // read as State), and so are PapyrusUtil's (its array helpers 6 and
         // MiscUtil's scan by K1, JsonUtil's 74 and MiscUtil's 5 files by K2),
-        // and so are MCM Helper's 5 writes, K3's, that K7 read as Everyone
-        assert_eq!(kinds(&|r| r.derived.cells.kind), [1003, 417, 239, 22, 5]);
-        assert_eq!(kinds(&|r| r.cells.kind), [1015, 400, 241, 27, 3]);
+        // and so are MCM Helper's 5 writes, K3's, that K7 read as Everyone,
+        // and DbSkseEvents' 6 registrations, K2's
+        assert_eq!(kinds(&|r| r.derived.cells.kind), [1009, 411, 239, 22, 5]);
+        assert_eq!(kinds(&|r| r.cells.kind), [1028, 387, 241, 27, 3]);
         let by_rule: Vec<(&str, usize)> = rule_counts(&g)
             .iter()
             .map(|(r, n, _)| (r.code(), *n))
             .collect();
-        // PexNatives.txt's 275 by rule: K1 97, K2 87, K3 5, K5 56, K8 30;
+        // PexNatives.txt's 275 by rule: K1 97, K2 93, K3 5, K5 50, K8 30;
         // K1 takes Math's and StringUtil's 18 and PapyrusUtil's 6 from K5 and
         // MiscUtil's scan from K8, K2 ModEvent's 6 and JsonUtil's and
         // MiscUtil's 79 and K3 UI's 14, each from K5, and K3 MCM Helper's 5
-        // from K7
+        // from K7, and K2 DbSkseEvents' 6 from K5
         assert_eq!(
             by_rule,
             [
                 ("K1", 741),
-                ("K2", 214),
+                ("K2", 220),
                 ("K3", 48),
                 ("K4", 22),
-                ("K5", 177),
+                ("K5", 171),
                 ("K6", 5),
                 ("K7", 239),
                 ("K8", 240)

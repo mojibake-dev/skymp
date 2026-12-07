@@ -119,6 +119,17 @@ const FORM_KEYWORD_DELETES: &str = "when a script outside the mods that wrap Add
 /// Cited by PO3_SKSEFunctions.UpdateCrosshairs.
 const CROSSHAIR: &str = "ADR-073 decision 5 (a)'s declared R3 set: this game's crosshair, the screen's, never sent";
 
+/// Cited by ConsoleUtil.SetSelectedReference, DbSKSEFunctions.SetClipBoardText.
+const SEAT_CONSOLE: &str = "ADR-073 decision 5 (a)'s declared R3 set: the console's selected reference and the system clipboard are this seat's own, never sent";
+/// Cited by PapyrusUtilEx.RemoveFromArray, ResizeArray, SliceArrayOnto.
+const SCRIPT_ARRAY: &str = "ADR-065 decision 5: an array property of a script attached to an object is that script's own variable, edited in place on this game and carried with the object's script record as any assignment is, so the call itself is never sent";
+/// A console command (ConsoleUtil.ExecuteCommand,
+/// DbSKSEFunctions.ExecuteConsoleCommand) runs on this game alone and can
+/// change anything. Its replacing rule.
+const CONSOLE_COMMAND: &str = "each command's own row: a command a calling script runs, read from its text and judged as the natives it stands for";
+/// Its deleting condition.
+const CONSOLE_COMMAND_DELETES: &str = "when every console command a deployed script runs is judged by its own row, which the census of the deployed scripts' calls makes due by refusing a caller whose commands are unread";
+
 /// Every overlay entry: the live table's sixty-one rows in its order (rung
 /// 5's fifty, the two scene starts, AddToMap's quest marker, then the Undead
 /// FX build's eight look rows of an actor), then the derived rows' decided
@@ -1242,6 +1253,58 @@ pub const OVERLAY: &[Entry] = &[
     Entry {
         native: "PO3_SKSEFunctions.UpdateCrosshairs",
         class: Class::Decided { cites: CROSSHAIR },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    // Dylbill's libraries and ConsoleUtil: the console's selection, the
+    // clipboard and a script's own arrays are this game's; a console
+    // command runs here alone until its commands are read
+    Entry {
+        native: "ConsoleUtil.SetSelectedReference",
+        class: Class::Decided { cites: SEAT_CONSOLE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "DbSKSEFunctions.SetClipBoardText",
+        class: Class::Decided { cites: SEAT_CONSOLE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "PapyrusUtilEx.RemoveFromArray",
+        class: Class::Decided { cites: SCRIPT_ARRAY },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "PapyrusUtilEx.ResizeArray",
+        class: Class::Decided { cites: SCRIPT_ARRAY },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "PapyrusUtilEx.SliceArrayOnto",
+        class: Class::Decided { cites: SCRIPT_ARRAY },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "ConsoleUtil.ExecuteCommand",
+        class: Class::Stopgap { replaced_by: CONSOLE_COMMAND, deletes: CONSOLE_COMMAND_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "DbSKSEFunctions.ExecuteConsoleCommand",
+        class: Class::Stopgap { replaced_by: CONSOLE_COMMAND, deletes: CONSOLE_COMMAND_DELETES },
         live: false,
         note: &[],
         cells: &[Cell::Kind(natives::Kind::Local)],

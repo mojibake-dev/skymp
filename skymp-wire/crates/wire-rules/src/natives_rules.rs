@@ -2009,13 +2009,13 @@ mod tests {
         // Undead FX build's four Actor look rows (SetEyeTexture, SetAlpha,
         // SetCriticalStage, AttachAshPile) actions, and the two placements
         // state rows; PexNatives.txt's 275 add 184 Local, 86 State and 5
-        // Everyone by the rules, and StorageUtil's four reads are overlaid
-        // Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
+        // Everyone by the rules, and StorageUtil's four reads, RaceMenu's
+        // preset save and its two tint cache switches are overlaid Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
         // ModEvent's 6 of PexNatives.txt's, and UI's 14 of the dump's, that K5
         // read as State), and so are PapyrusUtil's (its array helpers 6 and
         // MiscUtil's scan by K1, JsonUtil's 74 and MiscUtil's 5 files by K2)
         assert_eq!(kinds(&|r| r.derived.cells.kind), [998, 417, 244, 22, 5]);
-        assert_eq!(kinds(&|r| r.cells.kind), [1003, 407, 246, 27, 3]);
+        assert_eq!(kinds(&|r| r.cells.kind), [1006, 404, 246, 27, 3]);
         let by_rule: Vec<(&str, usize)> = rule_counts(&g)
             .iter()
             .map(|(r, n, _)| (r.code(), *n))

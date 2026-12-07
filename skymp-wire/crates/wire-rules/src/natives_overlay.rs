@@ -100,6 +100,13 @@ const STORAGE_UTIL: &str = "a channel that carries StorageUtil's values keyed on
 /// Its deleting condition.
 const STORAGE_UTIL_DELETES: &str = "when a script outside the mods that wrap StorageUtil calls one of its natives, which the census of the deployed scripts' calls refuses until that channel is decided";
 
+/// Cited by NiOverride's and CharGen's writes on a character.
+const RACEMENU_LOOK: &str = "ADR-026: where RaceMenu is present a player's look is the one record of its face and body, taken whole from the preset its client saves at the menu's close, so a RaceMenu script's write is the character's state, its owner asked, never relayed as itself";
+/// Cited by CharGen.SaveCharacterPreset.
+const RACEMENU_PRESET_FILE: &str = "ADR-026 and ADR-073 decision 5 (a): a preset's save writes a file under this game's SKSE plugin folder, the seat's own, from which its client takes the player's look; the call itself is never sent";
+/// Cited by NiOverride.EnableTintTextureCache, NiOverride.ReleaseTintTextureCache.
+const TINT_CACHE: &str = "ADR-073 decision 5 (a)'s declared R3 set: a cache of this game's renderer held across frequent dye edits, the screen's, never sent";
+
 /// Every overlay entry: the live table's sixty-one rows in its order (rung
 /// 5's fifty, the two scene starts, AddToMap's quest marker, then the Undead
 /// FX build's eight look rows of an actor), then the derived rows' decided
@@ -1043,6 +1050,155 @@ pub const OVERLAY: &[Entry] = &[
     Entry {
         native: "StorageUtil.FormListHas",
         class: Class::Stopgap { replaced_by: STORAGE_UTIL, deletes: STORAGE_UTIL_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    // RaceMenu's writes on a character are the player's look, which its
+    // preset carries whole at the menu's close: never relayed as themselves
+    Entry {
+        native: "NiOverride.AddNodeOverrideFloat",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.AddNodeOverrideInt",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.AddNodeOverrideString",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.AddNodeTransformScale",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ApplyNodeOverrides",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ApplyOverrides",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ApplySkinOverrides",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ClearBodyMorph",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ClearBodyMorphKeys",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.RemoveNodeTransformScale",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.RevertHeadOverlay",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.RevertOverlay",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.SetBodyMorph",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.UpdateModelWeight",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.UpdateNodeTransform",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "CharGen.LoadCharacterEx",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "CharGen.LoadCharacterPresetEx",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "CharGen.LoadExternalCharacterEx",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "CharGen.SaveCharacterPreset",
+        class: Class::Decided { cites: RACEMENU_PRESET_FILE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.EnableTintTextureCache",
+        class: Class::Decided { cites: TINT_CACHE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "NiOverride.ReleaseTintTextureCache",
+        class: Class::Decided { cites: TINT_CACHE },
         live: false,
         note: &[],
         cells: &[Cell::Kind(natives::Kind::Local)],

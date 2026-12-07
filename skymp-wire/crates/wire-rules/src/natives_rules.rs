@@ -1780,6 +1780,59 @@ mod tests {
         );
     }
 
+    // SKSE's own scripts change nothing a player owns: Math's and
+    // StringUtil's natives return a value made from their arguments alone
+    // (SKSE's PapyrusMath.cpp, PapyrusStringUtil.cpp), a ModEvent is built
+    // and sent to this game's own VM registrations as Form.SendModEvent's is
+    // (PapyrusModEvent.cpp: Create stores it, Send queues it to each script
+    // registered for its name), UI's natives read and call this game's menus
+    // (PapyrusUI.cpp), and SKSE's report its own version
+    #[test]
+    fn skses_own_scripts_are_local() {
+        let d = dump();
+        let k = |cls: &str, name: &str| {
+            let r = derived(&d, cls, name);
+            (r.rule, r.cells.kind, r.cells.owner)
+        };
+        use natives::Kind as K;
+        use natives::Owner as O;
+        // K1: a computation is a read of its arguments
+        for (cls, name) in [
+            ("math", "sin"),
+            ("math", "LeftShift"),
+            ("stringutil", "Substring"),
+            ("stringutil", "Split"),
+            ("stringutil", "AsOrd"),
+        ] {
+            assert_eq!(k(cls, name), (Rule::Read, K::Local, O::Player), "{cls}.{name}");
+        }
+        // K2: a mod event is the VM's own
+        for name in ["Create", "PushForm", "Send"] {
+            assert_eq!(k("modevent", name), (Rule::Vm, K::Local, O::Player), "modevent.{name}");
+        }
+        // K3: a menu is the screen
+        for name in ["InvokeString", "SetFloat", "CloseCustomMenu"] {
+            assert_eq!(k("UI", name), (Rule::Screen, K::Local, O::Player), "UI.{name}");
+        }
+        // a menu's call with no result, inside another player's acting
+        // scope, runs on the acting player's seat alone, as a message box
+        // does
+        assert_eq!(
+            derived(&d, "UI", "InvokeString").cells.scoped,
+            Scoped::ActingSeatAlone
+        );
+        let skses = ["math", "stringutil", "modevent", "ui", "skse"];
+        let mut seen = 0;
+        for n in d.natives() {
+            if skses.contains(&n.cls.to_ascii_lowercase().as_str()) {
+                seen += 1;
+                assert_eq!(derive(&d, n).cells.kind, K::Local, "{}.{}", n.cls, n.name);
+            }
+        }
+        // Math 15, StringUtil 8, ModEvent 6, UI 21 and SKSE 5
+        assert_eq!(seen, 55);
+    }
+
     #[test]
     fn four_twins_and_no_latent_row_relayed_as_itself() {
         let d = dump();

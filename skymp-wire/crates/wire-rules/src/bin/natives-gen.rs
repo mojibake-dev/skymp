@@ -55,7 +55,7 @@ struct Args {
     tsv: Option<PathBuf>,
 }
 
-fn args() -> Result<Args, String> {
+fn args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut out = Args {
         dump: PathBuf::from(DUMP),
         pex: PathBuf::from(PEX),
@@ -64,7 +64,6 @@ fn args() -> Result<Args, String> {
         check: false,
         tsv: None,
     };
-    let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = || {
             it.next()
@@ -84,8 +83,7 @@ fn args() -> Result<Args, String> {
     Ok(out)
 }
 
-fn run() -> Result<(), String> {
-    let args = args()?;
+fn run(args: Args) -> Result<(), String> {
     let text =
         std::fs::read_to_string(&args.dump).map_err(|e| format!("{}: {e}", args.dump.display()))?;
     // read once and kept for the run: the rows borrow the dump's names
@@ -168,11 +166,41 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    match args(std::env::args().skip(1)).and_then(run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::panic)] // a test's failure message
+mod tests {
+    use super::*;
+
+    fn of(words: &[&str]) -> Result<Args, String> {
+        args(words.iter().map(|w| (*w).to_owned()))
+    }
+
+    // the compiled scripts' file is read beside the dump, by default from
+    // the platform's codegen folder, or the one --pex names
+    #[test]
+    fn the_pex_file_is_an_argument_beside_the_dump() {
+        let a = of(&[]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(a.pex, PathBuf::from(PEX));
+        let a = of(&["--pex", "other.txt", "--check"]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((a.pex, a.check), (PathBuf::from("other.txt"), true));
+        let refused = of(&["--nope"]).err().unwrap_or_default();
+        assert!(refused.contains("[--pex <PexNatives.txt>]"), "{refused}");
+    }
+
+    // the committed table and the client's file are what the dump and the
+    // compiled scripts' file make (a check writes nothing)
+    #[test]
+    fn the_committed_files_are_what_both_files_make() {
+        let checked = run(Args { check: true, ..of(&[]).unwrap_or_else(|e| panic!("{e}")) });
+        assert_eq!(checked, Ok(()));
     }
 }

@@ -1655,7 +1655,12 @@ mod tests {
         assert_eq!(ping(&from_dump), Scoped::ActingSeatAlone);
         assert_eq!(ping(&from_pex), Scoped::Runs);
         // a native both files declare is refused
-        assert_eq!(parse_dumps(shaped, Some(shaped)).err(), Some(DumpError::Twice("Kit.Ping".to_owned())));
+        let twice = parse_dumps(shaped, Some(shaped)).err();
+        assert_eq!(twice, Some(DumpError::Twice("Kit.Ping".to_owned())));
+        assert_eq!(
+            twice.map(|e| e.to_string()).unwrap_or_default(),
+            "Kit.Ping is in FunctionsDump.txt and PexNatives.txt both"
+        );
         // and one with more parameters than a row holds
         let arg = r#"{"name": "a", "type": {"rawType": "Int"}}"#;
         let args = vec![arg; natives::MAX_PARAMS + 1].join(", ");
@@ -1663,9 +1668,11 @@ mod tests {
             format!(r#"{{"types": {{"Kit": {{"globalFunctions": [{{"arguments": [{args}], "isLatent": false, "name": "Long", "returnType": {{"rawType": "None"}}}}], "memberFunctions": []}}}}}}"#)
                 .into_boxed_str(),
         );
+        let too_long = parse_dumps("{\"types\": {}}", Some(long)).err();
+        assert_eq!(too_long, Some(DumpError::TooManyParams("Kit.Long".to_owned(), natives::MAX_PARAMS + 1)));
         assert_eq!(
-            parse_dumps("{\"types\": {}}", Some(long)).err(),
-            Some(DumpError::TooManyParams("Kit.Long".to_owned(), natives::MAX_PARAMS + 1))
+            too_long.map(|e| e.to_string()).unwrap_or_default(),
+            "Kit.Long declares 25 parameters, past the 24 a row holds"
         );
     }
 

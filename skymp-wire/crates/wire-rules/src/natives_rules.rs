@@ -1852,6 +1852,70 @@ mod tests {
         assert_eq!(seen, 55);
     }
 
+    // PapyrusUtil's scripts change nothing another game holds: its array
+    // helpers return a value made from their arguments alone
+    // (PapyrusUtil.psc), JsonUtil and MiscUtil read and write files on this
+    // game's own disk and switch its console and free camera (JsonUtil.psc,
+    // MiscUtil.psc), and MiscUtil's scans read this game's loaded cell.
+    // StorageUtil's reads answer the values this game's own SKSE co-save
+    // keeps on a form (StorageUtil.psc), which no channel carries: Local, a
+    // stopgap naming that channel
+    #[test]
+    fn papyrusutils_scripts_are_local() {
+        let d = dump();
+        let k = |cls: &str, name: &str| {
+            let r = derived(&d, cls, name);
+            (r.rule, r.cells.kind, r.cells.owner)
+        };
+        use natives::Kind as K;
+        use natives::Owner as O;
+        // K1: an array helper is a computation, a scan a read
+        for (cls, name) in [
+            ("PapyrusUtil", "MergeStringArray"),
+            ("PapyrusUtil", "CountForm"),
+            ("PapyrusUtil", "StringSplit"),
+            ("MiscUtil", "ScanCellNPCs"),
+        ] {
+            assert_eq!(k(cls, name), (Rule::Read, K::Local, O::Player), "{cls}.{name}");
+        }
+        // K2: a script's files on this game's disk are the VM's own
+        for (cls, name) in [
+            ("JsonUtil", "SetIntValue"),
+            ("JsonUtil", "Save"),
+            ("JsonUtil", "FormListAdd"),
+            ("MiscUtil", "WriteToFile"),
+            ("MiscUtil", "FilesInFolder"),
+        ] {
+            assert_eq!(k(cls, name), (Rule::Vm, K::Local, O::Player), "{cls}.{name}");
+        }
+        let g = generated();
+        let mut seen = 0;
+        for r in &g.rows {
+            let cls = r.cls.to_ascii_lowercase();
+            if !["papyrusutil", "jsonutil", "miscutil", "storageutil"].contains(&cls.as_str()) {
+                continue;
+            }
+            seen += 1;
+            assert_eq!(r.cells.kind, K::Local, "{}.{}", r.cls, r.func);
+            if cls == "storageutil" {
+                // the rules read a static on no object as the player's own
+                // state; the overlay says what it is, and what replaces it
+                assert_eq!(r.derived.rule, Rule::OwnGame, "{}", r.func);
+                match r.entry.map(|e| e.class) {
+                    Some(Class::Stopgap { replaced_by, deletes }) => {
+                        assert!(replaced_by.contains("StorageUtil's values keyed on a form"), "{}", r.func);
+                        assert!(deletes.contains("census"), "{}", r.func);
+                    }
+                    other => panic!("StorageUtil.{}: {other:?}", r.func),
+                }
+            } else {
+                assert!(r.entry.is_none(), "{}.{}", r.cls, r.func);
+            }
+        }
+        // JsonUtil 85, PapyrusUtil 7, MiscUtil 6 and StorageUtil 4
+        assert_eq!(seen, 102);
+    }
+
     #[test]
     fn four_twins_and_no_latent_row_relayed_as_itself() {
         let d = dump();

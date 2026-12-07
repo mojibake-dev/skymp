@@ -1919,6 +1919,40 @@ mod tests {
         assert_eq!(seen, 102);
     }
 
+    // RaceMenu's natives change a character's look (its NiOverride.psc and
+    // CharGen.psc): where RaceMenu is present a player's look is the one
+    // record of its face and body, taken whole from the preset its client
+    // saves at the menu's close (ADR-026), so a write stays the character's
+    // state, its owner asked, and is never relayed as itself; a preset's save
+    // is a file on this game's disk and the tint cache this game's
+    // renderer's, both Local; the reads are K1's
+    #[test]
+    fn racemenus_natives_are_the_players_look() {
+        use natives::Kind as K;
+        let g = generated();
+        let mut seen = 0;
+        for r in &g.rows {
+            let cls = r.cls.to_ascii_lowercase();
+            if cls != "nioverride" && cls != "chargen" {
+                continue;
+            }
+            seen += 1;
+            let func = r.func.to_ascii_lowercase();
+            let class = r.entry.map(|e| e.class);
+            assert_eq!(r.cells.relay, Relay::Never, "{}.{}", r.cls, r.func);
+            if func.starts_with("get") {
+                assert_eq!((r.derived.rule, r.cells.kind, class), (Rule::Read, K::Local, None), "{}.{}", r.cls, r.func);
+            } else if ["savecharacterpreset", "enabletinttexturecache", "releasetinttexturecache"].contains(&func.as_str()) {
+                assert!(r.cells.kind == K::Local && matches!(class, Some(Class::Decided { .. })), "{}.{}: {:?} {class:?}", r.cls, r.func, r.cells.kind);
+            } else {
+                assert_eq!((r.cells.kind, r.cells.subject, r.cells.owner), (K::State, Subject::Arg0, Owner::Asked), "{}.{}", r.cls, r.func);
+                assert!(matches!(class, Some(Class::Decided { cites }) if cites.contains("ADR-026")), "{}.{}: {class:?}", r.cls, r.func);
+            }
+        }
+        // NiOverride 29 and CharGen 4
+        assert_eq!(seen, 33);
+    }
+
     #[test]
     fn four_twins_and_no_latent_row_relayed_as_itself() {
         let d = dump();

@@ -2082,13 +2082,14 @@ mod tests {
         // SetCriticalStage, AttachAshPile) actions, and the two placements
         // state rows; PexNatives.txt's 275 add 189 Local and 86 State by the
         // rules, and StorageUtil's four reads, RaceMenu's
-        // preset save and its two tint cache switches are overlaid Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
+        // preset save and its two tint cache switches, and powerofthree's two
+        // array reads, keyword write and crosshair are overlaid Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
         // ModEvent's 6 of PexNatives.txt's, and UI's 14 of the dump's, that K5
         // read as State), and so are PapyrusUtil's (its array helpers 6 and
         // MiscUtil's scan by K1, JsonUtil's 74 and MiscUtil's 5 files by K2),
         // and so are MCM Helper's 5 writes, K3's, that K7 read as Everyone
         assert_eq!(kinds(&|r| r.derived.cells.kind), [1003, 417, 239, 22, 5]);
-        assert_eq!(kinds(&|r| r.cells.kind), [1011, 404, 241, 27, 3]);
+        assert_eq!(kinds(&|r| r.cells.kind), [1015, 400, 241, 27, 3]);
         let by_rule: Vec<(&str, usize)> = rule_counts(&g)
             .iter()
             .map(|(r, n, _)| (r.code(), *n))

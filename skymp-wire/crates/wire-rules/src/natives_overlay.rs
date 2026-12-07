@@ -107,6 +107,18 @@ const RACEMENU_PRESET_FILE: &str = "ADR-026 and ADR-073 decision 5 (a): a preset
 /// Cited by NiOverride.EnableTintTextureCache, NiOverride.ReleaseTintTextureCache.
 const TINT_CACHE: &str = "ADR-073 decision 5 (a)'s declared R3 set: a cache of this game's renderer held across frequent dye edits, the screen's, never sent";
 
+/// powerofthree's reads of a reference's items into a new array
+/// (PO3_SKSEFunctions.psc): a read that changes nothing, by its result,
+/// under the rules' replacing rule for a read. Its deleting condition.
+const ARRAY_READ_DELETES: &str = "when the batched AddChange trace reads no change for the native, so the rules take it as a read by its effects";
+/// AddKeywordToForm (PO3_SKSEFunctions.psc): a keyword added to a form
+/// nobody owns, on this game alone. Its replacing rule.
+const FORM_KEYWORD: &str = "the world forms' record (a script's write to a form nobody owns reported by the game that made it, kept as the world's record and run on every other game, as Faction.SetAlly's), the keyword's form its subject";
+/// Its deleting condition.
+const FORM_KEYWORD_DELETES: &str = "when a script outside the mods that wrap AddKeywordToForm calls it, which the census of the deployed scripts' calls refuses until the world's record takes it";
+/// Cited by PO3_SKSEFunctions.UpdateCrosshairs.
+const CROSSHAIR: &str = "ADR-073 decision 5 (a)'s declared R3 set: this game's crosshair, the screen's, never sent";
+
 /// Every overlay entry: the live table's sixty-one rows in its order (rung
 /// 5's fifty, the two scene starts, AddToMap's quest marker, then the Undead
 /// FX build's eight look rows of an actor), then the derived rows' decided
@@ -1199,6 +1211,37 @@ pub const OVERLAY: &[Entry] = &[
     Entry {
         native: "NiOverride.ReleaseTintTextureCache",
         class: Class::Decided { cites: TINT_CACHE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    // powerofthree's array reads change nothing; its keyword write is this
+    // game's alone until the world's record takes it; its crosshair is the
+    // screen's
+    Entry {
+        native: "PO3_SKSEFunctions.AddAllEquippedItemsToArray",
+        class: Class::Stopgap { replaced_by: BY_EFFECTS, deletes: ARRAY_READ_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "PO3_SKSEFunctions.AddAllItemsToArray",
+        class: Class::Stopgap { replaced_by: BY_EFFECTS, deletes: ARRAY_READ_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "PO3_SKSEFunctions.AddKeywordToForm",
+        class: Class::Stopgap { replaced_by: FORM_KEYWORD, deletes: FORM_KEYWORD_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "PO3_SKSEFunctions.UpdateCrosshairs",
+        class: Class::Decided { cites: CROSSHAIR },
         live: false,
         note: &[],
         cells: &[Cell::Kind(natives::Kind::Local)],

@@ -1981,6 +1981,16 @@ RE::BSFixedString TESModPlatform::SendTriggerEvent(
   return RE::BSFixedString(ScriptState::SendTrigger(trigger, name, actionRef));
 }
 
+// ADR-063's toucher: the server's word on a presser rule trigger, a grant's
+// held enters replayed (FridaHooks.cpp Frida::TriggerWord)
+RE::BSFixedString TESModPlatform::TriggerWord(IVM* vm, StackID stackId,
+                                              RE::StaticFunctionTag*,
+                                              RE::TESObjectREFR* trigger,
+                                              int32_t word)
+{
+  return RE::BSFixedString(Frida::TriggerWord(trigger, word));
+}
+
 // a guest's press of a scripted reference in a cell this
 // seat hosts, its acting scope armed for the guest's figure before the
 // client's own activate call (ScriptState.cpp ArmActivationImpl)
@@ -2485,6 +2495,12 @@ bool TESModPlatform::Register(IVM* vm)
                                      RE::TESObjectREFR*, std::string_view,
                                      RE::TESObjectREFR*>(
       "SendTriggerEvent", "TESModPlatform", SendTriggerEvent));
+
+  vm->BindNativeMethod(
+    new RE::BSScript::NativeFunction<true, decltype(TriggerWord),
+                                     RE::BSFixedString, RE::StaticFunctionTag*,
+                                     RE::TESObjectREFR*, int32_t>(
+      "TriggerWord", "TESModPlatform", TriggerWord));
 
   vm->BindNativeMethod(
     new RE::BSScript::NativeFunction<true, decltype(ArmActivation),

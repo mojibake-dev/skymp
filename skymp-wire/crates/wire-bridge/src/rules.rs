@@ -3866,8 +3866,11 @@ mod ffi {
         /// seat streams it awake and the touch is no grab (a trap body's
         /// second firing among them: the first firing wins), 4 the
         /// claimant's game reported the prop's cell unloaded and has not
-        /// loaded or reached it since (Away); a grab ends the claimant's hold
-        /// of any other prop first (one hand per player).
+        /// loaded or reached it since (Away), 5 released (touch 5 from the
+        /// holder of a trigger it emptied: the host's again, the epoch
+        /// `prop_epoch_of`); a touch 4, a trigger its player entered, holds it
+        /// until that release (another's claim meanwhile is 1); a grab ends
+        /// the claimant's hold of any other prop first (one hand per player).
         fn claim_prop(self: &mut Props, refr: u32, player: u32, cell: u32, touch: u8, now_ms: u64) -> u8;
         /// `player` picks `refr` up at `now_ms` (its activation of the item
         /// reference, which gives the item and deletes a server-made one for
@@ -5859,7 +5862,9 @@ fn claim_end_name(why: u8) -> String {
 
 /// A claim's verdict as the core's code: 0 granted, 1 held, 2 the same
 /// simulator, 3 moving (another seat streams it awake, a trap body's first
-/// firing among them), 4 away (the claimant unloaded the cell).
+/// firing among them), 4 away (the claimant unloaded the cell), 5 released
+/// (the holder's word that its trigger emptied: the host's again, its epoch
+/// `epoch_of` reads).
 fn claim_code(verdict: props::ClaimVerdict) -> u8 {
     match verdict {
         props::ClaimVerdict::Granted(_) => 0,
@@ -5867,6 +5872,7 @@ fn claim_code(verdict: props::ClaimVerdict) -> u8 {
         props::ClaimVerdict::Same => 2,
         props::ClaimVerdict::Moving => 3,
         props::ClaimVerdict::Away => 4,
+        props::ClaimVerdict::Released(_) => 5,
     }
 }
 
@@ -8099,6 +8105,12 @@ mod tests {
         assert_eq!(p.prop_owner_of(0x2ad9c, 0xff00_0002), 0xff00_0002);
         assert_eq!(p.claim_prop(0x2ad9c, 0xff00_0003, 0x9732, 0, 1_000), 0);
         assert_eq!(p.prop_epoch_of(0x2ad9c), 1);
+        // a trigger its player entered (touch 4) is held: another's claim is held (1); its holder's emptied word
+        // (touch 5) releases it (5), the host's again
+        assert_eq!(p.claim_prop(0x2a2b6, 0xff00_0003, 0x9732, 4, 1_000), 0);
+        assert_eq!(p.claim_prop(0x2a2b6, 0xff00_0002, 0x9732, 4, 1_010), 1);
+        assert_eq!(p.claim_prop(0x2a2b6, 0xff00_0003, 0x9732, 5, 1_020), 5);
+        assert_eq!(p.prop_live_owner(0x2a2b6), 0);
         assert_eq!(p.claim_prop(0x2ad9c, 0xff00_0003, 0x9732, 1, 1_100), 2);
         // c3's grab of another prop ends its hold of the first, which stays its awake row: a contact on it is moving (3)
         assert_eq!(p.claim_prop(0x54a44, 0xff00_0003, 0x9732, 1, 1_150), 0);

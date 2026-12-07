@@ -1367,6 +1367,16 @@ Napi::Value PuppetApi::SetTriggerPresserRule(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), true);
 }
 
+// ADR-063's toucher over the presser rule's triggers (FridaHooks.cpp,
+// TriggerTouch.h): skymp5-client's setting triggerToucher (default true)
+// turns it on. No game call; the setter logs the switch for the lab
+Napi::Value PuppetApi::SetTriggerToucher(const Napi::CallbackInfo& info)
+{
+  const auto on = NapiHelper::ExtractBoolean(info[0], "on");
+  Frida::SetTriggerToucher(on);
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 // the furniture branch
 // (a kill switch): the animation hook's rule
 // over a furniture's own graph event on or off (FridaHooks.cpp

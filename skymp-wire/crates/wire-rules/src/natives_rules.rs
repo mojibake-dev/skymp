@@ -1,6 +1,9 @@
 //! The native table's rules (ADR-073 step 4;
 //! the step's build spec). Every native skyrim-platform's FunctionsDump.txt declares
-//! (1,408) gets its row's cells from rules over what the dump says of it: its
+//! (1,408), and every native its PexNatives.txt adds after it (the compiled
+//! scripts' own declarations of the natives a load order's scripts call that
+//! the dump does not list: [`parse_dumps`]), gets its row's cells from rules
+//! over what the file says of it: its
 //! class's lineage, its name's words, whether it is static or latent, its
 //! arguments' and its result's types. The overlay ([`OVERLAY`],
 //! natives_overlay.rs) is the only hand data, and each entry is one of
@@ -17,7 +20,8 @@
 //! rules' asked one (decision 6), the hook column holds what the platform's
 //! name lists held, and the two scene starts follow the fifty, their
 //! hook a stopgap until step 5a. Since S5 every other native's row follows
-//! them in the dump's order, derived and staged ([`Generated::staged_rows`]),
+//! them in the dump's order, then PexNatives.txt's natives in its order,
+//! derived and staged ([`Generated::staged_rows`]),
 //! and the table carries its generated O(1) index ([`index_of`]); since S6
 //! AddToMap is a live row after the scene starts, an everyone row kept as a
 //! quest's map marker record. The platform
@@ -121,6 +125,11 @@ pub struct Native {
     pub args: Vec<Arg>,
     /// Its result.
     pub ret: Type,
+    /// Read from a compiled script's declaration (PexNatives.txt), not from
+    /// the VM's dump: nothing read says what it does, so its scoped column
+    /// stays [`Scoped::Runs`] (the call runs where it is called, as a call
+    /// with no row did) until an overlay entry decides it.
+    pub declared: bool,
 }
 
 /// FunctionsDump.txt read: every native in the dump's order (its classes
@@ -137,6 +146,12 @@ pub struct Dump {
 pub enum DumpError {
     /// The text is not the dump's JSON.
     Json(String),
+    /// A native both files declare (PexNatives.txt holds only what the dump
+    /// lacks).
+    Twice(String),
+    /// A native declaring more parameters than a row holds
+    /// ([`natives::MAX_PARAMS`]), by its name and its count.
+    TooManyParams(String, usize),
     /// A type no rule knows, by the native that names it.
     UnknownType {
         /// The native, Class.Name.
@@ -150,6 +165,14 @@ impl fmt::Display for DumpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DumpError::Json(e) => write!(f, "FunctionsDump.txt is not the dump's JSON: {e}"),
+            DumpError::Twice(native) => {
+                write!(f, "{native} is in FunctionsDump.txt and PexNatives.txt both")
+            }
+            DumpError::TooManyParams(native, n) => write!(
+                f,
+                "{native} declares {n} parameters, past the {} a row holds",
+                natives::MAX_PARAMS
+            ),
             DumpError::UnknownType { native, raw } => {
                 write!(f, "{native} names the raw type {raw}, which no rule knows")
             }
@@ -216,13 +239,46 @@ const RAW_TYPES: [&str; 10] = [
 /// Read FunctionsDump.txt's text, borrowed for the program's life (the tool
 /// reads the file once; the tests include it).
 pub fn parse_dump(text: &'static str) -> Result<Dump, DumpError> {
-    let file: DumpFile<'static> =
-        serde_json::from_str(text).map_err(|e| DumpError::Json(e.to_string()))?;
+    parse_dumps(text, None)
+}
+
+/// Read FunctionsDump.txt's text and then PexNatives.txt's, in the dump's
+/// shape: the second file's natives follow every one of the dump's, so no
+/// row the dump makes moves, and each is [`Native::declared`]. A class both
+/// files name keeps the dump's parent. A native both declare is refused.
+pub fn parse_dumps(dump: &'static str, pex: Option<&'static str>) -> Result<Dump, DumpError> {
     let mut natives = Vec::new();
     let mut parents = BTreeMap::new();
+    read_types(dump, false, &mut natives, &mut parents)?;
+    if let Some(pex) = pex {
+        let mut seen: std::collections::BTreeSet<(String, bool)> = natives
+            .iter()
+            .map(|n: &Native| (format!("{}.{}", n.cls, n.name).to_ascii_lowercase(), n.is_static))
+            .collect();
+        let first = natives.len();
+        read_types(pex, true, &mut natives, &mut parents)?;
+        for n in natives.get(first..).unwrap_or_default() {
+            if !seen.insert((format!("{}.{}", n.cls, n.name).to_ascii_lowercase(), n.is_static)) {
+                return Err(DumpError::Twice(format!("{}.{}", n.cls, n.name)));
+            }
+        }
+    }
+    Ok(Dump { natives, parents })
+}
+
+fn read_types(
+    text: &'static str,
+    declared: bool,
+    natives: &mut Vec<Native>,
+    parents: &mut BTreeMap<String, String>,
+) -> Result<(), DumpError> {
+    let file: DumpFile<'static> =
+        serde_json::from_str(text).map_err(|e| DumpError::Json(e.to_string()))?;
     for (cls, entry) in file.types {
         if let Some(parent) = entry.parent.filter(|p| !p.is_empty()) {
-            parents.insert(cls.to_ascii_lowercase(), parent.to_ascii_lowercase());
+            parents
+                .entry(cls.to_ascii_lowercase())
+                .or_insert_with(|| parent.to_ascii_lowercase());
         }
         for (is_static, functions) in [(true, entry.statics), (false, entry.members)] {
             for f in functions {
@@ -244,7 +300,14 @@ pub fn parse_dump(text: &'static str) -> Result<Dump, DumpError> {
                         })
                         .collect(),
                     ret: ty(f.ret),
+                    declared,
                 };
+                if native.args.len() > natives::MAX_PARAMS {
+                    return Err(DumpError::TooManyParams(
+                        format!("{cls}.{}", f.name),
+                        native.args.len(),
+                    ));
+                }
                 let known = |raw: &str| RAW_TYPES.contains(&raw);
                 if let Some(bad) = native
                     .args
@@ -262,7 +325,7 @@ pub fn parse_dump(text: &'static str) -> Result<Dump, DumpError> {
             }
         }
     }
-    Ok(Dump { natives, parents })
+    Ok(())
 }
 
 impl Dump {
@@ -618,7 +681,11 @@ pub fn derive(dump: &Dump, native: &Native) -> Derived {
     } else {
         Look::Never
     };
-    let scoped = if subject == Subject::Nothing && !native.latent && !has_result {
+    let scoped = if native.declared {
+        // a compiled script's declaration says nothing of what the native
+        // does: no route by a rule's reading of its shape
+        Scoped::Runs
+    } else if subject == Subject::Nothing && !native.latent && !has_result {
         Scoped::ActingSeatAlone
     } else if matches!(kind, Kind::State | Kind::Action)
         && owner == Owner::Asked
@@ -1521,8 +1588,12 @@ mod tests {
         "../../../../skyrim-platform/src/platform_se/codegen/convert-files/FunctionsDump.txt"
     );
 
+    const PEX: &str = include_str!(
+        "../../../../skyrim-platform/src/platform_se/codegen/convert-files/PexNatives.txt"
+    );
+
     fn dump() -> Dump {
-        parse_dump(DUMP).unwrap_or_else(|e| panic!("{e}"))
+        parse_dumps(DUMP, Some(PEX)).unwrap_or_else(|e| panic!("{e}"))
     }
 
     fn generated() -> Generated {
@@ -1556,8 +1627,10 @@ mod tests {
 
     #[test]
     fn the_dump_holds_its_natives_and_never_an_offset() {
-        let d = dump();
+        let d = parse_dump(DUMP).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(d.natives().len(), 1411);
+        // and PexNatives.txt adds the compiled scripts' 275
+        assert_eq!(dump().natives().len(), 1686);
         assert_eq!(d.natives().iter().filter(|n| n.is_static).count(), 302);
         assert_eq!(d.natives().iter().filter(|n| n.latent).count(), 48);
         // the reader keeps no offset: Native has no field for one
@@ -1566,6 +1639,52 @@ mod tests {
             .unwrap_or_else(|| panic!("GetPlayer"));
         assert_eq!((n.cls, n.name), ("Game", "getplayer"));
         assert!(matches!(parse_dump("{}"), Err(DumpError::Json(_))));
+    }
+
+    // PexNatives.txt's natives follow every one of the dump's, so no row the
+    // dump makes moves; each is declared, and its scoped column is Runs
+    // whatever the rules would read from its shape
+    #[test]
+    fn a_compiled_scripts_natives_follow_the_dumps_and_route_nowhere() {
+        let alone = parse_dump(DUMP).unwrap_or_else(|e| panic!("{e}"));
+        let both = dump();
+        let n = alone.natives().len();
+        assert_eq!(both.natives().get(..n), Some(alone.natives()));
+        let declared = both.natives().get(n..).unwrap_or_default();
+        assert!(!declared.is_empty());
+        for native in declared {
+            assert!(native.declared, "{}.{}", native.cls, native.name);
+            assert_eq!(derive(&both, native).cells.scoped, Scoped::Runs, "{}.{}", native.cls, native.name);
+        }
+        // a static with no object and no result, which the rules route to the
+        // acting player's seat when the dump declares it
+        let shaped = r#"{"types": {"Kit": {"globalFunctions": [{"arguments": [], "isLatent": false, "name": "Ping",
+            "returnType": {"rawType": "None"}}], "memberFunctions": []}}}"#;
+        let from_dump = parse_dumps(shaped, None).unwrap_or_else(|e| panic!("{e}"));
+        let from_pex = parse_dumps("{\"types\": {}}", Some(shaped)).unwrap_or_else(|e| panic!("{e}"));
+        let ping = |d: &Dump| derive(d, d.native("Kit", "Ping").unwrap_or_else(|| panic!("Ping"))).cells.scoped;
+        assert_eq!(ping(&from_dump), Scoped::ActingSeatAlone);
+        assert_eq!(ping(&from_pex), Scoped::Runs);
+        // a native both files declare is refused
+        let twice = parse_dumps(shaped, Some(shaped)).err();
+        assert_eq!(twice, Some(DumpError::Twice("Kit.Ping".to_owned())));
+        assert_eq!(
+            twice.map(|e| e.to_string()).unwrap_or_default(),
+            "Kit.Ping is in FunctionsDump.txt and PexNatives.txt both"
+        );
+        // and one with more parameters than a row holds
+        let arg = r#"{"name": "a", "type": {"rawType": "Int"}}"#;
+        let args = vec![arg; natives::MAX_PARAMS + 1].join(", ");
+        let long: &'static str = Box::leak(
+            format!(r#"{{"types": {{"Kit": {{"globalFunctions": [{{"arguments": [{args}], "isLatent": false, "name": "Long", "returnType": {{"rawType": "None"}}}}], "memberFunctions": []}}}}}}"#)
+                .into_boxed_str(),
+        );
+        let too_long = parse_dumps("{\"types\": {}}", Some(long)).err();
+        assert_eq!(too_long, Some(DumpError::TooManyParams("Kit.Long".to_owned(), natives::MAX_PARAMS + 1)));
+        assert_eq!(
+            too_long.map(|e| e.to_string()).unwrap_or_default(),
+            "Kit.Long declares 25 parameters, past the 24 a row holds"
+        );
     }
 
     #[test]
@@ -1716,24 +1835,26 @@ mod tests {
         // AddToMap's quest marker Everyone (S6), CreateDetectionEvent and the
         // Undead FX build's four Actor look rows (SetEyeTexture, SetAlpha,
         // SetCriticalStage, AttachAshPile) actions, and the two placements
-        // state rows
-        assert_eq!(kinds(&|r| r.derived.cells.kind), [800, 345, 239, 22, 5]);
-        assert_eq!(kinds(&|r| r.cells.kind), [801, 339, 241, 27, 3]);
+        // state rows; PexNatives.txt's 275 add 74 Local, 196 State and 5
+        // Everyone, none of them overlaid
+        assert_eq!(kinds(&|r| r.derived.cells.kind), [874, 541, 244, 22, 5]);
+        assert_eq!(kinds(&|r| r.cells.kind), [875, 535, 246, 27, 3]);
         let by_rule: Vec<(&str, usize)> = rule_counts(&g)
             .iter()
             .map(|(r, n, _)| (r.code(), *n))
             .collect();
+        // PexNatives.txt's 275 by rule: K1 72, K2 2, K5 165, K7 5, K8 31
         assert_eq!(
             by_rule,
             [
-                ("K1", 644),
-                ("K2", 127),
+                ("K1", 716),
+                ("K2", 129),
                 ("K3", 29),
                 ("K4", 22),
-                ("K5", 135),
+                ("K5", 300),
                 ("K6", 5),
-                ("K7", 239),
-                ("K8", 210)
+                ("K7", 244),
+                ("K8", 241)
             ]
         );
     }
@@ -1750,8 +1871,8 @@ mod tests {
         }
         // the sixty-nine live rows first (Reset, an owner's reset of a
         // container, the last), every other native after them staged (S5),
-        // the dump's whole
-        assert_eq!(table.len(), 1411);
+        // the dump's whole and PexNatives.txt's 275 after it
+        assert_eq!(table.len(), 1686);
         assert_eq!(table.iter().position(|r| r.staged), Some(70));
         assert!(table.iter().skip(70).all(|r| r.staged));
         assert_eq!(index_of(&rows), natives::INDEX.to_vec());
@@ -2110,7 +2231,7 @@ mod tests {
         // the weather runs where its script runs until step 3's record
         assert_eq!(row("Weather.ReleaseOverride").cells.scoped, Scoped::Runs);
         let tsv = tsv(&g);
-        assert_eq!(tsv.lines().count(), 1412);
+        assert_eq!(tsv.lines().count(), 1687);
         assert_eq!(tsv.lines().next(), Some(TSV_HEADER));
         assert!(tsv
             .lines()

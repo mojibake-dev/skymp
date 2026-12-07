@@ -15,15 +15,16 @@
  * checks it against the table; after natives-gen changes the count, set it
  * here and run `just wire-header`.
  */
-#define SKYMP_NATIVE_ROWS 1411
+#define SKYMP_NATIVE_ROWS 1686
 
 /**
- * A row's parameters: at most twelve, the dump's longest list (the
- * platform's own TESModPlatform.Add and AddItemEx). A game native takes at
- * most eleven (CommonLibSSE-NG src/RE/N/NativeFunctionBase.cpp:15, "native
- * supports max 11"), which the platform reads of a frame.
+ * A row's parameters: at most twenty-four, wire-rules' MAX_PARAMS (a
+ * plugin's native declares twenty-one; the dump's longest list is twelve,
+ * the platform's own TESModPlatform.Add and AddItemEx). A game native takes
+ * at most eleven (CommonLibSSE-NG src/RE/N/NativeFunctionBase.cpp:15,
+ * "native supports max 11"), which the platform reads of a frame.
  */
-#define SKYMP_NATIVE_MAX_PARAMS 12
+#define SKYMP_NATIVE_MAX_PARAMS 24
 
 /**
  * Kind: the call itself is the message, relayed.

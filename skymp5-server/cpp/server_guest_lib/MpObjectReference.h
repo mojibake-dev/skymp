@@ -380,7 +380,7 @@ public:
   uint32_t GetPickupGrantee() const;
   // the most of `itemBaseId` a take of this placement can add: its count,
   // times the most one roll of its leveled item list (XLIB) can give of that
-  // base when it has one
+  // base when it has one and no recorded roll (a recorded roll is one item)
   uint32_t PickupMost(uint32_t itemBaseId) const;
   // ADR-049: a placed leveled item's roll, the server's one roll for it,
   // kept on its record (leveledPick, the loader's level in fateLevel) and
@@ -634,8 +634,9 @@ private:
                            bool reportedByHost);
   // the granted taker's report of what its engine's pickup added
   void TakeByEngine(MpActor& ac, const Inventory::Entry& e);
-  // whether a taken item of `itemBaseId` is this reference's: its base, or
-  // a base its leveled item list (XLIB) can roll
+  // whether a taken item of `itemBaseId` is this reference's: its recorded
+  // roll alone when the server rolled it (ADR-049), else its base or a base
+  // its leveled item list (XLIB) can roll
   bool StandsForItem(uint32_t itemBaseId) const;
   // the items this placement holds: its count (XCNT, or the change form's),
   // one at least

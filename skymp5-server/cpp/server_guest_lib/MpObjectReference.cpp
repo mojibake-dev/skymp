@@ -3136,6 +3136,11 @@ bool MpObjectReference::RerollLeveledPick()
 
 bool MpObjectReference::StandsForItem(uint32_t itemBaseId) const
 {
+  // ADR-049: a placed leveled item the server rolled stands for its
+  // recorded roll alone, the base every engine was sent
+  if (const auto pick = GetLeveledPick()) {
+    return itemBaseId == *pick;
+  }
   if (itemBaseId != 0 && itemBaseId == GetBaseId()) {
     return true;
   }
@@ -3151,7 +3156,9 @@ bool MpObjectReference::StandsForItem(uint32_t itemBaseId) const
 uint32_t MpObjectReference::PickupMost(uint32_t itemBaseId) const
 {
   const uint32_t held = PickupCount();
-  const auto listLookup = LeveledPlacementList();
+  // ADR-049: a recorded roll is one item a roll, so its count is the held
+  const auto listLookup =
+    GetLeveledPick() ? espm::LookupResult() : LeveledPlacementList();
   if (!listLookup.rec) {
     return held;
   }
@@ -3167,7 +3174,8 @@ uint32_t MpObjectReference::PickupMost(uint32_t itemBaseId) const
 // R1, the taker's engine computes the take and the server validates that it
 // was granted (the item's grant, or a book's open: the Book Menu's Take is
 // that engine's pickup), that the reference is still placed, that the base
-// is the reference's own or one its leveled list can roll, and that the
+// is the reference's own or one its leveled list can roll (the server's
+// recorded roll alone, when it rolled the placement: ADR-049), and that the
 // count is within what it holds. The stack's owner, the engine's stolen
 // mark, is recorded as reported, unvalidated, as a container take's is.
 // A refused report resends the taker its own inventory.
@@ -3190,10 +3198,14 @@ void MpObjectReference::TakeByEngine(MpActor& ac, const Inventory::Entry& e)
                   "no grant of it to this taker stands");
   }
   if (!StandsForItem(e.baseId)) {
+    const auto pick = GetLeveledPick();
     return refuse("E_PICKUP_BASE",
-                  fmt::format("the reference stands for {:x} or a roll of "
-                              "its leveled list",
-                              GetBaseId()));
+                  pick ? fmt::format("the reference stands for its recorded "
+                                     "roll {:x}",
+                                     *pick)
+                       : fmt::format("the reference stands for {:x} or a "
+                                     "roll of its leveled list",
+                                     GetBaseId()));
   }
   const uint32_t most = PickupMost(e.baseId);
   if (e.count == 0 || e.count > most) {

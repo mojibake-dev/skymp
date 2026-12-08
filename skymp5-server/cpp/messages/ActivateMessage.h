@@ -3,6 +3,7 @@
 #include "MsgType.h"
 #include <optional>
 #include <type_traits>
+#include <vector>
 
 struct ActivateMessage : public MessageBase<ActivateMessage>
 {
@@ -19,7 +20,8 @@ struct ActivateMessage : public MessageBase<ActivateMessage>
         .Serialize("target", target)
         .Serialize("isSecondActivation", isSecondActivation)
         .Serialize("entry", entry)
-        .Serialize("merchant", merchant);
+        .Serialize("merchant", merchant)
+        .Serialize("contents", contents);
     }
 
     uint64_t caster = 0;
@@ -39,6 +41,25 @@ struct ActivateMessage : public MessageBase<ActivateMessage>
     // the container's plain second activation (ActionListener::OnActivate;
     // wire-schema skymp.rs, ActivateData)
     std::optional<uint32_t> merchant;
+    // SCHEMA_VERSION 90: the opener's engine's contents of a container
+    // (`target`) on its first activation, each base once with its count
+    // above zero (wire-validate holds the item a load-order form below
+    // 0xff000000, the count above zero and each base once), which the server
+    // records when it holds no record of the container (ADR-063: the opener
+    // owns it); absent on a second activation, an entry, a barter's hold and
+    // a reference that is no container
+    struct Content
+    {
+      template <class Archive>
+      void Serialize(Archive& archive)
+      {
+        archive.Serialize("item", item).Serialize("count", count);
+      }
+
+      uint32_t item = 0;
+      int32_t count = 0;
+    };
+    std::optional<std::vector<Content>> contents;
   };
 
   template <class Archive>

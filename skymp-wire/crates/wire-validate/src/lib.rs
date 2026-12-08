@@ -1565,6 +1565,9 @@ fn check_activate(m: &skymp::Activate) -> Result<(), Reject> {
     if let Some(merchant) = m.data.merchant {
         check_barter_hold(m, merchant)?;
     }
+    if let Some(contents) = &m.data.contents {
+        check_opened_contents(m, contents)?;
+    }
     let Some(entry) = m.data.entry else {
         return Ok(());
     };
@@ -1584,6 +1587,32 @@ fn check_barter_hold(m: &skymp::Activate, merchant: u64) -> Result<(), Reject> {
     let in_load_order = |id: u64| id != 0 && id < u64::from(PLAYER_FORMS);
     if m.data.entry.is_some() || m.data.is_second_activation || m.data.caster != u64::from(OWN_PLAYER) || !in_load_order(merchant) || !in_load_order(m.data.target) {
         return Err(Reject::Range);
+    }
+    Ok(())
+}
+
+/// Since SCHEMA_VERSION 90, a container's contents on its first activation,
+/// the opener's engine's: never beside an entry, a merchant or a second
+/// activation, on a target of the shared load order (neither 0 nor
+/// 0xff000000 and up), each an item of the shared load order, its count
+/// above zero (0 is `E_VAL_ZERO_DELTA`, the ItemDelta rule; a negative one
+/// `E_VAL_RANGE`), each base once; at most `cap::SCRIPT_CALL_LANDED`, which
+/// holds at decode. Whether the target is a container, and whether the
+/// server takes them, is the server's rule.
+fn check_opened_contents(m: &skymp::Activate, contents: &[ItemDelta]) -> Result<(), Reject> {
+    if m.data.entry.is_some() || m.data.merchant.is_some() || m.data.is_second_activation || m.data.target == 0 || m.data.target >= u64::from(PLAYER_FORMS) {
+        return Err(Reject::Range);
+    }
+    for (i, item) in contents.iter().enumerate() {
+        if item.item.0 == 0 || item.item.0 >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
+        if item.count == 0 {
+            return Err(Reject::ZeroDelta);
+        }
+        if item.count < 0 || contents.iter().take(i).any(|earlier| earlier.item == item.item) {
+            return Err(Reject::Range);
+        }
     }
     Ok(())
 }
@@ -5349,6 +5378,33 @@ mod tests {
         for (target, merchant) in [(0x9caf9, 0), (0, 0x1a672), (0x9caf9, 0xff00_0001), (0xff00_0002, 0x1a672), (0x9caf9, u64::MAX)] {
             assert_eq!(validate_server(&hold(0x14, target, false, None, merchant)), Err(Reject::Range), "{target:x} {merchant:x}");
         }
+    }
+
+    #[test]
+    fn a_first_open_carries_the_openers_contents_of_a_container_of_the_load_order() {
+        // SCHEMA_VERSION 90: the bandit chest 0x371e9 as the opener's engine
+        // holds it, Gold001 0xf x30 and IronArrow 0x1397d x5
+        use wire_schema::skymp::{Activate, ActivateData};
+        let open = |target: u64, contents: &[(u32, i32)]| ActivateData {
+            caster: 0x14,
+            target,
+            contents: contents.iter().map(|&(item, count)| ItemDelta { item: wire_schema::FormId(item), count }).collect::<Vec<_>>().try_into().ok(),
+            ..Default::default()
+        };
+        let m = |data: ActivateData| Message::Activate(Activate { data, ..Default::default() });
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, 30), (0x1397d, 5)]))), Ok(()));
+        assert_eq!(validate_server(&m(open(0x371e9, &[]))), Ok(()), "an empty container");
+        assert_eq!(validate_server(&m(ActivateData { is_second_activation: true, ..open(0x371e9, &[(0xf, 30)]) })), Err(Reject::Range), "never on the close");
+        assert_eq!(validate_server(&m(ActivateData { entry: Some(1), ..open(0x371e9, &[(0xf, 30)]) })), Err(Reject::Range), "never on an entry");
+        assert_eq!(validate_server(&m(ActivateData { merchant: Some(0x1a672), ..open(0x9caf9, &[(0xf, 30)]) })), Err(Reject::Range), "never on a barter's hold");
+        for target in [0, 0xff00_0001, u64::MAX] {
+            assert_eq!(validate_server(&m(open(target, &[(0xf, 30)]))), Err(Reject::Range), "{target:x}");
+        }
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0, 1)]))), Err(Reject::Range), "no item 0");
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xff00_0003, 1)]))), Err(Reject::Range), "an item of the load order alone");
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, 0)]))), Err(Reject::ZeroDelta));
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, -2)]))), Err(Reject::Range));
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, 1), (0xf, 2)]))), Err(Reject::Range), "each base once");
     }
 
     #[test]

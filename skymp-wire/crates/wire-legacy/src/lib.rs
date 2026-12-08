@@ -127,6 +127,8 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     // a barter's hold of its merchant's container and that container's
     // recorded restock day (SCHEMA_VERSION 90)
     ("ActivateData", "merchant"),
+    // a container's contents on its first activation (SCHEMA_VERSION 90)
+    ("ActivateData", "contents"),
     ("CreateActorProps", "vendorResetDay"),
     // ADR-068 rung 5: a player figure's race overlay
     // (SCHEMA_VERSION 41)

@@ -409,6 +409,11 @@ use bounded::{String, Vec};
 /// container the sender holds, its contents after the engine's reset; and
 /// CreateActorProps' optional `vendor_reset_day`, a merchant's container's
 /// recorded restock day (ADR-063). An 89 peer would misread every Activate.
+/// Within 90 (none of it shipped before): Activate's optional `contents`, the
+/// opener's engine's contents of a container on its first activation, which
+/// the server records when it holds no record of the container, since it
+/// never rolls a container's contents (ADR-063); Activate's byte cap grows
+/// from 64 to 3 KiB for them.
 pub const SCHEMA_VERSION: u16 = 90;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
@@ -1078,7 +1083,11 @@ const TABLE: [Row; 99] = [
     row("UpdateAnimation", 3, 256, Both),
     row("UpdateAppearance", 4, 64 * KIB, Both),
     row("UpdateEquipment", 5, 256 * KIB, Both),
-    row("Activate", 6, 64, C2S),
+    // two ten-byte varints, the flag, an entry, a merchant, and since
+    // SCHEMA_VERSION 90 a container's contents at SCRIPT_CALL_LANDED's 255
+    // entries of ten bytes (2,588 bytes at the longest, pinned by
+    // an_entry_rides_inside_its_messages_byte_caps)
+    row("Activate", 6, 3 * KIB, C2S),
     row("UpdateProperty", 7, 65 * KIB, S2C),
     // the stack's id, count and target, its extras with the name at its
     // cap, and since SCHEMA_VERSION 61 three created forms at their caps
@@ -2508,8 +2517,9 @@ mod tests {
         // byte, and since SCHEMA_VERSION 69 the absent script event's five
         // presence bytes, and since SCHEMA_VERSION 79 its absent name's; the
         // report's two ten-byte varints, the flag and the same two, and
-        // since SCHEMA_VERSION 90 the absent merchant's presence byte. The
-        // relay's cap is SetInventory's, for the presser's inventory
+        // since SCHEMA_VERSION 90 the absent merchant's and the absent
+        // contents' presence bytes. The relay's cap is SetInventory's, for
+        // the presser's inventory
         let relay = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, entry: Some(skymp::ENTRY_LEAVE), ..Default::default() });
         assert_eq!(postcard::to_allocvec(&relay).map(|b| b.len()), Ok(20));
         assert_eq!(Message::max_len(relay.wire_id()), Some(2 * MIB));
@@ -2517,15 +2527,34 @@ mod tests {
             data: skymp::ActivateData { caster: u64::MAX, target: u64::MAX, entry: Some(skymp::ENTRY_ENTER), ..Default::default() },
             ..Default::default()
         });
-        assert_eq!(postcard::to_allocvec(&report).map(|b| b.len()), Ok(25));
-        assert_eq!(Message::max_len(report.wire_id()), Some(64));
+        assert_eq!(postcard::to_allocvec(&report).map(|b| b.len()), Ok(26));
+        assert_eq!(Message::max_len(report.wire_id()), Some(3 * KIB));
         // a barter's hold at its widest: the merchant's ten-byte varint and
-        // its presence byte in place of the entry's
+        // its presence byte in place of the entry's, and the absent
+        // contents' presence byte
         let hold = Message::Activate(skymp::Activate {
             data: skymp::ActivateData { caster: u64::MAX, target: u64::MAX, merchant: Some(u64::MAX), ..Default::default() },
             ..Default::default()
         });
-        assert_eq!(postcard::to_allocvec(&hold).map(|b| b.len()), Ok(34));
+        assert_eq!(postcard::to_allocvec(&hold).map(|b| b.len()), Ok(35));
+        // since SCHEMA_VERSION 90 a container's contents at their cap: a
+        // presence byte, a two-byte length and 255 entries of a five-byte
+        // item and a five-byte count, beside every other field at its widest
+        let full = Message::Activate(skymp::Activate {
+            data: skymp::ActivateData {
+                caster: u64::MAX,
+                target: u64::MAX,
+                is_second_activation: true,
+                entry: Some(u8::MAX),
+                merchant: Some(u64::MAX),
+                contents: (0..cap::SCRIPT_CALL_LANDED).map(|_| ItemDelta { item: FormId(u32::MAX), count: i32::MIN }).collect::<alloc::vec::Vec<_>>().try_into().ok(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert!(matches!(&full, Message::Activate(a) if a.data.contents.as_ref().map(|c| c.len()) == Some(cap::SCRIPT_CALL_LANDED)));
+        assert_eq!(postcard::to_allocvec(&full).map(|b| b.len()), Ok(2588));
+        assert!(2588 <= Message::max_len(full.wire_id()).unwrap_or(0));
         // an absent entry, an absent inventory and an absent script event
         // with its absent name cost their presence bytes alone
         let plain = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, ..Default::default() });

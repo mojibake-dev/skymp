@@ -615,6 +615,13 @@ wire_struct! {
         /// every other activation and on the barter's close, which is the
         /// plain second activation of the container.
         pub merchant: Option<u64>,
+        /// Since SCHEMA_VERSION 90: the opener's engine's contents of a
+        /// container (`target`, a CONT reference of the shared load order),
+        /// sent on its first activation, each base once with its count
+        /// summed, above zero; absent on a second activation, on an entry, on
+        /// a barter's hold, and for a reference that is no container (a
+        /// body's included).
+        pub contents: Option<Vec<ItemDelta, { cap::SCRIPT_CALL_LANDED }>>,
     }
 }
 
@@ -654,6 +661,16 @@ wire_struct! {
     /// a caster other than 0x14, or naming 0, or a merchant or target of
     /// 0xff000000 and up); the server logs `E_BARTER_REACH`,
     /// `E_BARTER_NOT_MERCHANT` and `E_CONTAINER_BUSY` by name.
+    ///
+    /// Since SCHEMA_VERSION 90 a first activation of a container carries the
+    /// opener's engine's contents of it (`contents`, R2, ADR-063: the opener
+    /// owns the container), which the server takes as the container's record
+    /// when it holds none, since it never rolls a container's contents
+    /// itself; a container with a record ignores them. Reason codes:
+    /// `E_VAL_RANGE` (contents beside an entry, a merchant or a second
+    /// activation; a target of 0 or of 0xff000000 and up; an item of 0 or
+    /// of 0xff000000 and up; a negative count; a base named twice),
+    /// `E_VAL_ZERO_DELTA` (a count of 0).
     pub struct Activate {
         /// `"t": 6`.
         #[serde(default)]

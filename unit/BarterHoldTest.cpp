@@ -224,18 +224,17 @@ void ResetPass(PartOne& p, Networking::UserId user, uint32_t epoch)
 bool SentTo(PartOne& p, Networking::UserId user, MsgType type)
 {
   return std::any_of(
-    p.Messages().begin(), p.Messages().end(), [&](PartOne::Message& m) {
-      return m.userId == user && m.j["t"] == type;
-    });
+    p.Messages().begin(), p.Messages().end(),
+    [&](PartOne::Message& m) { return m.userId == user && m.j["t"] == type; });
 }
 
 bool PropertySent(PartOne& p, MpObjectReference& ref, const char* name)
 {
-  return std::any_of(
-    p.Messages().begin(), p.Messages().end(), [&](PartOne::Message& m) {
-      return m.j["t"] == MsgType::UpdateProperty &&
-        m.j["idx"] == ref.GetIdx() && m.j["propName"] == name;
-    });
+  return std::any_of(p.Messages().begin(), p.Messages().end(),
+                     [&](PartOne::Message& m) {
+                       return m.j["t"] == MsgType::UpdateProperty &&
+                         m.j["idx"] == ref.GetIdx() && m.j["propName"] == name;
+                     });
 }
 
 // the property `name` of `ref` as `user` heard it last, empty for none
@@ -269,7 +268,8 @@ float Reach(PartOne& p, MpObjectReference& ref)
   const auto bounds = espm::GetObjectBounds(
     browser.LookupById(ref.GetBaseId()).rec, p.worldState.GetEspmCache());
   REQUIRE(bounds.has_value());
-  return skymp::rules::activation_within_reach(0.f, espm::BoundsRadius(*bounds))
+  return skymp::rules::activation_within_reach(0.f,
+                                               espm::BoundsRadius(*bounds))
     .bound;
 }
 }

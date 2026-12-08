@@ -135,3 +135,45 @@ test('a copy this client spawned Keyframed is still set Dynamic at the take-over
   s.flip(propOf(SPAWNED, undefined, false), refr, true, false, NOW);
   assert.deepEqual(sets, [[DYNAMIC, true]]);
 });
+
+// the engine's own grab state as readHolds reads it once an update (Game.getPlayerGrabbedRef): a reference held, or none
+const withGrab = (s: any, held: number) => {
+  s.sp = new Proxy(
+    {
+      Game: { getPlayerGrabbedRef: () => (held ? { getFormID: () => held } : null) },
+      Actor: { from: () => null },
+    },
+    { get: (t, k) => (k in t ? (t as any)[k] : anything) },
+  );
+  s.claim = () => {};
+};
+
+// a racked weapon tracked in place, its motion its engine's own
+const trackedRacked = (s: any) => {
+  const prop = propOf(RACKED, undefined, false);
+  prop.engineMotion = true;
+  s.props.set(prop.refr, prop);
+  s.byLocal.set(prop.localId, prop.refr);
+  return prop;
+};
+
+test("a grab the engine refuses on a racked weapon (no held reference) never wakes it", () => {
+  const sets: Array<[number, boolean]> = [];
+  const refr = referenceOf(sets);
+  const s = service(refr);
+  trackedRacked(s);
+  withGrab(s, 0);
+  s.readHolds(NOW);
+  assert.deepEqual(sets, []);
+});
+
+test("a body the engine's own grab holds is woken for the hand", () => {
+  const sets: Array<[number, boolean]> = [];
+  const refr = referenceOf(sets);
+  const s = service(refr);
+  const prop = trackedRacked(s);
+  withGrab(s, RACKED);
+  s.readHolds(NOW);
+  assert.equal(prop.held, true);
+  assert.deepEqual(sets, [[DYNAMIC, true]]);
+});

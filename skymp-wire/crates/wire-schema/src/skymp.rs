@@ -3389,6 +3389,19 @@ wire_struct! {
     /// `E_VAL_RANGE` (hex of odd length or not lowercase, a frame whose size
     /// value is not the engine's width code or does not match the bytes, an
     /// empty data).
+    ///
+    /// One-time work (ADR-097 decision 2, since SCHEMA_VERSION 93): a
+    /// record read at the end of a player's visit, when a stack of that visit
+    /// taught that player something it keeps (Game.TeachWord, Actor.AddSpell
+    /// or Actor.AddShout on that player), names the player in `made_for` and
+    /// carries in `pre` the values the fields the visit changed held when its
+    /// walk-up arrived. R2 with a consistency check: the server takes
+    /// `made_for` when it names the owner's own player, or a player whose act
+    /// on the object it relayed to the owner within the joined scope's
+    /// window, and records the record as the world's otherwise. Reason codes
+    /// beside the record's: `E_VAL_RANGE` (`made_for` without `pre` or the
+    /// other way round, `made_for` below 0xff000000, an image's shape as
+    /// [`ScriptImage`] holds it).
     pub struct ScriptState {
         /// `"t": 76`.
         #[serde(default)]
@@ -3407,6 +3420,15 @@ wire_struct! {
         /// The reference's animation graph state as the owner's engine saved
         /// it, lowercase hex of the engine's frame; absent when it gave none.
         pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
+        /// The player whose visit this record closes, when a stack of that
+        /// visit taught that player something it keeps (ADR-097 decision 2):
+        /// the player's server id, 0xff000000 and up; absent for a record
+        /// that is the world's. Present exactly when `pre` is.
+        pub made_for: Option<u32>,
+        /// The visit's pre-image: the values the fields the visit changed
+        /// held when its walk-up arrived, as the owner's own visit record
+        /// read them; present exactly when `made_for` is.
+        pub pre: Option<ScriptImage>,
     }
 }
 
@@ -3471,6 +3493,16 @@ wire_struct! {
     /// it only as the grant's new owner. Absent when none is kept. Reason
     /// codes beside the record's: ScriptState's `graph` shape
     /// (`E_VAL_RANGE`).
+    ///
+    /// One-time work (ADR-097 decision 2, since SCHEMA_VERSION 93): `pre`,
+    /// `made` and `done_for`, the object's one-time record as the server
+    /// keeps it from its owners' marked records, so a new owner applies a
+    /// player's image before that player's stack runs: the pre-image for a
+    /// player outside `done_for`, the made image for one in it. Absent when
+    /// none is kept. Reason codes beside the record's: `E_VAL_RANGE` (the
+    /// three not all present or all absent, a player in `done_for` below
+    /// 0xff000000 or named twice, an image's shape as [`ScriptImage`] holds
+    /// it).
     pub struct ScriptStateApply {
         /// `"t": 77`.
         #[serde(default)]
@@ -3492,6 +3524,61 @@ wire_struct! {
         /// from its owner's records, lowercase hex of the engine's frame;
         /// absent when none is kept.
         pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
+        /// The per-player fields' values before the first visit that marked
+        /// them (ADR-097 decision 2), the image a player outside `done_for`
+        /// gets; present exactly when `made` and `done_for` are.
+        pub pre: Option<ScriptImage>,
+        /// The same fields' values as the latest marked record left them,
+        /// the image a player in `done_for` gets.
+        pub made: Option<ScriptImage>,
+        /// The players whose visits marked the object, each once, each a
+        /// player's server id (0xff000000 and up).
+        pub done_for: Option<Vec<u32, { cap::DONE_FOR }>>,
+    }
+}
+
+wire_struct! {
+    /// One variable of a per-player image (ADR-097 decision 2): its place in
+    /// its script's record (positional and parent-first, as
+    /// [`ScriptObjectState`]'s `vars`) and its value in the image, a record's
+    /// variable's shape.
+    pub struct ScriptImageVar {
+        /// The variable's index in the script's record; below SCRIPT_VARS.
+        pub at: u16,
+        /// The value.
+        pub v: ScriptVar,
+    }
+}
+
+wire_struct! {
+    /// One attached script's fields in a per-player image: its type (the
+    /// record's exact name), its state when the image sets one, and the
+    /// variables it sets, each index once.
+    pub struct ScriptImageScript {
+        /// The script type; never empty, no NUL.
+        #[serde(rename = "type")]
+        pub cls: String<{ cap::PAPYRUS_NAME }>,
+        /// The state; "" for the empty state; absent when the image leaves
+        /// the state alone; no NUL.
+        pub state: Option<String<{ cap::PAPYRUS_NAME }>>,
+        /// The variables the image sets.
+        pub vars: Vec<ScriptImageVar, { cap::SCRIPT_VARS }>,
+    }
+}
+
+wire_struct! {
+    /// A per-player image of a world object (ADR-097 decision 2): the fields
+    /// a teaching visit changed, the scripts' states and variables, and the
+    /// object's own on and off when the visit changed it. ScriptState's `pre`
+    /// and ScriptStateApply's `pre` and `made` carry it. Each script type
+    /// once (the scripts' count holds at decode); the byte caps of the two
+    /// messages bound the whole.
+    pub struct ScriptImage {
+        /// The scripts the image sets fields of.
+        pub scripts: Vec<ScriptImageScript, { cap::SCRIPT_OBJECTS }>,
+        /// The object's own disabled flag in the image; absent when the
+        /// visit left it alone.
+        pub disabled: Option<bool>,
     }
 }
 

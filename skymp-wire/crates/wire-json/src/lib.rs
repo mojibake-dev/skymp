@@ -833,6 +833,56 @@ mod tests {
         assert_eq!(edited(&[("speaker", None)]), Err(Reject::Range));
     }
 
+    /// ADR-097 decision 2: a visit's record and the serve of a one-time
+    /// record. 76-ScriptState-4 is the Sanctum's wall 0x709d2 (461266) at
+    /// the end of a guest's teaching visit, its player 0xff000f7b and the
+    /// pre-image of the fields the visit changed (the word script back to its
+    /// empty state, the listener to listening, the trigger on);
+    /// 77-ScriptStateApply-5 is its serve with both images and the player
+    /// done. Records and serves without them (76-0 to 3, 77-0 to 4) render
+    /// none of the keys.
+    #[test]
+    fn a_visits_mark_and_the_one_time_serve_validate_and_render_only_when_present() {
+        use wire_validate::{validate, validate_server, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let state = read("76-ScriptState-4.json");
+        let m = recognize(&state).unwrap_or_else(|e| panic!("76-ScriptState-4.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("madeFor"), Some(&Value::from(0xff00_0f7bu32)));
+        let apply = read("77-ScriptStateApply-5.json");
+        let served = recognize(&apply).unwrap_or_else(|e| panic!("77-ScriptStateApply-5.json: {e}"));
+        assert_eq!(validate_server(&served), Ok(()));
+        for n in 0..=4 {
+            let names = if n < 4 { vec![format!("76-ScriptState-{n}.json"), format!("77-ScriptStateApply-{n}.json")] } else { vec![format!("77-ScriptStateApply-{n}.json")] };
+            for name in names {
+                let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+                for key in ["\"madeFor\"", "\"pre\"", "\"made\"", "\"doneFor\""] {
+                    assert!(!text.contains(key), "{name}: a record of the world's names no {key}");
+                }
+            }
+        }
+        // the fixtures with a key edited: Some sets it, None removes it
+        let edited = |text: &str, key: &str, value: Option<Value>| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(text).unwrap_or_default();
+            match value {
+                Some(value) => o.insert(key.to_owned(), value),
+                None => o.remove(key),
+            };
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate_server(&m)
+        };
+        // a player and its pre-image travel together
+        assert_eq!(edited(&state, "pre", None), Err(Reject::Range));
+        assert_eq!(edited(&state, "madeFor", None), Err(Reject::Range));
+        // a seat's own player is no server id
+        assert_eq!(edited(&state, "madeFor", Some(Value::from(0x14u32))), Err(Reject::Range));
+        // the serve's three travel together, each player once
+        assert_eq!(edited(&apply, "made", None), Err(Reject::Range));
+        assert_eq!(edited(&apply, "doneFor", Some(serde_json::json!([0xff00_0f7bu32, 0xff00_0f7bu32]))), Err(Reject::Range));
+    }
+
     /// ADR-073 step 3 (decision 12): an owner's engine write.
     /// 64-LockReport-2 is a host's report that its engine locked Alvor and
     /// Sigrid's house, the interior door 0x133fb (78843), whose XLOC holds the

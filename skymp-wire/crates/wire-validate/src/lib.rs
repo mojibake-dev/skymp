@@ -2494,21 +2494,52 @@ fn check_script_objects(form_id: u32, scripts: &[skymp::ScriptObjectState]) -> R
     Ok(())
 }
 
+/// A per-player image (ADR-097 decision 2): each script typed, its
+/// type holding no NUL and named once, a state holding no NUL, each variable
+/// at an index below SCRIPT_VARS, each index once in its script, and every
+/// value a record's variable ([`check_script_var`]). Which fields an image
+/// names is the owner's word (R2); nothing here reads them against a record.
+fn check_script_image(image: &skymp::ScriptImage) -> Result<(), Reject> {
+    for (n, script) in image.scripts.iter().enumerate() {
+        let twice = image.scripts.iter().take(n).any(|s| s.cls.as_str() == script.cls.as_str());
+        if script.cls.is_empty() || has_nul(&script.cls) || script.state.as_deref().is_some_and(has_nul) || twice {
+            return Err(Reject::Range);
+        }
+        for (i, var) in script.vars.iter().enumerate() {
+            let at_twice = script.vars.iter().take(i).any(|w| w.at == var.at);
+            if usize::from(var.at) >= wire_schema::cap::SCRIPT_VARS || at_twice {
+                return Err(Reject::Range);
+            }
+            check_script_var(&var.v)?;
+        }
+    }
+    Ok(())
+}
+
 /// An owner's script record (ADR-068 rung 3): every float finite, then
 /// the shape [`check_script_objects`] holds, and its graph state's frame
-/// ([`check_graph_state`]).
+/// ([`check_graph_state`]); since SCHEMA_VERSION 93 a marked record's
+/// player, a player's server id, with its pre-image, both or neither
+/// ([`check_script_image`]).
 fn check_script_state(m: &skymp::ScriptState) -> Result<(), Reject> {
     if !all_finite(m) {
         return Err(Reject::NonFinite);
     }
     check_script_objects(m.form_id, m.scripts.as_slice())?;
-    check_graph_state(m.graph.as_deref())
+    check_graph_state(m.graph.as_deref())?;
+    match (m.made_for, m.pre.as_ref()) {
+        (None, None) => Ok(()),
+        (Some(player), Some(pre)) if player >= PLAYER_FORMS => check_script_image(pre),
+        _ => Err(Reject::Range),
+    }
 }
 
 /// The server's serve of a script record (ADR-068 rung 3): the
 /// record's shape, since SCHEMA_VERSION 40 its graph variables'
 /// ([`check_graph_vars`]) and its graph state's frame
-/// ([`check_graph_state`]); the transport refuses it from a client by
+/// ([`check_graph_state`]), since SCHEMA_VERSION 93 its one-time record,
+/// the two images and the players done all present or all absent, each
+/// player a server id named once; the transport refuses it from a client by
 /// direction.
 fn check_script_state_apply(m: &skymp::ScriptStateApply) -> Result<(), Reject> {
     if !all_finite(m) {
@@ -2516,7 +2547,20 @@ fn check_script_state_apply(m: &skymp::ScriptStateApply) -> Result<(), Reject> {
     }
     check_script_objects(m.form_id, m.scripts.as_slice())?;
     check_graph_vars(m.graph_vars.as_deref().unwrap_or_default())?;
-    check_graph_state(m.graph.as_deref())
+    check_graph_state(m.graph.as_deref())?;
+    match (m.pre.as_ref(), m.made.as_ref(), m.done_for.as_deref()) {
+        (None, None, None) => Ok(()),
+        (Some(pre), Some(made), Some(done)) => {
+            for (n, player) in done.iter().enumerate() {
+                if *player < PLAYER_FORMS || done.iter().take(n).any(|p| p == player) {
+                    return Err(Reject::Range);
+                }
+            }
+            check_script_image(pre)?;
+            check_script_image(made)
+        }
+        _ => Err(Reject::Range),
+    }
 }
 
 /// A record's graph state:
@@ -6722,7 +6766,7 @@ mod script_state_tests {
     use super::*;
     use proptest::prelude::*;
     use wire_schema::cap;
-    use wire_schema::skymp::{ScriptHandle, ScriptObjectState, ScriptState, ScriptStateApply, ScriptValue, ScriptVar};
+    use wire_schema::skymp::{ScriptHandle, ScriptImage, ScriptImageScript, ScriptImageVar, ScriptObjectState, ScriptState, ScriptStateApply, ScriptValue, ScriptVar};
 
     // ADR-068 rung 3: Bleak Falls Temple's pillar 0xaa8cb, its
     // defaultPuzzlePillarScript in its turned state (the census's five
@@ -6780,6 +6824,91 @@ mod script_state_tests {
             ScriptVar { f: Some(1.5), ..var(4) },
         ];
         assert_eq!(validate_server(&record(PILLAR, vec![script(every)])), Ok(()));
+    }
+
+    // ADR-097 decision 2: the Sanctum's wall 0x709d2 at a visit's end, its
+    // word script back from "done" with its learned flag (variable 3 here)
+    // false in the pre-image, its trigger on before the visit
+    const WALL: u32 = 0x709d2;
+    const ARIADNE: u32 = 0xff00_0f7b;
+
+    fn image(cls: &str, state: Option<&str>, vars: Vec<(u16, ScriptVar)>, disabled: Option<bool>) -> ScriptImage {
+        let script = ScriptImageScript {
+            cls: cls.try_into().unwrap_or_default(),
+            state: state.map(|s| s.try_into().unwrap_or_default()),
+            vars: vars.into_iter().map(|(at, v)| ScriptImageVar { at, v }).collect::<Vec<_>>().try_into().unwrap_or_default(),
+        };
+        ScriptImage { scripts: vec![script].try_into().unwrap_or_default(), disabled }
+    }
+
+    fn wall_pre() -> ScriptImage {
+        image("WordWallTriggerScript", Some(""), vec![(3, ScriptVar { b: Some(false), ..var(5) })], Some(false))
+    }
+
+    fn marked(made_for: Option<u32>, pre: Option<ScriptImage>) -> Message {
+        Message::ScriptState(ScriptState { form_id: WALL, made_for, pre, ..match record(WALL, vec![script(pillar_vars())]) {
+            Message::ScriptState(m) => m,
+            _ => ScriptState::default(),
+        } })
+    }
+
+    #[test]
+    fn a_visits_record_names_its_player_with_the_pre_image_or_neither() {
+        assert_eq!(validate_server(&marked(Some(ARIADNE), Some(wall_pre()))), Ok(()));
+        assert_eq!(validate_server(&marked(None, None)), Ok(()));
+        // one without the other
+        assert_eq!(validate_server(&marked(Some(ARIADNE), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&marked(None, Some(wall_pre()))), Err(Reject::Range));
+        // a player is a server id: a seat's own 0x14 or a game-file form is none
+        assert_eq!(validate_server(&marked(Some(0x14), Some(wall_pre()))), Err(Reject::Range));
+        assert_eq!(validate_server(&marked(Some(0xfeff_ffff), Some(wall_pre()))), Err(Reject::Range));
+        // an image of no field is an image
+        assert_eq!(validate_server(&marked(Some(ARIADNE), Some(ScriptImage::default()))), Ok(()));
+    }
+
+    #[test]
+    fn an_images_scripts_are_typed_once_and_its_variables_placed_once_with_a_records_values() {
+        let refused = |img: ScriptImage| validate_server(&marked(Some(ARIADNE), Some(img)));
+        let flag = || ScriptVar { b: Some(false), ..var(5) };
+        assert_eq!(refused(image("", None, vec![], None)), Err(Reject::Range));
+        assert_eq!(refused(image("Word\0Wall", None, vec![], None)), Err(Reject::Range));
+        assert_eq!(refused(image("WordWallTriggerScript", Some("do\0ne"), vec![], None)), Err(Reject::Range));
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(512, flag())], None)), Err(Reject::Range));
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(3, flag()), (3, flag())], None)), Err(Reject::Range));
+        // a value that is not its kind's
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(3, ScriptVar { i: Some(1), ..var(5) })], None)), Err(Reject::Range));
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(3, ScriptVar { f: Some(f32::NAN), ..var(4) })], None)), Err(Reject::NonFinite));
+        // the type twice
+        let mut twice = wall_pre();
+        let again = twice.scripts.first().cloned().unwrap_or_default();
+        let _ = twice.scripts.push(again);
+        assert_eq!(refused(twice), Err(Reject::Range));
+        // the last index and the state left alone are a shape
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(511, flag())], Some(true))), Ok(()));
+    }
+
+    #[test]
+    fn a_serve_carries_both_images_and_the_players_done_or_none_of_them() {
+        let serve = |pre: Option<ScriptImage>, made: Option<ScriptImage>, done: Option<Vec<u32>>| {
+            Message::ScriptStateApply(ScriptStateApply {
+                form_id: WALL,
+                fnv1a: 1,
+                seq: 2,
+                scripts: vec![script(pillar_vars())].try_into().unwrap_or_default(),
+                pre,
+                made,
+                done_for: done.map(|d| d.try_into().unwrap_or_default()),
+                ..Default::default()
+            })
+        };
+        let made = || image("WordWallTriggerScript", Some("done"), vec![(3, ScriptVar { b: Some(true), ..var(5) })], Some(true));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![ARIADNE]))), Ok(()));
+        assert_eq!(validate_server(&serve(None, None, None)), Ok(()));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), None, Some(vec![ARIADNE]))), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![ARIADNE, ARIADNE]))), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![0x14]))), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(image("", None, vec![], None)), Some(made()), Some(vec![ARIADNE]))), Err(Reject::Range));
     }
 
     #[test]
@@ -7092,6 +7221,30 @@ mod script_state_tests {
             prop_assert_eq!(validate_server(&m), want);
             let mut g = ClientGuard::default();
             let _ = validate(&m, &mut g, now);
+        }
+
+        // any player, any index and any value in a visit's pre-image: a
+        // verdict, never a panic, and the image's rules
+        #[test]
+        fn marked_records_never_panic_and_judge_their_images(
+            made_for in any::<u32>(), at in any::<u16>(), scalar in value_strategy(), state_code in proptest::option::of(0u8..3),
+        ) {
+            let v = value_of(scalar);
+            let as_var = ScriptVar { k: v.k, i: v.i, f: v.f, b: v.b, s: v.s, o: v.o, ..Default::default() };
+            let img = image("WordWallTriggerScript", None, vec![(at, as_var)], None);
+            let img = ScriptImage {
+                scripts: img.scripts.into_iter().map(|s| ScriptImageScript { state: state_code.map(|c| name_of(c, "done")), ..s.clone() }).collect::<Vec<_>>().try_into().unwrap_or_default(),
+                ..img
+            };
+            let m = marked(Some(made_for), Some(img));
+            let ok = made_for >= 0xff00_0000 && usize::from(at) < cap::SCRIPT_VARS && payload_ok(scalar) && state_code != Some(2);
+            let got = validate_server(&m);
+            if ok {
+                prop_assert_eq!(got, Ok(()));
+            } else {
+                prop_assert!(got.is_err());
+            }
+            let _ = validate(&m, &mut ClientGuard::default(), 0);
         }
     }
 }

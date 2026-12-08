@@ -423,8 +423,15 @@ use bounded::{String, Vec};
 /// the host of the reference's cell relays the line its engine voiced to
 /// every other game that has the cell loaded (ADR-063). A 91 peer would
 /// misread every ActorSpeech.
+/// 93: ScriptState's optional `madeFor` and `pre` and ScriptStateApply's
+/// optional `pre`, `made` and `doneFor` (ADR-097 decision 2): a world
+/// object's one-time work is the player's whose visit taught that player
+/// something it keeps; the owner's record at the visit's end names the player
+/// and the fields' values before the visit, and the server's serve carries
+/// the two images and the players done. A 92 peer would misread every
+/// ScriptState and ScriptStateApply.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 92;
+pub const SCHEMA_VERSION: u16 = 93;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -594,6 +601,11 @@ pub mod cap {
     /// Elements of one array variable: the VM's own bound (CommonLibSSE-NG
     /// include/RE/A/Array.h:69, MAX_SIZE 128).
     pub const SCRIPT_ARRAY: usize = 128;
+    /// Players one world object's one-time record names (ADR-097 decision
+    /// 2, ScriptStateApply's `done_for`): the players whose visits marked
+    /// it, each once. UNMEASURED: the transport's default holds 128 players
+    /// at once; the server stops adding past it and says so.
+    pub const DONE_FOR: usize = 256;
     /// Behavior graph variables one ScriptStateApply serves for its
     /// reference: the server keeps at most this
     /// many per reference, a new name past them replacing the oldest; the
@@ -1205,9 +1217,11 @@ const TABLE: [Row; 99] = [
     // a reference's script record (ADR-068 rung 3): under the 256 KiB
     // the transport takes from a client, with room over the 160 KiB answer
     // the owner's native refuses past (its JSON, which postcard spells
-    // shorter); the apply adds the sequence and the view
-    row("ScriptState", 76, 192 * KIB, C2S),
-    row("ScriptStateApply", 77, 256 * KIB, S2C),
+    // shorter); since SCHEMA_VERSION 93 a visit's pre-image beside it, which
+    // the owner sends only within 48 KiB of JSON (ADR-097 decision 2); the
+    // apply adds the sequence, the view and the two images
+    row("ScriptState", 76, 248 * KIB, C2S),
+    row("ScriptStateApply", 77, 384 * KIB, S2C),
     // a reference, a stage byte, two flags, the ref state's two words and
     // the object's sequence (ADR-068 rung 4; 16 bytes at the
     // longest, pinned by wire_id_matches_postcard_variant_index)
@@ -1695,6 +1709,43 @@ mod tests {
         });
         let served = postcard::to_allocvec(&apply).unwrap_or_default();
         assert!(served.len() > bytes.len() && served.len() <= 256 * KIB, "{}", served.len());
+        // since SCHEMA_VERSION 93 a visit's record with its pre-image at the
+        // owner's 48 KiB of JSON, and the serve with both images at it
+        let pre = image_at_the_owners_budget();
+        assert_eq!(pre.scripts.len(), cap::SCRIPT_OBJECTS);
+        let marked = match state {
+            Message::ScriptState(m) => Message::ScriptState(skymp::ScriptState { made_for: Some(u32::MAX), pre: Some(pre.clone()), ..m }),
+            other => other,
+        };
+        let marked_bytes = postcard::to_allocvec(&marked).unwrap_or_default();
+        assert!(marked_bytes.len() > bytes.len() + 48 * KIB && marked_bytes.len() <= 248 * KIB, "{}", marked_bytes.len());
+        let done_for = (0..cap::DONE_FOR).map(|_| u32::MAX).collect::<alloc::vec::Vec<_>>().try_into().ok();
+        let served_marked = match apply {
+            Message::ScriptStateApply(m) => Message::ScriptStateApply(skymp::ScriptStateApply { pre: Some(pre.clone()), made: Some(pre), done_for, ..m }),
+            other => other,
+        };
+        let served_marked_bytes = postcard::to_allocvec(&served_marked).unwrap_or_default();
+        assert!(served_marked_bytes.len() > served.len() + 96 * KIB && served_marked_bytes.len() <= 384 * KIB, "{}", served_marked_bytes.len());
+    }
+
+    /// A per-player image at the owner's budget (48 KiB of JSON, ADR-097
+    /// decision 2): sixteen scripts, each named at its cap and holding three
+    /// string variables at SCRIPT_STRING, each placed at a two-byte varint.
+    fn image_at_the_owners_budget() -> skymp::ScriptImage {
+        let name = || -> String<{ cap::PAPYRUS_NAME }> { "x".repeat(cap::PAPYRUS_NAME).try_into().unwrap_or_default() };
+        let var = |at: u16| skymp::ScriptImageVar {
+            at,
+            v: skymp::ScriptVar { k: 2, s: Some("x".repeat(cap::SCRIPT_STRING).try_into().unwrap_or_default()), ..Default::default() },
+        };
+        let script = || skymp::ScriptImageScript {
+            cls: name(),
+            state: Some(name()),
+            vars: (509..512).map(var).collect::<alloc::vec::Vec<_>>().try_into().unwrap_or_default(),
+        };
+        skymp::ScriptImage {
+            scripts: (0..cap::SCRIPT_OBJECTS).map(|_| script()).collect::<alloc::vec::Vec<_>>().try_into().unwrap_or_default(),
+            disabled: Some(true),
+        }
     }
 
     /// A ScriptVariables at its caps (ADR-068 rung 5): 256 watched

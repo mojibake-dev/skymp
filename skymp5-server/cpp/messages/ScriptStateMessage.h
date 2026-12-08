@@ -38,7 +38,9 @@ struct ScriptStateMessage : public MessageBase<ScriptStateMessage>
       .Serialize("formId", formId)
       .Serialize("fnv1a", fnv1a)
       .Serialize("scripts", scripts)
-      .Serialize("graph", graph);
+      .Serialize("graph", graph)
+      .Serialize("madeFor", madeFor)
+      .Serialize("pre", pre);
   }
 
   uint32_t epoch = 0;  // the cell's host epoch the owner holds
@@ -49,4 +51,9 @@ struct ScriptStateMessage : public MessageBase<ScriptStateMessage>
   // (lowercase hex of the engine's frame, at most 16384 characters); absent
   // when it gave none
   std::optional<std::string> graph;
+  // since wire schema 93 (ADR-097 decision 2): the player whose teaching
+  // visit this record closes, its server id, with the visit's pre-image, the
+  // values the fields the visit changed held at its walk-up; both or neither
+  std::optional<uint32_t> madeFor;
+  std::optional<ScriptStateImage> pre;
 };

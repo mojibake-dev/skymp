@@ -184,6 +184,9 @@ public:
   // file, resolved here), 0 for a faction that names none or no FACT; read
   // once per faction
   uint32_t MerchantContainerOf(uint32_t faction);
+  // whether a vendor faction of the load order names `container` its
+  // merchant container (every FACT's VENC, read once)
+  bool IsMerchantContainer(uint32_t container);
   // the merchants each container travels with: noted as a merchant actor
   // meets a game (MpObjectReference::Subscribe), so the container's own
   // grid pass finds the games that see one of its merchants

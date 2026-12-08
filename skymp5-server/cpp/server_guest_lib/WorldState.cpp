@@ -68,6 +68,8 @@ struct WorldState::Impl
   std::unordered_map<uint32_t, uint32_t> merchantContainerOfFaction;
   // the merchants noted for each merchant container
   std::unordered_map<uint32_t, std::set<uint32_t>> merchantsOfContainer;
+  // every merchant container a vendor faction of the load order names
+  std::optional<std::set<uint32_t>> merchantContainers;
   bool chunkLoadingInProgress = false;
   bool formLoadingInProgress = false;
   std::vector<RelootTimeForTypesEntry> relootTimeForTypes;
@@ -1035,6 +1037,38 @@ uint32_t WorldState::MerchantContainerOf(uint32_t faction)
   }
   pImpl->merchantContainerOfFaction[faction] = container;
   return container;
+}
+
+bool WorldState::IsMerchantContainer(uint32_t container)
+{
+  if (!HasEspm()) {
+    return false;
+  }
+  if (!pImpl->merchantContainers) {
+    auto& containers = pImpl->merchantContainers.emplace();
+    auto& browser = GetEspm().GetBrowser();
+    const auto byFile = browser.GetRecordsByType("FACT");
+    for (size_t i = 0; i < byFile.size(); ++i) {
+      const auto* mapping = browser.GetCombMapping(i);
+      if (!mapping || !byFile[i]) {
+        continue;
+      }
+      for (const auto* rec : *byFile[i]) {
+        const auto* fact = espm::Convert<espm::FACT>(rec);
+        if (!fact) {
+          continue;
+        }
+        const uint32_t venc = fact->GetData(GetEspmCache()).merchantContainer;
+        if (venc != 0) {
+          containers.insert(espm::utils::GetMappedId(venc, *mapping));
+        }
+      }
+    }
+    spdlog::info("[verb:barter] {} merchant container(s) read from the load "
+                 "order's FACT records",
+                 containers.size());
+  }
+  return pImpl->merchantContainers->count(container) != 0;
 }
 
 void WorldState::NoteMerchantContainers(

@@ -785,6 +785,39 @@ TEST_CASE("A take from a merchant's far chest with no barter's hold is "
   LeaveInn(p, 0, kInnPlayer);
 }
 
+TEST_CASE("The cell's host's reset of a merchant chest nobody holds records "
+          "its contents once a day",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 4.5f);
+  const uint32_t epoch = Enter(p);
+  auto& chest = Ref(p, kChest);
+  REQUIRE(chest.GetContainerHolder() == nullptr);
+
+  LogCapture log;
+  Restock(p, 0, epoch, { { kArrows, 20 }, { kGold, 750 } });
+  INFO(log.Text());
+  REQUIRE(chest.GetInventory().entries.size() == 2);
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 750);
+  REQUIRE(RecordedDay(chest) == 4);
+
+  // the same day: the record stands
+  clock.Set(4.9f);
+  Restock(p, 0, epoch, { { kGold, 300 } });
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 750);
+  REQUIRE(RecordedDay(chest) == 4);
+
+  // the next day, at the same grant: a merchant's chest is judged by its day
+  clock.Set(5.1f);
+  Restock(p, 0, epoch, { { kGold, 300 } });
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 300);
+  REQUIRE(chest.GetInventory().GetItemCount(kArrows) == 0);
+  REQUIRE(RecordedDay(chest) == 5);
+
+  Leave(p);
+}
+
 // A restart: the save's loader keeps a game-file reference's record for its
 // later load, so the restock day is read from that record while the chest
 // stands unloaded, and the load attaches the chest with its contents and day

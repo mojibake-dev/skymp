@@ -344,9 +344,12 @@ public:
   // day of its last reset by its holder's engine; none while never
   // restocked
   std::optional<uint32_t> GetVendorResetDay() const;
-  // the holder's restock recorded: the container's contents set to
-  // `contents` exactly and its restock day to `day`, both sent to every
-  // game that watches it (inventory and vendorResetDay)
+  // ADR-063: a container's reset as its owner's engine reported it (the
+  // server never rolls one): its contents set to `contents` exactly, its
+  // wall-clock reloot dropped, and sent to every game that watches it
+  // (inventory); RecordRestock, a merchant's container's, also stamps its
+  // restock day `day` and sends it (vendorResetDay)
+  void RecordContents(const Inventory& contents);
   void RecordRestock(const Inventory& contents, uint32_t day);
   // a furniture's recorded user, or nullptr: set at a use's activation
   // (ProcessActivateNormal's FURN branch), cleared by its closing
@@ -422,11 +425,6 @@ public:
                    MpObjectReference* target = nullptr);
   void RemoveAllItems(MpObjectReference* target = nullptr);
   void RelootContainer();
-  // ADR-095 decision 4: the cell's reset of a container, rolled again by
-  // the server: the record emptied, its wall-clock reloot dropped, rolled
-  // from the base's lists (RelootContainer) and sent to every game that
-  // watches the container
-  void ResetContents();
   void RegisterProfileId(int32_t profileId);
   void RegisterPrivateIndexedProperty(
     const std::string& propertyName,

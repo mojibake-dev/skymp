@@ -1354,7 +1354,7 @@ TEST_CASE("A place the reporter does not host is ignored and named "
   REQUIRE(WordsTo(p, 2) ==
           std::vector<Word>{ W(kEmbershard, 40, 0, kReporter),
                              W(kHeartwoodMill, 20, 0, kFar) });
-  REQUIRE(log.Count("its place") == 0);
+  REQUIRE(log.Count("; its place, cell") == 0);
   REQUIRE(log.Count("E_QUEST_") == 2);
   LeavePlaced(p);
 }

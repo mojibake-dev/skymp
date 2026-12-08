@@ -235,6 +235,12 @@ test("The platform's hold switch refused or missing is said, and a missing one i
   const refused = seat({ hold: () => false });
   refused.state.markHold(TRIGGER);
   assert.deepEqual(refused.calls, [`hold ${TRIGGER.toString(16)} true`]);
+  assert.equal(refused.state.holdMarks.size, 0);
+  // a trigger marked once is not marked again
+  const marked = seat({});
+  marked.state.markHold(TRIGGER);
+  marked.state.markHold(TRIGGER);
+  assert.equal(marked.calls.length, 1);
   const missing = seat({ hold: () => { throw new Error("not a function"); } });
   missing.state.markHold(TRIGGER);
   missing.state.markHold(TRIGGER);
@@ -425,6 +431,8 @@ test("A new connection empties the book, the held stacks let through, and a trig
   assert.equal(s.state.ownTriggers.length, 0);
   s.state.onOwnTrigger(player, trigger, true);
   s.handlers["connectionAccepted"]({});
+  assert.ok(s.calls.includes(`hold ${TRIGGER.toString(16)} false`), "the platform's mark goes with the book");
+  assert.equal(s.state.holdMarks.size, 0);
   assert.equal(released, 1);
   assert.equal(s.state.applies.size, 0);
   assert.equal(s.state.ownTriggers.length, 0);

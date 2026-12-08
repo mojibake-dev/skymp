@@ -745,7 +745,9 @@ export class ScriptStateService extends ClientListener {
                 continue;
             }
             const start: StackStart = t.enter ? "walk-up" : "walk-out";
-            const held = this.oneTime.marked(t.object) && presserRule() && !this.holdMissing;
+            // the gate held it where this game marked the trigger and its
+            // presser rule runs (FridaHooks.cpp's hold sits in that rule)
+            const held = this.holdMarks.has(t.object) && presserRule();
             if (!held) {
                 this.oneTime.released(t.object, own, start, undefined, now);
                 this.noteDue(t.object, false, 0);
@@ -771,13 +773,15 @@ export class ScriptStateService extends ClientListener {
     // (setOneTimeHold); an older platform without the switch holds none, said
     // once, and its own player's events run as the engine's own
     private markHold(object: number): void {
-        if (this.holdMissing) {
+        if (this.holdMissing || this.holdMarks.has(object)) {
             return;
         }
         try {
             if (this.sp.setOneTimeHold(object, true) === false) {
                 logError(this, `one-time ${object.toString(16)}: setOneTimeHold refused it; this game's own player's events there run unheld`);
+                return;
             }
+            this.holdMarks.add(object);
         } catch (e) {
             this.holdMissing = true;
             logLab("verb:one-time", `setOneTimeHold unavailable on this platform (${e}); this game's own player's events run unheld`);
@@ -1102,6 +1106,10 @@ export class ScriptStateService extends ClientListener {
         this.held.clear();
         this.oneTime.clear();
         this.ownTriggers = [];
+        // the platform's marks go with the book: the new connection's serves
+        // mark their objects again
+        this.holdMarks.forEach((object) => this.sp.setOneTimeHold(object, false));
+        this.holdMarks.clear();
         this.applies.forEach((queue) => queue.forEach((a) => a.release()));
         this.applies.clear();
         this.views.clear();
@@ -2191,6 +2199,8 @@ export class ScriptStateService extends ClientListener {
     private readonly applies = new Map<number, OneTimeApply[]>();
     private ownTriggers: { object: number; enter: boolean }[] = [];
     private holdMissing = false;
+    // the triggers this game told the platform's gate to hold, as it took them
+    private readonly holdMarks = new Set<number>();
     private applyMissing = false;
     private sendEventMissing = false;
     private pendingMissing = false;

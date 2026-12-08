@@ -510,9 +510,11 @@ TEST_CASE("A player who walks out of a fired wall's trigger before it "
   GuestLeaves(p);
   WalkTo(p, 1, kGuestActor, kFarInTheSphere);
   GuestEnters(p);
+  // its own walk-out relayed, then the wall put back again behind the raised
+  // walk-out, and its walk-up
   REQUIRE(SentAboutTheWall(p, 0) ==
-          std::vector<std::string>{ "override", "leave ff000f7b",
-                                    "enter ff000f7b" });
+          std::vector<std::string>{ "leave ff000f7b", "override",
+                                    "leave ff000f7b", "enter ff000f7b" });
   Leave(p);
 }
 

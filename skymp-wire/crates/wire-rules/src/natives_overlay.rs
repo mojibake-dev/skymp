@@ -130,6 +130,11 @@ const CONSOLE_COMMAND: &str = "each command's own row: a command a calling scrip
 /// Its deleting condition.
 const CONSOLE_COMMAND_DELETES: &str = "when every console command a deployed script runs is judged by its own row, which the census of the deployed scripts' calls makes due by refusing a caller whose commands are unread";
 
+/// Cited by Intuitive Dragon Ride Control's settings, key mapping and display.
+const RIDE_SETTINGS: &str = "ADR-073 decision 5 (a)'s declared R3 set: Dragon Ride Control's settings, key mapping and display in this game's plugin (its script's MCM interface, initialization and display sections), the player's own configuration as an MCM's settings are, never sent";
+/// Cited by its ride commands that take a destination.
+const RIDE_DESTINATION: &str = "ADR-073 decision 6 (a mount is its rider's for the ride, ending at a dismount): a ride command drives the dragon the calling game's player rides, the rider's own ride run on its own game, and the reference it takes is the ride's destination, not its subject";
+
 /// Every overlay entry: the live table's sixty-one rows in its order (rung
 /// 5's fifty, the two scene starts, AddToMap's quest marker, then the Undead
 /// FX build's eight look rows of an actor), then the derived rows' decided
@@ -1308,5 +1313,189 @@ pub const OVERLAY: &[Entry] = &[
         live: false,
         note: &[],
         cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    // Intuitive Dragon Ride Control: its settings are the player's own
+    // configuration; a ride command's reference is its destination
+    Entry {
+        native: "_ts_DR_RideControlScript.InitializeData_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetINIVars_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetKeyMapping_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.UpdateDisplay_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetInitialAutoCombatMode_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDisplayFlyingMode_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDragonSpeeds_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetTargetReticleMode_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetReticleLockAnimationStyle_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetTDMLock_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetPrimaryTargetMode_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetMaxTargetDistance_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDistanceMultiplierSmall_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDistanceMultiplierLarge_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDistanceMultiplierExtraLarge_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetMaxTargetScanAngle_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetCameraLockInitiallyEnabled_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetIgnoredCameraPitch_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetBreathShoutList_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetBallShoutList_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDisplayMessages_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.DragonLandPlayerRiding_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.DragonTakeOffPlayerRiding_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.DragonHoverPlayerRiding_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.TriggerLand_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.StopFastTravel_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
     },
 ];

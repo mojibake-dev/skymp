@@ -811,6 +811,9 @@ pub enum Class {
 pub enum Cell {
     /// The kind.
     Kind(Kind),
+    /// Where the subject stands, where the rules' reading of a reference
+    /// argument as the subject is wrong (a destination is no subject).
+    Subject(Subject),
     /// The owner.
     Owner(Owner),
     /// The audience.
@@ -832,6 +835,7 @@ impl Cell {
     fn name(self) -> &'static str {
         match self {
             Cell::Kind(_) => "kind",
+            Cell::Subject(_) => "subject",
             Cell::Owner(_) => "owner",
             Cell::Audience(_) => "audience",
             Cell::Relay(_) => "relay",
@@ -846,6 +850,7 @@ impl Cell {
     fn holds(self, cells: &Cells) -> bool {
         match self {
             Cell::Kind(k) => cells.kind == k,
+            Cell::Subject(s) => cells.subject == s,
             Cell::Owner(o) => cells.owner == o,
             Cell::Audience(a) => cells.audience == a,
             Cell::Relay(r) => cells.relay == r,
@@ -859,6 +864,7 @@ impl Cell {
     fn set(self, cells: &mut Cells) {
         match self {
             Cell::Kind(k) => cells.kind = k,
+            Cell::Subject(s) => cells.subject = s,
             Cell::Owner(o) => cells.owner = o,
             Cell::Audience(a) => cells.audience = a,
             Cell::Relay(r) => cells.relay = r,
@@ -2162,15 +2168,15 @@ mod tests {
         // rules, and StorageUtil's four reads, RaceMenu's
         // preset save and its two tint cache switches, powerofthree's two
         // array reads, keyword write and crosshair, and Dylbill's console
-        // selection, clipboard, three array edits and two console commands
-        // are overlaid Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
+        // selection, clipboard, three array edits and two console commands,
+        // and Dragon Ride Control's 21 settings are overlaid Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
         // ModEvent's 6 of PexNatives.txt's, and UI's 14 of the dump's, that K5
         // read as State), and so are PapyrusUtil's (its array helpers 6 and
         // MiscUtil's scan by K1, JsonUtil's 74 and MiscUtil's 5 files by K2),
         // and so are MCM Helper's 5 writes, K3's, that K7 read as Everyone,
         // and DbSkseEvents' 6 registrations, K2's
         assert_eq!(kinds(&|r| r.derived.cells.kind), [1009, 411, 239, 22, 5]);
-        assert_eq!(kinds(&|r| r.cells.kind), [1028, 387, 241, 27, 3]);
+        assert_eq!(kinds(&|r| r.cells.kind), [1049, 366, 241, 27, 3]);
         let by_rule: Vec<(&str, usize)> = rule_counts(&g)
             .iter()
             .map(|(r, n, _)| (r.code(), *n))

@@ -8,8 +8,8 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import type * as SpellModule from "../src/sync/spell";
 
-// the game's own grants the login read found on a player: ten quest aliases' abilities, two perks' abilities (each
-// held twice), one script's
+// the game's own grants a player holds at a login: ten quest aliases' abilities, two perks' abilities (each held
+// twice), one script's
 const ALIAS = [0x04027332, 0x0403b563, 0x13000891, 0x13000892, 0x1a003e90, 0xfe014804, 0xfe014816, 0xfe014834,
   0x28347297, 0xfe01f805];
 const PERK = [0x0001711d, 0x0001711f];

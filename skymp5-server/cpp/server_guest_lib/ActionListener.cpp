@@ -6681,6 +6681,48 @@ bool WithinReferenceReach(MpActor& player, MpObjectReference& ref,
     .allowed;
 }
 
+// for a call whose cause names no reference (a timer's stack: a wall's
+// TeachWord from its update loop): the reference near the reporter that
+// carries the calling script, in a cell the reporter's game has loaded, the
+// reporter within its reach as the data holds it, the nearest of them, its
+// scripts' named forms in `forms`; none when no reference there carries it
+MpObjectReference* ReferenceAtReach(PartOne& partOne, MpActor& reporter,
+                                    const std::string& caller,
+                                    std::vector<uint32_t>& forms)
+{
+  const uint32_t cellOrWorld =
+    reporter.GetCellOrWorld().ToFormId(partOne.worldState.espmFiles);
+  const auto loaders = partOne.GetCellLoaders(cellOrWorld);
+  if (std::find(loaders.begin(), loaders.end(), reporter.GetFormId()) ==
+      loaders.end()) {
+    return nullptr;
+  }
+  const NiPoint3 pos = reporter.GetPos();
+  const auto& near = partOne.worldState.GetNeighborsByPosition(
+    cellOrWorld, static_cast<int16_t>(pos.x / 4096),
+    static_cast<int16_t>(pos.y / 4096));
+  MpObjectReference* best = nullptr;
+  float bestDistance = 0.f;
+  for (MpObjectReference* ref : near) {
+    if (!ref || ref->AsActor()) {
+      continue;
+    }
+    float distance = 0.f;
+    if (!WithinReferenceReach(reporter, *ref, distance) ||
+        (best && distance >= bestDistance)) {
+      continue;
+    }
+    auto named = ReferenceScriptForms(partOne, *ref, caller);
+    if (named.empty()) {
+      continue;
+    }
+    best = ref;
+    bestDistance = distance;
+    forms = std::move(named);
+  }
+  return best;
+}
+
 void RecordPlayerOwn(
   PartOne& partOne, MpActor& reporter, const ScriptCallMessage& msg,
   std::map<std::pair<uint32_t, std::string>,
@@ -6761,9 +6803,33 @@ void RecordPlayerOwn(
   // cause names, carrying the calling script, in a cell the player's game
   // has loaded, the player within its reach as the data holds it; its
   // scripts' object values join the attachments' named forms, so the bound
-  // takes only a form the reference's scripts name (a wall's words)
+  // takes only a form the reference's scripts name (a wall's words). A call
+  // whose cause names no reference takes the reference the reporter stands
+  // within the reach of that carries the calling script (ReferenceAtReach),
+  // when the live attachments do not name the form already
   if (!itemRow) {
-    if (MpObjectReference* ref = CauseReference(partOne, msg)) {
+    const bool namedAlready =
+      std::any_of(properties.begin(), properties.end(), [&](const auto& row) {
+        return row.form == form ||
+          std::find(row.members.begin(), row.members.end(), form) !=
+          row.members.end();
+      });
+    MpObjectReference* const caused = CauseReference(partOne, msg);
+    if (!caused && !namedAlready) {
+      std::vector<uint32_t> forms;
+      if (ReferenceAtReach(partOne, reporter, msg.caller, forms)) {
+        for (const uint32_t named : forms) {
+          if (std::none_of(
+                properties.begin(), properties.end(),
+                [&](const auto& row) { return row.form == named; })) {
+            skymp::rules::ScriptPropertyRow row;
+            row.form = named;
+            properties.push_back(std::move(row));
+          }
+        }
+      }
+    }
+    if (MpObjectReference* ref = caused) {
       const auto forms = ReferenceScriptForms(partOne, *ref, msg.caller);
       if (!forms.empty()) {
         const uint32_t cell =

@@ -854,8 +854,11 @@ TEST_CASE("BarrelFood01 PutItem/TakeItem", "[PartOne][espm]")
   // Reloot check: the emptied barrel's reloot rolls nothing (ADR-063: its
   // contents come from an owner's report alone); the record stands empty
   {
-    // Take all items from the barrel. This action asks for a reloot.
-    for (auto e : ref.GetInventory().entries)
+    // Take all items from the barrel. This action asks for a reloot. The
+    // rows are copied first: each take erases its row from the record the
+    // loop would otherwise walk
+    const auto rows = ref.GetInventory().entries;
+    for (const auto& e : rows)
       ref.TakeItem(actor, e);
 
     REQUIRE(ref.GetInventory().IsEmpty() == true);

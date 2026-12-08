@@ -889,7 +889,9 @@ export class ScriptStateService extends ClientListener {
             a.read = read;
             a.steps = this.oneTime.plan(a.object, a.player, a.start, read);
         }
-        while (a.at < a.steps.length) {
+        // every step but the last, which lets the stack through (a plan ends
+        // with its release, sync/oneTime.ts applyPlan)
+        while (a.at < a.steps.length - 1) {
             const step = a.steps[a.at];
             if (step.do === "set") {
                 if (!a.read) {
@@ -928,7 +930,8 @@ export class ScriptStateService extends ClientListener {
                 a.at++;
                 // the raised stack runs on the VM's next updates
                 return false;
-            } else if (step.do === "wait-quiet") {
+            } else {
+                // the wait for the raised walk-out's stack to end
                 a.raisedUpdates++;
                 if (a.raisedUpdates < WALK_OUT_UPDATES) {
                     return false;
@@ -939,18 +942,16 @@ export class ScriptStateService extends ClientListener {
                 }
                 a.read = read;
                 a.at++;
-            } else {
-                // the copy as the stack is let through: the visit's pre-image,
-                // the plan's own read when no image was set since
-                const pre = a.read ?? this.readObject(refr);
-                if (typeof pre === "string") {
-                    return wait(`busy: ${pre}`);
-                }
-                const did = a.steps.filter((x) => x.do !== "release").map((x) => (x.do === "set" ? "image set" : x.do === "raise-walk-out" ? "walk-out raised" : "its stack ended")).join(", ");
-                return letThrough(pre, did !== "" ? `${did}, let through` : "");
             }
         }
-        return false;
+        // the copy as the stack is let through: the visit's pre-image, the
+        // plan's own read when no image was set since
+        const pre = a.read ?? this.readObject(refr);
+        if (typeof pre === "string") {
+            return wait(`busy: ${pre}`);
+        }
+        const did = a.steps.filter((x) => x.do !== "release").map((x) => (x.do === "set" ? "image set" : x.do === "raise-walk-out" ? "walk-out raised" : "its stack ended")).join(", ");
+        return letThrough(pre, did !== "" ? `${did}, let through` : "");
     }
 
     // a record of the reference was applied by the cell's last grant's pass

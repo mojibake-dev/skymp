@@ -381,11 +381,6 @@ export class OneTimeBook {
         return { mark, again: ending.length > 0 ? Math.min(...ending) : undefined };
     }
 
-    // whether a visit of the object waits for its pre-image
-    awaitsPre(object: number): boolean {
-        return (this.visits.get(object) ?? []).some((v) => !v.pre);
-    }
-
     // a new connection: the server serves its records again
     clear(): void {
         this.records.clear();

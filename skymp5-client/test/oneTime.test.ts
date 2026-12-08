@@ -14,7 +14,7 @@
 // flag (m:81e7cfb1, m:a369e93e) beside Game.TeachWord (m:56c1fb16). The first learner and a later one by their server ids.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { ObjectRead, OneTimeBook, Step, applyPlan, setImage, teachingCall } from "../src/sync/oneTime";
+import { ObjectRead, OneTimeBook, Step, applyPlan, mergeVisit, setImage, teachingCall, visitImages } from "../src/sync/oneTime";
 
 const FIRST = 0xff000f7a;
 const LATER = 0xff000f7b;
@@ -288,4 +288,50 @@ test("An object is held for the apply once it holds a record or a visit of it ha
     const served = new OneTimeBook();
     served.setRecord(DUSTMAN_WALL, { pre: { scripts: [{ type: "WordWallTriggerScript", state: "", vars: [] }] }, made: { scripts: [{ type: "WordWallTriggerScript", state: "done", vars: [] }] }, doneFor: [LATER] });
     assert.ok(served.marked(DUSTMAN_WALL));
+});
+
+test("The fields a visit changed follow each script by its exact type, a held field keeps its first pre value, and a later visit's new field joins the record", () => {
+    const read = (word: string, flag: boolean, count: number, extra: boolean): ObjectRead => ({
+        scripts: [
+            { type: "WordWallTriggerScript", state: word, flags: 11, vars: [{ k: 5, b: flag }, { k: 3, i: count }] },
+            ...(extra ? [{ type: "SomeOtherScript", state: "", flags: 11, vars: [] }] : []),
+        ],
+        disabled: false,
+    });
+    // a script the walk-up's read lacked changes nothing of the visit
+    const one = visitImages(read("", false, 0, false), read("done", true, 0, true));
+    assert.deepEqual(one.pre.scripts, [{ type: "WordWallTriggerScript", state: "", vars: [{ at: 0, v: { k: 5, b: false } }] }]);
+    // a first visit changed the flag alone; a later one changed the state and the count: the flag keeps its first pre
+    // value, the state and the count join, and a field of a script no longer attached is left out of the made image
+    const first = mergeVisit(undefined, { scripts: [{ type: "WordWallTriggerScript", vars: [{ at: 0, v: { k: 5, b: false } }] }] }, read("", true, 0, false), FIRST);
+    const later = mergeVisit(first, { scripts: [{ type: "WordWallTriggerScript", state: "", vars: [{ at: 0, v: { k: 5, b: true } }, { at: 1, v: { k: 3, i: 0 } }] }, { type: "GoneScript", state: "a", vars: [] }] }, read("done", true, 1, false), LATER);
+    assert.deepEqual(later.pre.scripts[0], { type: "WordWallTriggerScript", state: "", vars: [{ at: 0, v: { k: 5, b: false } }, { at: 1, v: { k: 3, i: 0 } }] });
+    assert.deepEqual(later.made.scripts, [{ type: "WordWallTriggerScript", state: "done", vars: [{ at: 0, v: { k: 5, b: true } }, { at: 1, v: { k: 3, i: 1 } }] }]);
+    assert.deepEqual(later.doneFor, [FIRST, LATER]);
+    // an image naming a script the copy does not carry sets nothing of it, said
+    const set = setImage(read("", false, 0, false).scripts, { scripts: [{ type: "GoneScript", state: "a", vars: [] }] });
+    assert.deepEqual(set.left, ["GoneScript (not attached)"]);
+});
+
+test("A walk-up while its player's visit stands open goes on from the first pre-image, and an object keeps sixteen open visits at most", () => {
+    const book = new OneTimeBook();
+    const w = wall(1);
+    book.released(SANCTUM_WALL, FIRST, "walk-up", readOf(w), 0);
+    enter(w, FIRST);
+    book.released(SANCTUM_WALL, FIRST, "walk-up", readOf(w), 100);
+    learn(w, FIRST);
+    book.teach(SANCTUM_WALL, FIRST);
+    book.released(SANCTUM_WALL, FIRST, "walk-out", undefined, 200);
+    const closed = book.close(SANCTUM_WALL, readOf(w), 1000);
+    // the pre-image is the first walk-up's: the count at none
+    assert.deepEqual(closed.mark?.pre.scripts[0].vars, [{ at: 0, v: { k: 5, b: false } }, { at: 1, v: { k: 3, i: 0 } }]);
+    const crowd = new OneTimeBook();
+    for (let p = 0; p < 17; p++) {
+        crowd.released(SANCTUM_WALL, FIRST + p, "walk-up", readOf(w), 0);
+    }
+    // the oldest visit went: its player's teaching call finds none
+    assert.ok(!crowd.teach(SANCTUM_WALL, FIRST));
+    assert.ok(crowd.teach(SANCTUM_WALL, FIRST + 16));
+    crowd.clear();
+    assert.ok(!crowd.teach(SANCTUM_WALL, FIRST + 16));
 });

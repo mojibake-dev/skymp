@@ -73,6 +73,7 @@ type Answers = {
 
 const seat = (answers: Answers, settings: Record<string, unknown> = {}) => {
   const calls: string[] = [];
+  const sent: Array<Record<string, unknown>> = [];
   let reference: unknown = trigger;
   // the trigger is gone from this many lookups on, none for never
   let goneAfter: number | undefined;
@@ -133,7 +134,14 @@ const seat = (answers: Answers, settings: Record<string, unknown> = {}) => {
       }
     },
     once: () => {},
-    emitter: { on: (name: string, fn: (e: unknown) => void) => { handlers[name] = fn; }, emit: () => {} },
+    emitter: {
+      on: (name: string, fn: (e: unknown) => void) => { handlers[name] = fn; },
+      emit: (name: string, e: { message?: Record<string, unknown> }) => {
+        if (name === "sendMessage" && e.message) {
+          sent.push(e.message);
+        }
+      },
+    },
     lookupListener: (cls: { name: string }) => listeners[cls.name],
   };
   const state: any = new ScriptStateService(sp, controller);
@@ -141,6 +149,7 @@ const seat = (answers: Answers, settings: Record<string, unknown> = {}) => {
   const tick = () => updates.forEach((fn) => fn());
   return {
     calls,
+    sent,
     state,
     tick,
     handlers,
@@ -364,4 +373,60 @@ test("A set whose read is refused or busy waits, an empty queue is dropped, and 
   thrower.tick();
   assert.deepEqual(released, [0, 1]);
   assert.equal(thrower.state.applies.size, 0);
+});
+
+// a due read of the trigger, as the owner's read loop asks it
+const due = () => ({ notBefore: 0, hop: false, epoch: 0, grace: false, busySince: 0, busy: "" });
+const objectRead = (raw: string) => {
+  const o = JSON.parse(raw);
+  return { scripts: o.scripts.map((x: any) => ({ type: x.type, state: x.state, flags: x.flags, vars: x.vars })), disabled: false };
+};
+
+test("At the first quiet read after a taught visit's walk-out the owner sends the trigger's record naming the visit's player with the pre-image of the fields it changed; a read before the walk-out's stack settled sends the world's and asks again", () => {
+  const s = seat({ read: () => QUIET(true) });
+  const t0 = Date.now();
+  s.state.oneTime.released(TRIGGER, GUEST, "walk-up", objectRead(QUIET(false)), t0);
+  s.state.noteTeach(TRIGGER, GUEST);
+  s.state.oneTime.released(TRIGGER, GUEST, "walk-out", undefined, t0);
+  s.state.read(TRIGGER, due(), t0);
+  assert.equal(s.sent.length, 1);
+  assert.equal(s.sent[0].madeFor, undefined);
+  assert.ok(s.state.due.get(TRIGGER).notBefore > t0, "a later read is due for the visit's end");
+  s.state.read(TRIGGER, due(), t0 + 1000);
+  assert.equal(s.sent.length, 2, "the marked read goes though its hash was sent");
+  assert.equal(s.sent[1].madeFor, GUEST);
+  assert.deepEqual(s.sent[1].pre, {
+    scripts: [
+      { type: "WordWallTriggerScript", state: "", vars: [{ at: 0, v: { k: 5, b: false } }] },
+      { type: "WordWallTriggerBleakFallsScript", state: "listening", vars: [] },
+    ],
+  });
+});
+
+test("A visit whose pre-image runs past its budget is sent as the world's, said", () => {
+  const strings = (c: string) => Array.from({ length: 60 }, () => ({ k: 2, s: c.repeat(1000) }));
+  const big = (c: string) => JSON.stringify({ formId: TRIGGER, quiescent: true, fnv1a: 2, scripts: [{ type: "WordWallTriggerScript", state: "", flags: 11, vars: strings(c) }] });
+  const s = seat({ read: () => big("b") });
+  const t0 = Date.now();
+  s.state.oneTime.released(TRIGGER, GUEST, "walk-up", objectRead(big("a")), t0);
+  s.state.oneTime.teach(TRIGGER, GUEST);
+  s.state.oneTime.released(TRIGGER, GUEST, "walk-out", undefined, t0);
+  s.state.read(TRIGGER, due(), t0 + 1000);
+  assert.equal(s.sent.length, 1);
+  assert.equal(s.sent[0].madeFor, undefined);
+});
+
+test("A new connection empties the book, the held stacks let through, and a trigger event naming a server-made reference is no walk-up", () => {
+  const s = seat({ read: () => BUSY });
+  s.handlers["scriptStateApplyMessage"]({ message: SERVE });
+  let released = 0;
+  s.state.beforeStack(TRIGGER, GUEST, "walk-up", () => released++);
+  s.state.onOwnTrigger(player, { getFormID: () => 0xff000801 }, true);
+  assert.equal(s.state.ownTriggers.length, 0);
+  s.state.onOwnTrigger(player, trigger, true);
+  s.handlers["connectionAccepted"]({});
+  assert.equal(released, 1);
+  assert.equal(s.state.applies.size, 0);
+  assert.equal(s.state.ownTriggers.length, 0);
+  assert.equal(s.state.oneTime.record(TRIGGER), undefined);
 });

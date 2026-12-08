@@ -172,6 +172,13 @@ public:
   // a saved record a later load attaches. A reference it holds nothing of has
   // nothing a reset returns (ADR-095 decision 1), and is never loaded for one
   bool HoldsRecord(uint32_t formId) const;
+  // ADR-063 (a container's opener owns it): a merchant container's restock
+  // day as the server records it (MpChangeFormREFR's vendorResetDay), read
+  // without loading the reference: the loaded reference's, else the saved
+  // record a later load applies (a game-file reference's after a restart,
+  // before anything loads it); none for a form the server holds no record
+  // of, no reference or a container never restocked
+  std::optional<uint32_t> RecordedVendorResetDay(uint32_t formId) const;
   // ADR-063 (a container's opener owns it): a merchant's container, the
   // reference a vendor faction's VENC names (FACT, a form id of its own
   // file, resolved here), 0 for a faction that names none or no FACT; read

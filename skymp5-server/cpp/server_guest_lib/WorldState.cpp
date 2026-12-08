@@ -1005,6 +1005,22 @@ bool WorldState::HoldsRecord(uint32_t formId) const
     pImpl->changeFormsForDeferredLoad.count(formId) != 0;
 }
 
+std::optional<uint32_t> WorldState::RecordedVendorResetDay(
+  uint32_t formId) const
+{
+  const auto it = forms.find(formId);
+  if (it != forms.end()) {
+    const MpObjectReference* refr =
+      it->second ? it->second->AsObjectReference() : nullptr;
+    return refr ? refr->GetVendorResetDay() : std::nullopt;
+  }
+  const auto deferred = pImpl->changeFormsForDeferredLoad.find(formId);
+  if (deferred != pImpl->changeFormsForDeferredLoad.end()) {
+    return deferred->second.vendorResetDay;
+  }
+  return std::nullopt;
+}
+
 uint32_t WorldState::MerchantContainerOf(uint32_t faction)
 {
   const auto known = pImpl->merchantContainerOfFaction.find(faction);

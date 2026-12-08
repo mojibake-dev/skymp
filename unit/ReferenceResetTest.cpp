@@ -270,20 +270,37 @@ TEST_CASE("The cell's host's Reset of a container without its contents "
   Leave(p);
 }
 
-TEST_CASE("A container whose base does not respawn is not rolled again, and "
-          "one that does is rolled again once per grant",
+TEST_CASE("A container's reported contents are its record once per grant, "
+          "a merchant's once a day, and none are ever rolled",
           "[ReferenceReset]")
 {
-  // 0 reset, 1 reset at this grant already, 2 nothing its cell's reset
-  // returns (a base that does not respawn)
+  // contents: 0 no container, 1 none reported, 2 recorded, 3 recorded at this
+  // grant already, 4 a merchant's restocked on this day already
   skymp::rules::ResetHeld held{};
-  REQUIRE(skymp::rules::reference_reset(held, 0, 3).verdict == 2);
-  held.respawning_container = true;
-  const auto rolled = skymp::rules::reference_reset(held, 0, 3);
-  REQUIRE(rolled.verdict == 0);
-  REQUIRE(rolled.roll);
-  REQUIRE(skymp::rules::reference_reset(held, 3, 3).verdict == 1);
-  REQUIRE(skymp::rules::reference_reset(held, 3, 4).verdict == 0);
+  held.container = true;
+  skymp::rules::ResetReport report{};
+  report.epoch = 3;
+  report.days_passed = 4.5f;
+  // a reset without its contents: nothing rolled, nothing stamped
+  const auto unreported = skymp::rules::reference_reset(held, report);
+  REQUIRE(unreported.contents == 1);
+  REQUIRE_FALSE(unreported.stamp_epoch);
+  report.landed = true;
+  const auto recorded = skymp::rules::reference_reset(held, report);
+  REQUIRE(recorded.contents == 2);
+  REQUIRE(recorded.stamp_epoch);
+  REQUIRE_FALSE(recorded.stamp_day);
+  report.reset_at = 3;
+  REQUIRE(skymp::rules::reference_reset(held, report).contents == 3);
+  // a merchant's container: by its day, whatever the grant
+  held.merchant = true;
+  const auto restocked = skymp::rules::reference_reset(held, report);
+  REQUIRE(restocked.contents == 2);
+  REQUIRE(restocked.stamp_day);
+  REQUIRE(restocked.day == 4);
+  held.restocked = true;
+  held.restocked_on = 4;
+  REQUIRE(skymp::rules::reference_reset(held, report).contents == 4);
 }
 
 // ADR-095 decision 1, one clock: the host's engine's. A dead NPC stands again

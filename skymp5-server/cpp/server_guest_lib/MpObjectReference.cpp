@@ -1397,14 +1397,21 @@ std::optional<uint32_t> MpObjectReference::GetVendorResetDay() const
   return ChangeForm().vendorResetDay;
 }
 
-void MpObjectReference::RecordRestock(const Inventory& contents, uint32_t day)
+void MpObjectReference::RecordContents(const Inventory& contents)
 {
-  SetInventory(contents);
   EditChangeForm(
-    [&](MpChangeFormREFR& changeForm) { changeForm.vendorResetDay = day; });
+    [&](MpChangeFormREFR& changeForm) { changeForm.nextRelootDatetime = 0; });
+  SetInventory(contents);
   SendMessageToActorListeners(
     CreatePropertyMessage_(this, "inventory", GetInventory().ToJson().dump()),
     true);
+}
+
+void MpObjectReference::RecordRestock(const Inventory& contents, uint32_t day)
+{
+  RecordContents(contents);
+  EditChangeForm(
+    [&](MpChangeFormREFR& changeForm) { changeForm.vendorResetDay = day; });
   SendMessageToActorListeners(
     CreatePropertyMessage_(this, "vendorResetDay", std::to_string(day)), true);
 }
@@ -1882,18 +1889,6 @@ void MpObjectReference::RemoveAllItems(MpObjectReference* target)
 {
   auto prevInv = GetInventory();
   RemoveItems(prevInv.entries, target);
-}
-
-void MpObjectReference::ResetContents()
-{
-  EditChangeForm([&](MpChangeFormREFR& changeForm) {
-    changeForm.inv = Inventory();
-    changeForm.nextRelootDatetime = 0;
-  });
-  RelootContainer();
-  SendMessageToActorListeners(
-    CreatePropertyMessage_(this, "inventory", GetInventory().ToJson().dump()),
-    true);
 }
 
 void MpObjectReference::RelootContainer()

@@ -30,7 +30,7 @@ Module._resolveFilename = function (request: string, ...rest: unknown[]) {
 require.cache["skyrimPlatform"] = { id: "skyrimPlatform", filename: "skyrimPlatform", loaded: true, exports: platform } as any;
 const { SpSnippetService } = require("../src/services/services/spSnippetService") as { SpSnippetService: typeof SpSnippetServiceClass };
 
-const game = (item: { id: number; name: string }) => {
+const game = (item: { id: number; name: string }, played = true) => {
   const natives: unknown[][] = [];
   const looked: number[] = [];
   const notes: string[] = [];
@@ -51,7 +51,7 @@ const game = (item: { id: number; name: string }) => {
     Debug: { notification: (text: string) => { notes.push(text); } },
     callNative: (...a: unknown[]) => {
       natives.push(a);
-      return true;
+      return played;
     },
   }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
   const controller: any = { on: () => {}, once: () => {}, emitter: { on: () => {}, emit: () => {} }, lookupListener: () => anything };
@@ -85,4 +85,12 @@ test("an item with no name gets no sound and no notification", async () => {
   assert.deepEqual(g.natives, []);
   assert.equal(g.sounds(), 0);
   assert.deepEqual(g.notes, []);
+});
+
+test("an item the engine plays no sound for still gets its notification", async () => {
+  const g = game({ id: IRON_SWORD, name: "Iron Sword" }, false);
+  await g.run("AddItem", "weapon", 2);
+  assert.equal(g.natives.length, 1);
+  assert.equal(g.sounds(), 0);
+  assert.deepEqual(g.notes, ["+ Iron Sword (2)"]);
 });

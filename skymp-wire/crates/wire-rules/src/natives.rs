@@ -1277,6 +1277,10 @@ pub struct Origin {
 /// milliseconds: every seat that runs the same root reports within it.
 pub const FOLD_MS: u64 = 10_000;
 
+/// How long a line the server relayed from its owner folds the forwards its
+/// fragment causes on the other games, milliseconds (ADR-063).
+pub const LINE_FOLD_MS: u64 = 60_000;
+
 /// Why a reported call is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
@@ -2162,6 +2166,10 @@ pub struct ScriptCalls {
 pub const QUESTION_MS: u64 = 10_000;
 
 impl ScriptCalls {
+    /// A line the server relayed from `owner`, the host of its speaker's
+    /// cell, its INFO `info`, at `now_ms` (ADR-063): nothing kept.
+    pub fn note_line(&mut self, _info: u32, _owner: u32, _now_ms: u64) {}
+
     /// The shape step on one reported call of `row` (none for a pair the
     /// table lacks) with `args`, from `sender` naming `self_id`, at `now_ms`
     /// on a monotonic clock: the core asks it before it reads anything of
@@ -2793,6 +2801,37 @@ mod tests {
         assert!(matches!(forward(&mut s, &Facts { origin_relayed: true, origin: Origin { n: 20, ..stage }, ..gate }, 0), Verdict::Folded { .. }));
         // no cause read: delivered as before
         assert!(matches!(forward(&mut s, &Facts { origin: Origin::default(), ..gate }, 700), Verdict::Accept(_)));
+    }
+
+    // ADR-063: a line the server relayed from its owner, the host of its
+    // speaker's cell, whose engine ran the line's fragment: a forward whose
+    // cause is that line (kind 2, its INFO) is folded inside LINE_FOLD_MS. A
+    // line no relay named, one relayed from another game than the subject's
+    // owner, and one past the window go to the owner. INFO 0xb646a and
+    // 0x93bc8, the chest 0x371e9 (Skyrim.esm)
+    #[test]
+    fn a_forward_whose_cause_is_a_line_relayed_from_its_owner_is_folded() {
+        const CHEST: u32 = 0x371e9;
+        let lock = row("ObjectReference", "Lock");
+        let args = [Arg::Bool, Arg::Bool];
+        let line = Origin { kind: 2, form: 0xb646a, n: 0 };
+        let other = Origin { form: 0x93bc8, ..line };
+        let chest = Facts { sender: GUEST, kind: SubjectKind::DoorOrContainer, epoch: 0, origin: line, args_digest: 1, ..hosted(CHEST) };
+        let mut s = ScriptCalls::default();
+        let forward = |s: &mut ScriptCalls, facts: &Facts, now: u64| match s.shape_forward(lock, &args, facts.sender, facts.self_id, now) {
+            Ok(shaped) => s.owner(shaped, facts),
+            Err(r) => Verdict::Refuse(r),
+        };
+        s.note_line(line.form, chest.owner, 100);
+        s.note_line(other.form, GUEST, 100);
+        assert!(matches!(forward(&mut s, &chest, 200), Verdict::Folded { .. }));
+        // the same line's call from a third seat, and another call of it
+        assert!(matches!(forward(&mut s, &Facts { sender: 0xff00_0002, args_digest: 2, ..chest }, 300), Verdict::Folded { .. }));
+        // a line relayed from another game than the chest's owner, a line no
+        // relay named, the relayed line past its window
+        assert!(matches!(forward(&mut s, &Facts { origin: other, args_digest: 3, ..chest }, 400), Verdict::Accept(_)));
+        assert!(matches!(forward(&mut s, &Facts { origin: Origin { form: 0x10d4c1, ..line }, args_digest: 4, ..chest }, 500), Verdict::Accept(_)));
+        assert!(matches!(forward(&mut s, &Facts { args_digest: 5, ..chest }, 100 + LINE_FOLD_MS), Verdict::Accept(_)));
     }
 
     // the wall's count of its shout's words is the walker's own: the write

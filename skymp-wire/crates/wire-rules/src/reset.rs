@@ -9,7 +9,10 @@
 //! is back, and its script record is dropped. Each once per grant of its
 //! cell, the bound that keeps a host's repeated reports from doing it again
 //! and again. The owner step (the cell's host at the epoch, or an actor's
-//! simulator) is the natives table's; the server applies the effects.
+//! simulator) is the natives table's; the server applies the effects. A
+//! container a player holds is its holder's to reset (ADR-063: a container's
+//! opener owns it), its report carrying the container's whole contents, once
+//! a day by the shared clock ([`restock`]).
 
 /// What the server records of a reference that its cell's reset returns.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -77,9 +80,70 @@ pub fn judge(held: Held, reset_at: u32, epoch: u32) -> Verdict {
     }
 }
 
+/// A held container's reset by its holder's engine (ADR-063: a container's
+/// opener owns it), a merchant's container restocked at its barter's open,
+/// whose report carries its whole contents. One a day, by the shared clock:
+/// the holder's engine restocks by its own clock (the vendor's days to
+/// respawn), so a second barter the same day that restocks again in another
+/// game is that game's alone, and the record stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restock {
+    /// The contents are the record, restocked on `day`.
+    Restocked {
+        /// The shared clock's day.
+        day: u32,
+    },
+    /// Restocked on `day` already: the record stands.
+    Done {
+        /// The shared clock's day.
+        day: u32,
+    },
+}
+
+/// The day a count of days passed falls in: its whole days, 0 for a count
+/// that is no number or below zero, at most `u32::MAX`.
+#[must_use]
+#[allow(clippy::as_conversions)] // a float to an integer: `as` saturates, and NaN is 0
+pub fn day_of(days_passed: f32) -> u32 {
+    days_passed.floor() as u32
+}
+
+/// A held container's reset with its contents, last restocked on `recorded`
+/// (none for never), reported at the shared clock's `days_passed`.
+#[must_use]
+pub fn restock(recorded: Option<u32>, days_passed: f32) -> Restock {
+    let day = day_of(days_passed);
+    if recorded == Some(day) {
+        Restock::Done { day }
+    } else {
+        Restock::Restocked { day }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_container_is_restocked_once_a_day_by_the_shared_clock() {
+        // never restocked: day 4 of the clock at 4.5
+        assert_eq!(restock(None, 4.5), Restock::Restocked { day: 4 });
+        // the same day: the record stands
+        assert_eq!(restock(Some(4), 4.99), Restock::Done { day: 4 });
+        // the next day, and a clock set back
+        assert_eq!(restock(Some(4), 5.0), Restock::Restocked { day: 5 });
+        assert_eq!(restock(Some(9), 4.5), Restock::Restocked { day: 4 });
+    }
+
+    #[test]
+    fn a_count_of_days_that_is_no_day_falls_on_day_zero_or_the_last() {
+        assert_eq!(day_of(0.0), 0);
+        assert_eq!(day_of(0.999), 0);
+        assert_eq!(day_of(-3.0), 0);
+        assert_eq!(day_of(f32::NAN), 0);
+        assert_eq!(day_of(f32::INFINITY), u32::MAX);
+        assert_eq!(day_of(1.0e12), u32::MAX);
+    }
 
     const CHEST: Held = Held { respawning_container: true, body: None, harvested: false, scripted: false };
     const BANDIT: Held = Held { respawning_container: false, body: Some(Body { player: false, unique: false, placed_dead: false, summon: false }), harvested: false, scripted: false };

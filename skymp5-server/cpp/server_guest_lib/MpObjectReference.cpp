@@ -122,6 +122,7 @@ public:
     }
     // the set alone here; the sink's own removal waits for a
     // normal way out, so nothing frees this object under its callback
+    untrustedRefPtr->barterMerchants.erase(&actor);
     if (untrustedRefPtr->containerOccupants.erase(&actor) &&
         untrustedRefPtr->containerOccupants.empty()) {
       untrustedRefPtr->SetOpen(false);
@@ -160,6 +161,7 @@ public:
       untrustedRefPtr->SetOpen(false);
       untrustedRefPtr->occupant = nullptr;
     }
+    untrustedRefPtr->barterMerchants.erase(&actor);
     if (untrustedRefPtr->containerOccupants.erase(&actor) &&
         untrustedRefPtr->containerOccupants.empty()) {
       untrustedRefPtr->SetOpen(false);
@@ -467,6 +469,12 @@ void MpObjectReference::VisitProperties(CreateActorMessage& message,
 
   if (IsOpen()) {
     message.props.isOpen = true;
+  }
+
+  // ADR-063: a merchant's container's restock day, which a game lays as its
+  // vendor's last reset day before a barter fills its menu
+  if (const auto day = GetVendorResetDay()) {
+    message.props.vendorResetDay = *day;
   }
 
   // the lock the client applies to its reference,
@@ -1134,6 +1142,10 @@ bool MpObjectReference::BuildScriptStateApply(
 }
 
 namespace {
+// a container's holder stands within this of it, a barter's holder within
+// this of its merchant; one farther has no menu open here any more
+constexpr float kContainerOccupationReach = 512.f;
+
 // ADR-067 decision 6: a move in or out of a
 // container is its holder's alone. A mover not in it (its hold released by
 // its close or the prune, a corpse's loot menu its engine opened before the
@@ -1301,6 +1313,7 @@ void MpObjectReference::AddContainerOccupant(MpActor& actor)
 void MpObjectReference::RemoveContainerOccupant(MpActor& actor)
 {
   containerOccupants.erase(&actor);
+  barterMerchants.erase(&actor);
   actor.MarkContainerOccupied(this, false);
   const auto it = containerOccupantSinks.find(&actor);
   if (it != containerOccupantSinks.end()) {
@@ -1314,19 +1327,68 @@ void MpObjectReference::RemoveContainerOccupant(MpActor& actor)
 }
 
 // an occupant disabled, gone to another cell or out of reach has no menu
-// open here any more (the engine closes it as the player walks away)
+// open here any more (the engine closes it as the player walks away). A
+// barter's holder stands by its merchant, wherever the container stands
+// (ADR-063: under the shop's floor, or in a cell of its own), and is measured
+// against the merchant; one whose merchant the server no longer holds leaves
 void MpObjectReference::PruneContainerOccupants(float reach)
 {
   std::vector<MpActor*> gone;
   for (auto* a : containerOccupants) {
-    const bool far = (a->GetPos() - GetPos()).SqrLength() > reach * reach;
-    if (a->IsDisabled() || a->GetCellOrWorld() != GetCellOrWorld() || far) {
+    const MpObjectReference* anchor = this;
+    if (const auto merchant = barterMerchants.find(a);
+        merchant != barterMerchants.end()) {
+      const auto& form = GetParent()->LookupFormByIdNoLoad(merchant->second);
+      anchor = form ? form->AsObjectReference() : nullptr;
+    }
+    const bool far = !anchor ||
+      a->GetCellOrWorld() != anchor->GetCellOrWorld() ||
+      (a->GetPos() - anchor->GetPos()).SqrLength() > reach * reach;
+    if (a->IsDisabled() || far) {
       gone.push_back(a);
     }
   }
   for (auto* a : gone) {
     RemoveContainerOccupant(*a);
   }
+}
+
+MpActor* MpObjectReference::GetContainerHolder() const
+{
+  return containerOccupants.empty() ? nullptr : *containerOccupants.begin();
+}
+
+void MpObjectReference::PruneContainerHolds()
+{
+  PruneContainerOccupants(kContainerOccupationReach);
+}
+
+void MpObjectReference::TakeBarterHold(MpActor& barterer, uint32_t merchant)
+{
+  AddContainerOccupant(barterer);
+  barterMerchants[&barterer] = merchant;
+}
+
+bool MpObjectReference::IsBarterHolder(const MpActor& actor) const
+{
+  return barterMerchants.count(const_cast<MpActor*>(&actor)) > 0;
+}
+
+std::optional<uint32_t> MpObjectReference::GetVendorResetDay() const
+{
+  return ChangeForm().vendorResetDay;
+}
+
+void MpObjectReference::RecordRestock(const Inventory& contents, uint32_t day)
+{
+  SetInventory(contents);
+  EditChangeForm(
+    [&](MpChangeFormREFR& changeForm) { changeForm.vendorResetDay = day; });
+  SendMessageToActorListeners(
+    CreatePropertyMessage_(this, "inventory", GetInventory().ToJson().dump()),
+    true);
+  SendMessageToActorListeners(
+    CreatePropertyMessage_(this, "vendorResetDay", std::to_string(day)), true);
 }
 
 void MpObjectReference::SetRelootTime(
@@ -3173,12 +3235,10 @@ void MpObjectReference::ProcessActivateNormal(
     // server); a live actor's activation stays the host's engine's
     EnsureBaseContainerAdded(loader);
 
-    constexpr float kOccupationReach = 512.f;
-
     // a holder gone out of reach, disabled or to another cell has no menu
     // open here any more and leaves first, so a stale hold never outlives
     // its seat's distance
-    PruneContainerOccupants(kOccupationReach);
+    PruneContainerHolds();
     // ADR-067 decision 6: one seat holds a container,
     // a chest's or a corpse's, at a time; another seat's activation is
     // refused while it is held, and the holder's close or its leaving reach

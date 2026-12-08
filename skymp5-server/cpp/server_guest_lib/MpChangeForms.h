@@ -171,6 +171,13 @@ public:
   // field, formVersion kept.
   std::optional<float> fateDiedAt;
 
+  // ADR-063 (a container's opener owns it): a merchant's container's restock
+  // day, the shared clock's whole days passed at the last reset its holder's
+  // engine reported with the container's contents (ActionListener's
+  // RecordRestock), one a day. Absent while never restocked. An optional
+  // field, formVersion kept.
+  std::optional<uint32_t> vendorResetDay;
+
   // Used for PlayAnimation (object reference)
   std::optional<std::string> lastAnimation;
 
@@ -603,14 +610,14 @@ public:
       equipment.ToJson(), actorValues.ToTuple(), healthRespawnPercentage,
       magickaRespawnPercentage, staminaRespawnPercentage, spawnPoint,
       dynamicFields, spawnDelay, learnedSpells, readBooks, templateChain,
-      fateLevel, fateDiedAt, lastAnimation, graphVariables, setNodeTextureSet,
-      setNodeScale, displayName, mapMarkers, ingredientEffects, favorites,
-      raceMenuPreset, actorValueRecord, staffRank, runningEffects, shoutRecord,
-      playerGlobals, knownEnchantments, questStages, placedBySpell, lock,
-      destruction, changeFormRecord, scriptState, refStateSeq, crimeFaction,
-      relationships, placedByScript, aliasFills, worldGlobals, questRuns,
-      scriptVariables, unresolved, crimeRecord, aiVariables, worldForms,
-      cellLeftHours);
+      fateLevel, fateDiedAt, vendorResetDay, lastAnimation, graphVariables,
+      setNodeTextureSet, setNodeScale, displayName, mapMarkers,
+      ingredientEffects, favorites, raceMenuPreset, actorValueRecord,
+      staffRank, runningEffects, shoutRecord, playerGlobals, knownEnchantments,
+      questStages, placedBySpell, lock, destruction, changeFormRecord,
+      scriptState, refStateSeq, crimeFaction, relationships, placedByScript,
+      aliasFills, worldGlobals, questRuns, scriptVariables, unresolved,
+      crimeRecord, aiVariables, worldForms, cellLeftHours);
   }
 
   // The record boundary (ADR-043; the map

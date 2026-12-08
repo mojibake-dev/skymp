@@ -3,6 +3,7 @@
 #include "ConditionsEvaluator.h"
 #include "ConsoleCommands.h"
 #include "CropRegeneration.h"
+#include "EvaluateTemplate.h"
 #include "Exceptions.h"
 #include "GetBaseActorValues.h"
 #include "HitData.h"
@@ -24,6 +25,7 @@
 #include "libespm/CONT.h"
 #include "libespm/Convert.h"
 #include "libespm/ENCH.h"
+#include "libespm/FACT.h"
 #include "libespm/GLOB.h"
 #include "libespm/GMST.h"
 #include "libespm/HDPT.h"
@@ -2953,6 +2955,110 @@ bool ContainerMoveWithinReach(MpActor& actor, MpObjectReference& container,
   }
   return true;
 }
+
+// whether one of `merchant`'s factions names `container` its merchant
+// container (FACT VENC, a form id of the faction's own file): the factions
+// its record holds once a standing row has written them (a script's
+// AddToFaction among them, MpActor::LoadFactions' list), else its base's,
+// through its template chain as LoadFactions reads them
+bool MerchantNamesContainer(PartOne& partOne, MpActor& merchant,
+                            uint32_t container)
+{
+  auto& browser = partOne.GetEspm().GetBrowser();
+  auto& cache = partOne.worldState.GetEspmCache();
+  const auto names = [&](uint32_t faction) {
+    const auto lookup = browser.LookupById(faction);
+    const auto* fact = espm::Convert<espm::FACT>(lookup.rec);
+    if (!fact) {
+      return false;
+    }
+    const uint32_t venc = fact->GetData(cache).merchantContainer;
+    return venc != 0 && lookup.ToGlobalId(venc) == container;
+  };
+  const MpChangeForm changeForm = merchant.GetChangeForm();
+  if (changeForm.factions) {
+    for (const Faction& faction : *changeForm.factions) {
+      try {
+        if (names(faction.formDesc.ToFormId(partOne.worldState.espmFiles))) {
+          return true;
+        }
+      } catch (const std::exception&) {
+        // a faction of a plugin the running order lacks names nothing
+      }
+    }
+    return false;
+  }
+  std::string error;
+  const auto named = EvaluateTemplateNoThrow<espm::NPC_::UseFactions>(
+    &partOne.worldState, merchant.GetBaseId(), merchant.GetTemplateChain(),
+    [&](const auto& npcLookup, const auto& npcData) {
+      return std::any_of(npcData.factions.begin(), npcData.factions.end(),
+                         [&](const espm::NPC_::Faction& faction) {
+                           return names(npcLookup.ToGlobalId(faction.formId));
+                         });
+    },
+    &error);
+  return named.value_or(false);
+}
+
+// ADR-063 (a container's opener owns it): a barter's hold of its merchant's
+// container. A barter fills its menu from the container the merchant's
+// vendor faction names (FACT VENC), which the barterer's engine restocks at
+// the barter's open; the barterer's game holds that container for the
+// barter's length, one holder at a time as an open holds a container
+// (ADR-067 decision 6), so one engine's restock is the record (RecordRestock).
+// The judgement is wire-rules barter's hold: the target a container the
+// server holds, the merchant a game-file actor one of whose factions names
+// it, the barterer within the merchant's activation reach (the container may
+// stand under the shop's floor or in a cell of its own), and no other holder
+// after the prune. Taken, the hold opens no container menu, since the
+// barter's own menu is open: no isOpen, no contents, no OpenContainer. Its
+// close is the container's second activation (ProcessActivateSecond)
+void OnBarterHold(PartOne& partOne, MpActor& barterer,
+                  const ActivateMessage& msg)
+{
+  const auto targetId = static_cast<uint32_t>(msg.data.target);
+  const uint32_t merchantId = msg.data.merchant.value_or(0);
+  auto container = std::dynamic_pointer_cast<MpObjectReference>(
+    partOne.worldState.LookupFormById(targetId));
+  const auto& merchantForm = partOne.worldState.LookupFormById(merchantId);
+  MpActor* merchant = merchantForm ? merchantForm->AsActor() : nullptr;
+
+  skymp::rules::BarterHoldFacts facts{};
+  facts.barterer = barterer.GetFormId();
+  facts.container = container && container->GetBaseType() == "CONT";
+  facts.merchant = merchant && merchant->GetFormId() < 0xff000000 &&
+    !merchant->IsCreatedAsPlayer();
+  facts.names_container = facts.container && facts.merchant &&
+    MerchantNamesContainer(partOne, *merchant, targetId);
+  facts.same_space =
+    merchant && barterer.GetCellOrWorld() == merchant->GetCellOrWorld();
+  if (facts.same_space) {
+    facts.distance = (barterer.GetPos() - merchant->GetPos()).Length();
+    facts.merchant_size = ActivationTargetSize(*merchant);
+  }
+  if (facts.container && facts.names_container) {
+    container->PruneContainerHolds();
+    MpActor* holder = container->GetContainerHolder();
+    facts.holder = holder && !container->IsContainerOccupant(&barterer)
+      ? holder->GetFormId()
+      : 0;
+  }
+  const auto verdict = skymp::rules::barter_hold(facts);
+  if (!verdict.held) {
+    spdlog::info("[verb:barter] {}: {:x} barters with {:x} for {:x}: {}; "
+                 "refused",
+                 std::string(verdict.name), barterer.GetFormId(), merchantId,
+                 targetId, std::string(verdict.why));
+    return;
+  }
+  container->TakeBarterHold(barterer, merchantId);
+  spdlog::info("[verb:barter] {:x} holds {:x} for its barter with {:x} "
+               "({:.0f} units from the merchant, its reach {:.0f}); no "
+               "container menu opened",
+               barterer.GetFormId(), targetId, merchantId, facts.distance,
+               verdict.bound);
+}
 }
 
 void ActionListener::OnActivate(const RawMessageData& rawMsgData,
@@ -2970,6 +3076,24 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
   // below (the edge checked its shape, wire-validate check_activate)
   if (msg.data.entry) {
     OnTriggerEntry(*ac, msg);
+    return;
+  }
+
+  // SCHEMA_VERSION 90: an Activate carrying `merchant` is a barter's hold of
+  // the merchant's container, never an activation of it (the edge checked
+  // its shape, wire-validate check_barter_hold: the sender's own player, no
+  // entry, no second activation); its own path, before every branch below
+  if (msg.data.merchant) {
+    if (msg.data.caster != 0x14 || msg.data.isSecondActivation) {
+      spdlog::warn("[verb:barter] {:x} sends a barter's hold of {:x} from "
+                   "caster {:x}, second activation {}: no barter's shape; "
+                   "dropped",
+                   ac->GetFormId(), static_cast<uint32_t>(msg.data.target),
+                   static_cast<uint32_t>(msg.data.caster),
+                   msg.data.isSecondActivation);
+      return;
+    }
+    OnBarterHold(partOne, *ac, msg);
     return;
   }
 
@@ -3113,6 +3237,18 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
     partOne.worldState.LookupFormById(static_cast<uint32_t>(msg.data.target)));
   if (!targetPtr)
     return;
+
+  // ADR-063: a barter's close, the plain second activation of the merchant's
+  // container its barter holds, releases the hold wherever the container
+  // stands (in a cell of its own too, which Activate's world check refuses);
+  // the container never opened, so nothing else of a close runs
+  if (msg.data.isSecondActivation && msg.data.caster == 0x14 &&
+      targetPtr->IsBarterHolder(*ac)) {
+    targetPtr->RemoveContainerOccupant(*ac);
+    spdlog::info("[verb:barter] {:x} closes its barter: {:x} released",
+                 ac->GetFormId(), targetPtr->GetFormId());
+    return;
+  }
 
   MpObjectReference& caster = msg.data.caster == 0x14
     ? *ac
@@ -6007,6 +6143,56 @@ void RecordDestructionWrite(PartOne& partOne, MpActor& reporter,
                relayed);
 }
 
+// ADR-063 (a container's opener owns it): the reset its holder's engine made
+// of a container the reporter holds, a merchant's container restocked at its
+// barter's open, with the container's whole contents (ScriptCall's `landed`,
+// each base once, its count above zero by the wire's check). R2, the holder's
+// engine's roll: recorded as the container's contents exactly and the shared
+// clock's day as its restock day, once a day (wire-rules reset's `restock`),
+// and every game that watches the container hears both. The owner step took
+// a held container's reset from its holder alone; contents on any other
+// reset (a container nobody holds, the cell's host's) are refused
+void RecordRestock(PartOne& partOne, MpActor& reporter,
+                   const ScriptCallMessage& msg, MpObjectReference& subject)
+{
+  const uint32_t id = subject.GetFormId();
+  if (subject.GetBaseType() != "CONT" ||
+      !subject.IsContainerOccupant(&reporter)) {
+    spdlog::info("[verb:barter] {:x} reports {}.{} on {:x} with {} "
+                 "content(s) (from {}.{}): no container it holds; not "
+                 "recorded",
+                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.landed->size(),
+                 msg.caller, msg.handler);
+    return;
+  }
+  const float daysPassed = partOne.worldState.gameTime
+    ? partOne.worldState.gameTime().daysPassed
+    : 0.f;
+  const auto recorded = subject.GetVendorResetDay();
+  const auto judged = skymp::rules::vendor_restock(
+    recorded.has_value(), recorded.value_or(0), daysPassed);
+  if (!judged.restocked) {
+    spdlog::info("[verb:barter] {:x} reports {}.{} on {:x} (from {}.{}) on "
+                 "day {}: reset today already; its record stands",
+                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                 msg.handler, judged.day);
+    return;
+  }
+  Inventory contents;
+  for (const auto& landing : *msg.landed) {
+    if (landing.count > 0) {
+      contents.AddItems({ Inventory::Entry(
+        landing.item, static_cast<uint32_t>(landing.count)) });
+    }
+  }
+  subject.RecordRestock(contents, judged.day);
+  spdlog::info("[verb:barter] {:x} reports {}.{} on {:x} (from {}.{}): "
+               "restocked on day {} with {} entries, sent to {} game(s)",
+               reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+               msg.handler, judged.day, contents.entries.size(),
+               subject.GetActorListeners().size());
+}
+
 // ADR-095 decisions 1 and 4: an owner's reset of its reference (record kind
 // 9), the cell's host's ObjectReference.Reset on it, a script's or its
 // engine's reset pass's. One clock, the host's engine's: what the server
@@ -6017,7 +6203,9 @@ void RecordDestructionWrite(PartOne& partOne, MpActor& reporter,
 // watches it, a dead NPC stood at its placement rolled anew, a harvested
 // flora or a taken item back, its script record dropped. A container a
 // player holds open keeps its contents (ADR-067 decision 6: no contents
-// change under an open menu)
+// change under an open menu). A container a player holds is its holder's to
+// reset (ADR-063, the owner step): its report with the container's contents
+// is the restock's (RecordRestock), and one without them records nothing
 void RecordReset(PartOne& partOne, MpActor& reporter,
                  const ScriptCallMessage& msg,
                  const skymp::rules::ScriptCallVerdict& verdict,
@@ -6031,6 +6219,17 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   if (!subject) {
     spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}): "
                  "no reference the server holds; not recorded",
+                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                 msg.handler);
+    return;
+  }
+  if (msg.landed) {
+    return RecordRestock(partOne, reporter, msg, *subject);
+  }
+  if (subject->GetBaseType() == "CONT" &&
+      subject->IsContainerOccupant(&reporter)) {
+    spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}): "
+                 "its holder's reset carries no contents; its record stands",
                  reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
                  msg.handler);
     return;
@@ -8127,6 +8326,18 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
         place.emplace(
           subject->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
           subject->GetPos());
+      }
+      // ADR-063 (a container's opener owns it): a container a player holds,
+      // by an open or a barter, is its holder's to reset; a holder gone
+      // (out of reach, disabled, to another cell) leaves first, so a stale
+      // hold never keeps the reset from the cell's host
+      if (at.record == 9 && subject->GetBaseType() == "CONT") {
+        subject->PruneContainerHolds();
+        if (MpActor* holder = subject->GetContainerHolder(); holder &&
+            partOne.serverState.UserByActor(holder) !=
+              Networking::InvalidUserId) {
+          facts.holder = holder->GetFormId();
+        }
       }
     } else {
       facts.subject_kind = 1;

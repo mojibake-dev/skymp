@@ -455,7 +455,10 @@ pub enum RecordKind {
     /// its base's lists (R0), a dead NPC stood at its placement, a harvested
     /// flora or a taken item back, its script record dropped. Any reference's,
     /// its cell's host's at the epoch (an actor's simulator's while one
-    /// simulates it); every game that watches it hears the record.
+    /// simulates it); every game that watches it hears the record. A
+    /// container a player holds is its holder's alone (ADR-063: a container's
+    /// opener owns it, [`Facts::holder`]), whose report carries the
+    /// container's whole contents (wire-rules reset's `restock`).
     Reset,
 }
 
@@ -1250,6 +1253,10 @@ pub struct Facts {
     /// core noted the press it relayed to the subject's owner, milliseconds;
     /// none for no press it still holds. Read for a shown frame alone.
     pub pressed_ago_ms: Option<u64>,
+    /// The player holding the subject, a container a player's open or
+    /// barter holds (ADR-063: a container's opener owns it), 0 for none;
+    /// read for a [`RecordKind::Reset`] row on a door or a container alone.
+    pub holder: u32,
 }
 
 /// What started a script call (ScriptCall's `cause`): its kind (1 a quest
@@ -1698,6 +1705,16 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         }
         (RecordKind::Standing | RecordKind::AiVariables, SubjectKind::Actor) => Err(refusal(Code::Owner, format!("nobody simulates {subject:x}"))),
         (RecordKind::RefState | RecordKind::Placement | RecordKind::Reset, SubjectKind::Actor) => hosts_at_epoch(facts, facts.host, facts.host_epoch, UNSIMULATED),
+        // ADR-063 (a container's opener owns it): a container a player holds
+        // is its holder's to reset, the epoch unread, and never its cell's
+        // host's while held
+        (RecordKind::Reset, SubjectKind::DoorOrContainer) if facts.holder != 0 => {
+            if facts.holder == facts.sender {
+                Ok(())
+            } else {
+                Err(refusal(Code::Owner, format!("{:x} holds it, not the reporter", facts.holder)))
+            }
+        }
         (
             RecordKind::RefState | RecordKind::Placement | RecordKind::Destruction | RecordKind::Reset,
             SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer,
@@ -2544,7 +2561,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0 }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -3633,7 +3650,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0 }
     }
 
     #[test]
@@ -3858,7 +3875,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0 }
     }
 
     #[test]
@@ -4371,6 +4388,25 @@ mod tests {
                 assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { sender: GUEST, ..subject }, 0)), Some(Code::Owner));
             }
             assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { host_epoch: 2, ..body }, 0)), Some(Code::Owner));
+        }
+
+        #[test]
+        fn a_held_containers_reset_is_its_holders_and_never_its_cell_hosts() {
+            // ADR-063: Belethor's merchant chest 0x9caf9 in a shop its host
+            // runs at epoch 3, held by the guest's barter
+            let mut s = ScriptCalls::default();
+            let reset = row("ObjectReference", "Reset");
+            let chest = Facts { kind: SubjectKind::DoorOrContainer, holder: GUEST, ..hosted(0x9caf9) };
+            let host = s.judge(reset, &[Arg::Absent], &chest, 0);
+            assert_eq!(code(&host), Some(Code::Owner));
+            assert!(matches!(&host, Verdict::Refuse(r) if r.why == "ff000001 holds it, not the reporter"), "{host:?}");
+            // the holder's, at any epoch it names
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &Facts { sender: GUEST, epoch: 0, ..chest }, 0)).2, RecordKind::Reset);
+            // released, the cell's host's again
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &Facts { holder: 0, ..chest }, 0)).2, RecordKind::Reset);
+            // a holder of an actor is no container's: a body's reset stays its owner's
+            let body = Facts { owner: 0, dead: true, holder: GUEST, ..simulated(0x380b3) };
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &body, 0)).2, RecordKind::Reset);
         }
     }
 

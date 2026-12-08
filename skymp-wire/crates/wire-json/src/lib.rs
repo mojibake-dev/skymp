@@ -759,16 +759,14 @@ mod tests {
         // the fixture's report with its keys edited: Some sets a key, None
         // removes it
         let edited = |keys: &[(&str, Option<Value>)]| {
-            let mut v: Value = serde_json::from_str(&fixture).unwrap_or(Value::Null);
-            if let Some(o) = v.as_object_mut() {
-                for (key, value) in keys {
-                    match value {
-                        Some(value) => o.insert((*key).to_owned(), value.clone()),
-                        None => o.remove(*key),
-                    };
-                }
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(&fixture).unwrap_or_default();
+            for (key, value) in keys {
+                match value {
+                    Some(value) => o.insert((*key).to_owned(), value.clone()),
+                    None => o.remove(*key),
+                };
             }
-            let text = v.to_string();
+            let text = Value::Object(o).to_string();
             let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
             validate(&m, &mut ClientGuard::default(), 0)
         };

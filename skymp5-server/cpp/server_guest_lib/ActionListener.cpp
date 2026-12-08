@@ -3219,11 +3219,6 @@ void ActionListener::OnPutItem(const RawMessageData& rawMsgData,
     return spdlog::error("No WorldState attached");
   }
 
-  if (worldState->HasKeyword(msg.baseId, "SweetCantDrop")) {
-    return spdlog::error("Attempt to put SweetCantDrop item {:x}",
-                         actor->GetFormId());
-  }
-
   Inventory::Entry entry;
   entry.baseId = msg.baseId;
   entry.count = msg.count;
@@ -3278,11 +3273,6 @@ void ActionListener::OnTakeItem(const RawMessageData& rawMsgData,
   auto worldState = actor->GetParent();
   if (!worldState) {
     return spdlog::error("No WorldState attached");
-  }
-
-  if (worldState->HasKeyword(msg.baseId, "SweetCantDrop")) {
-    return spdlog::error("Attempt to take SweetCantDrop item {:x}",
-                         actor->GetFormId());
   }
 
   Inventory::Entry entry;
@@ -12120,11 +12110,6 @@ void ActionListener::OnDropItem(const RawMessageData& rawMsgData,
   auto worldState = ac->GetParent();
   if (!worldState) {
     return spdlog::error("No WorldState attached");
-  }
-
-  if (worldState->HasKeyword(baseId, "SweetCantDrop")) {
-    return spdlog::error("Attempt to drop SweetCantDrop item {:x}",
-                         ac->GetFormId());
   }
 
   // The drop names its stack with its extras and created forms, normalized

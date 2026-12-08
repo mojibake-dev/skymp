@@ -5099,7 +5099,7 @@ void MpActor::SetActorValues(const ActorValues& actorValues)
     [&](MpChangeForm& changeForm) { changeForm.actorValues = actorValues; });
 }
 
-void MpActor::ApplyMagicEffect(espm::Effects::Effect& effect, bool hasSweetpie,
+void MpActor::ApplyMagicEffect(espm::Effects::Effect& effect,
                                bool durationOverriden)
 {
   WorldState* worldState = GetParent();
@@ -5133,15 +5133,7 @@ void MpActor::ApplyMagicEffect(espm::Effects::Effect& effect, bool hasSweetpie,
     av == espm::ActorValue::MagickaRateMult_or_CombatHealthRegenMultPowerMod;
 
   if (isValue) { // other types are unsupported
-    if (hasSweetpie) {
-      // this coefficient (workaround) has been added for sake of game
-      // balance and because of disability to restrict players use potions
-      // often on client side
-      constexpr float kMagnitudeCoeff = 100.f;
-      RestoreActorValuePatched(this, av, effect.magnitude * kMagnitudeCoeff);
-    } else {
-      RestoreActorValuePatched(this, av, effect.magnitude);
-    }
+    RestoreActorValuePatched(this, av, effect.magnitude);
   }
 
   if (isRate || isMult) {
@@ -5217,10 +5209,10 @@ void MpActor::ApplyMagicEffect(espm::Effects::Effect& effect, bool hasSweetpie,
 }
 
 void MpActor::ApplyMagicEffects(std::vector<espm::Effects::Effect>& effects,
-                                bool hasSweetpie, bool durationOverriden)
+                                bool durationOverriden)
 {
   for (auto& effect : effects) {
-    ApplyMagicEffect(effect, hasSweetpie, durationOverriden);
+    ApplyMagicEffect(effect, durationOverriden);
   }
 }
 
@@ -6352,8 +6344,7 @@ std::array<std::optional<Inventory::Entry>, 2> MpActor::GetEquippedWeapon()
 {
   std::array<std::optional<Inventory::Entry>, 2> wornEntries;
   // 0 -> left hand, 1 -> right hand; a two-hander the right's (WornHand),
-  // once, so a sum over both hands (AnimationSystem::HandleAttackAnim's
-  // stamina) counts it once
+  // once, so a sum over both hands counts it once
   auto& espmBrowser = GetParent()->GetEspm().GetBrowser();
   for (const auto& entry : GetEquipment().inv.entries) {
     const auto hand = WornHand(*GetParent(), entry);

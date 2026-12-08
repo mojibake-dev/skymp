@@ -786,6 +786,51 @@ mod tests {
         assert_eq!(edited(&[("stage", Some(Value::from(0u16))), ("word", Some(Value::from(2u8)))]), Err(Reject::Range));
     }
 
+    /// ADR-063: a line a reference speaks, the reference by its form id and
+    /// no actor named. 54-ActorSpeech-2 is a host's line spoken by XMarker
+    /// 0xb649e, INFO 0xb646a of topic 0xb6469 (Skyrim.esm): its idx is
+    /// u32::MAX and its speaker a load-order form, 1 to 0xfeffffff; an
+    /// actor's line names its idx and no speaker. The actor lines 54-0 and
+    /// 54-1 carry none and render none.
+    #[test]
+    fn a_reference_speakers_line_validates_and_renders_only_when_present() {
+        use wire_validate::{validate, validate_server, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let fixture = read("54-ActorSpeech-2.json");
+        let m = recognize(&fixture).unwrap_or_else(|e| panic!("54-ActorSpeech-2.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        assert_eq!(validate_server(&m), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("speaker"), Some(&Value::from(0xb649eu32)));
+        for n in 0..=1 {
+            let name = format!("54-ActorSpeech-{n}.json");
+            let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+            assert!(!text.contains("\"speaker\""), "{name}: an actor's line names no speaker");
+        }
+        // the fixture's line with its keys edited: Some sets a key, None
+        // removes it
+        let edited = |keys: &[(&str, Option<Value>)]| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(&fixture).unwrap_or_default();
+            for (key, value) in keys {
+                match value {
+                    Some(value) => o.insert((*key).to_owned(), value.clone()),
+                    None => o.remove(*key),
+                };
+            }
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate(&m, &mut ClientGuard::default(), 0)
+        };
+        // the last load-order form speaks
+        assert_eq!(edited(&[("speaker", Some(Value::from(0xfeff_ffffu32)))]), Ok(()));
+        // no reference, a server-made form
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(edited(&[("speaker", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
+        }
+        // a reference speaker beside an actor's idx
+        assert_eq!(edited(&[("idx", Some(Value::from(7u32)))]), Err(Reject::Range));
+    }
+
     /// ADR-073 step 3 (decision 12): an owner's engine write.
     /// 64-LockReport-2 is a host's report that its engine locked Alvor and
     /// Sigrid's house, the interior door 0x133fb (78843), whose XLOC holds the

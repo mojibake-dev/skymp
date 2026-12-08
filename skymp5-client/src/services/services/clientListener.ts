@@ -669,6 +669,13 @@ declare module "skyrimPlatform" {
     // (and notes which it held) until ApplyScriptState clears the mark; a plain
     // table write, safe from a message handler (the platform's PuppetApi idiom)
     function setScriptRecordPending(formId: number, pending: boolean): boolean;
+    // ADR-097 decision 2: a trigger whose own player's walk-up and walk-out
+    // the gate holds, in a cell this game hosts, for the apply of that
+    // player's image (true) or no longer (false), sent again through
+    // TESModPlatform.SendTriggerEvent once the apply lands; a plain table
+    // write, safe from a message handler. An older platform has none, and its
+    // use is guarded
+    function setOneTimeHold(formId: number, marked: boolean): boolean;
     // the mark lowered without an apply (a record given up), answering the
     // load events the gate held for the reference as a JSON array of names
     // ("[]" for none), so the client re-sends them; and the scriptRecord switch

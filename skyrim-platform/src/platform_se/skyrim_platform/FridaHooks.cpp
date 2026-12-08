@@ -13,6 +13,7 @@
 #include "JailEscape.h"
 #include "JsUtils.h"
 #include "MagicApi.h"
+#include "OneTimeHold.h"
 #include "PapyrusTESModPlatform.h"
 #include "PlatformCall.h"
 #include "PropBodies.h"
@@ -301,6 +302,37 @@ bool Frida::IsCellHosted(uint32_t cellFormId)
 {
   std::lock_guard<std::mutex> lock(g_hostedCellsMutex);
   return g_hostedCells.count(cellFormId) > 0;
+}
+
+namespace {
+// ADR-097 decision 2: the triggers whose own player's events the gate holds
+// for the client's apply (OneTimeHold.h), and their count for the read that
+// takes no lock
+std::mutex g_oneTimeMutex;
+OneTimeHold::Marked g_oneTimeMarked;
+std::atomic<size_t> g_oneTimeCount{ 0 };
+
+bool OneTimeMarked(uint32_t triggerFormId)
+{
+  if (g_oneTimeCount.load(std::memory_order_relaxed) == 0) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(g_oneTimeMutex);
+  return g_oneTimeMarked.Is(triggerFormId);
+}
+}
+
+bool Frida::SetOneTimeHold(uint32_t triggerFormId, bool marked)
+{
+  std::lock_guard<std::mutex> lock(g_oneTimeMutex);
+  const bool stored = g_oneTimeMarked.Mark(triggerFormId, marked);
+  g_oneTimeCount.store(g_oneTimeMarked.Size(), std::memory_order_relaxed);
+  return stored;
+}
+
+size_t Frida::OneTimeHolds()
+{
+  return g_oneTimeCount.load(std::memory_order_relaxed);
 }
 
 // the steady clock in milliseconds, defined below beside the cast starts
@@ -624,7 +656,9 @@ enum class TriggerLine : uint32_t
   kHeldFamily = 5,
   kHeldLeft = 6,
   kHeldSettled = 7,
-  kHeldExpired = 8
+  kHeldExpired = 8,
+  // ADR-097 decision 2: this game's own player's event held for the apply
+  kOneTimeHeld = 9
 };
 
 std::mutex g_triggerLinesMutex;
@@ -2060,6 +2094,21 @@ void OnSendEventEnter(GumInvocationContext* ic)
           gum_invocation_context_replace_nth_argument(ic, 2, fsEmptyPresser);
           return;
         }
+      } else if (OneTimeHold::Holds(OneTimeMarked(selfId), entry,
+                                    presser->formID, inHostedCell)) {
+        // ADR-097 decision 2 (OneTimeHold.h): this game's own player's
+        // walk-up or walk-out at a trigger the client marked, in a cell this
+        // game hosts, waits for the client's apply of the player's image;
+        // the client, told by the engine's own trigger event, sends it again
+        // through TESModPlatform.SendTriggerEvent once the apply lands
+        if (TriggerLineDue(TriggerLine::kOneTimeHeld, selfId)) {
+          logger::info("[verb:one-time] {} to {:x} by this game's own player: "
+                       "held for the apply of its image",
+                       eventNameStr, selfId);
+        }
+        static const auto fsEmptyOneTime = new FixedString("");
+        gum_invocation_context_replace_nth_argument(ic, 2, fsEmptyOneTime);
+        return;
       } else {
         // the held entries, above: an owned presser's event on a
         // pair still held (its owner came between the hold and the replay's

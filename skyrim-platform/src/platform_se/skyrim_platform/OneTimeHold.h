@@ -35,11 +35,8 @@ constexpr std::uint32_t kPlayer = 0x14;
 inline bool Holds(bool marked, int entry, std::uint32_t presser,
                   bool inHostedCell)
 {
-  (void)marked;
-  (void)entry;
-  (void)presser;
-  (void)inHostedCell;
-  return false;
+  return marked && (entry == 1 || entry == 2) && presser == kPlayer &&
+    inHostedCell;
 }
 
 // the marked triggers by form id
@@ -50,15 +47,20 @@ public:
   // a form id of 0
   bool Mark(std::uint32_t formId, bool on)
   {
-    (void)formId;
-    (void)on;
-    return false;
+    if (formId == 0) {
+      return false;
+    }
+    if (!on) {
+      ids.erase(formId);
+      return true;
+    }
+    if (ids.count(formId) == 0 && ids.size() >= kMaxMarked) {
+      return false;
+    }
+    ids.insert(formId);
+    return true;
   }
-  bool Is(std::uint32_t formId) const
-  {
-    (void)formId;
-    return false;
-  }
+  bool Is(std::uint32_t formId) const { return ids.count(formId) != 0; }
   std::size_t Size() const { return ids.size(); }
   void Clear() { ids.clear(); }
 

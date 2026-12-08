@@ -291,6 +291,13 @@ Napi::Value SetScriptRecordPending(const Napi::CallbackInfo& info);
 // still send them through SendScriptEvent (setScriptRecordPending(id, false)
 // drops them); a table operation on the JS thread alone, no game call
 Napi::Value ReleaseScriptRecordPending(const Napi::CallbackInfo& info);
+// ADR-097 decision 2 (OneTimeHold.h): setOneTimeHold(formId, marked), a
+// trigger whose own player's walk-up and walk-out the Papyrus event gate
+// holds for skymp5-client's apply of that player's image (true) or no longer
+// (false), sent again by the client through TESModPlatform.SendTriggerEvent;
+// stored on the JS thread alone, no game call: true when stored, false for 0,
+// the player's own id and past the set's bound
+Napi::Value SetOneTimeHold(const Napi::CallbackInfo& info);
 // setScriptRecordTouches(enabled): the seam's switch on its touch (an owned
 // state row's call batched as kind "touch", ScriptNatives.h), one atomic
 // flag, on by default; with false no such call is read for its caller or
@@ -608,6 +615,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("setScriptRecordPending",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetScriptRecordPending)));
+  exports.Set(
+    "setOneTimeHold",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetOneTimeHold)));
   exports.Set(
     "releaseScriptRecordPending",
     Napi::Function::New(

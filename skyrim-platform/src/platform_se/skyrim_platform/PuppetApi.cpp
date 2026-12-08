@@ -1021,20 +1021,36 @@ Napi::Value PuppetApi::SetActingPlayer(const Napi::CallbackInfo& info)
 // makes is skipped (the cause
 // seat starts it and claims its actors, ADR-073 step 5a's scene claim) and
 // the stages it chains carry the root on, their reports
-// naming no acting player as before (getActingPlayer answers 0). False,
-// nothing stored, for a quest 0, a stage outside -2 to 65535 (an entry is a
-// trigger's, setActingPlayer's -3), or a ttl outside 1 to
+// naming no acting player as before (getActingPlayer answers 0). A relayed
+// spoken line (ActingScope::kSpoken, ADR-063) arms its subject, the line's
+// topic info, at once for ttlMs, nothing requested, so the info's fragments
+// this game runs when it says the line are rooted at the relay. False,
+// nothing stored, for a subject 0, a stage outside -2 to 65535 but kSpoken
+// (an entry is a trigger's, setActingPlayer's -3), or a ttl outside 1 to
 // ActingScope::kMaxRequestMs. Logged for the lab
 Napi::Value PuppetApi::SetRelayedScope(const Napi::CallbackInfo& info)
 {
   const auto questId = NapiHelper::ExtractUInt32(info[0], "questId");
   const auto stage = NapiHelper::ExtractInt32(info[1], "stage");
   const auto ttlMs = NapiHelper::ExtractUInt32(info[2], "ttlMs");
-  if (questId == 0 || stage < ActingScope::kStop || stage > 0xFFFF ||
+  const bool spoken = stage == ActingScope::kSpoken;
+  if (questId == 0 ||
+      (!spoken && (stage < ActingScope::kStop || stage > 0xFFFF)) ||
       ttlMs == 0 || ttlMs > ActingScope::kMaxRequestMs) {
     return Napi::Boolean::New(info.Env(), false);
   }
   const ActingScope::Player none{};
+  if (spoken) {
+    ActingScope::Arm(questId, none, ttlMs, ActingScope::RootKind::kRelayed);
+    const ActingScope::Counts counts = ActingScope::Count();
+    logger::info("[verb:quests] setRelayedScope({:x}, {}, {}): a relayed "
+                 "spoken line's topic info armed, rooted at the relay with "
+                 "no acting player swapped; {} request(s), {} arm(s), {} "
+                 "joined stack(s)",
+                 questId, stage, ttlMs, counts.requests, counts.arms,
+                 counts.joined);
+    return Napi::Boolean::New(info.Env(), true);
+  }
   ActingScope::Request(questId, stage, none, ttlMs,
                        ActingScope::Origin::kRelayed,
                        ActingScope::RootKind::kRelayed);

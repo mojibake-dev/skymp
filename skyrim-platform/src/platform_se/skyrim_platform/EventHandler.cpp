@@ -8,6 +8,7 @@
 #include "ScriptNatives.h"
 #include "SkyrimPlatform.h"
 #include "TickHandler.h"
+#include "TopicInfoRoute.h"
 
 #include <RE/B/BGSArtObject.h>
 #include <RE/G/GameSettingCollection.h>
@@ -1666,13 +1667,17 @@ EventResult EventHandler::ProcessEvent(
   return EventResult::kContinue;
 }
 
-// the voice slice, ADR-050: a line an actor
-// this game hosts begins (type 0; its end is the engine's own on every
-// seat). The speaker's set is read natively (Hosted.h): every other
-// actor's line, the player's own included, never crosses into JavaScript.
-// The topic info and its parent topic are read here, on the dispatching
-// thread, as every sink's lookup is; JavaScript gets ids alone (no game
-// call in its handler: the sender maps the id on its next update)
+// the voice slice, ADR-050: a line begins (type 0; its end is the engine's
+// own on every seat) whose speaker this game owns (TopicInfoRoute.h,
+// ADR-063): an actor this game hosts (Hosted.h), or a reference that is no
+// actor in a cell this game hosts (FridaHooks.h IsCellHosted), which the
+// engine voices through its say for a non-actor speaker. Both are read
+// natively, the cell only for a reference's begin: every other line, the
+// player's own included, never crosses into JavaScript. The topic info and
+// its parent topic are read here, on the dispatching thread, as every sink's
+// lookup is; JavaScript gets ids alone (no game call in its handler: the
+// sender maps the id on its next update, and tells an actor from a
+// reference there)
 EventResult EventHandler::ProcessEvent(
   const RE::TESTopicInfoEvent* event,
   RE::BSTEventSource<RE::TESTopicInfoEvent>*)
@@ -1681,7 +1686,14 @@ EventResult EventHandler::ProcessEvent(
     return EventResult::kContinue;
   }
   auto* speaker = event->speaker.get();
-  if (!speaker || !Hosted::Is(speaker->formID)) {
+  if (!speaker) {
+    return EventResult::kContinue;
+  }
+  const bool isActor = speaker->GetFormType() == RE::FormType::ActorCharacter;
+  const RE::TESObjectCELL* cell = isActor ? nullptr : speaker->GetParentCell();
+  if (TopicInfoRoute::Of(true, isActor, isActor && Hosted::Is(speaker->formID),
+                         cell && Frida::IsCellHosted(cell->GetFormID())) ==
+      TopicInfoRoute::Speaker::kNone) {
     return EventResult::kContinue;
   }
   const uint32_t speakerId = speaker->formID;

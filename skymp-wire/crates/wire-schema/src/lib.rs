@@ -418,8 +418,13 @@ use bounded::{String, Vec};
 /// no acting player with no acting player to the games that have that cell
 /// loaded when the reporter hosts it (ADR-063). A 90 peer would misread every
 /// QuestStage.
+/// 92: ActorSpeech's optional `speaker`, the reference that speaks a line when
+/// it is no actor (a marker a scene's alias forces), with `idx` u32::MAX, so
+/// the host of the reference's cell relays the line its engine voiced to
+/// every other game that has the cell loaded (ADR-063). A 91 peer would
+/// misread every ActorSpeech.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 91;
+pub const SCHEMA_VERSION: u16 = 92;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1952,7 +1957,7 @@ mod tests {
                 effects: (0..cap::MAGIC_EFFECTS).map(|_| u32::MAX).collect::<alloc::vec::Vec<_>>().try_into().ok(),
                 ..Default::default()
             }),
-            Message::ActorSpeech(skymp::ActorSpeech { idx: u32::MAX, topic: u32::MAX, info: u32::MAX, ..Default::default() }),
+            Message::ActorSpeech(skymp::ActorSpeech { idx: u32::MAX, topic: u32::MAX, info: u32::MAX, speaker: Some(u32::MAX), ..Default::default() }),
             // a prop's sample, claim and owner word at their longest: every id
             // a five-byte varint, every float carried (ADR-058)
             Message::PropTransform(prop_sample_at_its_longest()),

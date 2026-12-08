@@ -151,3 +151,12 @@ test("a relayed line a reference speaks is said here on that reference inside a 
   assert.deepEqual(platformCalls, []);
   assert.equal(said.filter((line) => line.includes("b64a2") && line.includes("skipped")).length, 1);
 });
+
+test("a line a reference made in play here speaks stays here: such a reference names nothing on another game", () => {
+  const { sent, fire } = game();
+  said.length = 0;
+  fire("topicInfo", { speakerId: 0xff000123, topicInfo: INFO, topic: TOPIC });
+  fire("update", {});
+  assert.equal(sent.filter((s) => s.message && s.message.t === 54).length, 0);
+  assert.equal(said.filter((line) => line.includes("ff000123") && line.includes("not sent")).length, 1);
+});

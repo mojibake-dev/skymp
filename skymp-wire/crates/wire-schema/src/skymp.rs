@@ -2351,8 +2351,14 @@ wire_struct! {
     /// to server, unreliable (a lost line is a lost line, TES3MP's shape),
     /// R2: the server gates the host and relays the bytes to the actor's
     /// other listeners, which make their puppet say the same info through
-    /// the engine's own say. Reason codes: `E_VAL_RANGE` (an idx of u32::MAX,
-    /// a topic or info of 0), `E_VAL_RATE` (the budget).
+    /// the engine's own say. Since SCHEMA_VERSION 92 (ADR-063) a line may be
+    /// spoken by a reference that is no actor (`speaker`, `idx` then
+    /// u32::MAX): a marker a scene's alias forces, which the engine of the
+    /// reference's cell's host voices through its say for a non-actor
+    /// speaker. Reason codes: `E_VAL_RANGE` (an idx of u32::MAX with no
+    /// speaker, a speaker beside an actor's idx, a speaker of 0 or of
+    /// 0xff000000 and up, a topic or info of 0), `E_VAL_RATE` (the budget);
+    /// the server logs `E_SPEECH_SPEAKER` and `E_SPEECH_HOST` by name.
     pub struct ActorSpeech {
         /// `"t": 54`.
         #[serde(default)]
@@ -2364,6 +2370,17 @@ wire_struct! {
         pub topic: u32,
         /// The topic info's form id: the line itself.
         pub info: u32,
+        /// Since SCHEMA_VERSION 92 (ADR-063): a line a reference that is no
+        /// actor speaks, that reference by its form id, a load-order form (1
+        /// to 0xfeffffff), with `idx` u32::MAX; absent on an actor's line. The
+        /// server takes it from the host of the reference's cell alone (R1),
+        /// placing the reference by the one it holds or by its record (an
+        /// actor, or a speaker it cannot place, `E_SPEECH_SPEAKER`; another
+        /// sender `E_SPEECH_HOST`), and relays it as its own ActorSpeech, the
+        /// same shape, to every other game that has that cell loaded, which
+        /// says the topic on its own copy of the reference. Nothing is
+        /// recorded; a line received twice is said twice.
+        pub speaker: Option<u32>,
     }
 }
 

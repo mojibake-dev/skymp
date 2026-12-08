@@ -1957,10 +1957,20 @@ fn check_hosted_state(m: &skymp::HostedActorState) -> Result<(), Reject> {
 }
 
 /// A host's spoken line (the voice slice): an actor
-/// index below u32::MAX, a topic and an info that are forms. Whether the
-/// sender hosts the actor is the server's rule.
+/// index below u32::MAX, a topic and an info that are forms. Since
+/// SCHEMA_VERSION 92 (ADR-063) a line a reference that is no actor speaks
+/// names that reference (`speaker`), a form of the load order (never 0 nor
+/// 0xff000000 and up), and no actor (`idx` u32::MAX). Whether the sender
+/// hosts the actor, or the reference's cell, is the server's rule.
 fn check_actor_speech(m: &skymp::ActorSpeech) -> Result<(), Reject> {
-    if m.idx == u32::MAX || m.topic == 0 || m.info == 0 {
+    if m.topic == 0 || m.info == 0 {
+        return Err(Reject::Range);
+    }
+    let shaped = match m.speaker {
+        None => m.idx != u32::MAX,
+        Some(speaker) => m.idx == u32::MAX && speaker != 0 && speaker < PLAYER_FORMS,
+    };
+    if !shaped {
         return Err(Reject::Range);
     }
     Ok(())
@@ -4344,6 +4354,21 @@ mod tests {
         assert_eq!(validate(&speech(7, 0x2_0000, 0x2_0001), &mut guard, 1_200), Ok(()));
     }
 
+    // SCHEMA_VERSION 92 (ADR-063): a line a reference that is no actor
+    // speaks names the reference and no actor; XMarker 0xb649e speaks INFO
+    // 0xb646a of topic 0xb6469 (Skyrim.esm)
+    #[test]
+    fn a_spoken_line_names_a_reference_that_is_no_actor_and_no_actor() {
+        let by = |idx: u32, speaker: Option<u32>| Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic: 0xb6469, info: 0xb646a, speaker, ..Default::default() });
+        assert_eq!(validate_server(&by(u32::MAX, Some(0xb649e))), Ok(()));
+        assert_eq!(validate_server(&by(u32::MAX, Some(0xfeff_ffff))), Ok(()));
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(validate_server(&by(u32::MAX, Some(bad))), Err(Reject::Range), "{bad:x}");
+        }
+        assert_eq!(validate_server(&by(7, Some(0xb649e))), Err(Reject::Range));
+        assert_eq!(validate(&by(u32::MAX, Some(0xb649e)), &mut ClientGuard::default(), 0), Ok(()));
+    }
+
     // ADR-049: the server's fates name
     // game-file placements; a base of 0 is a roll of none; a worn id is a form
     fn fates(entries: &[(u32, u32, u16, &[u32])]) -> Message {
@@ -5710,12 +5735,24 @@ mod tests {
             let _ = validate(&m, &mut g, now);
         }
 
+        // and since SCHEMA_VERSION 92 its speaker, a load-order reference
+        // or not, judged by its shape both ways
         #[test]
-        fn speech_never_panics(idx in any::<u32>(), topic in any::<u32>(), info in any::<u32>(), now in any::<u64>()) {
-            let m = Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic, info, ..Default::default() });
+        fn speech_never_panics(
+            idx in prop_oneof![Just(u32::MAX), any::<u32>()],
+            topic in any::<u32>(),
+            info in any::<u32>(),
+            speaker in proptest::option::of(prop_oneof![Just(0u32), Just(0xb649eu32), Just(0xfeff_ffffu32), Just(0xff00_0000u32), any::<u32>()]),
+            now in any::<u64>(),
+        ) {
+            let m = Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic, info, speaker, ..Default::default() });
+            let shaped = topic != 0 && info != 0 && match speaker {
+                None => idx != u32::MAX,
+                Some(s) => idx == u32::MAX && s != 0 && s < 0xff00_0000,
+            };
+            prop_assert_eq!(validate_server(&m).is_ok(), shaped);
             let mut g = ClientGuard::default();
             let _ = validate(&m, &mut g, now);
-            let _ = validate_server(&m);
         }
 
         #[test]

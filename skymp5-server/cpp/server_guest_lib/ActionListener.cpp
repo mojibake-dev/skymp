@@ -816,6 +816,13 @@ void ActionListener::OnUpdateAction(const RawMessageData& rawMsgData,
   }
 }
 
+namespace {
+// defined with the record placements below (ADR-063): a line a reference
+// that is no actor speaks, taken from the host of the reference's cell
+void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
+                          const ActorSpeechMessage& msg);
+}
+
 // the voice slice, ADR-050: a spoken line
 // begins on an actor the sender hosts. The sender's own actor is refused (a
 // player's lines are its own game's), the gate is ActorUpdatableBy's (the
@@ -823,12 +830,17 @@ void ActionListener::OnUpdateAction(const RawMessageData& rawMsgData,
 // lost line is a lost line, TES3MP's shape), to every listener with a user
 // but the host, whose puppet says the same info through the engine's own
 // say. Nothing is recorded; one info line a minute per actor with the count.
+// A line a reference that is no actor speaks (`speaker`, ADR-063) is
+// RelayReferenceSpeech's.
 void ActionListener::OnActorSpeech(const RawMessageData& rawMsgData,
                                    const ActorSpeechMessage& msg)
 {
   MpActor* myActor = partOne.serverState.ActorByUser(rawMsgData.userId);
   if (!myActor) {
     return;
+  }
+  if (msg.speaker) {
+    return RelayReferenceSpeech(partOne, *myActor, msg);
   }
   const auto now = std::chrono::steady_clock::now();
   if (msg.idx == myActor->GetIdx()) {
@@ -5526,6 +5538,95 @@ std::optional<RecordPlacement> PlacementOfRecord(WorldState& worldState,
   out.worldOrCell = worldOrCell;
   out.pos = LocationalDataUtils::GetPos(data.loc);
   return out;
+}
+
+// ADR-063, the owner of what speaks says it: a line a reference that is no
+// actor speaks (a marker a scene's alias forces, which the engine of the
+// game hosting the reference's cell voices through its say for a non-actor
+// speaker, raising the line's begin naming the reference) is taken from that
+// cell's host alone (R1), and relayed as the server's own ActorSpeech naming
+// the reference to every other game that has the cell loaded (the cell host
+// table's loaders), each of which says it on its own copy of the reference.
+// Reliably: a scene's line is spoken once, where an actor's ambient lines
+// take the unreliable channel. Nothing is recorded. The reference is placed
+// by the server's own reference when it holds one, else by its REFR record
+// (PlacementOfRecord); an actor speaks by its idx. A refusal is one line a
+// minute per reporter and code: E_SPEECH_SPEAKER, an actor or a reference
+// the server can place nowhere; E_SPEECH_HOST, a cell another game or nobody
+// hosts
+void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
+                          const ActorSpeechMessage& msg)
+{
+  const uint32_t speaker = *msg.speaker;
+  const auto refuse = [&](const std::string& code, const std::string& why) {
+    static std::map<std::pair<uint32_t, std::string>,
+                    std::chrono::steady_clock::time_point>
+      said;
+    const auto now = std::chrono::steady_clock::now();
+    auto& last = said[{ reporter.GetFormId(), code }];
+    if (last == std::chrono::steady_clock::time_point() ||
+        now - last >= std::chrono::minutes(1)) {
+      spdlog::warn("[verb:npc-stream] {}: {:x} sent a line spoken by "
+                   "reference {:x}{}: dropped",
+                   code, reporter.GetFormId(), speaker, why);
+      last = now;
+    }
+  };
+  std::optional<std::pair<uint32_t, NiPoint3>> place;
+  const auto& form = partOne.worldState.LookupFormByIdNoLoad(speaker);
+  MpObjectReference* held = form ? form->AsObjectReference() : nullptr;
+  if (held && held->AsActor()) {
+    return refuse("E_SPEECH_SPEAKER", ", an actor, which speaks by its idx");
+  }
+  if (held) {
+    place.emplace(
+      held->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
+      held->GetPos());
+  } else if (const auto record =
+               PlacementOfRecord(partOne.worldState, speaker)) {
+    place.emplace(record->worldOrCell, record->pos);
+  }
+  const std::optional<uint32_t> cell = place
+    ? partOne.worldState.CellOf(place->first, place->second)
+    : std::nullopt;
+  if (!cell) {
+    return refuse("E_SPEECH_SPEAKER",
+                  ", which the server neither holds nor reads a placement "
+                  "for");
+  }
+  const auto host = partOne.GetCellHost(*cell);
+  if (!host.hosted || host.player != reporter.GetFormId()) {
+    return refuse("E_SPEECH_HOST",
+                  fmt::format(" in cell {:x}, which {}", *cell,
+                              host.hosted
+                                ? fmt::format("{:x} hosts", host.player)
+                                : std::string("nobody hosts")));
+  }
+  ActorSpeechMessage relay;
+  relay.idx = std::numeric_limits<uint32_t>::max();
+  relay.topic = msg.topic;
+  relay.info = msg.info;
+  relay.speaker = speaker;
+  size_t sent = 0;
+  for (const uint32_t loader : partOne.GetCellLoaders(*cell)) {
+    if (loader == reporter.GetFormId()) {
+      continue;
+    }
+    const auto& loaderForm = partOne.worldState.LookupFormByIdNoLoad(loader);
+    MpActor* player = loaderForm ? loaderForm->AsActor() : nullptr;
+    const auto user = player ? partOne.serverState.UserByActor(player)
+                             : Networking::InvalidUserId;
+    if (user == Networking::InvalidUserId) {
+      continue;
+    }
+    partOne.GetSendTarget().Send(user, relay, true);
+    ++sent;
+  }
+  spdlog::info("[verb:npc-stream] speech by reference {:x} in cell {:x} "
+               "from {:x}: topic {:x} info {:x} to {} game(s) with the cell "
+               "loaded",
+               speaker, *cell, reporter.GetFormId(), msg.topic, msg.info,
+               sent);
 }
 }
 

@@ -1373,7 +1373,6 @@ export class PropService extends ClientListener {
             // (the reference looked up again: a wrapper from an earlier frame
             // is out of Skyrim Platform's pool)
             prop.motionAsked = MotionType.Keyframed;
-            prop.engineMotion = false;
             refr.setMotionType(MotionType.Keyframed, false)
                 .then(() => {
                     const again = this.refOf(prop);
@@ -3410,7 +3409,6 @@ export class PropService extends ClientListener {
                     prop.placing = false;
                     prop.landsAt = 0;
                     prop.motionAsked = undefined;
-                    prop.engineMotion = false;
                     prop.loaded3D = false;
                     prop.lastSent = undefined;
                     prop.handOff = undefined;

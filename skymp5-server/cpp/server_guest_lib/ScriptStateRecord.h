@@ -1,4 +1,5 @@
 #pragma once
+#include "ScriptOneTime.h"
 #include "ScriptStateTypes.h"
 #include <cstdint>
 #include <optional>
@@ -52,11 +53,14 @@ struct ScriptStateRecord
   std::optional<std::string> event;       // the reference's lastAnimation
   std::vector<ScriptStateObject> scripts; // 1 to 16, as the owner read them
   std::optional<std::string> graph;       // the last graph state, hex
+  // ADR-097 decision 2: the object's one-time record (ScriptOneTime.h),
+  // carried from record to record; none while no visit marked the object
+  std::optional<ScriptOneTime> oneTime;
 
   auto ToTuple() const
   {
     return std::make_tuple(epoch, fnv1a, sender, atMs, seq, event, scripts,
-                           graph);
+                           graph, oneTime);
   }
   friend bool operator==(const ScriptStateRecord& lhs,
                          const ScriptStateRecord& rhs)

@@ -827,8 +827,10 @@ mod tests {
         for bad in [0u32, 0xff00_0000, u32::MAX] {
             assert_eq!(edited(&[("speaker", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
         }
-        // a reference speaker beside an actor's idx
+        // a reference speaker beside an actor's idx, and no actor with no
+        // speaker
         assert_eq!(edited(&[("idx", Some(Value::from(7u32)))]), Err(Reject::Range));
+        assert_eq!(edited(&[("speaker", None)]), Err(Reject::Range));
     }
 
     /// ADR-073 step 3 (decision 12): an owner's engine write.

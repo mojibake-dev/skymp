@@ -3,6 +3,7 @@
 #include "MpChangeForms.h"
 #include "SpSnippet.h"
 #include "TestUtils.hpp"
+#include "save_storages/AsyncSaveStorage.h"
 #include "wire_bridge_cxx/rules.h"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
@@ -13,6 +14,15 @@
 #include <sstream>
 
 PartOne& GetPartOne();
+
+// SaveStorageTest.cpp's helpers: a file-backed save storage under unit/data
+// and a synchronous upsert into it (RefStateTest's declarations)
+std::shared_ptr<
+  Viet::ISaveStorage<MpChangeForm, FormDesc, std::vector<FormDesc>>>
+MakeSaveStorageFile();
+void UpsertSync(
+  Viet::ISaveStorage<MpChangeForm, FormDesc, std::vector<FormDesc>>& st,
+  std::vector<std::optional<MpChangeForm>> changeForms);
 
 // A barter's hold of its merchant's container (ADR-063: a container's opener
 // owns it). A merchant's barter fills its menu from the container its vendor
@@ -773,4 +783,43 @@ TEST_CASE("A take from a merchant's far chest with no barter's hold is "
   REQUIRE(log.Text().find("E_CONTAINER_CELL") != std::string::npos);
 
   LeaveInn(p, 0, kInnPlayer);
+}
+
+// A restart: the save's loader keeps a game-file reference's record for its
+// later load, so the restock day is read from that record while the chest
+// stands unloaded, and the load attaches the chest with its contents and day
+TEST_CASE("A restarted server answers a chest's restock day from its saved "
+          "record before anything loads the chest",
+          "[Barter][espm]")
+{
+  MpChangeForm saved;
+  {
+    PartOne& p = GetPartOne();
+    PinnedClock clock(p, 4.5f);
+    Enter(p);
+    auto& chest = Ref(p, kChest);
+    Barter(p, 1);
+    Restock(p, 1, 0, { { kArrows, 20 }, { kGold, 750 } });
+    saved = chest.GetChangeForm();
+    REQUIRE(saved.vendorResetDay == 4u);
+    Leave(p);
+  }
+  // the restarted server reads the save as at start
+  auto storage = MakeSaveStorageFile();
+  UpsertSync(*storage, { saved });
+  PartOne& p = GetPartOne();
+  p.AttachSaveStorage(storage);
+  REQUIRE_FALSE(p.worldState.LookupFormByIdNoLoad(kChest));
+
+  REQUIRE(p.worldState.RecordedVendorResetDay(kChest) == 4u);
+  // the read loaded nothing
+  REQUIRE_FALSE(p.worldState.LookupFormByIdNoLoad(kChest));
+
+  // the chest a load attaches holds the record's contents and day
+  auto& chest = Ref(p, kChest);
+  REQUIRE(chest.GetVendorResetDay() == 4u);
+  REQUIRE(chest.GetInventory().entries.size() == 2);
+  REQUIRE(chest.GetInventory().GetItemCount(kArrows) == 20);
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 750);
+  REQUIRE(p.worldState.RecordedVendorResetDay(kChest) == 4u);
 }

@@ -536,3 +536,241 @@ TEST_CASE("The change form keeps a container's restock day, and an older "
   REQUIRE(!MpChangeForm::ToJson(MpChangeForm::JsonToChangeForm(olderElement))
              .contains("vendorResetDay"));
 }
+
+// A far chest travels with its merchant, and a barter's move is judged by its
+// merchant (ADR-063). Skyrim.esm: the Bannered Mare 0x1605e and Hulda 0x1a66e
+// at (336, -416, 64) there (NPC_ 0x13ba3), one of whose factions,
+// WhiterunBanneredMareFaction 0x9e1b4, names Belethor's chest 0x9caf9 in his
+// shop 0x165b3 by VENC: a merchant's chest in another cell than the merchant
+namespace {
+constexpr uint32_t kInn = 0x1605e;
+constexpr uint32_t kHulda = 0x1a66e;
+constexpr uint32_t kInnPlayer = 0xff000e94;
+// the Temple's torch room (ReferenceResetTest's), an interior with no
+// merchant
+constexpr uint32_t kTorchCell = 0x56c1b;
+// by Hulda at her counter, within her reach
+const NiPoint3 kHuldasCounter = { 336.f, -300.f, 64.f };
+
+Inventory GoldRows(uint32_t count)
+{
+  Inventory rows;
+  rows.AddItems({ Inventory::Entry(kGold, count) });
+  return rows;
+}
+
+// Belethor's chest with a restock recorded: `count` gold on `day`
+MpObjectReference& RecordedChest(PartOne& p, uint32_t count, uint32_t day)
+{
+  p.worldState.npcSettings["Skyrim.esm"].spawnInInterior = true;
+  p.worldState.npcEnabled = true;
+  auto& chest = Ref(p, kChest);
+  chest.RecordRestock(GoldRows(count), day);
+  return chest;
+}
+
+// user `user`'s player at Hulda's counter, Hulda loaded
+MpActor& AtHulda(PartOne& p, Networking::UserId user, uint32_t id)
+{
+  p.worldState.npcSettings["Skyrim.esm"].spawnInInterior = true;
+  p.worldState.npcEnabled = true;
+  DoConnect(p, user);
+  p.CreateActor(id, kHuldasCounter, 0, kInn);
+  p.SetUserActor(user, id);
+  const auto& hulda = p.worldState.LookupFormById(kHulda);
+  REQUIRE(hulda);
+  REQUIRE(hulda->AsActor());
+  return Actor(p, id);
+}
+
+void LeaveInn(PartOne& p, Networking::UserId user, uint32_t id)
+{
+  DoDisconnect(p, user);
+  p.DestroyActor(id);
+}
+
+bool Listens(MpObjectReference& ref, MpActor& actor)
+{
+  const auto& listeners = ref.GetActorListeners();
+  return std::find(listeners.begin(), listeners.end(), &actor) !=
+    listeners.end();
+}
+
+size_t WordsTo(PartOne& p, Networking::UserId user, MpObjectReference& ref,
+               MsgType type)
+{
+  return static_cast<size_t>(std::count_if(
+    p.Messages().begin(), p.Messages().end(), [&](PartOne::Message& m) {
+      return m.userId == user && m.j["t"] == type && m.j.contains("idx") &&
+        m.j["idx"] == ref.GetIdx();
+    }));
+}
+
+const PartOne::Message* CreateWordTo(PartOne& p, Networking::UserId user,
+                                     MpObjectReference& ref)
+{
+  for (auto& m : p.Messages()) {
+    if (m.userId == user && m.j["t"] == MsgType::CreateActor &&
+        m.j.contains("idx") && m.j["idx"] == ref.GetIdx()) {
+      return &m;
+    }
+  }
+  return nullptr;
+}
+
+// `user`'s game reports its take of `count` gold from Belethor's chest
+void TakeGold(PartOne& p, Networking::UserId user, uint32_t count)
+{
+  DoMessage(p, user,
+            nlohmann::json{ { "t", MsgType::TakeItem },
+                            { "baseId", kGold },
+                            { "count", count },
+                            { "target", kChest } });
+  p.Tick();
+}
+}
+
+TEST_CASE("A player who sees a merchant whose chest stands in another cell "
+          "hears the chest's record in its create word",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = RecordedChest(p, 100, 4);
+  p.Messages().clear();
+
+  LogCapture log;
+  auto& player = AtHulda(p, 0, kInnPlayer);
+  INFO(log.Text());
+  const PartOne::Message* word = CreateWordTo(p, 0, chest);
+  REQUIRE(word != nullptr);
+  REQUIRE(word->j["props"]["vendorResetDay"] == 4);
+  REQUIRE(word->j["props"]["inventory"] == chest.GetInventory().ToJson());
+  REQUIRE(Listens(chest, player));
+
+  LeaveInn(p, 0, kInnPlayer);
+}
+
+TEST_CASE("A restock recorded after a player sees the merchant reaches that "
+          "player",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = RecordedChest(p, 100, 4);
+  AtHulda(p, 0, kInnPlayer);
+  p.Messages().clear();
+
+  chest.RecordRestock(GoldRows(250), 5);
+  REQUIRE(HeardProperty(p, 0, chest, "vendorResetDay") == "5");
+  REQUIRE(HeardProperty(p, 0, chest, "inventory") ==
+          chest.GetInventory().ToJson().dump());
+
+  LeaveInn(p, 0, kInnPlayer);
+}
+
+TEST_CASE("The far chest's subscription ends with its merchant's",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = RecordedChest(p, 100, 4);
+  auto& player = AtHulda(p, 0, kInnPlayer);
+  REQUIRE(Listens(chest, player));
+  p.Messages().clear();
+
+  // the player walks out into a cell no merchant of the chest stands in
+  player.SetCellOrWorld(
+    FormDesc::FromFormId(kTorchCell, p.worldState.espmFiles));
+  REQUIRE_FALSE(Listens(chest, player));
+  REQUIRE(WordsTo(p, 0, chest, MsgType::DestroyActor) == 1);
+
+  LeaveInn(p, 0, kInnPlayer);
+}
+
+TEST_CASE("A barterer at the merchant's counter takes from his chest in "
+          "another cell, and the take is recorded",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = RecordedChest(p, 100, 4);
+  auto& player = AtHulda(p, 0, kInnPlayer);
+  Barter(p, 0, kChest, kHulda);
+  REQUIRE(chest.IsContainerOccupant(&player));
+  const uint32_t had = player.GetInventory().GetItemCount(kGold);
+
+  LogCapture log;
+  TakeGold(p, 0, 10);
+  INFO(log.Text());
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 90);
+  REQUIRE(player.GetInventory().GetItemCount(kGold) == had + 10);
+
+  LeaveInn(p, 0, kInnPlayer);
+}
+
+TEST_CASE("A barterer gone beyond the merchant's reach takes nothing, though "
+          "the chest stands within its own",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  auto& chest = Ref(p, kChest);
+  auto& belethor = Ref(p, kBelethor);
+  auto& guest = Actor(p, kGuestActor);
+  chest.RecordRestock(GoldRows(100), 4);
+  Barter(p, 1);
+  REQUIRE(chest.IsContainerOccupant(&guest));
+
+  // past the chest on the line from Belethor through it: within the chest's
+  // reach, beyond his
+  const NiPoint3 away = chest.GetPos() - belethor.GetPos();
+  const float apart = away.Length();
+  REQUIRE(apart > 0.f);
+  const NiPoint3 spot =
+    chest.GetPos() + away * ((Reach(p, chest) - 8.f) / apart);
+  REQUIRE((spot - belethor.GetPos()).Length() > Reach(p, belethor));
+  guest.SetPos(spot);
+
+  LogCapture log;
+  TakeGold(p, 1, 10);
+  INFO(log.Text());
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 100);
+  REQUIRE(log.Text().find("E_CONTAINER_REACH") != std::string::npos);
+
+  Leave(p);
+}
+
+TEST_CASE("A merchant whose chest stands in the player's cell sends no "
+          "second create word of it",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = RecordedChest(p, 100, 4);
+  p.Messages().clear();
+
+  DoConnect(p, 0);
+  p.CreateActor(kHostActor, kCounter, 0, kShop);
+  p.SetUserActor(0, kHostActor);
+  const auto& belethor = p.worldState.LookupFormById(kBelethor);
+  REQUIRE(belethor);
+  REQUIRE(belethor->AsActor());
+  REQUIRE(Listens(chest, Actor(p, kHostActor)));
+  REQUIRE(WordsTo(p, 0, chest, MsgType::CreateActor) == 1);
+
+  LeaveInn(p, 0, kHostActor);
+}
+
+TEST_CASE("A take from a merchant's far chest with no barter's hold is "
+          "refused as before",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = RecordedChest(p, 100, 4);
+  auto& player = AtHulda(p, 0, kInnPlayer);
+  REQUIRE_FALSE(chest.IsContainerOccupant(&player));
+
+  LogCapture log;
+  TakeGold(p, 0, 10);
+  INFO(log.Text());
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 100);
+  REQUIRE(log.Text().find("E_CONTAINER_CELL") != std::string::npos);
+
+  LeaveInn(p, 0, kInnPlayer);
+}

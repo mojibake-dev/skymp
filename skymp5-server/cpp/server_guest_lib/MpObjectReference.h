@@ -336,8 +336,10 @@ public:
   // measured against `merchant` (PruneContainerHolds), and released by the
   // container's second activation as a container's close is
   void TakeBarterHold(MpActor& barterer, uint32_t merchant);
-  // whether `actor` holds the container by a barter (TakeBarterHold)
+  // whether `actor` holds the container by a barter (TakeBarterHold), and
+  // the merchant that barter trades with, none for no barter's hold
   bool IsBarterHolder(const MpActor& actor) const;
+  std::optional<uint32_t> GetBarterMerchant(const MpActor& actor) const;
   // ADR-063: the restock day of a merchant's container, the shared clock's
   // day of its last reset by its holder's engine; none while never
   // restocked
@@ -627,6 +629,17 @@ private:
   // occupant below
   void AddContainerOccupant(MpActor& actor);
   void PruneContainerOccupants(float reach);
+  // ADR-063: a merchant's container travels with the merchant
+  // (Subscribe, Unsubscribe): a game that sees a merchant is subscribed to
+  // each container its factions name that the server holds, and released at
+  // its last merchant of it unless the container's grid pairs them
+  static void CarryMerchantContainers(MpActor& merchant, MpActor& game);
+  static void ReleaseMerchantContainers(MpActor& merchant, MpActor& game);
+  // whether `game` sees one of this container's merchants
+  bool SeesMerchantGame(MpActor& game) const;
+  // whether the grid pairs this reference and `other` (the squares around
+  // this one in its cell or world)
+  bool GridPairs(MpObjectReference& other);
   bool CheckIfObjectCanStartOccupyThis(MpObjectReference& activationSource,
                                        float occupationReach);
 

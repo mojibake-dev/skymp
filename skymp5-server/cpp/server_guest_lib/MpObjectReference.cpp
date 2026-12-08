@@ -1186,7 +1186,10 @@ bool ContainerMoveByOccupant(MpActor& actor, MpObjectReference& container)
 
 void MpObjectReference::PutItem(MpActor& ac, const Inventory::Entry& e)
 {
-  CheckInteractionAbility(ac);
+  // a barter's trade, as TakeItem's
+  if (!IsBarterHolder(ac)) {
+    CheckInteractionAbility(ac);
+  }
   if (!ContainerMoveByOccupant(ac, *this)) {
     return;
   }
@@ -1213,7 +1216,12 @@ void MpObjectReference::PutItem(MpActor& ac, const Inventory::Entry& e)
 
 void MpObjectReference::TakeItem(MpActor& ac, const Inventory::Entry& e)
 {
-  CheckInteractionAbility(ac);
+  // a barter's trade is judged by its merchant's cell and reach
+  // (ActionListener's ContainerMoveWithinReach), the container standing in a
+  // cell of its own or not
+  if (!IsBarterHolder(ac)) {
+    CheckInteractionAbility(ac);
+  }
   // a game-file item placed in the world is taken by its taker's engine
   // (GrantPickupToEngine); a take from it is that engine's report
   if (IsEspmForm() && GetParent() && GetParent()->HasEspm()) {
@@ -1371,7 +1379,17 @@ void MpObjectReference::TakeBarterHold(MpActor& barterer, uint32_t merchant)
 
 bool MpObjectReference::IsBarterHolder(const MpActor& actor) const
 {
-  return barterMerchants.count(const_cast<MpActor*>(&actor)) > 0;
+  return GetBarterMerchant(actor).has_value();
+}
+
+std::optional<uint32_t> MpObjectReference::GetBarterMerchant(
+  const MpActor& actor) const
+{
+  const auto it = barterMerchants.find(const_cast<MpActor*>(&actor));
+  if (it == barterMerchants.end()) {
+    return std::nullopt;
+  }
+  return it->second;
 }
 
 std::optional<uint32_t> MpObjectReference::GetVendorResetDay() const
@@ -1528,6 +1546,55 @@ void MpObjectReference::ForceSubscriptionsUpdate()
       const auto& form = worldState->LookupFormByIdNoLoad(owner);
       if (MpActor* actor = form ? form->AsActor() : nullptr) {
         now.insert(actor);
+      }
+    }
+  }
+
+  // ADR-063: a merchant's container and a game stay a pair while the game
+  // sees one of its merchants (CarryMerchantContainers), on both sides,
+  // since one subscription is both edges: a game's pass keeps a container
+  // one of whose merchants it goes on seeing, and a container's pass keeps,
+  // and at its load adds, every game that sees one of its merchants,
+  // wherever the game stands
+  const auto merchantOf = [&](uint32_t merchantId,
+                              uint32_t container) -> MpActor* {
+    const auto& form = worldState->LookupFormByIdNoLoad(merchantId);
+    MpActor* merchant = form ? form->AsActor() : nullptr;
+    if (!merchant) {
+      return nullptr;
+    }
+    const auto containers = merchant->GetMerchantContainers();
+    return std::find(containers.begin(), containers.end(), container) !=
+        containers.end()
+      ? merchant
+      : nullptr;
+  };
+  if (MpActor* game = AsActor();
+      game && game->GetUserId() != Networking::InvalidUserId) {
+    for (MpObjectReference* listener : was) {
+      if (now.count(listener) != 0 || listener->AsActor()) {
+        continue;
+      }
+      const uint32_t container = listener->GetFormId();
+      for (uint32_t id : worldState->MerchantsOfContainer(container)) {
+        MpActor* merchant = merchantOf(id, container);
+        if (merchant && now.count(merchant) != 0) {
+          now.insert(listener);
+          break;
+        }
+      }
+    }
+  } else if (!AsActor()) {
+    for (uint32_t id : worldState->MerchantsOfContainer(GetFormId())) {
+      MpActor* merchant = merchantOf(id, GetFormId());
+      if (!merchant) {
+        continue;
+      }
+      for (MpActor* sees : merchant->GetActorListeners()) {
+        if (sees && sees != merchant &&
+            sees->GetUserId() != Networking::InvalidUserId) {
+          now.insert(sees);
+        }
       }
     }
   }
@@ -1914,6 +1981,12 @@ void MpObjectReference::Subscribe(MpObjectReference* emitter,
   if (!actorEmitter && !actorListener) {
     return;
   }
+  // one subscription per pair: a pair subscribed already sends no second
+  // create word (a merchant's container carried to a game, below, that the
+  // game's grid pass also reaches)
+  if (emitter->listeners && emitter->listeners->count(listener) != 0) {
+    return;
+  }
 
   // an
   // actor's record reaches a game through this subscription, so a roll it
@@ -1981,6 +2054,10 @@ void MpObjectReference::Subscribe(MpObjectReference* emitter,
       worldState->onPrimitiveSubscribe(*emitter, *actorListener);
     }
   }
+
+  if (actorEmitter && actorListener && actorEmitter != actorListener) {
+    CarryMerchantContainers(*actorEmitter, *actorListener);
+  }
 }
 
 void MpObjectReference::Unsubscribe(MpObjectReference* emitter,
@@ -1994,12 +2071,18 @@ void MpObjectReference::Unsubscribe(MpObjectReference* emitter,
   }
 
   const bool hasPrimitive = emitter->HasPrimitive();
+  // a pair no longer subscribed hears no second DestroyActor (a merchant's
+  // container released with the merchant, below, that the game's grid pass
+  // also drops)
+  const bool subscribed =
+    emitter->listeners && emitter->listeners->count(listener) != 0;
 
-  if (!hasPrimitive) {
+  if (!hasPrimitive && subscribed) {
     emitter->callbacks->unsubscribe(emitter, listener);
   }
 
-  size_t numElementsErased = emitter->listeners->erase(listener);
+  size_t numElementsErased =
+    emitter->listeners ? emitter->listeners->erase(listener) : 0;
 
   if (actorListener && numElementsErased > 0) {
     emitter->actorListenerArray.erase(
@@ -2008,11 +2091,116 @@ void MpObjectReference::Unsubscribe(MpObjectReference* emitter,
       emitter->actorListenerArray.end());
   }
 
-  listener->emitters->erase(emitter);
+  if (listener->emitters) {
+    listener->emitters->erase(emitter);
+  }
 
   if (listener->emittersWithPrimitives && hasPrimitive) {
     listener->emittersWithPrimitives->erase(emitter);
   }
+
+  if (actorEmitter && actorListener && actorEmitter != actorListener &&
+      numElementsErased > 0) {
+    ReleaseMerchantContainers(*actorEmitter, *actorListener);
+  }
+}
+
+// ADR-063 (a container's opener owns it): a merchant's container travels
+// with the merchant. A barter fills its menu from the container the
+// merchant's vendor faction names (FACT VENC), which may stand in a cell of
+// its own, so a game that sees the merchant and never loads that cell would
+// never hear the container's record (its contents and restock day) before
+// its barter fills. A game that sees a merchant is subscribed to each such
+// container the server holds (a saved record of one is loaded for it), and
+// the pair ends with the game's last merchant of the container, unless the
+// container's own grid pairs them. The game's and the container's grid
+// passes keep the pair (ForceSubscriptionsUpdate). A game is a played actor
+void MpObjectReference::CarryMerchantContainers(MpActor& merchant,
+                                                MpActor& game)
+{
+  auto* worldState = merchant.GetParent();
+  if (!worldState || game.GetUserId() == Networking::InvalidUserId) {
+    return;
+  }
+  const auto containers = merchant.GetMerchantContainers();
+  if (containers.empty()) {
+    return;
+  }
+  worldState->NoteMerchantContainers(merchant.GetFormId(), containers);
+  for (uint32_t id : containers) {
+    if (!worldState->HoldsRecord(id)) {
+      // nothing recorded of it: every game's own copy is the record, and
+      // its first load reaches the merchant's games by its own grid pass
+      continue;
+    }
+    const auto& form = worldState->LookupFormById(id);
+    MpObjectReference* container = form ? form->AsObjectReference() : nullptr;
+    if (!container || container->AsActor() ||
+        container->GetBaseType() != "CONT") {
+      continue;
+    }
+    Subscribe(container, &game);
+    Subscribe(&game, container);
+  }
+}
+
+void MpObjectReference::ReleaseMerchantContainers(MpActor& merchant,
+                                                  MpActor& game)
+{
+  auto* worldState = merchant.GetParent();
+  if (!worldState) {
+    return;
+  }
+  for (uint32_t id : merchant.GetMerchantContainers()) {
+    const auto& form = worldState->LookupFormByIdNoLoad(id);
+    MpObjectReference* container = form ? form->AsObjectReference() : nullptr;
+    if (!container || !container->listeners ||
+        container->listeners->count(&game) == 0 ||
+        container->SeesMerchantGame(game) || container->GridPairs(game)) {
+      continue;
+    }
+    Unsubscribe(container, &game);
+    Unsubscribe(&game, container);
+  }
+}
+
+// whether `game` still sees one of this container's merchants (its
+// emitters, the forms it listens to, hold one whose factions name it)
+bool MpObjectReference::SeesMerchantGame(MpActor& game) const
+{
+  auto* worldState = GetParent();
+  if (!worldState) {
+    return false;
+  }
+  const auto& sees = game.GetEmitters();
+  for (uint32_t id : worldState->MerchantsOfContainer(GetFormId())) {
+    const auto& form = worldState->LookupFormByIdNoLoad(id);
+    MpActor* merchant = form ? form->AsActor() : nullptr;
+    if (!merchant || sees.count(merchant) == 0) {
+      continue;
+    }
+    const auto containers = merchant->GetMerchantContainers();
+    if (std::find(containers.begin(), containers.end(), GetFormId()) !=
+        containers.end()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// whether the grid pairs this reference and `other`: `other` stands in the
+// squares around it in its cell or world
+bool MpObjectReference::GridPairs(MpObjectReference& other)
+{
+  auto* worldState = GetParent();
+  if (!worldState || other.GetCellOrWorld() != GetCellOrWorld()) {
+    return false;
+  }
+  const auto worldOrCell = GetCellOrWorld().ToFormId(worldState->espmFiles);
+  const auto pos = GetGridPos(GetPos());
+  const auto& neighbors =
+    worldState->GetNeighborsByPosition(worldOrCell, pos.first, pos.second);
+  return neighbors.count(&other) != 0;
 }
 
 void MpObjectReference::SetLastAnimation(const std::string& lastAnimation)

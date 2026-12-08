@@ -736,3 +736,41 @@ TEST_CASE("A barterer gone beyond the merchant's reach takes nothing, though "
 
   Leave(p);
 }
+
+TEST_CASE("A merchant whose chest stands in the player's cell sends no "
+          "second create word of it",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = RecordedChest(p, 100, 4);
+  p.Messages().clear();
+
+  DoConnect(p, 0);
+  p.CreateActor(kHostActor, kCounter, 0, kShop);
+  p.SetUserActor(0, kHostActor);
+  const auto& belethor = p.worldState.LookupFormById(kBelethor);
+  REQUIRE(belethor);
+  REQUIRE(belethor->AsActor());
+  REQUIRE(Listens(chest, Actor(p, kHostActor)));
+  REQUIRE(WordsTo(p, 0, chest, MsgType::CreateActor) == 1);
+
+  LeaveInn(p, 0, kHostActor);
+}
+
+TEST_CASE("A take from a merchant's far chest with no barter's hold is "
+          "refused as before",
+          "[Barter][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& chest = RecordedChest(p, 100, 4);
+  auto& player = AtHulda(p, 0, kInnPlayer);
+  REQUIRE_FALSE(chest.IsContainerOccupant(&player));
+
+  LogCapture log;
+  TakeGold(p, 0, 10);
+  INFO(log.Text());
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 100);
+  REQUIRE(log.Text().find("E_CONTAINER_CELL") != std::string::npos);
+
+  LeaveInn(p, 0, kInnPlayer);
+}

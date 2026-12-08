@@ -3,7 +3,6 @@
 #include "ConditionsEvaluator.h"
 #include "ConsoleCommands.h"
 #include "CropRegeneration.h"
-#include "EvaluateTemplate.h"
 #include "Exceptions.h"
 #include "GetBaseActorValues.h"
 #include "HitData.h"
@@ -25,7 +24,6 @@
 #include "libespm/CONT.h"
 #include "libespm/Convert.h"
 #include "libespm/ENCH.h"
-#include "libespm/FACT.h"
 #include "libespm/GLOB.h"
 #include "libespm/GMST.h"
 #include "libespm/HDPT.h"
@@ -2931,25 +2929,40 @@ skymp::rules::TriggerFiringFacts GatherFiringFacts(PartOne& partOne,
 // opens alone, so a player who walked off with the menu open, or a forged
 // message, could otherwise move items across the cell (R1). A refusal
 // resyncs the mover's and the container's inventories, as a refused move
-// does, since the engine moved the item locally already.
+// does, since the engine moved the item locally already. ADR-063: a move by
+// a barter's holder (MpObjectReference::TakeBarterHold) is the barter's
+// trade, made where the barterer stands with its merchant, so while that
+// hold stands the cell and the reach are the merchant's, the container in
+// a cell of its own or under the shop's floor alike
 bool ContainerMoveWithinReach(MpActor& actor, MpObjectReference& container,
                               const char* what)
 {
-  if (actor.GetCellOrWorld() != container.GetCellOrWorld()) {
+  MpObjectReference* anchor = &container;
+  std::string by;
+  if (const auto merchantId = container.GetBarterMerchant(actor)) {
+    const auto& merchant =
+      container.GetParent()->LookupFormByIdNoLoad(*merchantId);
+    if (merchant && merchant->AsObjectReference()) {
+      anchor = merchant->AsObjectReference();
+      by = fmt::format(" (its barter's merchant {:x})", *merchantId);
+    }
+  }
+  if (actor.GetCellOrWorld() != anchor->GetCellOrWorld()) {
     spdlog::warn("[verb:containers] E_CONTAINER_CELL: {:x} {}s {:x} from "
-                 "another cell or world; refused",
-                 actor.GetFormId(), what, container.GetFormId());
+                 "another cell or world than {:x}{}; refused",
+                 actor.GetFormId(), what, container.GetFormId(),
+                 anchor->GetFormId(), by);
     container.ResyncAfterRefusedMove(actor);
     return false;
   }
-  const float distance = (actor.GetPos() - container.GetPos()).Length();
+  const float distance = (actor.GetPos() - anchor->GetPos()).Length();
   const auto verdict = skymp::rules::activation_within_reach(
-    distance, ActivationTargetSize(container));
+    distance, ActivationTargetSize(*anchor));
   if (!verdict.allowed) {
     spdlog::warn("[verb:containers] E_CONTAINER_REACH: {:x} {}s {:x} from "
-                 "{:.0f} units, reach {:.0f}; refused",
+                 "{:.0f} units of {:x}{}, reach {:.0f}; refused",
                  actor.GetFormId(), what, container.GetFormId(), distance,
-                 verdict.bound);
+                 anchor->GetFormId(), by, verdict.bound);
     container.ResyncAfterRefusedMove(actor);
     return false;
   }
@@ -2957,48 +2970,14 @@ bool ContainerMoveWithinReach(MpActor& actor, MpObjectReference& container,
 }
 
 // whether one of `merchant`'s factions names `container` its merchant
-// container (FACT VENC, a form id of the faction's own file): the factions
-// its record holds once a standing row has written them (a script's
-// AddToFaction among them, MpActor::LoadFactions' list), else its base's,
-// through its template chain as LoadFactions reads them
-bool MerchantNamesContainer(PartOne& partOne, MpActor& merchant,
-                            uint32_t container)
+// container (FACT VENC; MpActor::GetMerchantContainers: the record's
+// factions once a standing row wrote them, a script's AddToFaction among
+// them, else its base's through its template chain)
+bool MerchantNamesContainer(MpActor& merchant, uint32_t container)
 {
-  auto& browser = partOne.GetEspm().GetBrowser();
-  auto& cache = partOne.worldState.GetEspmCache();
-  const auto names = [&](uint32_t faction) {
-    const auto lookup = browser.LookupById(faction);
-    const auto* fact = espm::Convert<espm::FACT>(lookup.rec);
-    if (!fact) {
-      return false;
-    }
-    const uint32_t venc = fact->GetData(cache).merchantContainer;
-    return venc != 0 && lookup.ToGlobalId(venc) == container;
-  };
-  const MpChangeForm changeForm = merchant.GetChangeForm();
-  if (changeForm.factions) {
-    for (const Faction& faction : *changeForm.factions) {
-      try {
-        if (names(faction.formDesc.ToFormId(partOne.worldState.espmFiles))) {
-          return true;
-        }
-      } catch (const std::exception&) {
-        // a faction of a plugin the running order lacks names nothing
-      }
-    }
-    return false;
-  }
-  std::string error;
-  const auto named = EvaluateTemplateNoThrow<espm::NPC_::UseFactions>(
-    &partOne.worldState, merchant.GetBaseId(), merchant.GetTemplateChain(),
-    [&](const auto& npcLookup, const auto& npcData) {
-      return std::any_of(npcData.factions.begin(), npcData.factions.end(),
-                         [&](const espm::NPC_::Faction& faction) {
-                           return names(npcLookup.ToGlobalId(faction.formId));
-                         });
-    },
-    &error);
-  return named.value_or(false);
+  const auto containers = merchant.GetMerchantContainers();
+  return std::find(containers.begin(), containers.end(), container) !=
+    containers.end();
 }
 
 // ADR-063 (a container's opener owns it): a barter's hold of its merchant's
@@ -3030,7 +3009,7 @@ void OnBarterHold(PartOne& partOne, MpActor& barterer,
   facts.merchant = merchant && merchant->GetFormId() < 0xff000000 &&
     !merchant->IsCreatedAsPlayer();
   facts.names_container = facts.container && facts.merchant &&
-    MerchantNamesContainer(partOne, *merchant, targetId);
+    MerchantNamesContainer(*merchant, targetId);
   facts.same_space =
     merchant && barterer.GetCellOrWorld() == merchant->GetCellOrWorld();
   if (facts.same_space) {

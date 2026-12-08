@@ -168,8 +168,8 @@ public:
   // entry, which the trap path relays itself); `raise`: its walk-up raised
   // there too while it stands inside the trigger (the owner's own player at
   // its record after the switch-off, a new owner at its grant); `why` names
-  // the moment in the log line
-  void OverrideFiredWall(MpActor& player, MpObjectReference& trigger,
+  // the moment in the log line; true when it put the wall back
+  bool OverrideFiredWall(MpActor& player, MpObjectReference& trigger,
                          bool once, bool raise, const char* why);
   // a player's walk-in at a fired wall ends when it is out of the wall's
   // trigger; its next walk-in puts the wall back again

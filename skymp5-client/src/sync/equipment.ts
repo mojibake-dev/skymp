@@ -1,6 +1,8 @@
 import {
   Actor,
   Ammo,
+  DefaultObjectManager,
+  EquipSlot,
   Game,
   ObjectReference,
   Shout,
@@ -15,6 +17,7 @@ import { logLab, logTrace } from '../logging';
 import { Entry, Inventory, addItemExEntry, getInventory, readWorn } from './inventory';
 import { toLocalWornInventory } from './createdForms';
 import { toEquipAfterDress } from "./wornDress";
+import { HandSlots, isBothHandsSlot } from "./handSlots";
 
 export const enum SpellType {
   Left,
@@ -192,19 +195,42 @@ export const cannotDress = (ac: Actor): boolean => ac.isDeleted() || ac.isDisabl
 // (cannotDress, the copy's 3D, the
 // update's context: FormView's applyNpcWorn). Returns the base ids it
 // equipped and took off, for the view's line.
-// Skyrim.esm EQUP 0x13f45 BothHands, the slot a two-handed weapon's record
-// names in its ETYP (its PNAM parents 0x13f43 LeftHand and 0x13f42
-// RightHand; DraugrGreatsword 0x236a5 and DraugrBow 0x302ca both name it)
-const kBothHandsSlot = 0x13f45;
+// The engine's default object record (Skyrim.esm's DOBJ, form 0x31), read
+// through SKSE's DefaultObjectManager once: its right-, left- and either-hand
+// slots by key
+const kDefaultObjects = 0x31;
+let defaultHands: HandSlots | null = null;
+const readDefaultHands = (): HandSlots | null => {
+  if (defaultHands) {
+    return defaultHands;
+  }
+  const objects = DefaultObjectManager.from(Game.getFormEx(kDefaultObjects));
+  if (!objects) {
+    return null;
+  }
+  const id = (key: string): number => objects.getForm(key)?.getFormID() ?? 0;
+  const read = { right: id("RHEQ"), left: id("LHEQ"), either: id("EHEQ") };
+  if (read.right && read.left) {
+    defaultHands = read;
+  }
+  return read;
+};
 
-// whether a weapon's own record names the BothHands slot (0 and a non-weapon
-// are not)
+// whether a weapon's own record names the both-hands slot (its ETYP; 0 and a
+// non-weapon are not), judged by the slot's parents (handSlots.ts)
 const isBothHands = (baseId: number): boolean => {
   if (!baseId) {
     return false;
   }
-  const slot = Weapon.from(Game.getFormEx(baseId))?.getEquipType();
-  return !!slot && slot.getFormID() === kBothHandsSlot;
+  const slot: EquipSlot | null | undefined = Weapon.from(Game.getFormEx(baseId))?.getEquipType();
+  if (!slot) {
+    return false;
+  }
+  const parents: number[] = [];
+  for (let i = 0; i < slot.getNumParents(); ++i) {
+    parents.push(slot.getNthParent(i)?.getFormID() ?? 0);
+  }
+  return isBothHandsSlot({ id: slot.getFormID(), parents }, readDefaultHands());
 };
 
 export const applyWorn = (ac: Actor, eq: Equipment): { equipped: number[]; unequipped: number[] } => {

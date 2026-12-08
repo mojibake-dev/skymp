@@ -1331,17 +1331,23 @@ export class FormView {
     // an actor's live body whose hold just ended stays where the hold left it
     // until its record changes: the record it carries from before the hold
     // (its own game or host sent none while held) would pull it back to where
-    // the hold took it (sync/bodyPlace.ts recordAfterHand)
+    // the hold took it (sync/bodyPlace.ts recordAfterHand). An actor this game
+    // hosts is placed here the same way, by this game's own engine, and the
+    // record this game holds for it is the one from before the hosting (a host
+    // never hears its own reports), so a hosting's end keeps the record off it
+    // the same way, until the next game's report or the server's word changes it
+    const placedHere = placedNow || alreadyHosted;
     const afterHand = isActor
-      ? recordAfterHand({ placedBefore: this.movState.placedByHold, placedNow, heldAt: this.movState.handChanges, changes: +(model.numMovementChanges as number) })
+      ? recordAfterHand({ placedBefore: this.movState.placedHere, placedNow: placedHere, heldAt: this.movState.handChanges, changes: +(model.numMovementChanges as number) })
       : { holds: false, heldAt: undefined };
     if (afterHand.holds && this.movState.handChanges === undefined) {
-      logLab("verb:movement", `figure ${this.refrId.toString(16)}: its hold ended; its record from before the hold is kept off it until the record changes`);
+      logLab("verb:movement", `figure ${this.refrId.toString(16)}: its ${this.movState.placedHere && !this.movState.placedByHold ? "hosting here" : "hold"} ended; its record from before is kept off it until the record changes`);
     }
     if (!afterHand.holds && this.movState.handChanges !== undefined) {
-      logLab("verb:movement", `figure ${this.refrId.toString(16)}: its record changed after the hold; it moves by its record again`);
+      logLab("verb:movement", `figure ${this.refrId.toString(16)}: its record changed after its hold or hosting here; it moves by its record again`);
     }
     this.movState.placedByHold = placedNow;
+    this.movState.placedHere = placedHere;
     this.movState.handChanges = afterHand.heldAt;
     const propPlaced = placedNow || afterHand.holds;
     // a copy placed from a dead record takes no movement: the
@@ -2154,9 +2160,11 @@ export class FormView {
     lastApply: 0,
     lastRehost: 0,
     everApplied: false,
-    // recordAfterHand's state: whether a hold placed the body last frame, and
-    // the record count its end is kept off at
+    // recordAfterHand's state: whether a hold placed the body last frame,
+    // whether a hold or this game's hosting did, and the record count the
+    // end of either is kept off at
     placedByHold: false,
+    placedHere: false,
     handChanges: undefined as number | undefined,
   };
   private appearanceState = this.getDefaultAppearanceState();

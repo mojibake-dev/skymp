@@ -831,6 +831,9 @@ export class ScriptStateService extends ClientListener {
                 }
             } catch (e) {
                 queue.shift();
+                if (queue.length === 0) {
+                    this.applies.delete(object);
+                }
                 logError(this, `one-time ${object.toString(16)}: its apply threw`, e);
                 a.release();
             }

@@ -14,6 +14,7 @@ pub mod bonds;
 pub mod actor_values;
 pub mod attributes;
 pub mod appearance;
+pub mod barter;
 pub mod casts;
 pub mod cells;
 pub mod clock;

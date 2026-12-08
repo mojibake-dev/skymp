@@ -18,7 +18,8 @@ struct ActivateMessage : public MessageBase<ActivateMessage>
         .Serialize("caster", caster)
         .Serialize("target", target)
         .Serialize("isSecondActivation", isSecondActivation)
-        .Serialize("entry", entry);
+        .Serialize("entry", entry)
+        .Serialize("merchant", merchant);
     }
 
     uint64_t caster = 0;
@@ -31,6 +32,13 @@ struct ActivateMessage : public MessageBase<ActivateMessage>
     // and `target` the trigger. Absent on every activation
     // (ActionListener::OnTriggerEntry; wire-schema skymp.rs, ActivateData)
     std::optional<uint32_t> entry;
+    // SCHEMA_VERSION 90: a barter's hold of its merchant's container
+    // (`target`), the merchant by its form id, from the sender's own player
+    // (`caster` 0x14) as the barter opens (ADR-063: a container's opener
+    // owns it); absent on every other activation and on the barter's close,
+    // the container's plain second activation (ActionListener::OnActivate;
+    // wire-schema skymp.rs, ActivateData)
+    std::optional<uint32_t> merchant;
   };
 
   template <class Archive>

@@ -323,6 +323,29 @@ public:
   // (PartOne)
   bool IsContainerOccupant(const MpActor* actor) const;
   void RemoveContainerOccupant(MpActor& actor);
+  // the container's holder, nullptr for none
+  MpActor* GetContainerHolder() const;
+  // a holder gone has no menu open here any more: one disabled, in another
+  // cell or world, or out of the occupation reach (a barter's holder
+  // measured against its merchant, any other against the container) leaves
+  void PruneContainerHolds();
+  // ADR-063 (a container's opener owns it): a barter's hold of its
+  // merchant's container, judged by ActionListener's barter hold: the
+  // barterer holds it as an open does, with no container menu opened (no
+  // isOpen, no contents sent; the barter's own menu is open), its hold
+  // measured against `merchant` (PruneContainerHolds), and released by the
+  // container's second activation as a container's close is
+  void TakeBarterHold(MpActor& barterer, uint32_t merchant);
+  // whether `actor` holds the container by a barter (TakeBarterHold)
+  bool IsBarterHolder(const MpActor& actor) const;
+  // ADR-063: the restock day of a merchant's container, the shared clock's
+  // day of its last reset by its holder's engine; none while never
+  // restocked
+  std::optional<uint32_t> GetVendorResetDay() const;
+  // the holder's restock recorded: the container's contents set to
+  // `contents` exactly and its restock day to `day`, both sent to every
+  // game that watches it (inventory and vendorResetDay)
+  void RecordRestock(const Inventory& contents, uint32_t day);
   // a furniture's recorded user, or nullptr: set at a use's activation
   // (ProcessActivateNormal's FURN branch), cleared by its closing
   // activation and by the occupant's destroy or disable; read by the owner
@@ -636,6 +659,9 @@ private:
            std::pair<std::shared_ptr<OccupantDestroyEventSink>,
                      std::shared_ptr<OccupantDisableEventSink>>>
     containerOccupantSinks;
+  // a barter's holders (TakeBarterHold) by the merchant each trades with,
+  // whose distance the prune measures; leaves with its holder
+  std::map<MpActor*, uint32_t> barterMerchants;
   std::optional<std::chrono::system_clock::duration> relootTimeOverride;
   std::unique_ptr<uint8_t> chanceNoneOverride;
   bool activationBlocked = false;

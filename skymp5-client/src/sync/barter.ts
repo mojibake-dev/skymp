@@ -73,6 +73,37 @@ export const isContainerReset = (message: { cls: string; fn: string }, baseType:
 // form type Form.getType answers for a container base
 export const CONTAINER_FORM_TYPE = 28;
 
+// the most entries an Activate's contents carry (wire-schema's
+// cap::SCRIPT_CALL_LANDED)
+export const OPENED_CONTENTS_MAX = 255;
+
+// ADR-063, the opener owns the container: the player's press of a reference
+// as its Activate, which on a container (its base's form type
+// CONTAINER_FORM_TYPE; a body's base is an actor's) carries the opener's
+// engine's contents of it, each base once with its count summed, the record
+// of a container the server holds none of, since the server never rolls a
+// container's contents. A base of this game's session (0xff000000 and up),
+// which no other game knows, is left out; a container this game could not
+// read, or one past the wire's cap, goes with none, and the server then
+// leaves it unrecorded
+export const pressActivation = (
+  caster: number,
+  target: number,
+  baseType: number | undefined,
+  readContents: () => { baseId: number; count: number }[] | undefined,
+): ActivateMessage => {
+  const data: ActivateMessage["data"] = { caster, target, isSecondActivation: false };
+  if (caster === 0x14 && baseType === CONTAINER_FORM_TYPE) {
+    const contents = readContents();
+    const shared = contents === undefined ? undefined : contents.filter((entry) => entry.baseId > 0 && entry.baseId < 0xff000000);
+    const folded = shared === undefined ? undefined : foldContents(shared);
+    if (folded !== undefined && folded.length <= OPENED_CONTENTS_MAX) {
+      data.contents = folded;
+    }
+  }
+  return { t: MsgType.Activate, data };
+};
+
 // the server's recorded restock day of a merchant's container, from its
 // create word or its property, handed to the platform, which lays it as the
 // vendor faction's last reset day before the next barter's fill

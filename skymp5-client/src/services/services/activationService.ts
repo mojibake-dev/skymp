@@ -3,6 +3,7 @@ import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { MsgType } from "../../messages";
 import { getInventory } from "../../sync/inventory";
+import { pressActivation } from "../../sync/barter";
 import { setPresserRule } from "../../sync/trapGrace";
 import { TOUCH_TRIGGER, touchOfTell, touchesOfAnswer, wordOf } from "../../sync/triggerToucher";
 import { PropOwnerMessage } from "../messages/propOwnerMessage";
@@ -273,11 +274,18 @@ export class ActivationService extends ClientListener {
             notePress(localTarget, Date.now());
         }
 
+        // ADR-063, the opener owns the container: the player's press of a
+        // container carries its engine's contents of it (pressActivation),
+        // the record of one the server holds none of
+        const pressedTarget = e.target;
         this.controller.emitter.emit("sendMessage", {
-            message: {
-                t: MsgType.Activate,
-                data: { caster, target, isSecondActivation: false }
-            },
+            message: pressActivation(caster, target, targetBase ? targetBase.getType() : undefined, () => {
+                try {
+                    return getInventory(pressedTarget).entries;
+                } catch (err) {
+                    return undefined;
+                }
+            }),
             reliability: "reliable"
         });
 

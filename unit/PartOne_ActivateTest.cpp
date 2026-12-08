@@ -17,6 +17,18 @@ extern espm::Loader& GetEspmLoader();
 constexpr auto kRelootWindow = std::chrono::milliseconds(1000);
 constexpr auto kRelootWait = kRelootWindow + std::chrono::milliseconds(250);
 
+// ADR-063: the server never rolls a container's contents; a first open
+// carries the opener's engine's contents (Activate's contents), which are
+// the record of a container the server holds none of. The barrel's, as an
+// opener's engine reports them: Skyrim.esm Gold001 and IronArrow
+Inventory OpenersBarrelContents()
+{
+  Inventory contents;
+  contents.AddItems(
+    { Inventory::Entry(0xf, 10), Inventory::Entry(0x1397d, 3) });
+  return contents;
+}
+
 // Actually, there are a few utils
 espm::CompressedFieldsCache g_dummyCache;
 PartOne& GetPartOne()
@@ -462,7 +474,8 @@ TEST_CASE("One player holds a container: a second's activation is refused "
       });
   };
 
-  ref.Activate(first);
+  const auto reported = OpenersBarrelContents();
+  ref.Activate(first, false, false, false, &reported);
   REQUIRE(ref.IsOpen());
   REQUIRE(ref.IsContainerOccupant(&first));
   REQUIRE(ref.GetInventory().GetTotalItemCount() > 0);
@@ -561,9 +574,10 @@ TEST_CASE("A container's record reaches every listener at the close and no "
       });
   };
 
-  // the open: the record to the opener alone
+  // the open: the record (the opener's contents) to the opener alone
   partOne.Messages().clear();
-  ref.Activate(first);
+  const auto reported = OpenersBarrelContents();
+  ref.Activate(first, false, false, false, &reported);
   REQUIRE(ref.IsOpen());
   REQUIRE(ref.GetInventory().GetTotalItemCount() > 0);
   REQUIRE(chestInventoryTo(0) != messages.end());
@@ -615,8 +629,10 @@ TEST_CASE("A move by a player not in the container is refused without an "
   auto& actor = partOne.worldState.GetFormAt<MpActor>(0xff000000);
   actor.RemoveAllItems();
 
-  // the record exists: opened and closed once, the hold released
-  ref.Activate(actor);
+  // the record exists (the opener's contents): opened and closed once, the
+  // hold released
+  const auto reported = OpenersBarrelContents();
+  ref.Activate(actor, false, false, false, &reported);
   ref.Activate(actor, false, true);
   REQUIRE_FALSE(ref.IsOpen());
   REQUIRE_FALSE(ref.IsContainerOccupant(&actor));
@@ -700,8 +716,9 @@ TEST_CASE("A container's recorded inventory reaches a player who never opened "
   REQUIRE(untouched != messages.end());
   REQUIRE_FALSE(untouched->j["props"].contains("inventory"));
 
-  // the first opens it and leaves: the base's roll is the record now
-  ref.Activate(first);
+  // the first opens it and leaves: its engine's contents are the record now
+  const auto reported = OpenersBarrelContents();
+  ref.Activate(first, false, false, false, &reported);
   REQUIRE(ref.IsOpen());
   REQUIRE(ref.GetInventory().GetTotalItemCount() > 0);
   ref.Activate(first, false, true);
@@ -748,11 +765,12 @@ TEST_CASE("BarrelFood01 PutItem/TakeItem", "[PartOne][espm]")
   REQUIRE_NOTHROW(ref.PutItem(actor, { 0x12eb7, 2 }));
   REQUIRE(ref.GetInventory().IsEmpty());
 
-  // Activation forces base container to be added
+  // the first open records the opener's engine's contents (ADR-063: the
+  // server rolls none)
   partOne.Messages().clear();
   REQUIRE(ref.GetInventory().GetTotalItemCount() == 0);
-  ref.SetChanceNoneOverride(0); // LeveledItems will never produce zero items
-  ref.Activate(actor);
+  const auto reported = OpenersBarrelContents();
+  ref.Activate(actor, false, false, false, &reported);
   REQUIRE(ref.GetInventory().GetTotalItemCount() > 0);
 
   REQUIRE(partOne.Messages().size() >= 1);
@@ -816,7 +834,7 @@ TEST_CASE("BarrelFood01 PutItem/TakeItem", "[PartOne][espm]")
   REQUIRE(actor.GetInventory().IsEmpty());
   REQUIRE(ref.GetInventory().GetItemCount(0x12eb7) == 2);
 
-  // Keeps items from base container
+  // Keeps the items the opener's contents recorded
   auto copy = ref.GetInventory();
   copy.RemoveItems({ { 0x12eb7, 2 } });
   REQUIRE(copy.GetTotalItemCount() > 0);
@@ -833,18 +851,22 @@ TEST_CASE("BarrelFood01 PutItem/TakeItem", "[PartOne][espm]")
   REQUIRE(ref.GetInventory().GetItemCount(0x12eb7) == 1);
   REQUIRE(actor.GetInventory().GetItemCount(0x12eb7) == 1);
 
-  // Reloot check
+  // Reloot check: the emptied barrel's reloot rolls nothing (ADR-063: its
+  // contents come from an owner's report alone); the record stands empty
   {
-    // Take all items from the barrel. This action forces reloot.
+    // Take all items from the barrel. This action asks for a reloot.
     for (auto e : ref.GetInventory().entries)
       ref.TakeItem(actor, e);
 
     REQUIRE(ref.GetInventory().IsEmpty() == true);
+    REQUIRE(ref.GetNextRelootMoment() != nullptr);
 
     std::this_thread::sleep_for(kRelootWait);
     partOne.Tick();
 
-    REQUIRE(ref.GetInventory().IsEmpty() == false);
+    REQUIRE(ref.GetNextRelootMoment() == nullptr);
+    REQUIRE(ref.GetInventory().IsEmpty() == true);
+    REQUIRE(ref.HasRecordedInventory());
   }
 
   DoDisconnect(partOne, 0);

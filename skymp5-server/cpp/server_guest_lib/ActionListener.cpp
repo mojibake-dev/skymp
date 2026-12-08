@@ -3294,9 +3294,28 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
     }
   }
 
+  // SCHEMA_VERSION 90 (ADR-063, the opener owns the container): a first
+  // activation by the sender's own player carries its engine's contents of
+  // a container, the record of one the server holds none of (the CONT
+  // branch of MpObjectReference::ProcessActivateNormal); wire-validate
+  // checked each base once, its count above zero
+  std::optional<Inventory> openerContents;
+  if (msg.data.contents && msg.data.caster == 0x14 &&
+      !msg.data.isSecondActivation) {
+    Inventory rows;
+    for (const auto& content : *msg.data.contents) {
+      if (content.count > 0) {
+        rows.AddItems({ Inventory::Entry(
+          content.item, static_cast<uint32_t>(content.count)) });
+      }
+    }
+    openerContents = std::move(rows);
+  }
+
   constexpr bool kDefaultProcessingOnlyFalse = false;
   targetPtr->Activate(caster, kDefaultProcessingOnlyFalse,
-                      msg.data.isSecondActivation, reportedByHost);
+                      msg.data.isSecondActivation, reportedByHost,
+                      openerContents ? &*openerContents : nullptr);
   // an actor's activation ends its
   // concealment (TESObjectREFR::ActivateRef 19796 calls DispelAlteredStates
   // for an actor activator, with no exception; pick-up goes the same way;

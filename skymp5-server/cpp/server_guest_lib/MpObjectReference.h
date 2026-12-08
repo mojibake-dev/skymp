@@ -160,10 +160,14 @@ public:
   // simulates (the door): a hosted
   // NPC's door is then its host engine's to walk through; a script's or a
   // runtime actor's activation keeps the server's own door transit
+  // `openerContents`: the opener's engine's contents of a container on its
+  // first activation (Activate's contents, ADR-063), the record of a
+  // container the server holds none of; none for every other activation
   virtual void Activate(MpObjectReference& activationSource,
                         bool defaultProcessingOnly = false,
                         bool isSecondActivation = false,
-                        bool reportedByHost = false);
+                        bool reportedByHost = false,
+                        const Inventory* openerContents = nullptr);
   // A load door's far side as the game files place it (its XTEL): the
   // destination door's cell or worldspace and the landing, its rotation in
   // degrees. None for a reference whose base is no DOOR or that has no
@@ -599,7 +603,8 @@ private:
   void CheckInteractionAbility(MpObjectReference& ac);
   bool IsLocationSavingNeeded() const;
   void ProcessActivateNormal(MpObjectReference& activationSource,
-                             bool reportedByHost = false);
+                             bool reportedByHost = false,
+                             const Inventory* openerContents = nullptr);
   bool ProcessActivateSecond(MpObjectReference& activationSource);
   void GivePickupItemsToActivationSource(MpObjectReference& activationSource,
                                          const espm::LookupResult& base);

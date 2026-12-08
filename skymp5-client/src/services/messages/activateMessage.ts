@@ -18,4 +18,10 @@ interface ActivateMessageData {
     // a barter's hold of its merchant's container (target), the merchant's
     // form id; absent on every other activation (SCHEMA_VERSION 90, ADR-063)
     merchant?: number;
+    // the opener's engine's contents of a container (target) on the player's
+    // press of it, each base once with its count summed above zero, the
+    // record of a container the server holds none of; absent on a second
+    // activation, an entry, a barter's hold and a reference that is no
+    // container (SCHEMA_VERSION 90, ADR-063)
+    contents?: { item: number; count: number }[];
 }

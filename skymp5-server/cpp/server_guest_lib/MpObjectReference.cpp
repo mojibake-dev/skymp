@@ -562,7 +562,8 @@ void MpObjectReference::VisitProperties(CreateActorMessage& message,
 
 void MpObjectReference::Activate(MpObjectReference& activationSource,
                                  bool defaultProcessingOnly,
-                                 bool isSecondActivation, bool reportedByHost)
+                                 bool isSecondActivation, bool reportedByHost,
+                                 const Inventory* openerContents)
 {
   if (spdlog::should_log(spdlog::level::trace)) {
     for (auto& script : ListActivePexInstances()) {
@@ -618,7 +619,7 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
     // that blocks a book's activation blocks it at the open, which then never
     // happens
     if (!activationBlocked || defaultProcessingOnly) {
-      ProcessActivateNormal(activationSource, reportedByHost);
+      ProcessActivateNormal(activationSource, reportedByHost, openerContents);
     }
   } else {
     ActivateEvent activateEvent(GetFormId(), activationSource.GetFormId());
@@ -627,7 +628,7 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
 
     if (!activationBlockedByMpApi &&
         (!activationBlocked || defaultProcessingOnly)) {
-      ProcessActivateNormal(activationSource, reportedByHost);
+      ProcessActivateNormal(activationSource, reportedByHost, openerContents);
       ActivateChilds();
     } else {
       spdlog::trace(
@@ -2360,7 +2361,17 @@ void MpObjectReference::DoReloot()
     });
     SetOpen(false);
     SetHarvested(false);
-    RelootContainer();
+    // ADR-063: the server never rolls a container's contents; an owner's
+    // report of them is the record (a first open's contents, a reset's
+    // landed), so a container's wall-clock reloot (a "reloot" setting for
+    // CONT, or a reference's own reloot time) leaves its record as it stands
+    if (GetBaseType() == "CONT") {
+      spdlog::info("[verb:containers] {:x}'s reloot leaves its contents' "
+                   "record: the server rolls none",
+                   GetFormId());
+    } else {
+      RelootContainer();
+    }
   }
 }
 
@@ -3160,7 +3171,8 @@ bool MpObjectReference::IsBookTakeBy(const MpObjectReference& activationSource,
 }
 
 void MpObjectReference::ProcessActivateNormal(
-  MpObjectReference& activationSource, bool reportedByHost)
+  MpObjectReference& activationSource, bool reportedByHost,
+  const Inventory* openerContents)
 {
   auto actorActivator = activationSource.AsActor();
   // the player's activation of anything else
@@ -3415,8 +3427,13 @@ void MpObjectReference::ProcessActivateNormal(
     // game-file actor's or a server-made copy's, is a
     // container, the CONT branch's own body (occupancy within reach, the
     // record's inventory, OpenContainer; TakeItem and PutItem on the
-    // server); a live actor's activation stays the host's engine's
-    EnsureBaseContainerAdded(loader);
+    // server); a live actor's activation stays the host's engine's. A
+    // body's inventory is its fate's roll; a container's contents are never
+    // the server's roll (below)
+    const bool isContainer = t == espm::CONT::kType;
+    if (!isContainer) {
+      EnsureBaseContainerAdded(loader);
+    }
 
     // a holder gone out of reach, disabled or to another cell has no menu
     // open here any more and leaves first, so a stale hold never outlives
@@ -3448,11 +3465,39 @@ void MpObjectReference::ProcessActivateNormal(
       return;
     }
     AddContainerOccupant(*actorActivator);
+    // ADR-063 (the opener owns the container): a container the server holds
+    // no record of takes its opener's engine's contents, which the first
+    // activation carries (R2, the opener's engine's fill), as its record;
+    // the server never rolls them. A container with a record keeps it, and
+    // a first open with none reported (an older client) leaves it
+    // unrecorded, every engine's own copy standing, since an empty record
+    // would wipe them
+    if (isContainer && !HasRecordedInventory()) {
+      if (openerContents) {
+        SetInventory(*openerContents);
+        spdlog::info("[verb:containers] {:x} opens {:x} first: its record is "
+                     "the opener's contents, {} entries",
+                     actorActivator->GetFormId(), GetFormId(),
+                     GetInventory().entries.size());
+      } else {
+        spdlog::info("[verb:containers] {:x} opens {:x} first with no "
+                     "contents reported: it stays unrecorded, the server "
+                     "rolls none",
+                     actorActivator->GetFormId(), GetFormId());
+      }
+    } else if (isContainer && openerContents) {
+      spdlog::debug("[verb:containers] {:x} opens {:x}: its record stands, "
+                    "the opener's contents unread",
+                    actorActivator->GetFormId(), GetFormId());
+    }
     SetOpen(true);
-    actorActivator->GetActorToSendTo().SendToUser(
-      CreatePropertyMessage_(this, "inventory",
-                             GetInventory().ToJson().dump()),
-      true);
+    // the record to the opener; an unrecorded container's own copy stands
+    if (!isContainer || HasRecordedInventory()) {
+      actorActivator->GetActorToSendTo().SendToUser(
+        CreatePropertyMessage_(this, "inventory",
+                               GetInventory().ToJson().dump()),
+        true);
+    }
     activationSource.SendOpenContainer(GetFormId());
   } else if (t == espm::ACTI::kType && actorActivator) {
     // SendOpenContainer being used to activate the object

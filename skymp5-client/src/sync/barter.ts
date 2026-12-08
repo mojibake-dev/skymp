@@ -50,8 +50,9 @@ export const barterOpenMessages = (
     caller: "BarterRestock",
     handler: "Reset",
     latent: false,
-    landed: [...counts].map(([item, count]) => ({ item, count })),
+    landed: [],
   };
+  counts.forEach((count, item) => reset.landed!.push({ item, count }));
   return [hold, reset];
 };
 

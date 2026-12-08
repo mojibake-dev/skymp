@@ -49,6 +49,9 @@ require("../src/sync/inventory").getInventory = () => ({ entries: [{ baseId: ARR
 const { barterOpenMessages, barterCloseMessage, layRecordedDay } = require("../src/sync/barter") as typeof BarterModule;
 const { BarterService } = require("../src/services/services/barterService") as { BarterService: typeof BarterServiceClass };
 const { RemoteServer } = require("../src/services/services/remoteServer") as { RemoteServer: typeof RemoteServerClass };
+// the two message shapes the barter sends and reads, loaded as the client loads them
+require("../src/services/messages/activateMessage");
+require("../src/services/messages/createActorMessage");
 
 const fill = (restocked: boolean) => ({ merchant: BELETHOR, container: CHEST, restocked, day: 4 });
 const hold = { t: MsgType.Activate, data: { caster: 0x14, target: CHEST, isSecondActivation: false, merchant: BELETHOR } };
@@ -125,4 +128,18 @@ test("RemoteServer hands a merchant's container's recorded day to the platform, 
   s.onUpdatePropertyMessage({ message: { t: MsgType.UpdateProperty, idx: 1, refrId: CHEST, propName: "vendorResetDay", data: 4, baseRecordType: "CONT" } });
   assert.deepEqual(laid, [[CHEST, 3], [CHEST, 4]]);
   assert.equal(updates.length, 0, "nothing of the reference waits to be applied");
+});
+
+test("a platform without the barter fill export sends nothing", () => {
+  const handlers: Record<string, (e: any) => void> = {};
+  const sent: unknown[] = [];
+  const controller: any = {
+    on: (name: string, fn: (e: any) => void) => { handlers[name] = fn; },
+    emitter: { on: () => {}, emit: (_name: string, e: { message: unknown }) => { sent.push(e.message); } },
+    lookupListener: () => anything,
+  };
+  new BarterService({} as any, controller);
+  handlers.update(undefined);
+  handlers.menuClose({ name: "BarterMenu" });
+  assert.deepEqual(sent, []);
 });

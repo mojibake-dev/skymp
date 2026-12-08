@@ -669,9 +669,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("setVendorResetDay",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetVendorResetDay)));
-  exports.Set("takeBarterFills",
-              Napi::Function::New(
-                env, NapiHelper::WrapCppExceptions(TakeBarterFills)));
+  exports.Set(
+    "takeBarterFills",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(TakeBarterFills)));
   exports.Set(
     "forceGreetReach",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(ForceGreetReach)));

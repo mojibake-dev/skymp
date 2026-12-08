@@ -530,6 +530,38 @@ const equipPlayerHands = (ac: Actor, eq: Equipment, afterLoginWipe: boolean): vo
 // a figure's dress waiting on a made form, by the figure's id: since when (applyEquipment)
 const figureFormWaitSince = new Map<number, number>();
 const figureFormWaitMs = 5000;
+// a figure's dress its spawn laid (dressBeforeEnable), by the figure's id: the
+// equipment's numChanges, until the figure's first dress (applyEquipment)
+const figureSpawnDress = new Map<number, number>();
+
+// A figure's first dress, laid before its spawn enables it (view/spawnProcess.ts), so the figure is never shown
+// bare: the plain worn rows through setInventory alone, onto the copy placeAtMe just made disabled, which holds
+// nothing (its base is a clone with no container, TESModPlatform::CreateNpc). It never strips: Actor.UnequipAll reads
+// the actor's process unchecked (39195 under 38899), and a disabled actor has none (TESObjectREFR::Disable 19801
+// frees it), the fault cannotDress keeps every other dress from. setInventory's equip is the immediate one
+// (ActorEquipManager::EquipObject 38894 with queueEquip false), whose process reads are all checked, and it writes
+// the worn flag into the inventory at once (AddWornItem 38004), which the biped's init reads at the load
+// (24725's InitWornVisitor). The rows with lasting extras are left to the view's first dress of the figure
+// (applyEquipment, which reads figureSpawnDress). False, laying nothing, for a dead copy, which its spawn
+// resurrects (Actor::Resurrect 37321's inventory reset would throw the dress away), and when a worn row waits on a
+// made form: the first dress lays it all once the form lands. The engine's part is assumed from static reads of
+// SkyrimSE 1.6.1170.
+export const dressBeforeEnable = (ac: Actor, eq: Equipment): boolean => {
+  if (ac.isDead()) {
+    return false;
+  }
+  const worn = toLocalWornInventory(removeUnnecessaryExtra(filterWorn(eq.inv), false));
+  if (worn.pending) {
+    return false;
+  }
+  const plain = worn.inventory.entries.filter((e) => !hasLastingExtras(e));
+  if (plain.length > 0) {
+    setInventory(ac.getFormID(), { entries: plain });
+  }
+  figureSpawnDress.set(ac.getFormID(), eq.numChanges);
+  logLab("verb:appearance", `figure ${ac.getFormID().toString(16)} dressed before its enable: ${plain.length} worn row(s), ${worn.inventory.entries.length - plain.length} with extras left to its first dress`);
+  return true;
+};
 
 export const applyEquipment = (ac: Actor, eq: Equipment, keepAlso: readonly number[] = []): boolean => {
   if (cannotDress(ac)) {
@@ -557,13 +589,20 @@ export const applyEquipment = (ac: Actor, eq: Equipment, keepAlso: readonly numb
     }
   }
   figureFormWaitSince.delete(ac.getFormID());
+  // the figure's spawn laid the plain worn rows of this same equipment
+  // (dressBeforeEnable): nothing is stripped and only the rows with lasting
+  // extras are laid, so the figure never loses what it was first shown in
+  const laid = figureSpawnDress.get(ac.getFormID()) === eq.numChanges;
+  figureSpawnDress.delete(ac.getFormID());
   const newInventory = worn.inventory;
 
-  ac.removeAllItems(null, false, true);
+  if (!laid) {
+    ac.removeAllItems(null, false, true);
 
-  ac.unequipAll();
+    ac.unequipAll();
 
-  ac.removeAllItems(null, false, true);
+    ac.removeAllItems(null, false, true);
+  }
 
   // setInventory lays a base and its worn flag alone (InventoryApi.cpp), so
   // a worn row with lasting extras (a made enchantment, a temper, a poison)
@@ -575,7 +614,9 @@ export const applyEquipment = (ac: Actor, eq: Equipment, keepAlso: readonly numb
   // tempered one with its health
   const plain = newInventory.entries.filter((e) => !hasLastingExtras(e));
   const extras = newInventory.entries.filter((e) => hasLastingExtras(e));
-  setInventory(ac.getFormID(), { entries: plain });
+  if (!laid) {
+    setInventory(ac.getFormID(), { entries: plain });
+  }
   extras.forEach((e) => {
     const form = Game.getFormEx(e.baseId);
     if (form) {

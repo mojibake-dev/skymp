@@ -7,7 +7,7 @@ import { figureAimOffset } from "../sync/figureAim";
 import { Appearance, applyAppearance } from "../sync/appearance";
 import { applyRaceOverlay, parseRaceOverlay } from "../sync/raceOverlay";
 import { RaceOverlay } from "../services/messages/raceOverlay";
-import { isBadMenuShown, applyEquipment, isFigureBase, keepOnlyServerSpells, applyWorn, cannotDress, Equipment } from "../sync/equipment";
+import { isBadMenuShown, applyEquipment, dressBeforeEnable, isFigureBase, keepOnlyServerSpells, applyWorn, cannotDress, Equipment } from "../sync/equipment";
 import { RespawnNeededError } from "../lib/errors";
 import { applyBodyInventory } from "../sync/inventory";
 import { itemReferenceLook } from "../sync/itemReference";
@@ -417,13 +417,14 @@ export class FormView {
             ) as ObjectReference;
           },
 
-          triggerSpawnProcess(spawningRefr: ObjectReference, spawnPosition: [number, number, number], appearance: Appearance | null, isCurrent: () => boolean, callback: () => void) {
+          triggerSpawnProcess(spawningRefr: ObjectReference, spawnPosition: [number, number, number], appearance: Appearance | null, isCurrent: () => boolean, callback: () => void, dress: ((ac: Actor) => boolean) | null) {
             new SpawnProcess(
               appearance,
               spawnPosition,
               spawningRefr.getFormID(),
               callback,
-              isCurrent
+              isCurrent,
+              dress
             );
           }
         };
@@ -435,8 +436,9 @@ export class FormView {
             return ref;
           },
 
-          // the stub's chain is not this file's: its callback alone is guarded
-          triggerSpawnProcess(spawningRefr: ObjectReference, spawnPosition: [number, number, number], appearance: Appearance | null, _isCurrent: () => boolean, callback: () => void) {
+          // the stub's chain is not this file's: its callback alone is guarded,
+          // and it lays no dress
+          triggerSpawnProcess(spawningRefr: ObjectReference, spawnPosition: [number, number, number], appearance: Appearance | null, _isCurrent: () => boolean, callback: () => void, _dress: ((ac: Actor) => boolean) | null) {
             const f = storage["formViewFunc2"] as Function;
             f(spawningRefr, spawnPosition, appearance, callback);
           }
@@ -519,6 +521,10 @@ export class FormView {
           const spawnedId = refr.getFormID();
           const generation = this.spawnGeneration;
           const isCurrent = () => this.spawnGeneration === generation;
+          // a player's figure is dressed by its spawn before it is shown
+          // (sync/equipment.ts dressBeforeEnable); the view's first dress of
+          // the same equipment then lays only what that dress left out
+          const firstDress = !FormView.isNpcModel(model) && model.equipment ? model.equipment : null;
           spawnMethod.triggerSpawnProcess(refr, spawnPos, model.appearance || null, isCurrent, () => {
             if (!isCurrent()) {
               const now = this.refrId === spawnedId ? "let it go" : `moved to ${this.refrId.toString(16)}`;
@@ -527,7 +533,7 @@ export class FormView {
             }
             this.ready = true;
             this.spawnMoment = Date.now();
-          });
+          }, firstDress ? (ac: Actor) => dressBeforeEnable(ac, firstDress) : null);
         } else {
           printConsole("Unable to triggerSpawnProcess for null refr");
         }

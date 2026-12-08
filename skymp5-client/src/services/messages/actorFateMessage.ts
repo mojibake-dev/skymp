@@ -5,7 +5,10 @@ import { MsgType } from "../../messages";
 // sent ahead of the engine's own roll at the reference's load and again at a
 // respawn: the NPC_ the roll chose (0 for none), the level it used and the
 // worn items. The fate service pins the engine's roll from it; a fate that
-// arrives after the engine rolled goes through the engine's own re-roll.
+// arrives after the engine rolled goes through the engine's own re-roll. A
+// placed leveled item's entry (a reference that is no actor) names the item
+// the server rolled for its leveled item list, with the loader's level and
+// no worn items or inventory rows (ADR-049).
 export interface ActorFateInvRow {
     baseId: number;
     count: number;

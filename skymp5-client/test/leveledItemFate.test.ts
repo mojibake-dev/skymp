@@ -47,6 +47,9 @@ const seat = (actors: number[] = []) => {
   const handlers: Record<string, (e: unknown) => void> = {};
   const onUpdate: Array<() => void> = [];
   let onceUpdate: Array<() => void> = [];
+  const onAttach: Array<(e: unknown) => void> = [];
+  // whether the engine holds the references (false: getFormEx finds none)
+  let held = true;
   const sp: any = new Proxy(
     {
       settings: { 'skymp5-client': {} },
@@ -63,7 +66,7 @@ const seat = (actors: number[] = []) => {
         calls.push(['applyLeveledItemFate', refrId]);
         return true;
       },
-      Game: { getFormEx: (id: number) => ({ getFormID: () => id }) },
+      Game: { getFormEx: (id: number) => (held ? { getFormID: () => id } : null) },
       Actor: {
         from: (refr: { getFormID(): number } | null) =>
           refr && actors.includes(refr.getFormID()) ? { is3DLoaded: () => true } : null,
@@ -72,9 +75,12 @@ const seat = (actors: number[] = []) => {
     { get: (t, k) => (k in t ? (t as any)[k] : anything) },
   );
   const controller: any = {
-    on: (name: string, fn: () => void) => {
+    on: (name: string, fn: (e?: unknown) => void) => {
       if (name === 'update') {
         onUpdate.push(fn);
+      }
+      if (name === 'cellAttach') {
+        onAttach.push(fn);
       }
     },
     once: (name: string, fn: () => void) => {
@@ -102,7 +108,12 @@ const seat = (actors: number[] = []) => {
     onUpdate.forEach((fn) => fn());
   };
   const named = (name: string) => calls.filter((c) => c[0] === name);
-  return { calls, fate, update, named };
+  // the engine attaches `id` (the cell's attach of the reference)
+  const attach = (id: number) => onAttach.forEach((fn) => fn({ refr: { getFormID: () => id } }));
+  const hold = (on: boolean) => {
+    held = on;
+  };
+  return { calls, fate, update, named, attach, hold };
 };
 
 test("a placed leveled item's fate is held in the table and applied at the next update by applyLeveledItemFate, never the actor re-roll", () => {
@@ -129,5 +140,27 @@ test("the same roll of a placed leveled item applies once; a new roll of it (its
     ['applyLeveledItemFate', HELMET],
     ['applyLeveledItemFate', HELMET],
   ]);
+  assert.deepEqual(named('rerollActor'), []);
+});
+
+test("an actor's fate still takes the actor's late path, rerollActor once its 3D is loaded, never applyLeveledItemFate", () => {
+  // Bleak Falls Temple's campfire bandit (NpcFateTest's), a loaded actor here
+  const BANDIT = 0x39fe2;
+  const { fate, update, named } = seat([BANDIT]);
+  fate(BANDIT, 0x39fe3);
+  update();
+  assert.deepEqual(named('rerollActor'), [['rerollActor', BANDIT]]);
+  assert.deepEqual(named('applyLeveledItemFate'), []);
+});
+
+test("a placed leveled item's fate for a reference the engine does not hold yet waits, and is applied when it attaches", () => {
+  const { fate, update, named, attach, hold } = seat();
+  hold(false);
+  fate(HELMET, HIDE_HELMET);
+  update();
+  assert.deepEqual(named('applyLeveledItemFate'), []);
+  hold(true);
+  attach(HELMET);
+  assert.deepEqual(named('applyLeveledItemFate'), [['applyLeveledItemFate', HELMET]]);
   assert.deepEqual(named('rerollActor'), []);
 });

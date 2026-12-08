@@ -20,7 +20,7 @@ import { MsgType } from "../../messages";
 // a world cause or 2 the seat's own, and `root`, the root frame of the script
 // stack that made it ("<Script>.<Function>", absent when no script call did);
 // both the seat's own word (R2), the server judging a report it reads as a
-// start by them. SCHEMA_VERSION 90 (ADR-063): a world-caused stage report
+// start by them. SCHEMA_VERSION 91 (ADR-063): a world-caused stage report
 // names its place, `cell`, the cell its root ran in here; from that cell's
 // host the server relays a stage naming no acting player with no acting
 // player to the games that have the cell loaded (R1)

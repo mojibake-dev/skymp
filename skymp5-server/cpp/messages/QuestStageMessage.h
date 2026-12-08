@@ -24,7 +24,7 @@
 // it), `acting` the acting player's actor (the
 // server's stamp; a seat's scope's player, absent meaning the sender) and
 // `served` true on the login replay (applied as a load), each absent unless
-// set, so a stage alone reads and writes as before. Since SCHEMA_VERSION 90
+// set, so a stage alone reads and writes as before. Since SCHEMA_VERSION 91
 // (ADR-063) a world-caused stage report names its place, `cell`. The
 // contract is skymp-wire's (wire-schema skymp.rs, QuestStage, MsgType 57).
 struct QuestStageMessage : public MessageBase<QuestStageMessage>
@@ -80,7 +80,7 @@ struct QuestStageMessage : public MessageBase<QuestStageMessage>
   // own word (R2), judged by wire-rules quest_runs and logged
   std::optional<uint32_t> cause;
   std::optional<std::string> root;
-  // since SCHEMA_VERSION 90 (ADR-063): on a seat's world-caused stage report
+  // since SCHEMA_VERSION 91 (ADR-063): on a seat's world-caused stage report
   // alone, its place, the cell its root ran in on the seat's game (a
   // load-order form); the server takes it from that cell's host alone (R1)
   std::optional<uint32_t> cell;

@@ -1,0 +1,25 @@
+{
+  "baseId": 642808,
+  "baseRecordType": "CONT",
+  "customPropsJsonDumps": [],
+  "idx": 514,
+  "isMe": false,
+  "props": {
+    "vendorResetDay": 4
+  },
+  "refrId": 642809,
+  "t": 33,
+  "transform": {
+    "pos": [
+      175.0,
+      -12.0,
+      -43.0
+    ],
+    "rot": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "worldOrCell": 91571
+  }
+}

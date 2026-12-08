@@ -40,6 +40,7 @@ import { LatestPerKey } from '../../sync/latestPerKey';
 import { ContainerApplyQueue } from '../../view/containerApplyQueue';
 import { Movement } from '../../sync/movement';
 import { resetSpellsAddedSinceLogin, syncSpells } from '../../sync/spell';
+import { layRecordedDay } from '../../sync/barter';
 import { ModelApplyUtils } from '../../view/modelApplyUtils';
 import { FormModel, WorldModel } from '../../view/model';
 import { LoadGameService } from './loadGameService';
@@ -900,6 +901,11 @@ export class RemoteServer extends ClientListener {
     const msg = event.message;
     if (this.skipFormViewCreation(msg)) {
       const refrId = msg.refrId!;
+      // a merchant's container's recorded restock day, for the platform's
+      // next barter fill (sync/barter.ts)
+      if (msg.props?.vendorResetDay !== undefined) {
+        layRecordedDay(sp, refrId, msg.props.vendorResetDay);
+      }
       this.onceLoad(refrId, (refr: ObjectReference) => {
         if (refr) {
           ObjectReferenceEx.dealWithRef(refr, refr.getBaseObject() as Form, msg.props?.lock);
@@ -1549,6 +1555,12 @@ export class RemoteServer extends ClientListener {
         ContainerApplyQueue.supersede(refrId);
       }
       if (msg.propName === 'inventory' && !this.pendingContainerInventory.put(refrId, msgData as Inventory)) {
+        return;
+      }
+      // a merchant's container's recorded restock day: the platform's alone,
+      // nothing of the reference to apply
+      if (msg.propName === 'vendorResetDay') {
+        layRecordedDay(sp, refrId, msgData);
         return;
       }
       once('update', () => {

@@ -17,6 +17,8 @@ import { ScriptStateService } from "./scriptStateService";
 import { TrapResultService } from "./trapResultService";
 import { noteSpellAddedSinceLogin } from "../../sync/spell";
 import { callMessage } from "../../sync/scriptChannel";
+import { foldContents, isContainerReset } from "../../sync/barter";
+import { getInventory } from "../../sync/inventory";
 import { aiVariableSlot } from "../../sync/aiVariables";
 import { worldFormSlot } from "../../sync/worldForms";
 import { destructionSlot, queuesWrite } from "../../sync/destructionRecord";
@@ -582,6 +584,18 @@ export class ScriptCallService extends ClientListener {
         if (message === undefined) {
             this.unsent++;
             return false;
+        }
+        // a container's reset goes a tick later, with what the engine's reset
+        // left in it (sync/barter.ts: the server never rolls a container)
+        const base = refr ? refr.getBaseObject() : null;
+        if (refr && isContainerReset(message, base ? base.getType() : undefined)) {
+            this.controller.once("update", () => {
+                const again = this.sp.ObjectReference.from(this.sp.Game.getFormEx(subject));
+                message.landed = again ? foldContents(getInventory(again).entries) : undefined;
+                this.controller.emitter.emit("sendMessage", { message, reliability: "reliable" });
+                logLab("verb:cell-reset", `reset of ${subject.toString(16)} reported with ${message.landed ? `its ${message.landed.length} entries` : "no contents: the container is gone here"}`);
+            });
+            return true;
         }
         this.controller.emitter.emit("sendMessage", { message, reliability: "reliable" });
         if (call.kind === "forward") {

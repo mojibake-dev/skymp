@@ -65,6 +65,7 @@ import { PuppetFurnitureService } from './services/services/puppetFurnitureServi
 import { LeadClaimService } from './services/services/leadClaimService';
 import { SceneClaimService } from './services/services/sceneClaimService';
 import { CrimeWitnessService } from './services/services/crimeWitnessService';
+import { BarterService } from './services/services/barterService';
 import { VoiceService } from './services/services/voiceService';
 import { SpSnippetService } from './services/services/spSnippetService';
 import { SweetTaffyDynamicPerksService } from './services/services/sweetTaffyDynamicPerksService';
@@ -184,6 +185,7 @@ const main = () => {
       new LeadClaimService(sp, controller),
       new SceneClaimService(sp, controller),
       new CrimeWitnessService(sp, controller),
+      new BarterService(sp, controller),
       new VoiceService(sp, controller),
       new SpSnippetService(sp, controller),
       new SettingsService(sp, controller),

@@ -3,6 +3,7 @@
 #include "MsgType.h"
 #include <optional>
 #include <type_traits>
+#include <vector>
 
 struct ActivateMessage : public MessageBase<ActivateMessage>
 {
@@ -18,7 +19,9 @@ struct ActivateMessage : public MessageBase<ActivateMessage>
         .Serialize("caster", caster)
         .Serialize("target", target)
         .Serialize("isSecondActivation", isSecondActivation)
-        .Serialize("entry", entry);
+        .Serialize("entry", entry)
+        .Serialize("merchant", merchant)
+        .Serialize("contents", contents);
     }
 
     uint64_t caster = 0;
@@ -31,6 +34,32 @@ struct ActivateMessage : public MessageBase<ActivateMessage>
     // and `target` the trigger. Absent on every activation
     // (ActionListener::OnTriggerEntry; wire-schema skymp.rs, ActivateData)
     std::optional<uint32_t> entry;
+    // SCHEMA_VERSION 90: a barter's hold of its merchant's container
+    // (`target`), the merchant by its form id, from the sender's own player
+    // (`caster` 0x14) as the barter opens (ADR-063: a container's opener
+    // owns it); absent on every other activation and on the barter's close,
+    // the container's plain second activation (ActionListener::OnActivate;
+    // wire-schema skymp.rs, ActivateData)
+    std::optional<uint32_t> merchant;
+    // SCHEMA_VERSION 90: the opener's engine's contents of a container
+    // (`target`) on its first activation, each base once with its count
+    // above zero (wire-validate holds the item a load-order form below
+    // 0xff000000, the count above zero and each base once), which the server
+    // records when it holds no record of the container (ADR-063: the opener
+    // owns it); absent on a second activation, an entry, a barter's hold and
+    // a reference that is no container
+    struct Content
+    {
+      template <class Archive>
+      void Serialize(Archive& archive)
+      {
+        archive.Serialize("item", item).Serialize("count", count);
+      }
+
+      uint32_t item = 0;
+      int32_t count = 0;
+    };
+    std::optional<std::vector<Content>> contents;
   };
 
   template <class Archive>

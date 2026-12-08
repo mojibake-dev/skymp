@@ -400,6 +400,13 @@ Napi::Value TakeForceGreetStarts(const Napi::CallbackInfo& info);
 // alarm package run), as { claim, holding }, and queues a new scan of the
 // candidates
 Napi::Value TakeCrimeWitnesses(const Napi::CallbackInfo& info);
+// ADR-063: setVendorResetDay(containerFormId, day) keeps a merchant's
+// container's recorded restock day for the barter fill hook to lay
+// (Hooks::SetVendorResetDay); takeBarterFills() answers the barter fills
+// since the last take (Hooks::TakeBarterFills) as { merchant, container,
+// restocked, day } objects, oldest first
+Napi::Value SetVendorResetDay(const Napi::CallbackInfo& info);
+Napi::Value TakeBarterFills(const Napi::CallbackInfo& info);
 // forceGreetReach(packageId) answers how near a player must stand to the
 // actor for that package to force-greet the player (ForceGreet::Reach): the
 // nearest of its places near the player when its procedure tree holds a
@@ -659,6 +666,12 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("takeCrimeWitnesses",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(TakeCrimeWitnesses)));
+  exports.Set("setVendorResetDay",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetVendorResetDay)));
+  exports.Set(
+    "takeBarterFills",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(TakeBarterFills)));
   exports.Set(
     "forceGreetReach",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(ForceGreetReach)));

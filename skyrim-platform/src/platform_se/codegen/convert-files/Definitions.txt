@@ -2093,6 +2093,10 @@ export declare function consumeActivatePress(): boolean;
 export declare function takeForceGreetStarts(): number[];
 // a crime's witnesses (CrimeClaim.h): from the last scan after the frame's AI update, the copies to claim (each copy this game's alarm handed its own player's crime to, or a guard that would arrest this game's wanted player on sight, once until the guard's test answers no), and the candidates still reacting (a crime held, a steal warning or an alarm package run); queues a new scan of the candidates
 export declare function takeCrimeWitnesses(candidateFormIds: number[]): { claim: number[]; holding: number[] };
+// ADR-063: a merchant's container's recorded restock day (the shared clock's days passed), kept for the barter fill hook, which lays it as the vendor faction's last reset day before the next barter fills its menu
+export declare function setVendorResetDay(containerFormId: number, day: number): void;
+// the barter fills this game's engine made since the last take, oldest first: the merchant, its vendor faction's merchant container, whether the fill restocked the container, and the faction's last reset day after the fill; the take empties them
+export declare function takeBarterFills(): { merchant: number; container: number; restocked: boolean; day: number }[];
 // how near a player must stand to the actor for the package to force-greet that player: the nearest of its places near the player when its procedure tree holds a ForceGreet procedure; 0 for any other package or an unknown id
 export declare function forceGreetReach(packageId: number): number;
 // ADR-050 decision 2 (deaths by the engine): the server's cause applied to an actor this game simulates on the game thread, through the engine's own damage entry (the delta from the engine's current health to the resulting percentage, downward with the attacker so the engine reacts, records the killer and dies by itself at zero; upward through its restore); false for an invalid id or a health that is not a number

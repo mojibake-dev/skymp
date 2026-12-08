@@ -160,10 +160,14 @@ public:
   // simulates (the door): a hosted
   // NPC's door is then its host engine's to walk through; a script's or a
   // runtime actor's activation keeps the server's own door transit
+  // `openerContents`: the opener's engine's contents of a container on its
+  // first activation (Activate's contents, ADR-063), the record of a
+  // container the server holds none of; none for every other activation
   virtual void Activate(MpObjectReference& activationSource,
                         bool defaultProcessingOnly = false,
                         bool isSecondActivation = false,
-                        bool reportedByHost = false);
+                        bool reportedByHost = false,
+                        const Inventory* openerContents = nullptr);
   // A load door's far side as the game files place it (its XTEL): the
   // destination door's cell or worldspace and the landing, its rotation in
   // degrees. None for a reference whose base is no DOOR or that has no
@@ -323,6 +327,34 @@ public:
   // (PartOne)
   bool IsContainerOccupant(const MpActor* actor) const;
   void RemoveContainerOccupant(MpActor& actor);
+  // the container's holder, nullptr for none
+  MpActor* GetContainerHolder() const;
+  // a holder gone has no menu open here any more: one disabled, in another
+  // cell or world, or out of the occupation reach (a barter's holder
+  // measured against its merchant, any other against the container) leaves
+  void PruneContainerHolds();
+  // ADR-063 (a container's opener owns it): a barter's hold of its
+  // merchant's container, judged by ActionListener's barter hold: the
+  // barterer holds it as an open does, with no container menu opened (no
+  // isOpen, no contents sent; the barter's own menu is open), its hold
+  // measured against `merchant` (PruneContainerHolds), and released by the
+  // container's second activation as a container's close is
+  void TakeBarterHold(MpActor& barterer, uint32_t merchant);
+  // whether `actor` holds the container by a barter (TakeBarterHold), and
+  // the merchant that barter trades with, none for no barter's hold
+  bool IsBarterHolder(const MpActor& actor) const;
+  std::optional<uint32_t> GetBarterMerchant(const MpActor& actor) const;
+  // ADR-063: the restock day of a merchant's container, the shared clock's
+  // day of its last reset by its holder's engine; none while never
+  // restocked
+  std::optional<uint32_t> GetVendorResetDay() const;
+  // ADR-063: a container's reset as its owner's engine reported it (the
+  // server never rolls one): its contents set to `contents` exactly, its
+  // wall-clock reloot dropped, and sent to every game that watches it
+  // (inventory); RecordRestock, a merchant's container's, also stamps its
+  // restock day `day` and sends it (vendorResetDay)
+  void RecordContents(const Inventory& contents);
+  void RecordRestock(const Inventory& contents, uint32_t day);
   // a furniture's recorded user, or nullptr: set at a use's activation
   // (ProcessActivateNormal's FURN branch), cleared by its closing
   // activation and by the occupant's destroy or disable; read by the owner
@@ -397,11 +429,6 @@ public:
                    MpObjectReference* target = nullptr);
   void RemoveAllItems(MpObjectReference* target = nullptr);
   void RelootContainer();
-  // ADR-095 decision 4: the cell's reset of a container, rolled again by
-  // the server: the record emptied, its wall-clock reloot dropped, rolled
-  // from the base's lists (RelootContainer) and sent to every game that
-  // watches the container
-  void ResetContents();
   void RegisterProfileId(int32_t profileId);
   void RegisterPrivateIndexedProperty(
     const std::string& propertyName,
@@ -576,7 +603,8 @@ private:
   void CheckInteractionAbility(MpObjectReference& ac);
   bool IsLocationSavingNeeded() const;
   void ProcessActivateNormal(MpObjectReference& activationSource,
-                             bool reportedByHost = false);
+                             bool reportedByHost = false,
+                             const Inventory* openerContents = nullptr);
   bool ProcessActivateSecond(MpObjectReference& activationSource);
   void GivePickupItemsToActivationSource(MpObjectReference& activationSource,
                                          const espm::LookupResult& base);
@@ -604,6 +632,17 @@ private:
   // occupant below
   void AddContainerOccupant(MpActor& actor);
   void PruneContainerOccupants(float reach);
+  // ADR-063: a merchant's container travels with the merchant
+  // (Subscribe, Unsubscribe): a game that sees a merchant is subscribed to
+  // each container its factions name that the server holds, and released at
+  // its last merchant of it unless the container's grid pairs them
+  static void CarryMerchantContainers(MpActor& merchant, MpActor& game);
+  static void ReleaseMerchantContainers(MpActor& merchant, MpActor& game);
+  // whether `game` sees one of this container's merchants
+  bool SeesMerchantGame(MpActor& game) const;
+  // whether the grid pairs this reference and `other` (the squares around
+  // this one in its cell or world)
+  bool GridPairs(MpObjectReference& other);
   bool CheckIfObjectCanStartOccupyThis(MpObjectReference& activationSource,
                                        float occupationReach);
 
@@ -636,6 +675,9 @@ private:
            std::pair<std::shared_ptr<OccupantDestroyEventSink>,
                      std::shared_ptr<OccupantDisableEventSink>>>
     containerOccupantSinks;
+  // a barter's holders (TakeBarterHold) by the merchant each trades with,
+  // whose distance the prune measures; leaves with its holder
+  std::map<MpActor*, uint32_t> barterMerchants;
   std::optional<std::chrono::system_clock::duration> relootTimeOverride;
   std::unique_ptr<uint8_t> chanceNoneOverride;
   bool activationBlocked = false;

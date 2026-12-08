@@ -391,6 +391,12 @@ wire_struct! {
         /// plain. Only with `base_record_type` NPC_, never beside
         /// `own_local` and never on a player's own word (`E_VAL_RANGE`).
         pub summon_effect: Option<u32>,
+        /// Since SCHEMA_VERSION 90: a merchant's container's restock day as
+        /// the server recorded it, the shared clock's days passed at the
+        /// last reset its holder's engine made (`ScriptCall`'s Reset with
+        /// `landed`), which a game lays as the vendor faction's last reset
+        /// day before a barter fills its menu; absent while unrecorded.
+        pub vendor_reset_day: Option<u32>,
     }
 }
 
@@ -603,6 +609,19 @@ wire_struct! {
         /// cell's host, [`ENTRY_ENTER`] or [`ENTRY_LEAVE`]; absent on every
         /// activation.
         pub entry: Option<u8>,
+        /// Since SCHEMA_VERSION 90: a barter's hold of its merchant's
+        /// container (`target`), the merchant by its form id, sent by the
+        /// sender's own player (`caster` 0x14) as the barter opens; absent on
+        /// every other activation and on the barter's close, which is the
+        /// plain second activation of the container.
+        pub merchant: Option<u64>,
+        /// Since SCHEMA_VERSION 90: the opener's engine's contents of a
+        /// container (`target`, a CONT reference of the shared load order),
+        /// sent on its first activation, each base once with its count
+        /// summed, above zero; absent on a second activation, on an entry, on
+        /// a barter's hold, and for a reference that is no container (a
+        /// body's included).
+        pub contents: Option<Vec<ItemDelta, { cap::SCRIPT_CALL_LANDED }>>,
     }
 }
 
@@ -630,6 +649,28 @@ wire_struct! {
     /// `E_ENTRY_NOT_LOADER`, `E_ENTRY_NO_HOST`, `E_ENTRY_REACH`,
     /// `E_ENTRY_UNPAIRED`, `E_ENTRY_HELD_FULL`, `E_ENTRY_HELD_LEFT` and
     /// `E_ENTRY_HELD_EXPIRED` by name (wire-rules trigger_entry).
+    ///
+    /// Since SCHEMA_VERSION 90 the same message takes a barter's hold of its
+    /// merchant's container (ADR-063: a container's opener owns it): with
+    /// `merchant` set, the server judges the reach by the merchant, takes the
+    /// container only when one of the merchant's factions names it as its
+    /// merchant container (VENC), and holds it for the sender without opening
+    /// a container menu, since the barter's own menu is open. The barter's
+    /// close releases it as a container's close does. Reason codes:
+    /// `E_VAL_RANGE` (a merchant with an entry, on a second activation, from
+    /// a caster other than 0x14, or naming 0, or a merchant or target of
+    /// 0xff000000 and up); the server logs `E_BARTER_REACH`,
+    /// `E_BARTER_NOT_MERCHANT` and `E_CONTAINER_BUSY` by name.
+    ///
+    /// Since SCHEMA_VERSION 90 a first activation of a container carries the
+    /// opener's engine's contents of it (`contents`, R2, ADR-063: the opener
+    /// owns the container), which the server takes as the container's record
+    /// when it holds none, since it never rolls a container's contents
+    /// itself; a container with a record ignores them. Reason codes:
+    /// `E_VAL_RANGE` (contents beside an entry, a merchant or a second
+    /// activation; a target of 0 or of 0xff000000 and up; an item of 0 or
+    /// of 0xff000000 and up; a negative count; a base named twice),
+    /// `E_VAL_ZERO_DELTA` (a count of 0).
     pub struct Activate {
         /// `"t": 6`.
         #[serde(default)]
@@ -1302,7 +1343,7 @@ wire_struct! {
     /// empty root, a root outside `[A-Za-z0-9_.]`). A report received twice
     /// is judged twice and folds (the record's rule), so a resend is safe.
     ///
-    /// Since SCHEMA_VERSION 90 (ADR-063) a seat's world-caused stage report
+    /// Since SCHEMA_VERSION 91 (ADR-063) a seat's world-caused stage report
     /// names its place, `cell`, the cell its root ran in. A world-caused
     /// stage that names no acting player is no player's act: from the cell's
     /// host the server relays it with no acting player to the games that
@@ -1374,7 +1415,7 @@ wire_struct! {
         /// player typed; absent when neither made the report. Logged, never
         /// judged (R2).
         pub root: Option<String<{ cap::QUEST_ROOT }>>,
-        /// Since SCHEMA_VERSION 90 (ADR-063): on a seat's
+        /// Since SCHEMA_VERSION 91 (ADR-063): on a seat's
         /// world-caused stage report alone (client to server, beside `cause`
         /// [`QUEST_CAUSE_WORLD`], never on a run word), its place: the cell
         /// its root ran in on the seat's game, a load-order form (1 to
@@ -3109,6 +3150,14 @@ wire_struct! {
         /// landing as a plain grant after checking the base is one the list
         /// can roll. Delivered once on the reliable channel; a duplicate
         /// would grant twice, as a plain own AddItem's would.
+        ///
+        /// Since SCHEMA_VERSION 90 also on an ObjectReference.Reset of a
+        /// container the sender holds (`self_id` the container, a reference of
+        /// the shared load order): its whole contents after the engine's own
+        /// reset, each base once, its count summed. R2, the holder's engine's
+        /// roll: the server records it as the container's contents, stamps
+        /// the shared clock's day as its restock day, and takes one such
+        /// reset of a container a day.
         pub landed: Option<Vec<ItemDelta, { cap::SCRIPT_CALL_LANDED }>>,
         /// Since SCHEMA_VERSION 55 (ADR-073 decisions 6 and 13, the
         /// spell channel): on an ObjectReference.PlaceAtMe or PlaceActorAtMe

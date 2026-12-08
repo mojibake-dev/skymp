@@ -2,7 +2,7 @@
 //! facts from its world model and asks; wire-rules decides. Plain values both
 //! ways; the movement budgets and the game clock (ADR-021) live here.
 
-use wire_rules::{activation, actor_looks, actor_values, ai_variables, alias_fills, appearance, ash, attributes, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, perks, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, ref_state, reset, rest, script_shapes, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_forms, world_globals, world_streamer};
+use wire_rules::{activation, actor_looks, actor_values, ai_variables, alias_fills, appearance, ash, attributes, barter, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, perks, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, ref_state, reset, rest, script_shapes, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_forms, world_globals, world_streamer};
 
 // the perk table's effect calls carry a CTDA's five parts flat, as add_condition does
 #[allow(clippy::too_many_arguments)]
@@ -672,14 +672,21 @@ mod ffi {
     }
 
     /// What the server records of a reference that its cell's reset returns
-    /// (wire-rules reset's `Held`): a container whose base respawns, a dead
-    /// actor's body (`dead`, and what keeps it down: a player's, a unique
-    /// base, placed dead, a summon), a harvested flora or a taken item, a
-    /// script record.
+    /// (wire-rules reset's `Held`): a container and its kind (a merchant's,
+    /// with its recorded restock day, or an ordinary one), a dead actor's
+    /// body (`dead`, and what keeps it down: a player's, a unique base,
+    /// placed dead, a summon), a harvested flora or a taken item, a script
+    /// record.
     #[derive(Debug, Clone, Copy, PartialEq, Default)]
     struct ResetHeld {
-        /// A container whose base respawns.
-        respawning_container: bool,
+        /// A container (CONT).
+        container: bool,
+        /// A merchant's container: a vendor faction's VENC names it.
+        merchant: bool,
+        /// A merchant's container with a restock day recorded.
+        restocked: bool,
+        /// That day.
+        restocked_on: u32,
         /// A dead actor's body.
         dead: bool,
         /// The body is a player's.
@@ -696,21 +703,83 @@ mod ffi {
         scripted: bool,
     }
 
-    /// An owner's Reset judged (wire-rules reset's `judge`): `verdict` 0
-    /// reset by the effects that follow, 1 reset at this grant already, 2
-    /// nothing it holds is its cell's reset's (the record stands).
-    #[derive(Debug, Clone, Copy, PartialEq)]
+    /// An owner's Reset as reported (wire-rules reset's `Report`).
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    struct ResetReport {
+        /// The report carries the reset's contents (`landed`).
+        landed: bool,
+        /// The grant epoch the reference was last reset at, 0 for never.
+        reset_at: u32,
+        /// The grant epoch the report names.
+        epoch: u32,
+        /// The shared clock's days passed at the report.
+        days_passed: f32,
+    }
+
+    /// An owner's Reset judged (wire-rules reset's `judge`): `contents` 0
+    /// no container (nothing of contents read), 1 a container's reset with
+    /// none reported (the record stands; the server never rolls them), 2 the
+    /// reported contents are the record, 3 an ordinary container's reported
+    /// at this grant already, 4 a merchant's restocked on `day` already.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     struct ResetVerdict {
-        /// 0 reset, 1 reset at this grant already, 2 kept.
-        verdict: u8,
-        /// The container's contents rolled again from its base's lists.
-        roll: bool,
+        /// 0 no container, 1 unreported, 2 recorded, 3 done at this grant,
+        /// 4 done on this day.
+        contents: u8,
         /// The dead actor stood at its placement, rolled anew.
         stand: bool,
         /// The harvest or the take undone.
         regrow: bool,
         /// The script record dropped.
         forget: bool,
+        /// Reset at this grant already: the record stands.
+        grant_done: bool,
+        /// The grant epoch is stamped as the reference's last reset.
+        stamp_epoch: bool,
+        /// The shared clock's day.
+        day: u32,
+        /// The day is stamped as a merchant's container's restock.
+        stamp_day: bool,
+    }
+
+    /// What the core knows of a barter's hold of its merchant's container
+    /// (wire-rules barter's `HoldFacts`, ADR-063).
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    struct BarterHoldFacts {
+        /// The barterer's actor.
+        barterer: u32,
+        /// The target is a container (a CONT reference) the server holds.
+        container: bool,
+        /// The merchant is a game-file actor the server holds, no player's.
+        merchant: bool,
+        /// One of the merchant's factions names the target as its merchant
+        /// container (FACT VENC).
+        names_container: bool,
+        /// The barterer stands in the merchant's cell or world.
+        same_space: bool,
+        /// From the barterer to the merchant, units.
+        distance: f32,
+        /// The merchant's size: the farthest point of its bounds.
+        merchant_size: f32,
+        /// The container's holder after the prune, 0 for none and for the
+        /// barterer's own hold.
+        holder: u32,
+    }
+
+    /// A barter's hold judged (wire-rules barter's `hold`): `held`, or the
+    /// refusal's code name (E_BARTER_NOT_MERCHANT, E_BARTER_REACH or
+    /// E_CONTAINER_BUSY) and why; `bound` the merchant's reach when one was
+    /// measured, else 0.
+    #[derive(Debug, Clone, PartialEq)]
+    struct BarterHoldVerdict {
+        /// The barterer holds the container.
+        held: bool,
+        /// The refusal's code name; empty when held.
+        name: String,
+        /// Why, for the log; empty when held.
+        why: String,
+        /// The merchant's reach, units.
+        bound: f32,
     }
 
     /// A skill's standing as the record holds it: the skill by its ActorValue
@@ -1937,6 +2006,10 @@ mod ffi {
         /// milliseconds; u64::MAX for no press it still holds. Read for a
         /// shown frame alone (`shape_shown`).
         pressed_ago_ms: u64,
+        /// The player holding the subject, a container a player's open or
+        /// barter holds (ADR-063), 0 for none; read for a Reset row on a door
+        /// or a container alone (wire-rules natives::Facts::holder).
+        holder: u32,
     }
 
     /// The rule's word on a reported script call.
@@ -3488,9 +3561,13 @@ mod ffi {
         /// unchanged).
         fn destruction_write(record: &DestructionRow, func: &str, on: bool) -> DestructionVerdict;
         /// An owner's Reset of a reference (wire-rules reset's `judge`): what
-        /// the server records of it, last reset at the grant epoch
-        /// `reset_at` (0 for never), reported at the grant `epoch`.
-        fn reference_reset(held: &ResetHeld, reset_at: u32, epoch: u32) -> ResetVerdict;
+        /// the server records of it, and the report: its contents or none,
+        /// the grant the reference was last reset at and the report's, the
+        /// shared clock's days passed.
+        fn reference_reset(held: &ResetHeld, report: &ResetReport) -> ResetVerdict;
+        /// A barter's hold of its merchant's container (wire-rules barter's
+        /// `hold`, ADR-063).
+        fn barter_hold(facts: &BarterHoldFacts) -> BarterHoldVerdict;
         /// Sets standing in the world.
         fn live_sets(self: &Placements) -> usize;
 
@@ -4425,7 +4502,7 @@ mod ffi {
     }
 }
 
-pub use ffi::{AiVariableValue, AiVariableVerdict, AliasActorFill, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, AshCall, AshPlan, AshStep, AvBase, AvChange, AvLegendary, AvMerge, AvSkill, AvSnapshot, BedFacts, BlockFacts, BlockSettings, BondBreak, CastCheck, CastClaim, CastFacts, CastHit, CastKind, CellFollowRow, CellHost, CellHostRow, CellMove, ConeFacts, ConsoleDecision, CreatedVerdict, DeathBlast, DerivedParts, DestructionRow, DestructionVerdict, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, GraphVariableKept, GraphVariableSlot, HeadshotCheck, HeadshotFacts, HostDecision, HostKind, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, HostilityFacts, JumpCheck, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, LookAppearance, LookCallRow, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PercentHold, PerkVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, PropReturn, PropSampleFacts, PropSampleVerdict, QuestAliasRow, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, QuestStageEntry, RaceFacts, RefStateVerdict, Regen, ResetHeld, ResetVerdict, RestFacts, RestRefusal, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptPlacementRow, ScriptProperty, ScriptPropertyRow, ScriptPutBack, ScriptPutBackVar, ScriptRequestRow, ScriptSetOpen, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, ServedLookRow, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, StandingFaction, StandingRelation, StandingVerdict, StreamerElection, SummonDue, SummonFacts, SummonRow, SummonVerdict, TeleportLook, ThrallRecord, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, WorldFormVerdict, WorldFormWrite, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge};
+pub use ffi::{AiVariableValue, AiVariableVerdict, AliasActorFill, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, AshCall, AshPlan, AshStep, AvBase, AvChange, AvLegendary, AvMerge, AvSkill, AvSnapshot, BarterHoldFacts, BarterHoldVerdict, BedFacts, BlockFacts, BlockSettings, BondBreak, CastCheck, CastClaim, CastFacts, CastHit, CastKind, CellFollowRow, CellHost, CellHostRow, CellMove, ConeFacts, ConsoleDecision, CreatedVerdict, DeathBlast, DerivedParts, DestructionRow, DestructionVerdict, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, GraphVariableKept, GraphVariableSlot, HeadshotCheck, HeadshotFacts, HostDecision, HostKind, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, HostilityFacts, JumpCheck, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, LookAppearance, LookCallRow, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PercentHold, PerkVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, PropReturn, PropSampleFacts, PropSampleVerdict, QuestAliasRow, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, QuestStageEntry, RaceFacts, RefStateVerdict, Regen, ResetHeld, ResetReport, ResetVerdict, RestFacts, RestRefusal, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptPlacementRow, ScriptProperty, ScriptPropertyRow, ScriptPutBack, ScriptPutBackVar, ScriptRequestRow, ScriptSetOpen, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, ServedLookRow, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, StandingFaction, StandingRelation, StandingVerdict, StreamerElection, SummonDue, SummonFacts, SummonRow, SummonVerdict, TeleportLook, ThrallRecord, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, WorldFormVerdict, WorldFormWrite, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge};
 
 fn verdict(v: wire_rules::Verdict) -> Verdict {
     Verdict { allowed: v.allowed, bound: v.bound }
@@ -5227,19 +5304,51 @@ fn destruction_write(record: &DestructionRow, func: &str, on: bool) -> Destructi
     }
 }
 
-fn reference_reset(held: &ResetHeld, reset_at: u32, epoch: u32) -> ResetVerdict {
+fn reference_reset(held: &ResetHeld, report: &ResetReport) -> ResetVerdict {
     let body = held.dead.then_some(reset::Body { player: held.player, unique: held.unique, placed_dead: held.placed_dead, summon: held.summon });
-    let judged = reset::judge(
-        reset::Held { respawning_container: held.respawning_container, body, harvested: held.harvested, scripted: held.scripted },
-        reset_at,
-        epoch,
-    );
-    let (verdict, effects) = match judged {
-        reset::Verdict::Reset(effects) => (0, effects),
-        reset::Verdict::Done => (1, reset::Effects::default()),
-        reset::Verdict::Kept => (2, reset::Effects::default()),
+    let container = match (held.container, held.merchant) {
+        (false, _) => reset::Container::None,
+        (true, false) => reset::Container::Ordinary,
+        (true, true) => reset::Container::Merchant { restocked_on: held.restocked.then_some(held.restocked_on) },
     };
-    ResetVerdict { verdict, roll: effects.roll, stand: effects.stand, regrow: effects.regrow, forget: effects.forget }
+    let judged = reset::judge(
+        reset::Held { container, body, harvested: held.harvested, scripted: held.scripted },
+        reset::Report { landed: report.landed, reset_at: report.reset_at, epoch: report.epoch, days_passed: report.days_passed },
+    );
+    let contents = match judged.contents {
+        reset::Contents::NoContainer => 0,
+        reset::Contents::Unreported => 1,
+        reset::Contents::Recorded => 2,
+        reset::Contents::GrantDone => 3,
+        reset::Contents::DayDone => 4,
+    };
+    ResetVerdict {
+        contents,
+        stand: judged.stand,
+        regrow: judged.regrow,
+        forget: judged.forget,
+        grant_done: judged.grant_done,
+        stamp_epoch: judged.stamp_epoch,
+        day: judged.day,
+        stamp_day: judged.stamp_day,
+    }
+}
+
+fn barter_hold(f: &BarterHoldFacts) -> BarterHoldVerdict {
+    let facts = barter::HoldFacts {
+        barterer: f.barterer,
+        container: f.container,
+        merchant: f.merchant,
+        names_container: f.names_container,
+        same_space: f.same_space,
+        distance: f.distance,
+        merchant_size: f.merchant_size,
+        holder: f.holder,
+    };
+    match barter::hold(&facts) {
+        barter::Hold::Held { bound } => BarterHoldVerdict { held: true, name: String::new(), why: String::new(), bound },
+        barter::Hold::Refused { code, why } => BarterHoldVerdict { held: false, name: code.name().to_owned(), why, bound: 0.0 },
+    }
 }
 
 const fn destruction_max_stage() -> u8 {
@@ -6965,6 +7074,7 @@ impl ScriptCalls {
             origin_relayed: f.origin_relayed,
             acting_use: f.acting_use,
             pressed_ago_ms: (f.pressed_ago_ms != u64::MAX).then_some(f.pressed_ago_ms),
+            holder: f.holder,
         };
         let mut out = quiet_script_call();
         match self.0.owner(shaped, &facts) {
@@ -8630,21 +8740,40 @@ mod tests {
 
     #[test]
     fn the_bridge_judges_an_owners_reset_of_a_reference() {
-        // a respawning container's first reset of a grant, its second, the
-        // next grant's, and a container whose base does not respawn
-        let chest = ResetHeld { respawning_container: true, ..ResetHeld::default() };
-        let rolled = ResetVerdict { verdict: 0, roll: true, stand: false, regrow: false, forget: false };
-        assert_eq!(reference_reset(&chest, 0, 3), rolled);
-        assert_eq!(reference_reset(&chest, 3, 3).verdict, 1);
-        assert_eq!(reference_reset(&chest, 3, 4), rolled);
-        assert_eq!(reference_reset(&ResetHeld::default(), 0, 3).verdict, 2);
-        // a dead NPC stands, a unique one stays; a taken item and a script
-        // record are reset together
+        // grant 3, day 4 of the shared clock
+        let report = |landed: bool, reset_at: u32| ResetReport { landed, reset_at, epoch: 3, days_passed: 4.5 };
+        let verdict = |contents: u8| ResetVerdict { contents, stand: false, regrow: false, forget: false, grant_done: false, stamp_epoch: false, day: 4, stamp_day: false };
+        // an ordinary container (the bandit chest): never rolled, its
+        // reported contents its record once per grant
+        let chest = ResetHeld { container: true, ..ResetHeld::default() };
+        assert_eq!(reference_reset(&chest, &report(false, 0)), verdict(1));
+        assert_eq!(reference_reset(&chest, &report(true, 0)), ResetVerdict { stamp_epoch: true, ..verdict(2) });
+        assert_eq!(reference_reset(&chest, &report(true, 3)), ResetVerdict { grant_done: true, ..verdict(3) });
+        // a merchant's container: once a day, its day stamped
+        let belethors = ResetHeld { merchant: true, ..chest };
+        assert_eq!(reference_reset(&belethors, &report(true, 3)), ResetVerdict { stamp_day: true, ..verdict(2) });
+        assert_eq!(reference_reset(&ResetHeld { restocked: true, restocked_on: 4, ..belethors }, &report(true, 0)), verdict(4));
+        // no container: contents unread; a dead NPC stands, a unique one stays;
+        // a taken item and a script record are reset together
+        assert_eq!(reference_reset(&ResetHeld::default(), &report(true, 0)), verdict(0));
         let body = ResetHeld { dead: true, ..ResetHeld::default() };
-        assert!(reference_reset(&body, 0, 3).stand);
-        assert_eq!(reference_reset(&ResetHeld { unique: true, ..body }, 0, 3).verdict, 2);
-        let both = reference_reset(&ResetHeld { harvested: true, scripted: true, ..ResetHeld::default() }, 0, 3);
-        assert!(both.regrow && both.forget && !both.roll && !both.stand);
+        assert!(reference_reset(&body, &report(false, 0)).stand);
+        assert!(!reference_reset(&ResetHeld { unique: true, ..body }, &report(false, 0)).stand);
+        let both = reference_reset(&ResetHeld { harvested: true, scripted: true, ..ResetHeld::default() }, &report(false, 0));
+        assert!(both.regrow && both.forget && both.stamp_epoch && !both.stand);
+    }
+
+    #[test]
+    fn the_bridge_judges_a_barters_hold_by_its_merchant() {
+        // a player at Belethor's counter (Skyrim.esm 0x1a672), his chest
+        // 0x9caf9 named by his factions' VENC
+        let at = BarterHoldFacts { barterer: 0xff00_0001, container: true, merchant: true, names_container: true, same_space: true, distance: 97.0, merchant_size: 130.0, holder: 0 };
+        assert_eq!(barter_hold(&at), BarterHoldVerdict { held: true, name: String::new(), why: String::new(), bound: 582.0 });
+        let far = barter_hold(&BarterHoldFacts { distance: 600.0, ..at });
+        assert_eq!((far.held, far.name.as_str()), (false, "E_BARTER_REACH"));
+        assert_eq!(barter_hold(&BarterHoldFacts { names_container: false, ..at }).name, "E_BARTER_NOT_MERCHANT");
+        let busy = barter_hold(&BarterHoldFacts { holder: 0xff00_0000, ..at });
+        assert_eq!((busy.name.as_str(), busy.why.as_str()), ("E_CONTAINER_BUSY", "ff000000 holds the container"));
     }
 
     #[test]
@@ -8929,7 +9058,7 @@ mod tests {
         let flag = ScriptArg { kind: 1, form_id: 0 };
         let seat = script_call_subject("ObjectReference", "Activate", 0x10d4bf, &[figure, flag]);
         assert!(seat.row >= 0);
-        let facts = |acting_use: bool| ScriptCallFacts { self_id: 0x10d4bf, acting: 0xff00_0001, acting_other: true, acting_use, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false } };
+        let facts = |acting_use: bool| ScriptCallFacts { self_id: 0x10d4bf, acting: 0xff00_0001, acting_other: true, acting_use, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 } };
         let mut s = new_script_calls();
         assert_eq!(s.shape_forward(seat.row, &[figure, flag], 0xff00_0000, 0x10d4bf, 0).code, ScriptCallCode::Accepted);
         let v = s.owner(&facts(true));
@@ -8946,11 +9075,11 @@ mod tests {
         // guest's game sends its own copy's frame of the relayed turn
         let text = ScriptArg { kind: 3, form_id: 0 };
         let play = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = |sender: u32, pressed_ago_ms: u64| ScriptCallFacts { sender, epoch: 0, pressed_ago_ms, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false } };
+        let facts = |sender: u32, pressed_ago_ms: u64| ScriptCallFacts { sender, epoch: 0, pressed_ago_ms, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 } };
         let mut s = new_script_calls();
         // the host's own turn took the pillar's first sequence
         let turn = script_call_subject("ObjectReference", "PlayAnimationAndWait", 0xaa8cb, &[text, text]);
-        assert_eq!(s.judge(turn.row, &[text, text], &ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false }, 0).seq, 1);
+        assert_eq!(s.judge(turn.row, &[text, text], &ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 }, 0).seq, 1);
         assert_eq!(s.shape_shown(play.row, &[text], 0xff00_0001, 0xaa8cb, 0).code, ScriptCallCode::Accepted);
         let v = s.owner(&facts(0xff00_0001, 1700));
         assert_eq!((v.code, v.subject, v.seq, v.relay_self, v.audience), (ScriptCallCode::Accepted, 0xaa8cb, 1, 0xaa8cb, 3));
@@ -8984,7 +9113,7 @@ mod tests {
         let notification = script_call_subject("Debug", "Notification", 0, &[text]);
         assert!(notification.row >= 52);
         assert_eq!(at.record, 0, "an action row keeps no record");
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[text, text], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.relay_self), (ScriptCallCode::Accepted, 0xaa8cb, 1, 0xaa8cb));
@@ -9029,7 +9158,7 @@ mod tests {
         let at = script_call_subject("Faction", "SetAlly", 0xea8, &[other, flag, flag]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record), (0xea8, 7));
-        let facts = |world_form: bool| ScriptCallFacts { sender: 0xff00_0001, self_id: 0xea8, epoch: 0, subject_kind: 0, owner: 0, owner_epoch: 0, world_form, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false } };
+        let facts = |world_form: bool| ScriptCallFacts { sender: 0xff00_0001, self_id: 0xea8, epoch: 0, subject_kind: 0, owner: 0, owner_epoch: 0, world_form, ..ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 } };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[other, flag, flag], &facts(true), 0);
         assert_eq!((v.code, v.record, v.subject, v.seq), (ScriptCallCode::Accepted, 7, 0xea8, 0));
@@ -9074,7 +9203,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "AddToMap", 0x92496, &[flag]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record, at.look), (0x92496, 5, 0));
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x92496, epoch: 0, subject_kind: 4, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: true, cause: 2, cause_live: true, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x92496, epoch: 0, subject_kind: 4, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: true, cause: 2, cause_live: true, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[flag], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.keep_evidence, v.relay_fn.as_str()), (ScriptCallCode::Accepted, 0x92496, 0, 5, false, ""));
@@ -9110,7 +9239,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "ProcessTrapHit", 0x800a6, &args);
         assert!(at.row >= 0);
         assert_eq!(at.subject, 0x800a6);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x800a6, epoch: 3, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x800a6, epoch: 3, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &args, &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.keep_evidence, v.keep_last, v.audience), (ScriptCallCode::Accepted, 0x800a6, 0, true, false, 2));
@@ -9142,7 +9271,7 @@ mod tests {
         let at = script_call_subject("EffectShader", "Play", 0xd22fb, &[draugr, number]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record, at.look), (0x800a6, 0, 0));
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xd22fb, epoch: 0, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xd22fb, epoch: 0, subject_kind: 3, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[draugr, number], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.relay_self, v.audience), (ScriptCallCode::Accepted, 0x800a6, 1, 0xd22fb, 0));
@@ -9231,6 +9360,7 @@ mod tests {
             acting_use: false,
             pressed_ago_ms: u64::MAX,
             world_form: false, own_global: false,
+            holder: 0,
         };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[none], &facts, 0);
@@ -9450,7 +9580,7 @@ mod tests {
         let at = script_call_subject("Actor", "SetRace", 0x14, &[race]);
         assert!(at.row >= 0);
         assert_eq!((at.subject, at.record), (0x14, 4));
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x14, epoch: 0, subject_kind: 3, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x14, epoch: 0, subject_kind: 3, cell: 0, owner: 0, owner_epoch: 0, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[race], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.audience), (ScriptCallCode::Accepted, 0x14, 0, 4, 2));
@@ -9635,7 +9765,7 @@ mod tests {
         let at = script_call_subject("ObjectReference", "Disable", 0x1fc43, &[flag]);
         assert!(at.row >= 0);
         assert_eq!(at.subject, 0x1fc43);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x1fc43, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x1fc43, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut s = new_script_calls();
         let v = s.judge(at.row, &[flag], &facts, 0);
         assert_eq!((v.code, v.subject, v.seq, v.record, v.keep_evidence, v.keep_last, v.audience), (ScriptCallCode::Accepted, 0x1fc43, 1, 1, false, false, 2));
@@ -9790,7 +9920,7 @@ mod tests {
         // of malformed calls is cut off by the rate
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut s = new_script_calls();
         // a shape that holds names the subject whose facts the core gathers
         let shaped = s.shape(at.row, &[text], facts.sender, facts.self_id, 0);
@@ -9853,7 +9983,7 @@ mod tests {
         // the next relay runs on from there
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "PlayAnimation", 0xaa8cb, &[text]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0xaa8cb, epoch: 3, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut calls = new_script_calls();
         assert_eq!(calls.seq_of(0xaa8cb), 0);
         calls.seed(0xaa8cb, 5);
@@ -9977,7 +10107,7 @@ mod tests {
         let float = ScriptArg { kind: 2, form_id: 0 };
         let text = ScriptArg { kind: 3, form_id: 0 };
         let at = script_call_subject("ObjectReference", "SetAnimationVariableFloat", 0x3758c, &[text, float]);
-        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x3758c, epoch: 1, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 1, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x3758c, epoch: 1, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 1, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut calls = new_script_calls();
         let v = calls.judge(at.row, &[text, float], &facts, 0);
         assert_eq!((v.code, v.seq, v.keep_var, v.keep_last, v.relay_fn.as_str()), (ScriptCallCode::Accepted, 1, 4, false, "SetAnimationVariableFloat"));
@@ -10005,7 +10135,7 @@ mod tests {
         assert_eq!(script_call_subject("ObjectReference", "PlayAnimation", 0xb6d3f, &[text]).look, 1);
         assert_eq!(script_call_subject("ObjectReference", "SetOpen", 0xb6d3f, &[flag]).look, 0);
         let firing = TriggerFiringFacts { reporter: 0xff00_0001, cell: 0x371de, host: 0xff00_0000, loader: true, nearest: 40.0, trigger_size: 64.0 };
-        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0xb6d3f, epoch: 0, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false };
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0xb6d3f, epoch: 0, subject_kind: 1, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 0, origin_form: 0, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
         let mut calls = new_script_calls();
         let v = calls.judge(motion.row, &[number, flag], &facts, 0);
         assert_eq!((v.code, v.look, v.seq, v.relay_self, v.relay_fn.as_str(), v.relay_args.as_slice()), (ScriptCallCode::Accepted, true, 1, 0xb6d3f, "SetMotionType", &[0u8, 1][..]));

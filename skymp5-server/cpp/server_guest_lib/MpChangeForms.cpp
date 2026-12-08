@@ -519,6 +519,9 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
   if (changeForm.fateDiedAt.has_value()) {
     res["fateDiedAt"] = *changeForm.fateDiedAt;
   }
+  if (changeForm.vendorResetDay.has_value()) {
+    res["vendorResetDay"] = *changeForm.vendorResetDay;
+  }
 
   if (!changeForm.templateChain.empty()) {
     res["templateChain"] = ToStringArray(changeForm.templateChain);
@@ -977,6 +980,7 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
   static const JsonPointer templateChain("templateChain");
   static const JsonPointer fateLevel("fateLevel");
   static const JsonPointer fateDiedAt("fateDiedAt");
+  static const JsonPointer vendorResetDay("vendorResetDay");
   static const JsonPointer lastAnimation("lastAnimation");
   static const JsonPointer setNodeTextureSet("setNodeTextureSet");
   static const JsonPointer setNodeScale("setNodeScale");
@@ -1243,6 +1247,14 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
     float day = 0.f;
     ReadEx(element, fateDiedAt, &day);
     res.fateDiedAt = day;
+  }
+
+  if (element.at_pointer(vendorResetDay.GetData()).error() ==
+      simdjson::error_code::SUCCESS) {
+    uint64_t day = 0;
+    ReadEx(element, vendorResetDay, &day);
+    res.vendorResetDay = static_cast<uint32_t>(
+      std::min<uint64_t>(day, std::numeric_limits<uint32_t>::max()));
   }
 
   if (element.at_pointer(templateChain.GetData()).error() ==

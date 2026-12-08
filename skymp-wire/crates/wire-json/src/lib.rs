@@ -230,13 +230,17 @@ mod tests {
                 target: 0xff00_0001,
                 is_second_activation: false,
                 entry: None,
+                merchant: None,
+                contents: None,
             },
         });
         let v = render_value(&m).unwrap_or(Value::Null);
         assert_eq!(v["t"], 6);
         assert_eq!(v["data"]["t"], 6);
-        // an absent entry is no key
+        // an absent entry, an absent merchant and absent contents are no key
         assert!(v["data"].get("entry").is_none());
+        assert!(v["data"].get("merchant").is_none());
+        assert!(v["data"].get("contents").is_none());
         let d = Message::DeathStateContainer(skymp::DeathStateContainer {
             t: skymp::MsgT,
             t_teleport: Some(skymp::Teleport::default()),

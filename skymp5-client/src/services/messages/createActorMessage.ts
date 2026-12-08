@@ -45,6 +45,9 @@ export interface CreateActorMessageMainProps {
 export interface CreateActorMessageAdditionalProps {
     isOpen?: boolean;
     isHarvested?: boolean;
+    // a merchant's container's restock day as the server recorded it, which
+    // the platform lays before a barter fills its menu (SCHEMA_VERSION 90)
+    vendorResetDay?: number;
     setNodeTextureSet?: SetNodeTextureSetEntry[];
     setNodeScale?: SetNodeScaleEntry[];
     // the server's name for the reference's disabled flag (CreateActorMessage.h,

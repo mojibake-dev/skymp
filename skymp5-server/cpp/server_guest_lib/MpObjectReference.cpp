@@ -122,6 +122,7 @@ public:
     }
     // the set alone here; the sink's own removal waits for a
     // normal way out, so nothing frees this object under its callback
+    untrustedRefPtr->barterMerchants.erase(&actor);
     if (untrustedRefPtr->containerOccupants.erase(&actor) &&
         untrustedRefPtr->containerOccupants.empty()) {
       untrustedRefPtr->SetOpen(false);
@@ -160,6 +161,7 @@ public:
       untrustedRefPtr->SetOpen(false);
       untrustedRefPtr->occupant = nullptr;
     }
+    untrustedRefPtr->barterMerchants.erase(&actor);
     if (untrustedRefPtr->containerOccupants.erase(&actor) &&
         untrustedRefPtr->containerOccupants.empty()) {
       untrustedRefPtr->SetOpen(false);
@@ -469,6 +471,12 @@ void MpObjectReference::VisitProperties(CreateActorMessage& message,
     message.props.isOpen = true;
   }
 
+  // ADR-063: a merchant's container's restock day, which a game lays as its
+  // vendor's last reset day before a barter fills its menu
+  if (const auto day = GetVendorResetDay()) {
+    message.props.vendorResetDay = *day;
+  }
+
   // the lock the client applies to its reference,
   // a recorded one alone (LockRecorded: an XLOC seed is the engine's load
   // default, which each seat's own engine already holds or has moved past)
@@ -554,7 +562,8 @@ void MpObjectReference::VisitProperties(CreateActorMessage& message,
 
 void MpObjectReference::Activate(MpObjectReference& activationSource,
                                  bool defaultProcessingOnly,
-                                 bool isSecondActivation, bool reportedByHost)
+                                 bool isSecondActivation, bool reportedByHost,
+                                 const Inventory* openerContents)
 {
   if (spdlog::should_log(spdlog::level::trace)) {
     for (auto& script : ListActivePexInstances()) {
@@ -610,7 +619,7 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
     // that blocks a book's activation blocks it at the open, which then never
     // happens
     if (!activationBlocked || defaultProcessingOnly) {
-      ProcessActivateNormal(activationSource, reportedByHost);
+      ProcessActivateNormal(activationSource, reportedByHost, openerContents);
     }
   } else {
     ActivateEvent activateEvent(GetFormId(), activationSource.GetFormId());
@@ -619,7 +628,7 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
 
     if (!activationBlockedByMpApi &&
         (!activationBlocked || defaultProcessingOnly)) {
-      ProcessActivateNormal(activationSource, reportedByHost);
+      ProcessActivateNormal(activationSource, reportedByHost, openerContents);
       ActivateChilds();
     } else {
       spdlog::trace(
@@ -1134,6 +1143,10 @@ bool MpObjectReference::BuildScriptStateApply(
 }
 
 namespace {
+// a container's holder stands within this of it, a barter's holder within
+// this of its merchant; one farther has no menu open here any more
+constexpr float kContainerOccupationReach = 512.f;
+
 // ADR-067 decision 6: a move in or out of a
 // container is its holder's alone. A mover not in it (its hold released by
 // its close or the prune, a corpse's loot menu its engine opened before the
@@ -1174,7 +1187,10 @@ bool ContainerMoveByOccupant(MpActor& actor, MpObjectReference& container)
 
 void MpObjectReference::PutItem(MpActor& ac, const Inventory::Entry& e)
 {
-  CheckInteractionAbility(ac);
+  // a barter's trade, as TakeItem's
+  if (!IsBarterHolder(ac)) {
+    CheckInteractionAbility(ac);
+  }
   if (!ContainerMoveByOccupant(ac, *this)) {
     return;
   }
@@ -1201,7 +1217,12 @@ void MpObjectReference::PutItem(MpActor& ac, const Inventory::Entry& e)
 
 void MpObjectReference::TakeItem(MpActor& ac, const Inventory::Entry& e)
 {
-  CheckInteractionAbility(ac);
+  // a barter's trade is judged by its merchant's cell and reach
+  // (ActionListener's ContainerMoveWithinReach), the container standing in a
+  // cell of its own or not
+  if (!IsBarterHolder(ac)) {
+    CheckInteractionAbility(ac);
+  }
   // a game-file item placed in the world is taken by its taker's engine
   // (GrantPickupToEngine); a take from it is that engine's report
   if (IsEspmForm() && GetParent() && GetParent()->HasEspm()) {
@@ -1301,6 +1322,7 @@ void MpObjectReference::AddContainerOccupant(MpActor& actor)
 void MpObjectReference::RemoveContainerOccupant(MpActor& actor)
 {
   containerOccupants.erase(&actor);
+  barterMerchants.erase(&actor);
   actor.MarkContainerOccupied(this, false);
   const auto it = containerOccupantSinks.find(&actor);
   if (it != containerOccupantSinks.end()) {
@@ -1314,19 +1336,85 @@ void MpObjectReference::RemoveContainerOccupant(MpActor& actor)
 }
 
 // an occupant disabled, gone to another cell or out of reach has no menu
-// open here any more (the engine closes it as the player walks away)
+// open here any more (the engine closes it as the player walks away). A
+// barter's holder stands by its merchant, wherever the container stands
+// (ADR-063: under the shop's floor, or in a cell of its own), and is measured
+// against the merchant; one whose merchant the server no longer holds leaves
 void MpObjectReference::PruneContainerOccupants(float reach)
 {
   std::vector<MpActor*> gone;
   for (auto* a : containerOccupants) {
-    const bool far = (a->GetPos() - GetPos()).SqrLength() > reach * reach;
-    if (a->IsDisabled() || a->GetCellOrWorld() != GetCellOrWorld() || far) {
+    const MpObjectReference* anchor = this;
+    if (const auto merchant = barterMerchants.find(a);
+        merchant != barterMerchants.end()) {
+      const auto& form = GetParent()->LookupFormByIdNoLoad(merchant->second);
+      anchor = form ? form->AsObjectReference() : nullptr;
+    }
+    const bool far = !anchor ||
+      a->GetCellOrWorld() != anchor->GetCellOrWorld() ||
+      (a->GetPos() - anchor->GetPos()).SqrLength() > reach * reach;
+    if (a->IsDisabled() || far) {
       gone.push_back(a);
     }
   }
   for (auto* a : gone) {
     RemoveContainerOccupant(*a);
   }
+}
+
+MpActor* MpObjectReference::GetContainerHolder() const
+{
+  return containerOccupants.empty() ? nullptr : *containerOccupants.begin();
+}
+
+void MpObjectReference::PruneContainerHolds()
+{
+  PruneContainerOccupants(kContainerOccupationReach);
+}
+
+void MpObjectReference::TakeBarterHold(MpActor& barterer, uint32_t merchant)
+{
+  AddContainerOccupant(barterer);
+  barterMerchants[&barterer] = merchant;
+}
+
+bool MpObjectReference::IsBarterHolder(const MpActor& actor) const
+{
+  return GetBarterMerchant(actor).has_value();
+}
+
+std::optional<uint32_t> MpObjectReference::GetBarterMerchant(
+  const MpActor& actor) const
+{
+  const auto it = barterMerchants.find(const_cast<MpActor*>(&actor));
+  if (it == barterMerchants.end()) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
+std::optional<uint32_t> MpObjectReference::GetVendorResetDay() const
+{
+  return ChangeForm().vendorResetDay;
+}
+
+void MpObjectReference::RecordContents(const Inventory& contents)
+{
+  EditChangeForm(
+    [&](MpChangeFormREFR& changeForm) { changeForm.nextRelootDatetime = 0; });
+  SetInventory(contents);
+  SendMessageToActorListeners(
+    CreatePropertyMessage_(this, "inventory", GetInventory().ToJson().dump()),
+    true);
+}
+
+void MpObjectReference::RecordRestock(const Inventory& contents, uint32_t day)
+{
+  RecordContents(contents);
+  EditChangeForm(
+    [&](MpChangeFormREFR& changeForm) { changeForm.vendorResetDay = day; });
+  SendMessageToActorListeners(
+    CreatePropertyMessage_(this, "vendorResetDay", std::to_string(day)), true);
 }
 
 void MpObjectReference::SetRelootTime(
@@ -1466,6 +1554,55 @@ void MpObjectReference::ForceSubscriptionsUpdate()
       const auto& form = worldState->LookupFormByIdNoLoad(owner);
       if (MpActor* actor = form ? form->AsActor() : nullptr) {
         now.insert(actor);
+      }
+    }
+  }
+
+  // ADR-063: a merchant's container and a game stay a pair while the game
+  // sees one of its merchants (CarryMerchantContainers), on both sides,
+  // since one subscription is both edges: a game's pass keeps a container
+  // one of whose merchants it goes on seeing, and a container's pass keeps,
+  // and at its load adds, every game that sees one of its merchants,
+  // wherever the game stands
+  const auto merchantOf = [&](uint32_t merchantId,
+                              uint32_t container) -> MpActor* {
+    const auto& form = worldState->LookupFormByIdNoLoad(merchantId);
+    MpActor* merchant = form ? form->AsActor() : nullptr;
+    if (!merchant) {
+      return nullptr;
+    }
+    const auto containers = merchant->GetMerchantContainers();
+    return std::find(containers.begin(), containers.end(), container) !=
+        containers.end()
+      ? merchant
+      : nullptr;
+  };
+  if (MpActor* game = AsActor();
+      game && game->GetUserId() != Networking::InvalidUserId) {
+    for (MpObjectReference* listener : was) {
+      if (now.count(listener) != 0 || listener->AsActor()) {
+        continue;
+      }
+      const uint32_t container = listener->GetFormId();
+      for (uint32_t id : worldState->MerchantsOfContainer(container)) {
+        MpActor* merchant = merchantOf(id, container);
+        if (merchant && now.count(merchant) != 0) {
+          now.insert(listener);
+          break;
+        }
+      }
+    }
+  } else if (!AsActor()) {
+    for (uint32_t id : worldState->MerchantsOfContainer(GetFormId())) {
+      MpActor* merchant = merchantOf(id, GetFormId());
+      if (!merchant) {
+        continue;
+      }
+      for (MpActor* sees : merchant->GetActorListeners()) {
+        if (sees && sees != merchant &&
+            sees->GetUserId() != Networking::InvalidUserId) {
+          now.insert(sees);
+        }
       }
     }
   }
@@ -1755,18 +1892,6 @@ void MpObjectReference::RemoveAllItems(MpObjectReference* target)
   RemoveItems(prevInv.entries, target);
 }
 
-void MpObjectReference::ResetContents()
-{
-  EditChangeForm([&](MpChangeFormREFR& changeForm) {
-    changeForm.inv = Inventory();
-    changeForm.nextRelootDatetime = 0;
-  });
-  RelootContainer();
-  SendMessageToActorListeners(
-    CreatePropertyMessage_(this, "inventory", GetInventory().ToJson().dump()),
-    true);
-}
-
 void MpObjectReference::RelootContainer()
 {
   EditChangeForm(
@@ -1852,6 +1977,12 @@ void MpObjectReference::Subscribe(MpObjectReference* emitter,
   if (!actorEmitter && !actorListener) {
     return;
   }
+  // one subscription per pair: a pair subscribed already sends no second
+  // create word (a merchant's container carried to a game, below, that the
+  // game's grid pass also reaches)
+  if (emitter->listeners && emitter->listeners->count(listener) != 0) {
+    return;
+  }
 
   // an
   // actor's record reaches a game through this subscription, so a roll it
@@ -1919,6 +2050,10 @@ void MpObjectReference::Subscribe(MpObjectReference* emitter,
       worldState->onPrimitiveSubscribe(*emitter, *actorListener);
     }
   }
+
+  if (actorEmitter && actorListener && actorEmitter != actorListener) {
+    CarryMerchantContainers(*actorEmitter, *actorListener);
+  }
 }
 
 void MpObjectReference::Unsubscribe(MpObjectReference* emitter,
@@ -1932,12 +2067,18 @@ void MpObjectReference::Unsubscribe(MpObjectReference* emitter,
   }
 
   const bool hasPrimitive = emitter->HasPrimitive();
+  // a pair no longer subscribed hears no second DestroyActor (a merchant's
+  // container released with the merchant, below, that the game's grid pass
+  // also drops)
+  const bool subscribed =
+    emitter->listeners && emitter->listeners->count(listener) != 0;
 
-  if (!hasPrimitive) {
+  if (!hasPrimitive && subscribed) {
     emitter->callbacks->unsubscribe(emitter, listener);
   }
 
-  size_t numElementsErased = emitter->listeners->erase(listener);
+  size_t numElementsErased =
+    emitter->listeners ? emitter->listeners->erase(listener) : 0;
 
   if (actorListener && numElementsErased > 0) {
     emitter->actorListenerArray.erase(
@@ -1946,11 +2087,116 @@ void MpObjectReference::Unsubscribe(MpObjectReference* emitter,
       emitter->actorListenerArray.end());
   }
 
-  listener->emitters->erase(emitter);
+  if (listener->emitters) {
+    listener->emitters->erase(emitter);
+  }
 
   if (listener->emittersWithPrimitives && hasPrimitive) {
     listener->emittersWithPrimitives->erase(emitter);
   }
+
+  if (actorEmitter && actorListener && actorEmitter != actorListener &&
+      numElementsErased > 0) {
+    ReleaseMerchantContainers(*actorEmitter, *actorListener);
+  }
+}
+
+// ADR-063 (a container's opener owns it): a merchant's container travels
+// with the merchant. A barter fills its menu from the container the
+// merchant's vendor faction names (FACT VENC), which may stand in a cell of
+// its own, so a game that sees the merchant and never loads that cell would
+// never hear the container's record (its contents and restock day) before
+// its barter fills. A game that sees a merchant is subscribed to each such
+// container the server holds (a saved record of one is loaded for it), and
+// the pair ends with the game's last merchant of the container, unless the
+// container's own grid pairs them. The game's and the container's grid
+// passes keep the pair (ForceSubscriptionsUpdate). A game is a played actor
+void MpObjectReference::CarryMerchantContainers(MpActor& merchant,
+                                                MpActor& game)
+{
+  auto* worldState = merchant.GetParent();
+  if (!worldState || game.GetUserId() == Networking::InvalidUserId) {
+    return;
+  }
+  const auto containers = merchant.GetMerchantContainers();
+  if (containers.empty()) {
+    return;
+  }
+  worldState->NoteMerchantContainers(merchant.GetFormId(), containers);
+  for (uint32_t id : containers) {
+    if (!worldState->HoldsRecord(id)) {
+      // nothing recorded of it: every game's own copy is the record, and
+      // its first load reaches the merchant's games by its own grid pass
+      continue;
+    }
+    const auto& form = worldState->LookupFormById(id);
+    MpObjectReference* container = form ? form->AsObjectReference() : nullptr;
+    if (!container || container->AsActor() ||
+        container->GetBaseType() != "CONT") {
+      continue;
+    }
+    Subscribe(container, &game);
+    Subscribe(&game, container);
+  }
+}
+
+void MpObjectReference::ReleaseMerchantContainers(MpActor& merchant,
+                                                  MpActor& game)
+{
+  auto* worldState = merchant.GetParent();
+  if (!worldState) {
+    return;
+  }
+  for (uint32_t id : merchant.GetMerchantContainers()) {
+    const auto& form = worldState->LookupFormByIdNoLoad(id);
+    MpObjectReference* container = form ? form->AsObjectReference() : nullptr;
+    if (!container || !container->listeners ||
+        container->listeners->count(&game) == 0 ||
+        container->SeesMerchantGame(game) || container->GridPairs(game)) {
+      continue;
+    }
+    Unsubscribe(container, &game);
+    Unsubscribe(&game, container);
+  }
+}
+
+// whether `game` still sees one of this container's merchants (its
+// emitters, the forms it listens to, hold one whose factions name it)
+bool MpObjectReference::SeesMerchantGame(MpActor& game) const
+{
+  auto* worldState = GetParent();
+  if (!worldState) {
+    return false;
+  }
+  const auto& sees = game.GetEmitters();
+  for (uint32_t id : worldState->MerchantsOfContainer(GetFormId())) {
+    const auto& form = worldState->LookupFormByIdNoLoad(id);
+    MpActor* merchant = form ? form->AsActor() : nullptr;
+    if (!merchant || sees.count(merchant) == 0) {
+      continue;
+    }
+    const auto containers = merchant->GetMerchantContainers();
+    if (std::find(containers.begin(), containers.end(), GetFormId()) !=
+        containers.end()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// whether the grid pairs this reference and `other`: `other` stands in the
+// squares around it in its cell or world
+bool MpObjectReference::GridPairs(MpObjectReference& other)
+{
+  auto* worldState = GetParent();
+  if (!worldState || other.GetCellOrWorld() != GetCellOrWorld()) {
+    return false;
+  }
+  const auto worldOrCell = GetCellOrWorld().ToFormId(worldState->espmFiles);
+  const auto pos = GetGridPos(GetPos());
+  const auto& neighbors =
+    worldState->GetNeighborsByPosition(worldOrCell, pos.first, pos.second);
+  return neighbors.count(&other) != 0;
 }
 
 void MpObjectReference::SetLastAnimation(const std::string& lastAnimation)
@@ -2115,7 +2361,17 @@ void MpObjectReference::DoReloot()
     });
     SetOpen(false);
     SetHarvested(false);
-    RelootContainer();
+    // ADR-063: the server never rolls a container's contents; an owner's
+    // report of them is the record (a first open's contents, a reset's
+    // landed), so a container's wall-clock reloot (a "reloot" setting for
+    // CONT, or a reference's own reloot time) leaves its record as it stands
+    if (GetBaseType() == "CONT") {
+      spdlog::info("[verb:containers] {:x}'s reloot leaves its contents' "
+                   "record: the server rolls none",
+                   GetFormId());
+    } else {
+      RelootContainer();
+    }
   }
 }
 
@@ -2915,7 +3171,8 @@ bool MpObjectReference::IsBookTakeBy(const MpObjectReference& activationSource,
 }
 
 void MpObjectReference::ProcessActivateNormal(
-  MpObjectReference& activationSource, bool reportedByHost)
+  MpObjectReference& activationSource, bool reportedByHost,
+  const Inventory* openerContents)
 {
   auto actorActivator = activationSource.AsActor();
   // the player's activation of anything else
@@ -3170,15 +3427,18 @@ void MpObjectReference::ProcessActivateNormal(
     // game-file actor's or a server-made copy's, is a
     // container, the CONT branch's own body (occupancy within reach, the
     // record's inventory, OpenContainer; TakeItem and PutItem on the
-    // server); a live actor's activation stays the host's engine's
-    EnsureBaseContainerAdded(loader);
-
-    constexpr float kOccupationReach = 512.f;
+    // server); a live actor's activation stays the host's engine's. A
+    // body's inventory is its fate's roll; a container's contents are never
+    // the server's roll (below)
+    const bool isContainer = t == espm::CONT::kType;
+    if (!isContainer) {
+      EnsureBaseContainerAdded(loader);
+    }
 
     // a holder gone out of reach, disabled or to another cell has no menu
     // open here any more and leaves first, so a stale hold never outlives
     // its seat's distance
-    PruneContainerOccupants(kOccupationReach);
+    PruneContainerHolds();
     // ADR-067 decision 6: one seat holds a container,
     // a chest's or a corpse's, at a time; another seat's activation is
     // refused while it is held, and the holder's close or its leaving reach
@@ -3205,11 +3465,39 @@ void MpObjectReference::ProcessActivateNormal(
       return;
     }
     AddContainerOccupant(*actorActivator);
+    // ADR-063 (the opener owns the container): a container the server holds
+    // no record of takes its opener's engine's contents, which the first
+    // activation carries (R2, the opener's engine's fill), as its record;
+    // the server never rolls them. A container with a record keeps it, and
+    // a first open with none reported (an older client) leaves it
+    // unrecorded, every engine's own copy standing, since an empty record
+    // would wipe them
+    if (isContainer && !HasRecordedInventory()) {
+      if (openerContents) {
+        SetInventory(*openerContents);
+        spdlog::info("[verb:containers] {:x} opens {:x} first: its record is "
+                     "the opener's contents, {} entries",
+                     actorActivator->GetFormId(), GetFormId(),
+                     GetInventory().entries.size());
+      } else {
+        spdlog::info("[verb:containers] {:x} opens {:x} first with no "
+                     "contents reported: it stays unrecorded, the server "
+                     "rolls none",
+                     actorActivator->GetFormId(), GetFormId());
+      }
+    } else if (isContainer && openerContents) {
+      spdlog::debug("[verb:containers] {:x} opens {:x}: its record stands, "
+                    "the opener's contents unread",
+                    actorActivator->GetFormId(), GetFormId());
+    }
     SetOpen(true);
-    actorActivator->GetActorToSendTo().SendToUser(
-      CreatePropertyMessage_(this, "inventory",
-                             GetInventory().ToJson().dump()),
-      true);
+    // the record to the opener; an unrecorded container's own copy stands
+    if (!isContainer || HasRecordedInventory()) {
+      actorActivator->GetActorToSendTo().SendToUser(
+        CreatePropertyMessage_(this, "inventory",
+                               GetInventory().ToJson().dump()),
+        true);
+    }
     activationSource.SendOpenContainer(GetFormId());
   } else if (t == espm::ACTI::kType && actorActivator) {
     // SendOpenContainer being used to activate the object

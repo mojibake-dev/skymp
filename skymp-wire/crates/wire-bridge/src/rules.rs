@@ -2046,8 +2046,9 @@ mod ffi {
     struct ScriptCallVerdict {
         /// Which word.
         code: ScriptCallCode,
-        /// The refusal's stable name for the log, empty when accepted or
-        /// skipped.
+        /// The refusal's stable name for the log, or a fold's the core says
+        /// each time (wire-rules natives FOLD_LINE); empty when accepted,
+        /// skipped or folded into the minute's count.
         name: String,
         /// Why, for the log; empty when accepted or skipped.
         why: String,
@@ -4153,6 +4154,11 @@ mod ffi {
         /// wire-rules actor_looks::Looks::forget). How many it
         /// kept.
         fn looks_forget(self: &mut ScriptCalls, actor: u32) -> usize;
+        /// A line the server relayed from `owner`, the host of its speaker's
+        /// cell, its INFO `info`, at `now_ms` on the core's monotonic clock
+        /// (ADR-063, wire-rules natives' note_line): a forward its fragment
+        /// causes on another game is folded for LINE_FOLD_MS.
+        fn note_line(self: &mut ScriptCalls, info: u32, owner: u32, now_ms: u64);
 
         /// ADR-068 rung 3 (the script record): the release each cell
         /// last saw, until its next grant (wire-rules script_state).
@@ -7117,9 +7123,10 @@ impl ScriptCalls {
                 out.record = kind.code();
             }
             natives::Verdict::Skip => {}
-            natives::Verdict::Folded { why } => {
+            natives::Verdict::Folded { why, name } => {
                 out.code = ScriptCallCode::Skipped;
                 out.why = why.to_owned();
+                out.name = name.to_owned();
             }
             natives::Verdict::Refuse(r) => out = refused_script_call(r),
         }
@@ -7167,6 +7174,10 @@ impl ScriptCalls {
 
     fn looks_forget(&mut self, actor: u32) -> usize {
         self.2.forget(actor)
+    }
+
+    fn note_line(&mut self, info: u32, owner: u32, now_ms: u64) {
+        self.0.note_line(info, owner, now_ms);
     }
 }
 

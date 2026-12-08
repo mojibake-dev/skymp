@@ -5550,10 +5550,12 @@ std::optional<RecordPlacement> PlacementOfRecord(WorldState& worldState,
 // Reliably: a scene's line is spoken once, where an actor's ambient lines
 // take the unreliable channel. Nothing is recorded. The reference is placed
 // by the server's own reference when it holds one, else by its REFR record
-// (PlacementOfRecord); an actor speaks by its idx. A refusal is one line a
-// minute per reporter and code: E_SPEECH_SPEAKER, an actor or a reference
-// the server can place nowhere; E_SPEECH_HOST, a cell another game or nobody
-// hosts
+// (PlacementOfRecord); an actor speaks by its idx. The line is noted for
+// the script calls' fold: its fragment ran on the host's engine, so a state
+// call that fragment forwards from another game is folded (FOLD_LINE). A
+// refusal is one line a minute per reporter and code: E_SPEECH_SPEAKER, an
+// actor or a reference the server can place nowhere; E_SPEECH_HOST, a cell
+// another game or nobody hosts
 void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
                           const ActorSpeechMessage& msg)
 {
@@ -5602,6 +5604,10 @@ void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
                                 ? fmt::format("{:x} hosts", host.player)
                                 : std::string("nobody hosts")));
   }
+  // the line's fragment ran on this host's engine: the forwards it causes
+  // on the games that say the line are folded (wire-rules natives FOLD_LINE)
+  partOne.GetScriptCalls().note_line(msg.info, reporter.GetFormId(),
+                                     MonotonicMs());
   ActorSpeechMessage relay;
   relay.idx = std::numeric_limits<uint32_t>::max();
   relay.topic = msg.topic;
@@ -8588,7 +8594,18 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   if (verdict.code == skymp::rules::ScriptCallCode::Skipped) {
     // a door's open is isOpen's (Activate's path), not an animation; so is a
     // container's lid (OnObjectAnimation's rule). A
-    // forward folded by its cause says why, one line a minute
+    // forward folded by its cause says why, one line a minute; a named fold
+    // (ADR-063: a line the server relayed from the owner, FOLD_LINE) each
+    // time
+    if (!std::string(verdict.name).empty()) {
+      spdlog::info("[verb:scripts] {}: {:x} forwards {}.{} on {:x} (from "
+                   "{}.{}, cause {} {:x}): {}; folded, not delivered",
+                   std::string(verdict.name), reporter->GetFormId(), msg.cls,
+                   msg.fn, msg.selfId, msg.caller, msg.handler,
+                   msg.cause ? msg.cause->kind : 0u,
+                   msg.cause ? msg.cause->form : 0u, std::string(verdict.why));
+      return;
+    }
     if (!std::string(verdict.why).empty()) {
       refused(verdict, "folded, not delivered");
     }

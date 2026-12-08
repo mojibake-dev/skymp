@@ -2985,7 +2985,7 @@ bool MerchantNamesContainer(MpActor& merchant, uint32_t container)
 // vendor faction names (FACT VENC), which the barterer's engine restocks at
 // the barter's open; the barterer's game holds that container for the
 // barter's length, one holder at a time as an open holds a container
-// (ADR-067 decision 6), so one engine's restock is the record (RecordRestock).
+// (ADR-067 decision 6), so one engine's restock is the record (RecordReset).
 // The judgement is wire-rules barter's hold: the target a container the
 // server holds, the merchant a game-file actor one of whose factions names
 // it, the barterer within the merchant's activation reach (the container may
@@ -6122,69 +6122,20 @@ void RecordDestructionWrite(PartOne& partOne, MpActor& reporter,
                relayed);
 }
 
-// ADR-063 (a container's opener owns it): the reset its holder's engine made
-// of a container the reporter holds, a merchant's container restocked at its
-// barter's open, with the container's whole contents (ScriptCall's `landed`,
-// each base once, its count above zero by the wire's check). R2, the holder's
-// engine's roll: recorded as the container's contents exactly and the shared
-// clock's day as its restock day, once a day (wire-rules reset's `restock`),
-// and every game that watches the container hears both. The owner step took
-// a held container's reset from its holder alone; contents on any other
-// reset (a container nobody holds, the cell's host's) are refused
-void RecordRestock(PartOne& partOne, MpActor& reporter,
-                   const ScriptCallMessage& msg, MpObjectReference& subject)
-{
-  const uint32_t id = subject.GetFormId();
-  if (subject.GetBaseType() != "CONT" ||
-      !subject.IsContainerOccupant(&reporter)) {
-    spdlog::info("[verb:barter] {:x} reports {}.{} on {:x} with {} "
-                 "content(s) (from {}.{}): no container it holds; not "
-                 "recorded",
-                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.landed->size(),
-                 msg.caller, msg.handler);
-    return;
-  }
-  const float daysPassed = partOne.worldState.gameTime
-    ? partOne.worldState.gameTime().daysPassed
-    : 0.f;
-  const auto recorded = subject.GetVendorResetDay();
-  const auto judged = skymp::rules::vendor_restock(
-    recorded.has_value(), recorded.value_or(0), daysPassed);
-  if (!judged.restocked) {
-    spdlog::info("[verb:barter] {:x} reports {}.{} on {:x} (from {}.{}) on "
-                 "day {}: reset today already; its record stands",
-                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
-                 msg.handler, judged.day);
-    return;
-  }
-  Inventory contents;
-  for (const auto& landing : *msg.landed) {
-    if (landing.count > 0) {
-      contents.AddItems({ Inventory::Entry(
-        landing.item, static_cast<uint32_t>(landing.count)) });
-    }
-  }
-  subject.RecordRestock(contents, judged.day);
-  spdlog::info("[verb:barter] {:x} reports {}.{} on {:x} (from {}.{}): "
-               "restocked on day {} with {} entries, sent to {} game(s)",
-               reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
-               msg.handler, judged.day, contents.entries.size(),
-               subject.GetActorListeners().size());
-}
-
 // ADR-095 decisions 1 and 4: an owner's reset of its reference (record kind
 // 9), the cell's host's ObjectReference.Reset on it, a script's or its
-// engine's reset pass's. One clock, the host's engine's: what the server
-// records of the reference returns to what its cell's reset makes of it, once
-// per grant (wire-rules reset's `judge`): a container whose base respawns
-// (CONT DATA's kRespawn, the flag the engine's reset pass asks, fn 19804)
-// rolled again from its base's lists (R0) and heard by every game that
-// watches it, a dead NPC stood at its placement rolled anew, a harvested
-// flora or a taken item back, its script record dropped. A container a
-// player holds open keeps its contents (ADR-067 decision 6: no contents
-// change under an open menu). A container a player holds is its holder's to
-// reset (ADR-063, the owner step): its report with the container's contents
-// is the restock's (RecordRestock), and one without them records nothing
+// engine's reset pass's, or a held container's holder's (ADR-063, the owner
+// step). One clock, the reporting engine's: what the server records of the
+// reference returns to what its cell's reset makes of it, by wire-rules
+// reset's `judge`: a dead NPC stood at its placement rolled anew, a harvested
+// flora or a taken item back, its script record dropped, once per grant. A
+// container's contents are never rolled here: the report's own (ScriptCall's
+// `landed`, each base once, its count above zero by the wire's check; R2, the
+// reporting engine's roll) are the record, set exactly and heard by every
+// game that watches the container, once per grant for an ordinary container
+// and once a day by the shared clock for a merchant's (a vendor faction's
+// VENC names it), whose restock day is stamped and sent with them; a report
+// without them leaves the record as it stands, and says so
 void RecordReset(PartOne& partOne, MpActor& reporter,
                  const ScriptCallMessage& msg,
                  const skymp::rules::ScriptCallVerdict& verdict,
@@ -6202,25 +6153,14 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
                  msg.handler);
     return;
   }
-  if (msg.landed) {
-    return RecordRestock(partOne, reporter, msg, *subject);
-  }
-  if (subject->GetBaseType() == "CONT" &&
-      subject->IsContainerOccupant(&reporter)) {
-    spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}): "
-                 "its holder's reset carries no contents; its record stands",
-                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
-                 msg.handler);
-    return;
-  }
-  auto& browser = partOne.GetEspm().GetBrowser();
-  auto& cache = partOne.worldState.GetEspmCache();
   skymp::rules::ResetHeld held{};
   if (subject->GetBaseType() == "CONT") {
-    const auto* base =
-      espm::Convert<espm::CONT>(browser.LookupById(subject->GetBaseId()).rec);
-    held.respawning_container =
-      base && (base->GetData(cache).flags & espm::CONT::kRespawn) != 0;
+    held.container = true;
+    held.merchant = partOne.worldState.IsMerchantContainer(id);
+    if (const auto day = subject->GetVendorResetDay()) {
+      held.restocked = true;
+      held.restocked_on = *day;
+    }
   }
   MpActor* actor = subject->AsActor();
   if (actor && actor->IsDead()) {
@@ -6236,36 +6176,60 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   }
   held.harvested = subject->IsHarvested();
   held.scripted = subject->GetScriptState().has_value();
-  const auto judged =
-    skymp::rules::reference_reset(held, partOne.GetResetEpoch(id), msg.epoch);
-  if (judged.verdict == 2) {
-    spdlog::debug("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
-                  "at epoch {}: nothing it holds is its cell's reset's; its "
-                  "record stands",
-                  reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
-                  msg.handler, msg.epoch);
-    return;
-  }
-  if (judged.verdict == 1) {
-    spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
-                 "at epoch {}: reset at this grant already; its record "
-                 "stands",
-                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
-                 msg.handler, msg.epoch);
-    return;
-  }
-  partOne.SetResetEpoch(id, msg.epoch);
+  skymp::rules::ResetReport report{};
+  report.landed = msg.landed.has_value();
+  report.reset_at = partOne.GetResetEpoch(id);
+  report.epoch = msg.epoch;
+  report.days_passed = partOne.worldState.gameTime
+    ? partOne.worldState.gameTime().daysPassed
+    : 0.f;
+  const auto judged = skymp::rules::reference_reset(held, report);
+
   std::vector<std::string> done;
-  if (judged.roll) {
-    if (subject->IsOpen()) {
-      done.push_back("a player holds it open, its contents stand");
-    } else {
-      subject->ResetContents();
-      done.push_back(fmt::format("rolled again from its base's lists, {} "
-                                 "entries, sent to {} game(s)",
-                                 subject->GetInventory().entries.size(),
-                                 subject->GetActorListeners().size()));
+  // the contents: 0 no container, 1 none reported, 2 recorded, 3 recorded at
+  // this grant already, 4 a merchant's restocked on this day already
+  switch (judged.contents) {
+    case 1:
+      done.push_back("no contents reported: its contents' record stands, "
+                     "the server rolls none");
+      break;
+    case 2: {
+      Inventory contents;
+      for (const auto& landing : *msg.landed) {
+        if (landing.count > 0) {
+          contents.AddItems({ Inventory::Entry(
+            landing.item, static_cast<uint32_t>(landing.count)) });
+        }
+      }
+      if (judged.stamp_day) {
+        subject->RecordRestock(contents, judged.day);
+        done.push_back(fmt::format(
+          "its reported contents recorded, {} entries, its restock day {} "
+          "stamped, sent to {} game(s)",
+          contents.entries.size(), judged.day,
+          subject->GetActorListeners().size()));
+      } else {
+        subject->RecordContents(contents);
+        done.push_back(fmt::format(
+          "its reported contents recorded, {} entries, sent to {} game(s)",
+          contents.entries.size(), subject->GetActorListeners().size()));
+      }
+      break;
     }
+    case 3:
+      done.push_back("its contents reported at this grant already; their "
+                     "record stands");
+      break;
+    case 4:
+      done.push_back(fmt::format("a merchant's container restocked on day {} "
+                                 "already; its record stands",
+                                 judged.day));
+      break;
+    default:
+      break;
+  }
+  if (judged.stamp_epoch) {
+    partOne.SetResetEpoch(id, msg.epoch);
   }
   if (judged.stand && actor) {
     actor->RespawnFated();
@@ -6278,6 +6242,17 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   if (judged.forget) {
     subject->SetScriptState(std::nullopt);
     done.push_back("its script record dropped");
+  }
+  if (judged.grant_done && judged.contents != 3) {
+    done.push_back("reset at this grant already; its record stands");
+  }
+  if (done.empty()) {
+    spdlog::debug("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
+                  "at epoch {}: nothing it holds is its cell's reset's; its "
+                  "record stands",
+                  reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                  msg.handler, msg.epoch);
+    return;
   }
   spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) at "
                "epoch {}: {}",

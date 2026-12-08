@@ -451,14 +451,14 @@ pub enum RecordKind {
     /// ADR-068): the cell's host's ObjectReference.Reset, a script's or the
     /// cell's reset pass's, returns what the server records of the reference
     /// to what its cell's reset makes of it, once per grant (wire-rules
-    /// reset's `judge`): a container whose base respawns rolled again from
-    /// its base's lists (R0), a dead NPC stood at its placement, a harvested
-    /// flora or a taken item back, its script record dropped. Any reference's,
-    /// its cell's host's at the epoch (an actor's simulator's while one
-    /// simulates it); every game that watches it hears the record. A
-    /// container a player holds is its holder's alone (ADR-063: a container's
-    /// opener owns it, [`Facts::holder`]), whose report carries the
-    /// container's whole contents (wire-rules reset's `restock`).
+    /// reset's `judge`): a dead NPC stood at its placement, a harvested flora
+    /// or a taken item back, its script record dropped. A container's
+    /// contents are never rolled by the server: the report's own (`landed`,
+    /// R2) are the record, once per grant for an ordinary container and once
+    /// a day for a merchant's. Any reference's, its cell's host's at the
+    /// epoch (an actor's simulator's while one simulates it); a container a
+    /// player holds is its holder's alone (ADR-063: a container's opener owns
+    /// it, [`Facts::holder`]); every game that watches it hears the record.
     Reset,
 }
 

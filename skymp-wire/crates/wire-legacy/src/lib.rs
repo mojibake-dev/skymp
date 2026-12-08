@@ -124,6 +124,10 @@ const LEGACY_ABSENT: &[(&str, &str)] = &[
     // graphVars sit on MsgTypes 70 and 77, past SkyMP's, which the legacy
     // format never carried (decode_packet reads SkyMP's 33 alone)
     ("ActivateData", "entry"),
+    // a barter's hold of its merchant's container and that container's
+    // recorded restock day (SCHEMA_VERSION 90)
+    ("ActivateData", "merchant"),
+    ("CreateActorProps", "vendorResetDay"),
     // ADR-068 rung 5: a player figure's race overlay
     // (SCHEMA_VERSION 41)
     ("CreateActorProps", "overlay"),

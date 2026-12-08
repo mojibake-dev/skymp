@@ -1562,10 +1562,27 @@ fn is_entry_event(entry: u8) -> bool {
 /// the presser within reach is the server's rule (wire-rules
 /// trigger_entry); the budget is [`ClientGuard::entry_budget`].
 fn check_activate(m: &skymp::Activate) -> Result<(), Reject> {
+    if let Some(merchant) = m.data.merchant {
+        check_barter_hold(m, merchant)?;
+    }
     let Some(entry) = m.data.entry else {
         return Ok(());
     };
     if !is_entry_event(entry) || m.data.is_second_activation || m.data.caster == 0 || m.data.target == 0 || m.data.target >= u64::from(PLAYER_FORMS) || m.data.caster > u64::from(u32::MAX) {
+        return Err(Reject::Range);
+    }
+    Ok(())
+}
+
+/// Since SCHEMA_VERSION 90, a barter's hold: an Activate with `merchant` is
+/// the sender's own player's (`caster` 0x14), no entry and no second
+/// activation, and names a merchant and a container of the shared load order
+/// (neither 0 nor 0xff000000 and up). Whether the merchant's faction names
+/// the container, the merchant within reach and the container free is the
+/// server's rule.
+fn check_barter_hold(m: &skymp::Activate, merchant: u64) -> Result<(), Reject> {
+    let in_load_order = |id: u64| id != 0 && id < u64::from(PLAYER_FORMS);
+    if m.data.entry.is_some() || m.data.is_second_activation || m.data.caster != u64::from(OWN_PLAYER) || !in_load_order(merchant) || !in_load_order(m.data.target) {
         return Err(Reject::Range);
     }
     Ok(())
@@ -2273,6 +2290,8 @@ fn check_placed(m: &skymp::ScriptCall, placed: u32) -> Result<(), Reject> {
 /// A reported call's landings (SCHEMA_VERSION
 /// 44), structural only: they ride an ObjectReference.AddItem (names without
 /// case, as the server's table reads them) on the sender's own player, 0x14,
+/// or since SCHEMA_VERSION 90 an ObjectReference.Reset on a reference of the
+/// shared load order (a held container's contents after the engine's reset),
 /// and no other call (`E_VAL_RANGE`); each names an item of the load order
 /// both ends share (not 0, below 0xff000000, the server's forms), a count
 /// above zero (0 is `E_VAL_ZERO_DELTA`, the ItemDelta rule; a negative one
@@ -2282,8 +2301,13 @@ fn check_placed(m: &skymp::ScriptCall, placed: u32) -> Result<(), Reject> {
 /// list can roll is the server's rule (wire-rules player_own,
 /// `E_SCRIPTCALL_ROLL`).
 fn check_landed(m: &skymp::ScriptCall, landed: &[ItemDelta]) -> Result<(), Reject> {
-    let add_item = m.cls.as_str().eq_ignore_ascii_case("ObjectReference") && m.func.as_str().eq_ignore_ascii_case("AddItem");
-    if !add_item || m.self_id != OWN_PLAYER {
+    let refr_call = |name: &str| m.cls.as_str().eq_ignore_ascii_case("ObjectReference") && m.func.as_str().eq_ignore_ascii_case(name);
+    // since SCHEMA_VERSION 90 a container's reset by its holder's engine:
+    // the container's whole contents, the subject a reference of the
+    // shared load order
+    let own_roll = refr_call("AddItem") && m.self_id == OWN_PLAYER;
+    let held_reset = refr_call("Reset") && m.self_id != 0 && m.self_id != OWN_PLAYER && m.self_id < PLAYER_FORMS;
+    if !own_roll && !held_reset {
         return Err(Reject::Range);
     }
     for (i, landing) in landed.iter().enumerate() {
@@ -5309,6 +5333,43 @@ mod tests {
         // never beside an entry
         let both = Message::RelayedActivation(RelayedActivation { target: 0x37281, caster: 0xff00_0001, entry: Some(1), event: Some(SCRIPT_EVENT_ACTIVATE), ..Default::default() });
         assert_eq!(validate_server(&both), Err(Reject::Range));
+    }
+
+    #[test]
+    fn a_barter_hold_is_the_own_players_and_names_a_merchant_and_a_container_of_the_load_order() {
+        // SCHEMA_VERSION 90: Belethor 0x1a672 and his merchant chest 0x9caf9
+        use wire_schema::skymp::{Activate, ActivateData};
+        let hold = |caster: u64, target: u64, second: bool, entry: Option<u8>, merchant: u64| {
+            Message::Activate(Activate { data: ActivateData { caster, target, is_second_activation: second, entry, merchant: Some(merchant), ..Default::default() }, ..Default::default() })
+        };
+        assert_eq!(validate_server(&hold(0x14, 0x9caf9, false, None, 0x1a672)), Ok(()));
+        assert_eq!(validate_server(&hold(0x14, 0x9caf9, true, None, 0x1a672)), Err(Reject::Range), "the close is the plain second activation");
+        assert_eq!(validate_server(&hold(0x14, 0x9caf9, false, Some(1), 0x1a672)), Err(Reject::Range), "no entry beside it");
+        assert_eq!(validate_server(&hold(0x380b3, 0x9caf9, false, None, 0x1a672)), Err(Reject::Range), "an NPC the sender simulates barters with nobody");
+        for (target, merchant) in [(0x9caf9, 0), (0, 0x1a672), (0x9caf9, 0xff00_0001), (0xff00_0002, 0x1a672), (0x9caf9, u64::MAX)] {
+            assert_eq!(validate_server(&hold(0x14, target, false, None, merchant)), Err(Reject::Range), "{target:x} {merchant:x}");
+        }
+    }
+
+    #[test]
+    fn a_held_containers_reset_carries_its_whole_contents_on_a_reference_of_the_load_order() {
+        // SCHEMA_VERSION 90: Belethor's chest 0x9caf9 after the engine's
+        // restock: arrows 0x1397d x20, Gold001 0xf x750
+        let reset = |self_id: u32, func: &str, landed: &[(u32, i32)]| {
+            let mut m = skymp::ScriptCall { self_id, ..Default::default() };
+            m.cls = "ObjectReference".try_into().unwrap_or_default();
+            m.func = func.try_into().unwrap_or_default();
+            m.landed = landed.iter().map(|&(item, count)| ItemDelta { item: wire_schema::FormId(item), count }).collect::<Vec<_>>().try_into().ok();
+            Message::ScriptCall(m)
+        };
+        assert_eq!(validate_server(&reset(0x9caf9, "Reset", &[(0x1397d, 20), (0xf, 750)])), Ok(()));
+        assert_eq!(validate_server(&reset(0x9caf9, "reset", &[])), Ok(()), "an emptied container, names without case");
+        assert_eq!(validate_server(&reset(0x14, "Reset", &[(0xf, 1)])), Err(Reject::Range), "the own player is no container");
+        assert_eq!(validate_server(&reset(0, "Reset", &[(0xf, 1)])), Err(Reject::Range));
+        assert_eq!(validate_server(&reset(0xff00_0003, "Reset", &[(0xf, 1)])), Err(Reject::Range), "a reference of the load order alone");
+        assert_eq!(validate_server(&reset(0x9caf9, "Reset", &[(0xf, 1), (0xf, 2)])), Err(Reject::Range), "each base once");
+        assert_eq!(validate_server(&reset(0x9caf9, "Reset", &[(0xf, 0)])), Err(Reject::ZeroDelta));
+        assert_eq!(validate_server(&reset(0x9caf9, "Disable", &[(0xf, 1)])), Err(Reject::Range), "no other call");
     }
 
     #[test]

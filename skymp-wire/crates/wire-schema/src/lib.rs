@@ -404,7 +404,12 @@ use bounded::{String, Vec};
 /// recorded place in the same frame (ADR-079). An 88 peer would misread every
 /// PlayerBowShot.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 89;
+/// 90: Activate's optional `merchant`, a barter's hold of its merchant's
+/// container; ScriptCall's `landed` also on an ObjectReference.Reset of a
+/// container the sender holds, its contents after the engine's reset; and
+/// CreateActorProps' optional `vendor_reset_day`, a merchant's container's
+/// recorded restock day (ADR-063). An 89 peer would misread every Activate.
+pub const SCHEMA_VERSION: u16 = 90;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -2502,7 +2507,8 @@ mod tests {
         // and since SCHEMA_VERSION 60 the absent inventory's presence
         // byte, and since SCHEMA_VERSION 69 the absent script event's five
         // presence bytes, and since SCHEMA_VERSION 79 its absent name's; the
-        // report's two ten-byte varints, the flag and the same two. The
+        // report's two ten-byte varints, the flag and the same two, and
+        // since SCHEMA_VERSION 90 the absent merchant's presence byte. The
         // relay's cap is SetInventory's, for the presser's inventory
         let relay = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, entry: Some(skymp::ENTRY_LEAVE), ..Default::default() });
         assert_eq!(postcard::to_allocvec(&relay).map(|b| b.len()), Ok(20));
@@ -2511,8 +2517,15 @@ mod tests {
             data: skymp::ActivateData { caster: u64::MAX, target: u64::MAX, entry: Some(skymp::ENTRY_ENTER), ..Default::default() },
             ..Default::default()
         });
-        assert_eq!(postcard::to_allocvec(&report).map(|b| b.len()), Ok(24));
+        assert_eq!(postcard::to_allocvec(&report).map(|b| b.len()), Ok(25));
         assert_eq!(Message::max_len(report.wire_id()), Some(64));
+        // a barter's hold at its widest: the merchant's ten-byte varint and
+        // its presence byte in place of the entry's
+        let hold = Message::Activate(skymp::Activate {
+            data: skymp::ActivateData { caster: u64::MAX, target: u64::MAX, merchant: Some(u64::MAX), ..Default::default() },
+            ..Default::default()
+        });
+        assert_eq!(postcard::to_allocvec(&hold).map(|b| b.len()), Ok(34));
         // an absent entry, an absent inventory and an absent script event
         // with its absent name cost their presence bytes alone
         let plain = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, ..Default::default() });

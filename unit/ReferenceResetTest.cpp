@@ -16,12 +16,14 @@ PartOne& GetPartOne();
 // A reference at its cell's reset (ADR-095 decisions 1 and 4), one clock: the
 // cell's host's engine resets the reference on its own game and reports it as
 // its owner's ObjectReference.Reset on it (the one script channel, ADR-068);
-// the server returns its record to the reset, once per grant: a container
-// whose base respawns rolled again from the base's lists (R0) and heard by
-// every game that watches it, a dead NPC stood at its placement, a taken item
-// back, a script record dropped. The chest is LockTest's: Bleak Falls Temple
-// 0x371de's bandit chest 0x371e9 (TreasBanditChest 0x3ac21, whose DATA flags
-// hold kRespawn). The players stand by it.
+// the server returns its record to the reset, once per grant: a dead NPC
+// stood at its placement, a taken item back, a script record dropped. A
+// container's contents are never rolled by the server: its owner's report of
+// them after the engine's own reset (ScriptCall's landed, ADR-063) is the
+// record, heard by every game that watches it, and a report without them
+// leaves the record as it stands. The chest is LockTest's: Bleak Falls
+// Temple 0x371de's bandit chest 0x371e9 (TreasBanditChest 0x3ac21, whose
+// DATA flags hold kRespawn), no merchant's. The players stand by it.
 namespace {
 using Arg = std::optional<
   std::variant<bool, double, std::string, SpSnippetObjectArgument>>;
@@ -137,6 +139,37 @@ void Reset(PartOne& p, Networking::UserId user, uint32_t epoch,
   p.GetActionListener().OnScriptCall(raw, msg);
 }
 
+// `user`'s game reports its engine's reset of the chest with the contents the
+// reset left in it (ScriptCall's landed): each base and its count
+void ResetWith(PartOne& p, Networking::UserId user, uint32_t epoch,
+               const std::vector<std::pair<uint32_t, int32_t>>& rows)
+{
+  ScriptCallMessage msg;
+  msg.epoch = epoch;
+  msg.selfId = kBanditChest;
+  msg.cls = "ObjectReference";
+  msg.fn = "Reset";
+  msg.args = { Arg{} };
+  msg.caller = "ResetPass";
+  msg.handler = "Reset";
+  msg.latent = true;
+  std::vector<ScriptCallMessage::Landing> landed;
+  for (const auto& [item, count] : rows) {
+    ScriptCallMessage::Landing landing;
+    landing.item = item;
+    landing.count = count;
+    landed.push_back(landing);
+  }
+  msg.landed = landed;
+  RawMessageData raw;
+  raw.userId = user;
+  p.GetActionListener().OnScriptCall(raw, msg);
+}
+
+// Skyrim.esm Gold001 and IronArrow, the contents a reset reports
+constexpr uint32_t kGold = 0xf;
+constexpr uint32_t kArrows = 0x1397d;
+
 // the chest rolled from its base's lists, then emptied by a player's take.
 // Each list's chance of none is off (PartOne_ActivateTest's idiom): a roll of
 // the chest's lists can come up empty, and the cases read what a roll gives
@@ -152,8 +185,8 @@ MpObjectReference& Looted(PartOne& p)
 }
 }
 
-TEST_CASE("The cell's host's Reset of the emptied bandit chest rolls its "
-          "record again from its base's lists",
+TEST_CASE("The cell's host's Reset of the emptied bandit chest records the "
+          "contents it reports, once per grant",
           "[ReferenceReset][espm]")
 {
   PartOne& p = GetPartOne();
@@ -164,26 +197,31 @@ TEST_CASE("The cell's host's Reset of the emptied bandit chest rolls its "
   REQUIRE(chest.GetNextRelootMoment() == nullptr);
 
   {
-    CAPTURE(chest.IsOpen(), p.GetResetEpoch(kBanditChest), epoch);
+    CAPTURE(p.GetResetEpoch(kBanditChest), epoch);
     LogCapture log;
-    Reset(p, 0, epoch);
+    ResetWith(p, 0, epoch, { { kGold, 30 }, { kArrows, 5 } });
     INFO(log.Text());
-    REQUIRE_FALSE(chest.GetInventory().IsEmpty());
+    // exactly the host's engine's reset, no roll of the server's
+    REQUIRE(chest.GetInventory().entries.size() == 2);
+    REQUIRE(chest.GetInventory().GetItemCount(kGold) == 30);
+    REQUIRE(chest.GetInventory().GetItemCount(kArrows) == 5);
   }
-  // the reset's roll stands for the hour's: no second roll on top of it
+  // no merchant's chest: no restock day stamped
+  REQUIRE(chest.GetVendorResetDay() == std::nullopt);
+  // the reset's contents stand for the hour's: no reloot on top of them
   REQUIRE(chest.GetNextRelootMoment() == nullptr);
 
-  // a second report in the same grant rolls nothing: the bound against a
-  // host rolling the same loot again and again
-  chest.RemoveAllItems();
-  REQUIRE(chest.GetInventory().IsEmpty());
-  Reset(p, 0, epoch);
-  REQUIRE(chest.GetInventory().IsEmpty());
+  // a second report in the same grant records nothing: the bound against a
+  // host reporting the reset again and again
+  ResetWith(p, 0, epoch, { { kGold, 999 } });
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 30);
+  REQUIRE(chest.GetInventory().GetItemCount(kArrows) == 5);
 
   Leave(p);
 }
 
-TEST_CASE("Every game that watches the chest is sent its rolled contents",
+TEST_CASE("Every game that watches the chest is sent the contents its reset "
+          "reported",
           "[ReferenceReset][espm]")
 {
   PartOne& p = GetPartOne();
@@ -191,8 +229,8 @@ TEST_CASE("Every game that watches the chest is sent its rolled contents",
   auto& chest = Looted(p);
   p.Messages().clear();
 
-  Reset(p, 0, epoch);
-  REQUIRE_FALSE(chest.GetInventory().IsEmpty());
+  ResetWith(p, 0, epoch, { { kGold, 30 }, { kArrows, 5 } });
+  REQUIRE(chest.GetInventory().GetItemCount(kGold) == 30);
   const std::string rows = chest.GetInventory().ToJson().dump();
   for (const Networking::UserId user :
        { Networking::UserId{ 0 }, Networking::UserId{ 1 } }) {
@@ -204,6 +242,30 @@ TEST_CASE("Every game that watches the chest is sent its rolled contents",
     REQUIRE(it != p.Messages().end());
     REQUIRE(it->j["dataDump"] == rows);
   }
+
+  Leave(p);
+}
+
+TEST_CASE("The cell's host's Reset of a container without its contents "
+          "records no new contents",
+          "[ReferenceReset][espm]")
+{
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p);
+  auto& chest = Looted(p);
+  p.Messages().clear();
+
+  LogCapture log;
+  Reset(p, 0, epoch);
+  INFO(log.Text());
+  // the server rolls nothing: the emptied record stands, and no game hears
+  // new contents
+  REQUIRE(chest.GetInventory().IsEmpty());
+  REQUIRE(std::none_of(
+    p.Messages().begin(), p.Messages().end(), [&](PartOne::Message& m) {
+      return m.j["t"] == MsgType::UpdateProperty &&
+        m.j["idx"] == chest.GetIdx() && m.j["propName"] == "inventory";
+    }));
 
   Leave(p);
 }

@@ -95,6 +95,11 @@ Bool Function ModPlayerActorValue(Int av, Float delta) global native
 Bool Function ApplyArtObject(ObjectReference refr, Art art, Float duration) global native
 Bool Function StopArtObject(ObjectReference refr, Art art) global native
 
+; the engine's own sound for an item that came to akActor or left it
+; (Actor::PlayPickUpSound): its pickup sound when pickup is true, its putdown
+; sound otherwise; false for no actor or an item that is no bound object
+Bool Function PlayPickUpSound(Actor akActor, Form item, Bool pickup) global native
+
 ; the engine's own stagger of target at
 ; magnitude from source, as a hit's reaction starts it (the server's verdict)
 Bool Function Stagger(Actor target, Float magnitude, Actor source) global native

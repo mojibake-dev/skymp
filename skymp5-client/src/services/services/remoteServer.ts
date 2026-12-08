@@ -6,7 +6,6 @@ import { holdFigureAimOffset, releaseFigureAimOffset } from "../../sync/figureAi
 import { landsOnItsTarget } from "../../sync/spellDelivery";
 import { localIdOf } from "../../sync/createdForms";
 import {
-  Armor,
   Cell,
   Game,
   ObjectReference,
@@ -263,14 +262,6 @@ on('update', () => {
     }
   }
 });
-
-const unequipIronHelmet = () => {
-  const ironHelment = Armor.from(Game.getFormEx(0x00012e4d));
-  const pl = Game.getPlayer();
-  if (pl) {
-    pl.unequipItem(ironHelment, false, true);
-  }
-};
 
 // SkyMP's rotations are degrees (the client sends ObjectReference.GetAngleX,
 // Y and Z); TESModPlatform.moveRefrToPosition hands them to the engine's
@@ -1800,7 +1791,6 @@ export class RemoteServer extends ClientListener {
         // and showing this menu at the same time in onConnect
         once('update', () =>
           Utility.wait(0.3).then(() => {
-            unequipIronHelmet();
             Game.showRaceMenu();
           }),
         );

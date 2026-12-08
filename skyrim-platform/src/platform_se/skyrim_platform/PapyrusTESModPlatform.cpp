@@ -1659,6 +1659,31 @@ bool TESModPlatform::ApplyArtObject(IVM* vm, StackID stackId,
   return false;
 }
 
+// The item's sound: CommonLibSSE-NG's Actor::PlayPickUpSound
+// (include/RE/A/Actor.h:361, the virtual src/RE/A/Actor.cpp:1313-1316
+// relocates), the engine choosing the item's sound, use false. True when the
+// play was asked of the engine
+bool TESModPlatform::PlayPickUpSound(IVM* vm, StackID stackId,
+                                     RE::StaticFunctionTag*, RE::Actor* actor,
+                                     RE::TESForm* item, bool pickup)
+{
+  auto bound = item ? item->As<RE::TESBoundObject>() : nullptr;
+  if (!actor || !bound) {
+    return false;
+  }
+  try {
+    actor->PlayPickUpSound(bound, pickup, false);
+    return true;
+  } catch (std::exception& e) {
+    logger::error("[verb:containers] PlayPickUpSound {:x} on {:x} threw: {}",
+                  bound->formID, actor->formID, e.what());
+  } catch (...) {
+    logger::error("[verb:containers] PlayPickUpSound {:x} on {:x} threw",
+                  bound->formID, actor->formID);
+  }
+  return false;
+}
+
 bool TESModPlatform::StopArtObject(IVM* vm, StackID stackId,
                                    RE::StaticFunctionTag*,
                                    RE::TESObjectREFR* refr,
@@ -2416,6 +2441,12 @@ bool TESModPlatform::Register(IVM* vm)
                                      RE::StaticFunctionTag*,
                                      RE::TESObjectREFR*, RE::BGSArtObject*>(
       "StopArtObject", "TESModPlatform", StopArtObject));
+
+  vm->BindNativeMethod(
+    new RE::BSScript::NativeFunction<true, decltype(PlayPickUpSound), bool,
+                                     RE::StaticFunctionTag*, RE::Actor*,
+                                     RE::TESForm*, bool>(
+      "PlayPickUpSound", "TESModPlatform", PlayPickUpSound));
 
   vm->BindNativeMethod(
     new RE::BSScript::NativeFunction<true, decltype(Stagger), bool,

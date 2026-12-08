@@ -1378,9 +1378,11 @@ wire_struct! {
         /// world-caused stage report alone (client to server, beside `cause`
         /// [`QUEST_CAUSE_WORLD`], never on a run word), its place: the cell
         /// its root ran in on the seat's game, a load-order form (1 to
-        /// 0xfeffffff), the root frame's self's own cell when that self is a
-        /// placed reference, else the seat's own player's cell. Absent from
-        /// an older client and from the server. The server takes it from
+        /// 0xfeffffff), read by the root frame's self's form type: a placed
+        /// reference's own cell, the seat's own player's cell for a scene's or
+        /// a package's fragment, and none for a topic info's or a perk's
+        /// fragment (a player's act, the talker's or the perk owner's). Absent
+        /// from an older client and from the server. The server takes it from
         /// that cell's host alone (R1) and relays a stage that names no
         /// acting player with no acting player to the games that have the
         /// cell loaded, stamped with the reporter to the others; a place the

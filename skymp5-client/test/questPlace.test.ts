@@ -22,17 +22,25 @@ const TRIGGER_CELL = 0x133c8;
 const PLAYER_CELL = 0x9732;
 const ROOT = "defaultSetStageTrigScript.OnTriggerEnter";
 
-test("a world cause names the cell its root's self stands in, else this game's player's cell, and the seat's own cause none", () => {
-  assert.equal(reportPlace(true, () => TRIGGER_CELL, () => PLAYER_CELL), TRIGGER_CELL);
-  // a scene's fragment: its self is the scene, which stands in no cell
-  assert.equal(reportPlace(true, () => 0, () => PLAYER_CELL), PLAYER_CELL);
-  // neither read names a cell, or one names a form no load order holds
-  assert.equal(reportPlace(true, () => 0, () => 0), undefined);
-  assert.equal(reportPlace(true, () => 0xff000001, () => 0), undefined);
-  // the seat's own cause, or no cause named: no place, and nothing read
+test("by its root's self's form type, a world cause names a placed reference's cell, this game's player's cell for a scene or a package, and none for a topic info, a perk, a quest or no self; the seat's own cause none", () => {
+  // a read the case never makes
   const unread = () => {
     throw new Error("read");
   };
+  const placed = (at: number) => () => ({ placed: true, cell: at, formType: FormType.Reference });
+  const unplaced = (formType: FormType) => () => ({ placed: false, cell: 0, formType });
+  assert.equal(reportPlace(true, placed(TRIGGER_CELL), unread), TRIGGER_CELL);
+  assert.equal(reportPlace(true, unplaced(FormType.Scene), () => PLAYER_CELL), PLAYER_CELL);
+  assert.equal(reportPlace(true, unplaced(FormType.Package), () => PLAYER_CELL), PLAYER_CELL);
+  for (const kind of [FormType.TopicInfo, FormType.Perk, FormType.Quest]) {
+    assert.equal(reportPlace(true, unplaced(kind), unread), undefined, `form type ${kind}`);
+  }
+  assert.equal(reportPlace(true, () => undefined, unread), undefined);
+  // a placed reference in no cell, a player in none, a form no load order holds
+  assert.equal(reportPlace(true, placed(0), unread), undefined);
+  assert.equal(reportPlace(true, unplaced(FormType.Scene), () => 0), undefined);
+  assert.equal(reportPlace(true, placed(0xff000001), unread), undefined);
+  // the seat's own cause, or no cause named: no place, and nothing read
   assert.equal(reportPlace(false, unread, unread), undefined);
 });
 

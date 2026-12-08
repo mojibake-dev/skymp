@@ -9,7 +9,7 @@ import { remoteIdToLocalId } from "../../view/worldViewMisc";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { RemoteServer } from "./remoteServer";
 import { SettingsService } from "./settingsService";
-import { questActing, relayScope, reportPlace } from "../../sync/questActing";
+import { questActing, relayScope, reportPlace, RootSelfRead } from "../../sync/questActing";
 
 const TAG = "verb:quest-stage";
 
@@ -1574,7 +1574,7 @@ export class QuestStageService extends ClientListener {
             this.causeSent++;
         }
         // a world cause's place (sync/questActing reportPlace, ADR-063)
-        const cell = reportPlace(message.cause === CAUSE_WORLD, () => this.cellOfRef(cause.rootSelf), () => this.cellOfPlayer());
+        const cell = reportPlace(message.cause === CAUSE_WORLD, () => this.rootSelfOf(cause.rootSelf), () => this.cellOfPlayer());
         if (cell !== undefined) {
             message.cell = cell;
         }
@@ -1908,18 +1908,24 @@ export class QuestStageService extends ClientListener {
         return { world, root: typeof e.root === "string" ? e.root : "", rootSelf };
     }
 
-    // the cell a placed reference stands in on this game, its parent cell's
-    // form id; 0 for no reference (a scene, a quest), no cell or a failed read
-    private cellOfRef(refId: number): number {
-        if (refId === 0) {
-            return 0;
+    // a root frame's self as this game holds it (sync/questActing
+    // RootSelfRead): whether it is a placed reference and its parent cell's
+    // form id, and its form type; none for no self, a form this game does not
+    // hold or a failed read
+    private rootSelfOf(formId: number): RootSelfRead | undefined {
+        if (formId === 0) {
+            return undefined;
         }
         try {
-            const ref = this.sp.ObjectReference.from(this.sp.Game.getFormEx(refId));
+            const form = this.sp.Game.getFormEx(formId);
+            if (!form) {
+                return undefined;
+            }
+            const ref = this.sp.ObjectReference.from(form);
             const cell = ref ? ref.getParentCell() : null;
-            return cell ? cell.getFormID() >>> 0 : 0;
+            return { placed: ref !== null, cell: cell ? cell.getFormID() >>> 0 : 0, formType: form.getType() };
         } catch (err) {
-            return 0;
+            return undefined;
         }
     }
 

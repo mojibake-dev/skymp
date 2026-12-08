@@ -29,6 +29,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -2020,6 +2021,110 @@ void Hooks::ClearPendingCrimeClaim(std::uint32_t formId)
   g_pendingUntil.erase(formId);
 }
 
+namespace {
+// TESFaction's lastDayReset while unset (the restock's own test, 24495)
+constexpr std::uint32_t kVendorDayUnset = 0xffffffff;
+
+std::mutex g_barterMutex;
+// a merchant's container's recorded restock day, by its form id
+std::unordered_map<std::uint32_t, std::uint32_t> g_vendorResetDays;
+std::vector<Hooks::BarterFill> g_barterFills;
+
+// the fill in flight on this thread: its vendor faction, merchant and
+// container, and the faction's last reset day as the fill began
+struct FillInFlight
+{
+  RE::TESFaction* faction = nullptr;
+  Hooks::BarterFill fill;
+};
+thread_local std::optional<FillInFlight> t_barterFill;
+
+// The barter's target (BarterMenu::GetTargetRefHandle, CommonLibSSE-NG
+// src/RE/B/BarterMenu.cpp) is the merchant; its vendor faction
+// (Actor::GetVendorFaction) names the container the fill restocks
+// (FACTION_VENDOR_DATA::merchantContainer, TESFaction.h:100). A merchant
+// without one, or a container of this game's own making, is no barter's to
+// hold. The day laid is the server's record, or unset when the world holds
+// none yet, so the engine restocks and its roll becomes the record
+void OnBarterFillEnter(GumInvocationContext*)
+{
+  t_barterFill.reset();
+  RE::NiPointer<RE::TESObjectREFR> target;
+  if (!RE::TESObjectREFR::LookupByHandle(RE::BarterMenu::GetTargetRefHandle(),
+                                         target) ||
+      !target) {
+    return;
+  }
+  auto* merchant = target->As<RE::Actor>();
+  auto* faction = merchant ? merchant->GetVendorFaction() : nullptr;
+  auto* container = faction ? faction->vendorData.merchantContainer : nullptr;
+  if (!container || container->formID >= 0xff000000) {
+    return;
+  }
+  std::uint32_t day = kVendorDayUnset;
+  {
+    std::lock_guard lock(g_barterMutex);
+    if (auto it = g_vendorResetDays.find(container->formID);
+        it != g_vendorResetDays.end()) {
+      day = it->second;
+    }
+  }
+  faction->vendorData.lastDayReset = day;
+  FillInFlight inFlight;
+  inFlight.faction = faction;
+  inFlight.fill.merchant = merchant->formID;
+  inFlight.fill.container = container->formID;
+  inFlight.fill.day = day;
+  t_barterFill = inFlight;
+}
+
+// the fill's restock is the faction's last reset day moved by the fill
+void OnBarterFillLeave(GumInvocationContext*)
+{
+  if (!t_barterFill) {
+    return;
+  }
+  FillInFlight inFlight = *t_barterFill;
+  t_barterFill.reset();
+  const std::uint32_t before = inFlight.fill.day;
+  inFlight.fill.day = inFlight.faction->vendorData.lastDayReset;
+  inFlight.fill.restocked = inFlight.fill.day != before;
+  logger::info("[verb:barter] {:x}'s fill: container {:x}, last reset day "
+               "{} laid, {} after the fill: {}",
+               inFlight.fill.merchant, inFlight.fill.container, before,
+               inFlight.fill.day,
+               inFlight.fill.restocked ? "restocked" : "not restocked");
+  std::lock_guard lock(g_barterMutex);
+  g_barterFills.push_back(inFlight.fill);
+}
+}
+
+void Hooks::SetVendorResetDay(std::uint32_t container, std::uint32_t day)
+{
+  std::lock_guard lock(g_barterMutex);
+  g_vendorResetDays[container] = day;
+}
+
+std::vector<Hooks::BarterFill> Hooks::TakeBarterFills()
+{
+  std::lock_guard lock(g_barterMutex);
+  std::vector<BarterFill> out;
+  out.swap(g_barterFills);
+  return out;
+}
+
+void InstallBarterFillHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:barter] the barter fill hook installs on AE only");
+    return;
+  }
+  Frida::HookHandler::GetSingleton()->Install(
+    Frida::HookID::HOOK_BARTER_FILL, Offsets::Hooks::BarterFill.address(),
+    std::make_shared<Frida::Hook>(OnBarterFillEnter, OnBarterFillLeave));
+  logger::info("[verb:barter] the barter fill hook installed");
+}
+
 void InstallHelloHook()
 {
   if (!REL::Module::IsAE()) {
@@ -2511,6 +2616,7 @@ void Hooks::Install()
   InstallForceGreetHook();
   InstallRunOnceHook();
   InstallCrimeAlarmHooks();
+  InstallBarterFillHook();
   InstallFigurePerksHook();
 
   logger::info("CommonLib hooks installed.");

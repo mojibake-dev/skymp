@@ -48,6 +48,14 @@ inline REL::Relocation<std::uintptr_t> StealAlarm{ REL::ID(37422) };
 inline REL::Relocation<std::uintptr_t> StealWarning{ REL::ID(37556) };
 inline REL::Relocation<std::uintptr_t> CrimeReaction{ REL::ID(37554) };
 inline REL::Relocation<std::uintptr_t> ReactToCrime{ REL::ID(39557) };
+// the barter's merchant inventory (13770, 0x1bcd40 on 1.6.1170, by `just
+// addr`): called beside BarterMenu's own functions as a barter opens, it
+// copies the merchant's inventory into the menu's offer and, when the
+// merchant's vendor faction names a merchant container, runs the faction's
+// restock (24495, which stamps the faction's lastDayReset, CommonLibSSE-NG
+// include/RE/T/TESFaction.h:101) and adds the container's inventory, read
+// from Ghidra's decompiles. AE only: the SE id is unread.
+inline REL::Relocation<std::uintptr_t> BarterFill{ REL::ID(13770) };
 // Actor::EndInterruptPackage (CommonLibSSE-NG src/RE/A/Actor.cpp:242-247,
 // RELOCATION_ID(36475, 37474)): the actor, skipDialogue
 inline REL::Relocation<std::uintptr_t> EndInterruptPackage{ REL::ID(37474) };

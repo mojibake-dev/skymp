@@ -3997,6 +3997,29 @@ Napi::Array ToArray(Napi::Env env, const std::vector<std::uint32_t>& ids)
 }
 }
 
+Napi::Value PuppetApi::SetVendorResetDay(const Napi::CallbackInfo& info)
+{
+  Hooks::SetVendorResetDay(
+    NapiHelper::ExtractUInt32(info[0], "containerFormId"),
+    NapiHelper::ExtractUInt32(info[1], "day"));
+  return info.Env().Undefined();
+}
+
+Napi::Value PuppetApi::TakeBarterFills(const Napi::CallbackInfo& info)
+{
+  const std::vector<Hooks::BarterFill> fills = Hooks::TakeBarterFills();
+  auto out = Napi::Array::New(info.Env(), fills.size());
+  for (uint32_t i = 0; i < fills.size(); ++i) {
+    auto row = Napi::Object::New(info.Env());
+    row.Set("merchant", Napi::Number::New(info.Env(), fills[i].merchant));
+    row.Set("container", Napi::Number::New(info.Env(), fills[i].container));
+    row.Set("restocked", Napi::Boolean::New(info.Env(), fills[i].restocked));
+    row.Set("day", Napi::Number::New(info.Env(), fills[i].day));
+    out.Set(i, row);
+  }
+  return out;
+}
+
 Napi::Value PuppetApi::TakeCrimeWitnesses(const Napi::CallbackInfo& info)
 {
   std::vector<std::uint32_t> candidates;

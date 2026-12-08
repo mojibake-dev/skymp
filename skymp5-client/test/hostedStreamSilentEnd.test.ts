@@ -1,7 +1,7 @@
 // A hosted creature's held stream: a draugr's Frost 0x34c58 in its left hand (castingSource 0). Its cast event reports
 // the stream and its launches are the stream's news (noteStreamLaunch), but a creature's graph is not the master
-// behaviour's, so no equipped event ever ends it (onHostedAction), and the other games' copies kept casting until
-// something else stopped them. Once the stream's launches have been silent past streamHoleMs (the server's own
+// behaviour's, so no equipped event ever ends it (onHostedAction), and without an end the other games' copies keep
+// casting. Once the stream's launches have been silent past streamHoleMs (the server's own
 // stream hole, casts::HOLE_MS), the host sends the stream's end under the caster's id, once. A stream whose hand never
 // launched (a self stream) has no news after its event, so it is left to its equipped event as before. The platform
 // module is a stand-in loaded under its name, as in test/hostedLaunchBeforeHit.test.ts; the service is driven through

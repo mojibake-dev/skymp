@@ -15,4 +15,7 @@ interface ActivateMessageData {
     // simulates), target the trigger, isSecondActivation false. Absent on
     // every activation
     entry?: number;
+    // a barter's hold of its merchant's container (target), the merchant's
+    // form id; absent on every other activation (SCHEMA_VERSION 90, ADR-063)
+    merchant?: number;
 }

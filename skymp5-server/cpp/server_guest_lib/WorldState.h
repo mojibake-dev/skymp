@@ -174,8 +174,10 @@ public:
   bool HoldsRecord(uint32_t formId) const;
   // ADR-063 (a container's opener owns it): a merchant container's restock
   // day as the server records it (MpChangeFormREFR's vendorResetDay), read
-  // without loading the reference: the loaded reference's; none for a form
-  // that is not loaded, no reference or never restocked
+  // without loading the reference: the loaded reference's, else the saved
+  // record a later load applies (a game-file reference's after a restart,
+  // before anything loads it); none for a form the server holds no record
+  // of, no reference or a container never restocked
   std::optional<uint32_t> RecordedVendorResetDay(uint32_t formId) const;
   // ADR-063 (a container's opener owns it): a merchant's container, the
   // reference a vendor faction's VENC names (FACT, a form id of its own

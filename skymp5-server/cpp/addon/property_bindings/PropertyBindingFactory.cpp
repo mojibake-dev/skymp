@@ -45,6 +45,7 @@
 #include "StreamCountersBinding.h"
 #include "TemplateChainBinding.h"
 #include "TypeBinding.h"
+#include "VendorResetDayBinding.h"
 #include "WorldFormsBinding.h"
 #include "WorldGlobalsBinding.h"
 #include "WorldOrCellDescBinding.h"
@@ -107,6 +108,8 @@ PropertyBindingFactory::CreateStandardPropertyBindings()
   result["worldForms"] = std::make_shared<WorldFormsBinding>();
   // the journal's kept hours at which unhosted cells were left
   result["cellLeftHours"] = std::make_shared<CellLeftHoursBinding>();
+  // a merchant container's recorded restock day (ADR-063)
+  result["vendorResetDay"] = std::make_shared<VendorResetDayBinding>();
   return result;
 }
 

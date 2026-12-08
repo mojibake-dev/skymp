@@ -823,3 +823,27 @@ TEST_CASE("A restarted server answers a chest's restock day from its saved "
   REQUIRE(chest.GetInventory().GetItemCount(kGold) == 750);
   REQUIRE(p.worldState.RecordedVendorResetDay(kChest) == 4u);
 }
+
+TEST_CASE("A loaded chest answers its restock day, and a container never "
+          "restocked or a reference the server holds no record of answers "
+          "none",
+          "[Barter][espm]")
+{
+  {
+    // a fresh world: the chest neither loaded nor saved
+    PartOne& p = GetPartOne();
+    REQUIRE_FALSE(p.worldState.RecordedVendorResetDay(kChest));
+    REQUIRE_FALSE(p.worldState.LookupFormByIdNoLoad(kChest));
+  }
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 4.5f);
+  Enter(p);
+  Barter(p, 1);
+  Restock(p, 1, 0, { { kArrows, 20 }, { kGold, 750 } });
+  REQUIRE(p.worldState.RecordedVendorResetDay(kChest) == 4u);
+  Ref(p, kDrawers);
+  REQUIRE_FALSE(p.worldState.RecordedVendorResetDay(kDrawers));
+  REQUIRE_FALSE(p.worldState.RecordedVendorResetDay(kBelethor));
+
+  Leave(p);
+}

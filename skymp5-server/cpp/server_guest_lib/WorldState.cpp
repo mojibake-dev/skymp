@@ -1007,11 +1007,16 @@ std::optional<uint32_t> WorldState::RecordedVendorResetDay(
   uint32_t formId) const
 {
   const auto it = forms.find(formId);
-  if (it == forms.end() || !it->second) {
-    return std::nullopt;
+  if (it != forms.end()) {
+    const MpObjectReference* refr =
+      it->second ? it->second->AsObjectReference() : nullptr;
+    return refr ? refr->GetVendorResetDay() : std::nullopt;
   }
-  const MpObjectReference* refr = it->second->AsObjectReference();
-  return refr ? refr->GetVendorResetDay() : std::nullopt;
+  const auto deferred = pImpl->changeFormsForDeferredLoad.find(formId);
+  if (deferred != pImpl->changeFormsForDeferredLoad.end()) {
+    return deferred->second.vendorResetDay;
+  }
+  return std::nullopt;
 }
 
 uint32_t WorldState::MerchantContainerOf(uint32_t faction)

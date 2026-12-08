@@ -67,17 +67,12 @@ import { SceneClaimService } from './services/services/sceneClaimService';
 import { CrimeWitnessService } from './services/services/crimeWitnessService';
 import { VoiceService } from './services/services/voiceService';
 import { SpSnippetService } from './services/services/spSnippetService';
-import { SweetTaffyDynamicPerksService } from './services/services/sweetTaffyDynamicPerksService';
-import { SweetTaffySweetCantDropService } from './services/services/sweetTaffySweetCantDropService';
-import { SweetTaffyStaticPerksService } from './services/services/sweetTaffyStaticPerksService';
 import { DisableSkillAdvanceService } from './services/services/disableSkillAdvanceService';
 import { DisableFastTravelService } from './services/services/disableFastTravelService';
 import { DisableDifficultySelectionService } from './services/services/disableDifficultySelectionService';
-import { SweetTaffyPlayerCombatService } from './services/services/sweetTaffyPlayerCombatService';
 import { WorldCleanerService } from './services/services/worldCleanerService';
 import { SummonService } from './services/services/summonService';
 import { JailService } from './services/services/jailService';
-import { SweetTaffySkillMenuService } from './services/services/sweetTaffySkillMenuService';
 import { LoadOrderVerificationService } from './services/services/loadOrderVerificationService';
 import { BrowserService } from './services/services/browserService';
 import { AuthService } from './services/services/authService';
@@ -97,10 +92,7 @@ import { ShoutService } from './services/services/shoutService';
 import { MagicEffectsService } from './services/services/magicEffectsService';
 import { ProfilingService } from './services/services/profilingService';
 import { SettingsService } from './services/services/settingsService';
-import { SweetCameraEnforcementService } from './services/services/sweetCameraEnforcementService';
-import { SweetTaffyNicknamesService } from './services/services/sweetTaffyNicknamesService';
 import { ServerJsVerificationService } from './services/services/serverJsVerificationService';
-import { SweetTaffyEvalService } from './services/services/sweetTaffyEvalService';
 
 once('update', () => {
   Utility.setINIBool('bAlwaysActive:General', true);
@@ -187,13 +179,6 @@ const main = () => {
       new VoiceService(sp, controller),
       new SpSnippetService(sp, controller),
       new SettingsService(sp, controller),
-      new SweetTaffyDynamicPerksService(sp, controller),
-      new SweetTaffyStaticPerksService(sp, controller),
-      new SweetTaffySweetCantDropService(sp, controller),
-      new SweetTaffyPlayerCombatService(sp, controller),
-      new SweetTaffySkillMenuService(sp, controller),
-      new SweetCameraEnforcementService(sp, controller),
-      new SweetTaffyEvalService(sp, controller),
       new DisableSkillAdvanceService(sp, controller),
       new DisableFastTravelService(sp, controller),
       new DisableDifficultySelectionService(sp, controller),
@@ -218,7 +203,6 @@ const main = () => {
       new ShoutService(sp, controller),
       new MagicEffectsService(sp, controller),
       new ProfilingService(sp, controller),
-      new SweetTaffyNicknamesService(sp, controller),
       new ServerJsVerificationService(sp, controller),
     ];
     SpApiInteractor.setup(listeners);

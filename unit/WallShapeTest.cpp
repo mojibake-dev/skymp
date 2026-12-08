@@ -414,7 +414,8 @@ TEST_CASE("The wall's own Disable puts the owner's copy back when the owner's "
   OwnerRecords(p, kBloodskalBarrow, "done", "done", 2);
   REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow) ==
           std::vector<std::string>{ "override", "leave ff000f91" });
-  // the owner's player knows every word: nothing put back
+  // the owner's player knows every word: nothing put back for it; the guest
+  // inside the trigger, who lacks them, has the wall put back in its place
   trigger.SetRefState(false, false, trigger.GetRefStateSeq().value_or(0));
   for (uint32_t word : kBloodskalBarrow.words) {
     Knows(p, kHostActor, word);
@@ -422,6 +423,17 @@ TEST_CASE("The wall's own Disable puts the owner's copy back when the owner's "
   p.Messages().clear();
   OwnerDisables(p, kBloodskalBarrow);
   OwnerRecords(p, kBloodskalBarrow, "done", "done", 3);
+  REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow) ==
+          std::vector<std::string>{ "override", "leave ff000f92",
+                                    "enter ff000f92" });
+  // no player inside who lacks a word: nothing put back for anyone
+  trigger.SetRefState(false, false, trigger.GetRefStateSeq().value_or(0));
+  for (uint32_t word : kBloodskalBarrow.words) {
+    Knows(p, kGuestActor, word);
+  }
+  p.Messages().clear();
+  OwnerDisables(p, kBloodskalBarrow);
+  OwnerRecords(p, kBloodskalBarrow, "done", "done", 4);
   REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow).empty());
   Leave(p, kBloodskalBarrow);
 }

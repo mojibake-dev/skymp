@@ -125,6 +125,7 @@ mod tests {
     #[test]
     fn a_barter_at_the_merchant_holds_its_container_measured_by_the_merchants_reach() {
         assert_eq!(hold(&AT_COUNTER), Hold::Held { bound: 582.0 });
+        assert_eq!(code(&hold(&AT_COUNTER)), None);
         // the merchant's reach, the container's distance unread
         assert_eq!(hold(&HoldFacts { distance: 582.0, ..AT_COUNTER }), Hold::Held { bound: 582.0 });
         assert_eq!(code(&hold(&HoldFacts { distance: 583.0, ..AT_COUNTER })), Some(Code::Reach));

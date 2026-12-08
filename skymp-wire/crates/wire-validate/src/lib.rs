@@ -6754,7 +6754,7 @@ mod script_state_tests {
     // word script back from "done" with its learned flag (variable 3 here)
     // false in the pre-image, its trigger on before the visit
     const WALL: u32 = 0x709d2;
-    const ARIADNE: u32 = 0xff00_0f7b;
+    const GUEST: u32 = 0xff00_0f7b;
 
     fn image(cls: &str, state: Option<&str>, vars: Vec<(u16, ScriptVar)>, disabled: Option<bool>) -> ScriptImage {
         let script = ScriptImageScript {
@@ -6770,29 +6770,34 @@ mod script_state_tests {
     }
 
     fn marked(made_for: Option<u32>, pre: Option<ScriptImage>) -> Message {
-        Message::ScriptState(ScriptState { form_id: WALL, made_for, pre, ..match record(WALL, vec![script(pillar_vars())]) {
-            Message::ScriptState(m) => m,
-            _ => ScriptState::default(),
-        } })
+        Message::ScriptState(ScriptState {
+            epoch: 1,
+            form_id: WALL,
+            fnv1a: 0x5c1a_7e01,
+            scripts: vec![script(pillar_vars())].try_into().unwrap_or_default(),
+            made_for,
+            pre,
+            ..Default::default()
+        })
     }
 
     #[test]
     fn a_visits_record_names_its_player_with_the_pre_image_or_neither() {
-        assert_eq!(validate_server(&marked(Some(ARIADNE), Some(wall_pre()))), Ok(()));
+        assert_eq!(validate_server(&marked(Some(GUEST), Some(wall_pre()))), Ok(()));
         assert_eq!(validate_server(&marked(None, None)), Ok(()));
         // one without the other
-        assert_eq!(validate_server(&marked(Some(ARIADNE), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&marked(Some(GUEST), None)), Err(Reject::Range));
         assert_eq!(validate_server(&marked(None, Some(wall_pre()))), Err(Reject::Range));
         // a player is a server id: a seat's own 0x14 or a game-file form is none
         assert_eq!(validate_server(&marked(Some(0x14), Some(wall_pre()))), Err(Reject::Range));
         assert_eq!(validate_server(&marked(Some(0xfeff_ffff), Some(wall_pre()))), Err(Reject::Range));
         // an image of no field is an image
-        assert_eq!(validate_server(&marked(Some(ARIADNE), Some(ScriptImage::default()))), Ok(()));
+        assert_eq!(validate_server(&marked(Some(GUEST), Some(ScriptImage::default()))), Ok(()));
     }
 
     #[test]
     fn an_images_scripts_are_typed_once_and_its_variables_placed_once_with_a_records_values() {
-        let refused = |img: ScriptImage| validate_server(&marked(Some(ARIADNE), Some(img)));
+        let refused = |img: ScriptImage| validate_server(&marked(Some(GUEST), Some(img)));
         let flag = || ScriptVar { b: Some(false), ..var(5) };
         assert_eq!(refused(image("", None, vec![], None)), Err(Reject::Range));
         assert_eq!(refused(image("Word\0Wall", None, vec![], None)), Err(Reject::Range));
@@ -6826,13 +6831,13 @@ mod script_state_tests {
             })
         };
         let made = || image("WordWallTriggerScript", Some("done"), vec![(3, ScriptVar { b: Some(true), ..var(5) })], Some(true));
-        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![ARIADNE]))), Ok(()));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![GUEST]))), Ok(()));
         assert_eq!(validate_server(&serve(None, None, None)), Ok(()));
-        assert_eq!(validate_server(&serve(Some(wall_pre()), None, Some(vec![ARIADNE]))), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), None, Some(vec![GUEST]))), Err(Reject::Range));
         assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), None)), Err(Reject::Range));
-        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![ARIADNE, ARIADNE]))), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![GUEST, GUEST]))), Err(Reject::Range));
         assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![0x14]))), Err(Reject::Range));
-        assert_eq!(validate_server(&serve(Some(image("", None, vec![], None)), Some(made()), Some(vec![ARIADNE]))), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(image("", None, vec![], None)), Some(made()), Some(vec![GUEST]))), Err(Reject::Range));
     }
 
     #[test]

@@ -8735,6 +8735,17 @@ mod tests {
     }
 
     #[test]
+    fn the_bridge_judges_a_visits_player_by_the_owner_or_a_relayed_act_in_the_window() {
+        // the owner's own player; a guest relayed a second ago, at the window's
+        // edge, past it, and never
+        assert_eq!(script_state_made_for(0xff00_0000, 0xff00_0000, u64::MAX), 0);
+        assert_eq!(script_state_made_for(0xff00_0000, 0xff00_0001, 1_000), 1);
+        assert_eq!(script_state_made_for(0xff00_0000, 0xff00_0001, script_state::MADE_FOR_WINDOW_MS), 1);
+        assert_eq!(script_state_made_for(0xff00_0000, 0xff00_0001, script_state::MADE_FOR_WINDOW_MS + 1), 2);
+        assert_eq!(script_state_made_for(0xff00_0000, 0xff00_0001, u64::MAX), 2);
+    }
+
+    #[test]
     fn the_bridge_names_cast_teleports() {
         let named = new_cast_teleports(r#"[{"spell": "a86df:LostGrimoire.esp", "reach": 3000}]"#);
         assert!(named.as_ref().is_ok_and(|t| (t.teleport_reach(0xa86df, "LostGrimoire.esp") - 3000.0).abs() < 1e-3));

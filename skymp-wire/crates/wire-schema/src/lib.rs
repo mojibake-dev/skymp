@@ -1712,17 +1712,32 @@ mod tests {
         // owner's 48 KiB of JSON, and the serve with both images at it
         let pre = image_at_the_owners_budget();
         assert_eq!(pre.scripts.len(), cap::SCRIPT_OBJECTS);
-        let marked = match state {
-            Message::ScriptState(m) => Message::ScriptState(skymp::ScriptState { made_for: Some(u32::MAX), pre: Some(pre.clone()), ..m }),
-            other => other,
-        };
+        let marked = Message::ScriptState(skymp::ScriptState {
+            epoch: u32::MAX,
+            form_id: 0xfeff_ffff,
+            fnv1a: u32::MAX,
+            scripts: script_record_at_its_answer_cap(),
+            graph: graph_state_at_its_cap(),
+            made_for: Some(u32::MAX),
+            pre: Some(pre.clone()),
+            ..Default::default()
+        });
         let marked_bytes = postcard::to_allocvec(&marked).unwrap_or_default();
         assert!(marked_bytes.len() > bytes.len() + 48 * KIB && marked_bytes.len() <= 248 * KIB, "{}", marked_bytes.len());
         let done_for = (0..cap::DONE_FOR).map(|_| u32::MAX).collect::<alloc::vec::Vec<_>>().try_into().ok();
-        let served_marked = match apply {
-            Message::ScriptStateApply(m) => Message::ScriptStateApply(skymp::ScriptStateApply { pre: Some(pre.clone()), made: Some(pre), done_for, ..m }),
-            other => other,
-        };
+        let served_marked = Message::ScriptStateApply(skymp::ScriptStateApply {
+            form_id: 0xfeff_ffff,
+            fnv1a: u32::MAX,
+            seq: u32::MAX,
+            event: Some("x".repeat(cap::ANIM_EVENT).try_into().unwrap_or_default()),
+            scripts: script_record_at_its_answer_cap(),
+            graph_vars: graph_vars_at_their_cap(),
+            graph: graph_state_at_its_cap(),
+            pre: Some(pre.clone()),
+            made: Some(pre),
+            done_for,
+            ..Default::default()
+        });
         let served_marked_bytes = postcard::to_allocvec(&served_marked).unwrap_or_default();
         assert!(served_marked_bytes.len() > served.len() + 96 * KIB && served_marked_bytes.len() <= 384 * KIB, "{}", served_marked_bytes.len());
     }

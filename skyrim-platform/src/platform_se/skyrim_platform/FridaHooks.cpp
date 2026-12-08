@@ -284,8 +284,7 @@ std::unordered_set<uint32_t> g_placedHereLines;
 bool PlacedHereLineDue(uint32_t refId)
 {
   std::lock_guard<std::mutex> lock(g_placedHereLinesMutex);
-  if (g_placedHereLines.size() > 1024 &&
-      g_placedHereLines.count(refId) == 0) {
+  if (g_placedHereLines.size() > 1024 && g_placedHereLines.count(refId) == 0) {
     g_placedHereLines.clear();
   }
   return g_placedHereLines.insert(refId).second;

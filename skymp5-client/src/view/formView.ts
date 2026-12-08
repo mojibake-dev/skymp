@@ -220,7 +220,7 @@ export class FormView {
         );
         this.lastWorldOrCell = model.movement.worldOrCell;
         this.destroy();
-        this.setLocalRefr(0);
+        this.refrId = 0;
         this.appearanceBasedBaseId = 0;
         return;
       }
@@ -269,7 +269,7 @@ export class FormView {
           return;
         }
         this.destroy();
-        this.setLocalRefr(0);
+        this.refrId = 0;
         return;
       }
     }
@@ -357,7 +357,7 @@ export class FormView {
       // (worldCleanerService.ts:72-83)
       if (this.refrId !== ownLocal) {
         this.destroy();
-        this.setLocalRefr(ownLocal);
+        this.refrId = ownLocal;
         this.ready = true;
         this.ownLocalBound = true;
         SpApiInteractor.getControllerInstance().lookupListener(WorldCleanerService).modWcProtection(ownLocal, 1);
@@ -1427,7 +1427,7 @@ export class FormView {
               }
               this.lastWorldOrCell = model.movement.worldOrCell;
               this.destroy();
-              this.setLocalRefr(0);
+              this.refrId = 0;
               this.appearanceBasedBaseId = 0;
               return;
             } else {
@@ -1854,8 +1854,12 @@ export class FormView {
   };
 
   // the view's local reference, its change mirrored to the native SendEvent
-  // gate's server references (serverRefs.ts): the reference it takes is the
-  // server's, the one it let go no longer
+  // gate's server references (serverRefs.ts): a reference this view spawned
+  // for the server's form is the server's, the one it let go no longer. Its
+  // destroy clears the mark first, so a view that lets its reference go to 0
+  // marks nothing; one that binds this engine's own summon (ownLocal), which
+  // the server made this game's, leaves it unmarked, so the summon's scripts
+  // run here, its owner's (ADR-073 decision 6)
   private setLocalRefr(next: number): void {
     FormView.markServerRefs(this.refrId, next);
     this.refrId = next;

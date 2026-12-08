@@ -8,7 +8,6 @@
 #include "FridaHooks.h"
 #include "Hooks.h"
 #include "Hosted.h"
-#include "ServerRefs.h"
 #include "ItemMenuRefresh.h"
 #include "PropBodies.h"
 #include "Puppets.h"
@@ -16,6 +15,7 @@
 #include "ScriptNatives.h"
 #include "ScriptShapes.h"
 #include "ScriptState.h"
+#include "ServerRefs.h"
 #include "TrapFamily.h"
 #include "game/Offsets.h"
 #include <RE/A/ActivateHandler.h>

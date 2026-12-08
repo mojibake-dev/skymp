@@ -303,6 +303,64 @@ uint32_t LeveledListUtils::MostOf(const espm::CombineBrowser& br,
   return static_cast<uint32_t>(MostOfInto(br, lookupRes, baseId, 0, path));
 }
 
+namespace {
+// RollsOneItem's walk over one list reached at `level`, `path` the lists
+// above it
+bool RollsOneItemInto(const espm::CombineBrowser& br,
+                      const espm::LookupResult& list, uint32_t level,
+                      size_t depth, std::vector<uint32_t>& path)
+{
+  espm::CompressedFieldsCache cache;
+  const auto* leveled =
+    reinterpret_cast<const espm::LeveledListBase*>(list.rec);
+  const auto data = leveled->GetData(cache);
+  if (data.chanceNone != 0 || data.chanceNoneGlobalId != 0 ||
+      (data.leveledItemFlags & espm::LeveledListBase::UseAll) ||
+      data.numEntries == 0) {
+    return false;
+  }
+  bool reachable = false;
+  for (size_t i = 0; i < data.numEntries; ++i) {
+    const auto& entry = data.entries[i];
+    if (entry.count != 1) {
+      return false;
+    }
+    reachable = reachable || entry.level <= level;
+    const uint32_t formId = list.ToGlobalId(entry.formId);
+    const auto form = br.LookupById(formId);
+    if (!form.rec) {
+      return false;
+    }
+    if (!IsLeveledType(form)) {
+      continue;
+    }
+    if (depth >= LeveledListUtils::kReachDepth ||
+        std::find(path.begin(), path.end(), formId) != path.end()) {
+      return false;
+    }
+    path.push_back(formId);
+    const bool one = RollsOneItemInto(
+      br, form, std::max<uint32_t>(level, entry.level), depth + 1, path);
+    path.pop_back();
+    if (!one) {
+      return false;
+    }
+  }
+  return reachable;
+}
+}
+
+bool LeveledListUtils::RollsOneItem(const espm::CombineBrowser& br,
+                                    const espm::LookupResult& lookupRes)
+{
+  if (!lookupRes.rec || !IsLeveledType(lookupRes)) {
+    return false;
+  }
+  std::vector<uint32_t> path = { lookupRes.ToGlobalId(
+    lookupRes.rec->GetId()) };
+  return RollsOneItemInto(br, lookupRes, 1, 0, path);
+}
+
 std::vector<uint32_t> LeveledListUtils::Reach(
   const espm::CombineBrowser& br, const espm::LookupResult& lookupRes)
 {

@@ -3102,14 +3102,13 @@ void MpActor::EnsureTemplateChainEvaluated(espm::Loader& loader,
   const std::optional<uint16_t> fateLevel = worldState->fateLoaderLevel;
   // a game-file placement rolls at its encounter zone's level for that
   // level, as the engine's GetCalcLevel (20205) does through the zone
-  // (fn 18198)
-  const auto zone = fateLevel && GetFormId() < 0xff000000
-    ? worldState->EncounterZoneOf(
-        GetFormId(), GetCellOrWorld().ToFormId(worldState->espmFiles),
-        GetPos())
-    : std::nullopt;
-  const uint32_t kPcLevel =
-    fateLevel ? (zone ? ZoneRollLevel(*fateLevel, *zone) : *fateLevel) : 0;
+  // (fn 18198; WorldState::RollLevelAt)
+  const uint32_t kPcLevel = !fateLevel ? 0
+    : GetFormId() < 0xff000000
+    ? worldState->RollLevelAt(GetFormId(),
+                              GetCellOrWorld().ToFormId(worldState->espmFiles),
+                              GetPos(), *fateLevel)
+    : *fateLevel;
 
   auto baseId = GetBaseId();
   if (baseId == 0x7 || baseId == 0) {

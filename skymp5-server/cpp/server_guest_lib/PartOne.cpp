@@ -184,6 +184,20 @@ ActorFateMessage::Fate FateOf(const WorldState& worldState,
   return fate;
 }
 
+// ADR-049: a placed leveled item's fate as the wire carries it, the actor's
+// entry unchanged in shape: the placement, the item the server's roll chose
+// (its record's leveledPick), the loader's level of that roll, no worn items
+// and no inventory rows. A game tells it from an actor's by the reference
+// (no Actor) and the base's form type
+ActorFateMessage::Fate PlacementFateOf(const MpObjectReference& ref)
+{
+  ActorFateMessage::Fate fate;
+  fate.refrId = ref.GetFormId();
+  fate.baseId = ref.GetLeveledPick().value_or(0);
+  fate.level = ref.GetChangeForm().fateLevel.value_or(0);
+  return fate;
+}
+
 SetGameTimeMessage ToMessage(const skymp::rules::GameTime& t)
 {
   SetGameTimeMessage message;
@@ -1845,6 +1859,26 @@ void PartOne::Init()
         GetSendTarget().Send(userId, msg, true);
       }
     }
+  };
+  // ADR-049: a placed leveled item rolled anew (its cell's reset) goes to
+  // every user, as an actor's respawned fate does
+  worldState.onPlacementFate = [this](MpObjectReference& ref) {
+    if (!ref.GetLeveledPick()) {
+      return;
+    }
+    ActorFateMessage msg;
+    msg.fates.push_back(PlacementFateOf(ref));
+    size_t told = 0;
+    for (size_t i = 0, n = serverState.maxConnectedId; i <= n; ++i) {
+      const auto userId = static_cast<Networking::UserId>(i);
+      if (serverState.ActorByUser(userId)) {
+        GetSendTarget().Send(userId, msg, true);
+        ++told;
+      }
+    }
+    spdlog::info("PartOne - npc-fate: {:x}'s new roll {:x} sent to {} "
+                 "game(s)",
+                 ref.GetFormId(), msg.fates.front().baseId, told);
   };
   // ADR-050 decision 3: a server-made NPC's roll at its
   // placement, at the level the rule gives the placer (a player's console
@@ -3787,6 +3821,7 @@ void PartOne::SendFates(MpActor& player, uint32_t cellOrWorld,
   std::set<uint32_t> seen;
   ActorFateMessage msg;
   size_t sent = 0;
+  size_t placed = 0;
   const auto flush = [&] {
     if (!msg.fates.empty()) {
       GetSendTarget().Send(userId, msg, true);
@@ -3799,17 +3834,36 @@ void PartOne::SendFates(MpActor& player, uint32_t cellOrWorld,
     const int32_t y = std::get<2>(square);
     for (MpObjectReference* ref : grid.GetNeighboursByPosition(
            static_cast<int16_t>(x), static_cast<int16_t>(y))) {
-      MpActor* actor = ref ? ref->AsActor() : nullptr;
-      if (!actor || actor->GetFormId() >= 0xff000000 ||
+      if (!ref || ref->GetFormId() >= 0xff000000) {
+        continue;
+      }
+      MpActor* actor = ref->AsActor();
+      if (actor &&
           serverState.UserByActor(actor) != Networking::InvalidUserId) {
         continue;
       }
-      const NiPoint3& at = actor->GetPos();
+      // ADR-049: a placed leveled item the server rolls (XLIB, one item a
+      // roll), rolled here at this pass's level when nothing rolled it yet
+      if (!actor && !ref->IsRollablePlacement()) {
+        continue;
+      }
+      const NiPoint3& at = ref->GetPos();
       if (static_cast<int16_t>(at.x / 4096) != x ||
           static_cast<int16_t>(at.y / 4096) != y) {
         continue; // a neighbour of the square, listed under its own
       }
-      if (!seen.insert(actor->GetFormId()).second) {
+      if (!seen.insert(ref->GetFormId()).second) {
+        continue;
+      }
+      if (!actor) {
+        ref->RollLeveledPickIfUnrolled(level);
+        if (ref->GetLeveledPick()) {
+          msg.fates.push_back(PlacementFateOf(*ref));
+          ++placed;
+          if (msg.fates.size() >= kFatesPerMessage) {
+            flush();
+          }
+        }
         continue;
       }
       // an actor loaded where no game had it in reach (a lookup, another
@@ -3826,9 +3880,10 @@ void PartOne::SendFates(MpActor& player, uint32_t cellOrWorld,
   flush();
   if (sent) {
     spdlog::info("PartOne - npc-fate: {:x} (user {}) sent {} fate(s) for {} "
-                 "new square(s) around ({}, {}) in {:x} at level {}",
+                 "new square(s) around ({}, {}) in {:x} at level {}, {} of "
+                 "them placed leveled items",
                  player.GetFormId(), userId, sent, fresh.size(), sx, sy,
-                 cellOrWorld, level);
+                 cellOrWorld, level, placed);
   }
 }
 

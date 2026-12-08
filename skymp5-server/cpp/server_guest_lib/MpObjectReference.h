@@ -382,6 +382,24 @@ public:
   // times the most one roll of its leveled item list (XLIB) can give of that
   // base when it has one
   uint32_t PickupMost(uint32_t itemBaseId) const;
+  // ADR-049: a placed leveled item's roll, the server's one roll for it,
+  // kept on its record (leveledPick, the loader's level in fateLevel) and
+  // sent in its fate entry ahead of every engine's own roll. The recorded
+  // pick in the running load order; none before its roll, or for a pick
+  // whose plugin the server does not load
+  std::optional<uint32_t> GetLeveledPick() const;
+  // whether the server rolls this reference: a game-file placement, no
+  // actor, an item base, a leveled item list (XLIB, an LVLI) every roll of
+  // which gives exactly one item (LeveledListUtils::RollsOneItem); read
+  // once
+  bool IsRollablePlacement() const;
+  // rolls a rollable placement with no recorded pick at the level its zone
+  // gives `loaderLevel` (WorldState::RollLevelAt) and records the pick with
+  // `loaderLevel`; true when it rolled now
+  bool RollLeveledPickIfUnrolled(uint16_t loaderLevel);
+  // rolls a rollable placement again at its record's loader level (its
+  // cell's reset) and records the pick; true when it rolled
+  bool RerollLeveledPick();
   // how long a grant waits for its taker's report before another taker's
   // activation may be granted it
   static constexpr std::chrono::milliseconds kPickupGrant{ 10000 };
@@ -683,6 +701,11 @@ private:
   bool activationBlocked = false;
   uint32_t pickupGrantee = 0;
   std::chrono::steady_clock::time_point pickupGrantUntil{};
+  // IsRollablePlacement's answer, read once
+  mutable std::optional<bool> rollablePlacement;
+  // the roll of a rollable placement at `loaderLevel`, recorded; true when
+  // the list gave one item
+  bool RecordLeveledPick(uint16_t loaderLevel, const char* why);
 
   struct Impl;
   std::shared_ptr<Impl> pImpl;

@@ -1621,6 +1621,14 @@ std::optional<EncounterZoneLevels> WorldState::EncounterZoneOf(
   return std::nullopt;
 }
 
+uint16_t WorldState::RollLevelAt(uint32_t refId, uint32_t cellOrWorld,
+                                 const NiPoint3& pos,
+                                 uint16_t loaderLevel) const
+{
+  const auto zone = EncounterZoneOf(refId, cellOrWorld, pos);
+  return zone ? ZoneRollLevel(loaderLevel, *zone) : loaderLevel;
+}
+
 std::optional<uint32_t> WorldState::CellOf(const MpObjectReference& ref) const
 {
   return CellOf(ref.GetCellOrWorld().ToFormId(espmFiles), ref.GetPos());

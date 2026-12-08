@@ -3046,6 +3046,94 @@ espm::LookupResult MpObjectReference::LeveledPlacementList() const
   return br.LookupById(listId);
 }
 
+std::optional<uint32_t> MpObjectReference::GetLeveledPick() const
+{
+  const auto& pick = ChangeForm().leveledPick;
+  auto* worldState = GetParent();
+  if (!pick || !worldState) {
+    return std::nullopt;
+  }
+  try {
+    if (const uint32_t pickId = pick->ToFormId(worldState->espmFiles)) {
+      return pickId;
+    }
+  } catch (const std::exception& e) {
+    spdlog::warn("[verb:npc-fate] {:x}'s recorded roll {} is no form of the "
+                 "running load order: {}",
+                 GetFormId(), pick->ToString(), e.what());
+  }
+  return std::nullopt;
+}
+
+bool MpObjectReference::IsRollablePlacement() const
+{
+  if (rollablePlacement) {
+    return *rollablePlacement;
+  }
+  bool rollable = false;
+  auto* worldState = GetParent();
+  if (worldState && worldState->HasEspm() && GetFormId() < 0xff000000 &&
+      !AsActor() && GetBaseId() != 0) {
+    auto& br = worldState->GetEspm().GetBrowser();
+    const auto base = br.LookupById(GetBaseId());
+    if (base.rec && espm::utils::IsItem(base.rec->GetType())) {
+      const auto list = LeveledPlacementList();
+      rollable = list.rec && list.rec->GetType() == espm::LVLI::kType &&
+        LeveledListUtils::RollsOneItem(br, list);
+    }
+  }
+  rollablePlacement = rollable;
+  return rollable;
+}
+
+bool MpObjectReference::RecordLeveledPick(uint16_t loaderLevel,
+                                          const char* why)
+{
+  auto* worldState = GetParent();
+  if (!worldState) {
+    return false;
+  }
+  const uint16_t level = worldState->RollLevelAt(
+    GetFormId(), GetCellOrWorld().ToFormId(worldState->espmFiles), GetPos(),
+    loaderLevel);
+  const auto list = LeveledPlacementList();
+  const auto picks = LeveledListUtils::EvaluateListRecurse(
+    worldState->GetEspm().GetBrowser(), list, 1, level);
+  if (picks.size() != 1 || picks.begin()->second != 1 ||
+      picks.begin()->first == 0) {
+    spdlog::warn("[verb:npc-fate] {:x}'s leveled list {:x} gave {} item(s) "
+                 "at level {}: nothing recorded, the engine's roll stands",
+                 GetFormId(), list.ToGlobalId(list.rec->GetId()), picks.size(),
+                 level);
+    return false;
+  }
+  const uint32_t pick = picks.begin()->first;
+  EditChangeForm([&](MpChangeFormREFR& changeForm) {
+    changeForm.leveledPick = FormDesc::FromFormId(pick, worldState->espmFiles);
+    changeForm.fateLevel = loaderLevel;
+  });
+  spdlog::info("[verb:npc-fate] {:x} (base {:x}) {}: {:x} at level {} (the "
+               "loader's {})",
+               GetFormId(), GetBaseId(), why, pick, level, loaderLevel);
+  return true;
+}
+
+bool MpObjectReference::RollLeveledPickIfUnrolled(uint16_t loaderLevel)
+{
+  if (!IsRollablePlacement() || GetLeveledPick()) {
+    return false;
+  }
+  return RecordLeveledPick(loaderLevel, "rolled at its first pass");
+}
+
+bool MpObjectReference::RerollLeveledPick()
+{
+  if (!IsRollablePlacement()) {
+    return false;
+  }
+  return RecordLeveledPick(ChangeForm().fateLevel.value_or(1), "rolled again");
+}
+
 bool MpObjectReference::StandsForItem(uint32_t itemBaseId) const
 {
   if (itemBaseId != 0 && itemBaseId == GetBaseId()) {

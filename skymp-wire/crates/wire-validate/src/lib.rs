@@ -7157,7 +7157,7 @@ mod script_state_tests {
             let as_var = ScriptVar { k: v.k, i: v.i, f: v.f, b: v.b, s: v.s, o: v.o, ..Default::default() };
             let img = image("WordWallTriggerScript", None, vec![(at, as_var)], None);
             let img = ScriptImage {
-                scripts: img.scripts.into_iter().map(|s| ScriptImageScript { state: state_code.map(|c| name_of(c, "done")), ..s.clone() }).collect::<Vec<_>>().try_into().unwrap_or_default(),
+                scripts: img.scripts.iter().map(|s| ScriptImageScript { state: state_code.map(|c| name_of(c, "done")), ..s.clone() }).collect::<Vec<_>>().try_into().unwrap_or_default(),
                 ..img
             };
             let m = marked(Some(made_for), Some(img));

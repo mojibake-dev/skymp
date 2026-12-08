@@ -9160,6 +9160,24 @@ mod tests {
         assert_eq!((spent.code, spent.name.as_str()), (ScriptCallCode::Rate, "E_SCRIPTCALL_RATE"));
     }
 
+    // ADR-063: a line the server relayed from the chest's host, INFO 0xb646a
+    // spoken in Bleak Falls Temple 0x371de (Skyrim.esm): the guest's
+    // forwarded Lock on the chest 0x371e9, caused by that line, is folded and
+    // named for the core's line each time
+    #[test]
+    fn the_bridge_names_a_line_fold() {
+        let flag = ScriptArg { kind: 1, form_id: 0 };
+        let at = script_call_subject("ObjectReference", "Lock", 0x371e9, &[flag, flag]);
+        assert!(at.row >= 0);
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x371e9, epoch: 0, subject_kind: 2, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 2, origin_form: 0xb646a, origin_n: 0, args_digest: 1, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
+        let mut s = new_script_calls();
+        s.note_line(0xb646a, 0xff00_0000, 0);
+        assert_eq!(s.shape_forward(at.row, &[flag, flag], facts.sender, facts.self_id, 10).code, ScriptCallCode::Accepted);
+        let folded = s.owner(&facts);
+        assert_eq!((folded.code, folded.name.as_str()), (ScriptCallCode::Skipped, "FOLD_LINE"));
+        assert!(folded.why.contains("a line the server relayed from the owner"), "{}", folded.why);
+    }
+
     #[test]
     fn the_bridge_records_a_write_to_a_form_nobody_owns_from_any_game() {
         // the guest 0xff000001's game ran the guard's line: the jail's

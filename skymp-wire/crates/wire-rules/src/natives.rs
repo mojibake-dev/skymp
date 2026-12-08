@@ -2856,10 +2856,7 @@ mod tests {
         let other = Origin { form: 0x93bc8, ..line };
         let chest = Facts { sender: GUEST, kind: SubjectKind::DoorOrContainer, epoch: 0, origin: line, args_digest: 1, ..hosted(CHEST) };
         let mut s = ScriptCalls::default();
-        let forward = |s: &mut ScriptCalls, facts: &Facts, now: u64| match s.shape_forward(lock, &args, facts.sender, facts.self_id, now) {
-            Ok(shaped) => s.owner(shaped, facts),
-            Err(r) => Verdict::Refuse(r),
-        };
+        let forward = |s: &mut ScriptCalls, facts: &Facts, now: u64| s.shape_forward(lock, &args, facts.sender, facts.self_id, now).map_or_else(Verdict::Refuse, |shaped| s.owner(shaped, facts));
         s.note_line(line.form, chest.owner, 100);
         s.note_line(other.form, GUEST, 100);
         assert!(matches!(forward(&mut s, &chest, 200), Verdict::Folded { .. }));
@@ -2870,6 +2867,25 @@ mod tests {
         assert!(matches!(forward(&mut s, &Facts { origin: other, args_digest: 3, ..chest }, 400), Verdict::Accept(_)));
         assert!(matches!(forward(&mut s, &Facts { origin: Origin { form: 0x10d4c1, ..line }, args_digest: 4, ..chest }, 500), Verdict::Accept(_)));
         assert!(matches!(forward(&mut s, &Facts { args_digest: 5, ..chest }, 100 + LINE_FOLD_MS), Verdict::Accept(_)));
+    }
+
+    // the relayed lines are bounded: past LINES_CAP the oldest goes, and a
+    // line noted again keeps its place
+    #[test]
+    fn the_relayed_lines_keep_their_cap_the_oldest_going_first() {
+        let mut s = ScriptCalls::default();
+        let cap = u32::try_from(LINES_CAP).unwrap_or(0);
+        for (info, at) in (1..=cap).zip(0u64..) {
+            s.note_line(info, HOST, at);
+        }
+        assert_eq!(s.lines.len(), LINES_CAP);
+        s.note_line(cap, HOST, 1_000);
+        assert_eq!(s.lines.len(), LINES_CAP);
+        s.note_line(cap + 1, HOST, 1_000);
+        assert_eq!(s.lines.len(), LINES_CAP);
+        assert!(!s.line_relayed(1, HOST, 1_000));
+        assert!(s.line_relayed(2, HOST, 1_000));
+        assert!(s.line_relayed(cap + 1, HOST, 1_000));
     }
 
     // the wall's count of its shout's words is the walker's own: the write

@@ -106,7 +106,6 @@ pub fn hold(f: &HoldFacts) -> Hold {
 }
 
 #[cfg(test)]
-#[allow(clippy::panic)] // a test's failure message, never a packet's path
 mod tests {
     use super::*;
 
@@ -115,10 +114,11 @@ mod tests {
     const BARTERER: u32 = 0xff00_0001;
     const AT_COUNTER: HoldFacts = HoldFacts { barterer: BARTERER, container: true, merchant: true, names_container: true, same_space: true, distance: 97.0, merchant_size: 130.0, holder: 0 };
 
-    fn code(h: &Hold) -> Code {
+    // the refusal's code, none for a hold taken
+    fn code(h: &Hold) -> Option<Code> {
         match h {
-            Hold::Refused { code, .. } => *code,
-            Hold::Held { .. } => panic!("held: {h:?}"),
+            Hold::Refused { code, .. } => Some(*code),
+            Hold::Held { .. } => None,
         }
     }
 
@@ -127,23 +127,23 @@ mod tests {
         assert_eq!(hold(&AT_COUNTER), Hold::Held { bound: 582.0 });
         // the merchant's reach, the container's distance unread
         assert_eq!(hold(&HoldFacts { distance: 582.0, ..AT_COUNTER }), Hold::Held { bound: 582.0 });
-        assert_eq!(code(&hold(&HoldFacts { distance: 583.0, ..AT_COUNTER })), Code::Reach);
-        assert_eq!(code(&hold(&HoldFacts { same_space: false, ..AT_COUNTER })), Code::Reach);
-        assert_eq!(code(&hold(&HoldFacts { distance: f32::NAN, ..AT_COUNTER })), Code::Reach);
+        assert_eq!(code(&hold(&HoldFacts { distance: 583.0, ..AT_COUNTER })), Some(Code::Reach));
+        assert_eq!(code(&hold(&HoldFacts { same_space: false, ..AT_COUNTER })), Some(Code::Reach));
+        assert_eq!(code(&hold(&HoldFacts { distance: f32::NAN, ..AT_COUNTER })), Some(Code::Reach));
     }
 
     #[test]
     fn a_barter_takes_only_a_container_its_merchants_faction_names() {
         for f in [HoldFacts { container: false, ..AT_COUNTER }, HoldFacts { merchant: false, ..AT_COUNTER }, HoldFacts { names_container: false, ..AT_COUNTER }] {
-            assert_eq!(code(&hold(&f)), Code::NotMerchant, "{f:?}");
+            assert_eq!(code(&hold(&f)), Some(Code::NotMerchant), "{f:?}");
         }
         // the container is judged before the reach
-        assert_eq!(code(&hold(&HoldFacts { names_container: false, distance: 9000.0, ..AT_COUNTER })), Code::NotMerchant);
+        assert_eq!(code(&hold(&HoldFacts { names_container: false, distance: 9000.0, ..AT_COUNTER })), Some(Code::NotMerchant));
     }
 
     #[test]
     fn one_player_holds_the_container_at_a_time_and_its_own_hold_stands() {
-        assert_eq!(code(&hold(&HoldFacts { holder: 0xff00_0000, ..AT_COUNTER })), Code::Busy);
+        assert_eq!(code(&hold(&HoldFacts { holder: 0xff00_0000, ..AT_COUNTER })), Some(Code::Busy));
         assert_eq!(hold(&HoldFacts { holder: BARTERER, ..AT_COUNTER }), Hold::Held { bound: 582.0 });
         assert_eq!(Code::Busy.name(), "E_CONTAINER_BUSY");
         assert_eq!(Code::Reach.name(), "E_BARTER_REACH");

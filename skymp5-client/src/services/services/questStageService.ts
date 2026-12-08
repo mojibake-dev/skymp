@@ -9,7 +9,7 @@ import { remoteIdToLocalId } from "../../view/worldViewMisc";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { RemoteServer } from "./remoteServer";
 import { SettingsService } from "./settingsService";
-import { questActing, relayScope } from "../../sync/questActing";
+import { questActing, relayScope, reportPlace } from "../../sync/questActing";
 
 const TAG = "verb:quest-stage";
 
@@ -1544,7 +1544,8 @@ export class QuestStageService extends ClientListener {
     // 0 with the seat's own cause (the server judges it a start,
     // counted), or repeats its last report inside the window; any other stage
     // goes whatever its cause, named on the report (the server judges a
-    // start-up stage's by it); true when it went
+    // start-up stage's by it), a world cause with its place (reportPlace);
+    // true when it went
     private reportStage(questId: number, stage: number, cause: Cause): boolean {
         if (!this.reports(questId)) {
             return false;
@@ -1571,6 +1572,11 @@ export class QuestStageService extends ClientListener {
         questActing.noteReport(questId, acting, acting !== undefined && this.isMe(acting));
         if (this.nameCause(message, cause) && stage === 0) {
             this.causeSent++;
+        }
+        // a world cause's place (sync/questActing reportPlace, ADR-063)
+        const cell = reportPlace(message.cause === CAUSE_WORLD, () => this.cellOfRef(cause.rootSelf), () => this.cellOfPlayer());
+        if (cell !== undefined) {
+            message.cell = cell;
         }
         this.send(message);
         logTrace(this, "this game set stage", stage, "of shared quest", questId.toString(16) + "; reported" + QuestStageService.forActing(acting));
@@ -1900,6 +1906,31 @@ export class QuestStageService extends ClientListener {
         const world = e.cause === "world" ? true : e.cause === "seat" ? false : undefined;
         const rootSelf = typeof e.rootSelf === "number" && Number.isInteger(e.rootSelf) ? e.rootSelf >>> 0 : 0;
         return { world, root: typeof e.root === "string" ? e.root : "", rootSelf };
+    }
+
+    // the cell a placed reference stands in on this game, its parent cell's
+    // form id; 0 for no reference (a scene, a quest), no cell or a failed read
+    private cellOfRef(refId: number): number {
+        if (refId === 0) {
+            return 0;
+        }
+        try {
+            const ref = this.sp.ObjectReference.from(this.sp.Game.getFormEx(refId));
+            const cell = ref ? ref.getParentCell() : null;
+            return cell ? cell.getFormID() >>> 0 : 0;
+        } catch (err) {
+            return 0;
+        }
+    }
+
+    // the cell this game's own player stands in; 0 for none or a failed read
+    private cellOfPlayer(): number {
+        try {
+            const cell = this.sp.Game.getPlayer()?.getParentCell();
+            return cell ? cell.getFormID() >>> 0 : 0;
+        } catch (err) {
+            return 0;
+        }
     }
 
     // the per-event trace, every event; the claimed words first, under

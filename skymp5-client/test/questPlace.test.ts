@@ -49,8 +49,11 @@ const anything: any = new Proxy(
   },
 );
 const cell = (id: number) => ({ getFormID: () => id });
-// this game's forms: the trigger placed in its cell, the scene placed nowhere
+// this game's forms: the trigger placed in its cell, the scene placed nowhere; a form whose read throws
 const forms: Record<number, { placedIn?: number }> = { [TRIGGER]: { placedIn: TRIGGER_CELL }, [SCENE]: {} };
+const BROKEN = 0xb64a0;
+// this game's player's cell as its read answers
+let playerCell: () => { getFormID: () => number } | null = () => cell(PLAYER_CELL);
 const platform = new Proxy(
   {
     printConsole: () => undefined,
@@ -59,8 +62,13 @@ const platform = new Proxy(
     storage: {},
     getActingPlayer: () => 0,
     Game: {
-      getFormEx: (id: number) => forms[id] ?? null,
-      getPlayer: () => ({ getParentCell: () => cell(PLAYER_CELL) }),
+      getFormEx: (id: number) => {
+        if (id === BROKEN) {
+          throw new Error("no form");
+        }
+        return forms[id] ?? null;
+      },
+      getPlayer: () => ({ getParentCell: () => playerCell() }),
     },
     ObjectReference: {
       from: (form: { placedIn?: number } | null) =>
@@ -119,4 +127,21 @@ test("a scene fragment's world-caused stage report names this game's player's ce
   assert.equal(sent[0].cell, PLAYER_CELL);
   assert.equal(sent[1].cause, 2);
   assert.equal("cell" in sent[1], false);
+});
+
+test("a world-caused report whose root names no self takes this game's player's cell; one whose reads fail still goes, with no place", () => {
+  const { sent, stage } = game();
+  stage(5, "world", 0);
+  playerCell = () => {
+    throw new Error("no 3D");
+  };
+  stage(10, "world", BROKEN);
+  playerCell = () => null;
+  stage(20, "world", SCENE);
+  playerCell = () => cell(PLAYER_CELL);
+  assert.equal(sent.length, 3);
+  assert.equal(sent[0].cell, PLAYER_CELL);
+  assert.equal(sent[1].cause, 1);
+  assert.equal("cell" in sent[1], false);
+  assert.equal("cell" in sent[2], false);
 });

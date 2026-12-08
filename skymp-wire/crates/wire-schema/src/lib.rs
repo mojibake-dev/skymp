@@ -403,8 +403,13 @@ use bounded::{String, Vec};
 /// launch's origin is in, so the server measures that origin only against a
 /// recorded place in the same frame (ADR-079). An 88 peer would misread every
 /// PlayerBowShot.
+/// 90: QuestStage's optional `cell`, the place of a seat's world-caused stage
+/// report, the cell its root ran in, so the server relays a stage that names
+/// no acting player with no acting player to the games that have that cell
+/// loaded when the reporter hosts it (ADR-063). An 89 peer would misread every
+/// QuestStage.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 89;
+pub const SCHEMA_VERSION: u16 = 90;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1745,6 +1750,8 @@ mod tests {
             // the cap
             cause: Some(u8::MAX),
             root: Some(core::iter::repeat_n('_', cap::QUEST_ROOT).collect::<alloc::string::String>().as_str().try_into().unwrap_or_default()),
+            // SCHEMA_VERSION 90: a world-caused stage's place
+            cell: Some(u32::MAX),
             ..Default::default()
         });
         if let Message::QuestStage(q) = &stage {
@@ -2067,7 +2074,7 @@ mod tests {
             Message::ScriptVariables(script_variables_at_their_caps()),
             // the fullest own head parts report
             Message::OwnHeadParts(own_head_parts_at_their_caps()),
-            Message::QuestStage(skymp::QuestStage { quest: u32::MAX, stage: u16::MAX, word: Some(u8::MAX), acting: Some(u32::MAX), served: Some(true), word_stages: Some(core::iter::repeat_n(u16::MAX, cap::WORD_STAGES).collect::<alloc::vec::Vec<u16>>().try_into().unwrap_or_default()), cause: Some(u8::MAX), root: Some("QF_dunEmbershardQST_000B6FEF.Fragment_16".try_into().unwrap_or_default()), ..Default::default() }),
+            Message::QuestStage(skymp::QuestStage { quest: u32::MAX, stage: u16::MAX, word: Some(u8::MAX), acting: Some(u32::MAX), served: Some(true), word_stages: Some(core::iter::repeat_n(u16::MAX, cap::WORD_STAGES).collect::<alloc::vec::Vec<u16>>().try_into().unwrap_or_default()), cause: Some(u8::MAX), root: Some("QF_dunEmbershardQST_000B6FEF.Fragment_16".try_into().unwrap_or_default()), cell: Some(u32::MAX), ..Default::default() }),
             // and its relay, the sequence carried (ADR-068)
             Message::SpSnippet(skymp::SpSnippet {
                 class: "ObjectReference".try_into().unwrap_or_default(),

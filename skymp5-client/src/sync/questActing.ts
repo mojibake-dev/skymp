@@ -89,6 +89,22 @@ export const sceneOwnHere = (seat: QuestSeat, seen: SceneSeen): boolean | undefi
 export const relayScope = (acting: number | undefined, me: boolean): "acting" | "none" | "relayed" =>
   acting === undefined ? "relayed" : me ? "none" : "acting";
 
-// the place a stage report names (QuestStage `cell`): none
-export const reportPlace = (_world: boolean, _selfCell: () => number, _playerCell: () => number): number | undefined =>
-  undefined;
+// the last form id a load order holds; 0xff000000 and up are forms made in
+// play, which no cell is
+const LAST_LOAD_ORDER_FORM = 0xfeffffff;
+
+// the place a stage report names (QuestStage `cell`, ADR-063): for a world
+// cause, the cell its root ran in on this game, the root frame's self's own
+// cell when that self is a placed reference, else (a scene's fragment, whose
+// self is the scene) this game's own player's cell; none for the seat's own
+// cause, nothing read, and none when neither read names a load-order form.
+// The server takes it from that cell's host alone (R1) and relays a stage
+// naming no acting player with no acting player to the games that have the
+// cell loaded, where the fragment's acts on the player run on each game's own
+export const reportPlace = (world: boolean, selfCell: () => number, playerCell: () => number): number | undefined => {
+  if (!world) {
+    return undefined;
+  }
+  const cell = selfCell() || playerCell();
+  return Number.isInteger(cell) && cell > 0 && cell <= LAST_LOAD_ORDER_FORM ? cell : undefined;
+};

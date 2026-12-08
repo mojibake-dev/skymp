@@ -1253,9 +1253,13 @@ fn check_player_globals(m: &skymp::PlayerGlobals) -> Result<(), Reject> {
 /// cap. Since SCHEMA_VERSION 42: a run word may name the stages
 /// whose fragments the engine runs with it (`wordStages`), on a word alone,
 /// never empty when present, each stage once; a client names none
-/// ([`validate`]: the record's flags are the server's to read). The mode's
-/// membership, the class and the records are the server's rules
-/// (wire-rules `quest_stages`, `quest_scope` and `quest_runs`).
+/// ([`validate`]: the record's flags are the server's to read). Since
+/// SCHEMA_VERSION 90 (ADR-063): a world-caused stage's place, `cell`, is a
+/// form of the load order (never 0 nor 0xff000000 and up), on a stage beside
+/// a world cause alone, never on a run word. The mode's
+/// membership, the class, the records and whether the reporter hosts the
+/// place are the server's rules (wire-rules `quest_stages`, `quest_scope` and
+/// `quest_runs`; the cell host table).
 fn check_quest_stage(m: &skymp::QuestStage) -> Result<(), Reject> {
     if m.mode > 1 {
         return Err(Reject::Range);
@@ -1306,6 +1310,14 @@ fn check_quest_stage(m: &skymp::QuestStage) -> Result<(), Reject> {
     }
     if let Some(root) = &m.root {
         if m.cause.is_none() || root.is_empty() || !root.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.') {
+            return Err(Reject::Range);
+        }
+    }
+    // SCHEMA_VERSION 90 (ADR-063): a world-caused stage's place is a cell of
+    // the load order, on a stage beside a world cause alone. Whether the
+    // reporter hosts it is the server's rule (R1)
+    if let Some(cell) = m.cell {
+        if cell == 0 || cell >= PLAYER_FORMS || m.cause != Some(skymp::QUEST_CAUSE_WORLD) || m.word.is_some() {
             return Err(Reject::Range);
         }
     }
@@ -7418,7 +7430,8 @@ mod quest_word_and_script_variable_tests {
     }
 
     // ADR-068 rung 5: a quest stage's word, acting, served and the
-    // word's engine stages as the generator drew them
+    // word's engine stages as the generator drew them, and since
+    // SCHEMA_VERSION 90 its cause's place (ADR-063)
     proptest! {
         // any word, stage, quest, acting player, replay flag and word stages:
         // a verdict, never a panic, and the verdict the rules give both ways
@@ -7434,6 +7447,8 @@ mod quest_word_and_script_variable_tests {
             // a script's name, empty, or with a character no name takes
             cause in proptest::option::of(prop_oneof![1u8..3, any::<u8>()]),
             root in proptest::option::of(prop_oneof![Just("QF_dunEmbershardQST_000B6FEF.Fragment_16".to_owned()), Just(String::new()), "[A-Za-z0-9_. :-]{1,24}"]),
+            // SCHEMA_VERSION 90: a place a load-order cell or not
+            cell in proptest::option::of(prop_oneof![Just(0u32), Just(0x133c8u32), Just(0xfeff_ffffu32), Just(0xff00_0000u32), any::<u32>()]),
             now in any::<u64>(),
         ) {
             let mut m = quest_word(quest, stage, word, acting, served);
@@ -7441,6 +7456,7 @@ mod quest_word_and_script_variable_tests {
                 q.word_stages = stages.clone().map(|s| s.try_into().unwrap_or_default());
                 q.cause = cause;
                 q.root = root.as_deref().map(|r| r.try_into().unwrap_or_default());
+                q.cell = cell;
             }
             let word_ok = word.is_none_or(|w| (w == 1 || w == 2) && stage == 0 && quest != 0);
             let acting_ok = acting.is_none_or(|a| a >= 0xff00_0000 && quest != 0);
@@ -7449,7 +7465,8 @@ mod quest_word_and_script_variable_tests {
             let stages_ok = stages.as_ref().is_none_or(|s| word.is_some() && !s.is_empty() && s.iter().enumerate().all(|(i, x)| !s.iter().take(i).any(|y| y == x)));
             let cause_ok = cause.is_none_or(|c| (c == 1 || c == 2) && quest != 0);
             let root_ok = root.as_ref().is_none_or(|r| cause.is_some() && !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.'));
-            let shape = if word_ok && acting_ok && list_ok && stages_ok && cause_ok && root_ok { Ok(()) } else { Err(Reject::Range) };
+            let cell_ok = cell.is_none_or(|c| c != 0 && c < 0xff00_0000 && cause == Some(1) && word.is_none());
+            let shape = if word_ok && acting_ok && list_ok && stages_ok && cause_ok && root_ok && cell_ok { Ok(()) } else { Err(Reject::Range) };
             prop_assert_eq!(validate_server(&m), shape);
             let mut g = ClientGuard::default();
             let client = if shape.is_ok() && served != Some(true) && stages.is_none() { Ok(()) } else { Err(Reject::Range) };

@@ -1301,6 +1301,17 @@ wire_struct! {
     /// or 2, a cause or a root with quest 0, a root without a cause, an
     /// empty root, a root outside `[A-Za-z0-9_.]`). A report received twice
     /// is judged twice and folds (the record's rule), so a resend is safe.
+    ///
+    /// Since SCHEMA_VERSION 90 (ADR-063) a seat's world-caused stage report
+    /// names its place, `cell`, the cell its root ran in. A world-caused
+    /// stage that names no acting player is no player's act: from the cell's
+    /// host the server relays it with no acting player to the games that
+    /// have the cell loaded, so its fragment's rows on the acting seat alone
+    /// run there as each player's own, and stamped with the reporter to every
+    /// other game. A place the reporter does not host is ignored, the stage
+    /// stamped as before (`E_QUEST_PLACE`, logged by name). Reason codes
+    /// besides: `E_VAL_RANGE` (a cell of 0 or of 0xff000000 and up, a cell
+    /// beside no world cause, a cell on a run word).
     pub struct QuestStage {
         /// `"t": 57`.
         #[serde(default)]
@@ -1363,6 +1374,18 @@ wire_struct! {
         /// player typed; absent when neither made the report. Logged, never
         /// judged (R2).
         pub root: Option<String<{ cap::QUEST_ROOT }>>,
+        /// Since SCHEMA_VERSION 90 (ADR-063): on a seat's
+        /// world-caused stage report alone (client to server, beside `cause`
+        /// [`QUEST_CAUSE_WORLD`], never on a run word), its place: the cell
+        /// its root ran in on the seat's game, a load-order form (1 to
+        /// 0xfeffffff), the root frame's self's own cell when that self is a
+        /// placed reference, else the seat's own player's cell. Absent from
+        /// an older client and from the server. The server takes it from
+        /// that cell's host alone (R1) and relays a stage that names no
+        /// acting player with no acting player to the games that have the
+        /// cell loaded, stamped with the reporter to the others; a place the
+        /// reporter does not host is ignored and logged (`E_QUEST_PLACE`).
+        pub cell: Option<u32>,
     }
 }
 

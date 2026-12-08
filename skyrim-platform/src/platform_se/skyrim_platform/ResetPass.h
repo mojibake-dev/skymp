@@ -74,6 +74,13 @@ inline bool RecordedKind(std::uint8_t a_baseFormType, bool a_carriedLight)
   }
 }
 
+// whether a reset reference's harvested look is put back onto its 3D after
+// the pass
+inline bool ReappliesLook(std::uint8_t a_baseFormType, bool a_has3d)
+{
+  return false;
+}
+
 // whether a reset event's reference is queued as its owner's Reset: this
 // game owns it for the record, and it is an actor, a scripted reference or
 // a recorded kind

@@ -546,3 +546,35 @@ TEST_CASE("A new host of a fired wall's cell hears the wall put back for a "
   p.DestroyActor(kHostActor);
   p.DestroyActor(kGuestActor);
 }
+
+TEST_CASE("A guest inside a wall's trigger who lacks its word, whose walk-up "
+          "the wall's own run spent going to done after another player's "
+          "learn, has the wall put back on the owner's copy at the owner's "
+          "record after the switch-off, its walk-out and walk-up raised",
+          "[WordWallOverride][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  // the host learned the word on its own copy; the trigger is still on and
+  // the record still shows the scripts as the last read had them
+  p.worldState.GetFormAt<MpActor>(kHostActor)
+    .RecordShoutEntry(MpActor::ShoutEntry::WordKnown,
+                      FormDesc::FromFormId(kWord, p.worldState.espmFiles));
+  RecordWall(p, "Listening");
+  // the guest walks up: the wall has not fired, its walk-up relayed as it is,
+  // and the listener spends it reading the host's learn
+  GuestEnters(p);
+  REQUIRE(SentAboutTheWall(p, 0) ==
+          std::vector<std::string>{ "enter ff000f7b" });
+  p.Messages().clear();
+  // the listener goes to done and switches its trigger off; the owner's
+  // record after the switch-off
+  auto& trigger = p.worldState.GetFormAt<MpObjectReference>(kTrigger);
+  trigger.SetRefState(true, false, trigger.GetRefStateSeq().value_or(0) + 1);
+  HostRecordsFired(p);
+  REQUIRE(SentAboutTheWall(p, 0) ==
+          std::vector<std::string>{ "override", "leave ff000f7b",
+                                    "enter ff000f7b" });
+  REQUIRE(SentAboutTheWall(p, 1).empty());
+  Leave(p);
+}

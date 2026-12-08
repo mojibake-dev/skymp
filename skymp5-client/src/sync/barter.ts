@@ -32,13 +32,6 @@ export const barterOpenMessages = (
   if (!fill.restocked || contents === undefined) {
     return [hold];
   }
-  // each base once, its count summed; a stack of none is no entry
-  const counts = new Map<number, number>();
-  for (const entry of contents) {
-    if (entry.count > 0) {
-      counts.set(entry.baseId, (counts.get(entry.baseId) ?? 0) + entry.count);
-    }
-  }
   const reset: ScriptCallMessage = {
     t: MsgType.ScriptCall,
     epoch: 0,
@@ -50,11 +43,35 @@ export const barterOpenMessages = (
     caller: "BarterRestock",
     handler: "Reset",
     latent: false,
-    landed: [],
+    landed: foldContents(contents),
   };
-  counts.forEach((count, item) => reset.landed!.push({ item, count }));
   return [hold, reset];
 };
+
+// a container's contents as a reset's `landed`: each base once, its count
+// summed; a stack of none is no entry
+export const foldContents = (contents: { baseId: number; count: number }[]): { item: number; count: number }[] => {
+  const counts = new Map<number, number>();
+  for (const entry of contents) {
+    if (entry.count > 0) {
+      counts.set(entry.baseId, (counts.get(entry.baseId) ?? 0) + entry.count);
+    }
+  }
+  const landed: { item: number; count: number }[] = [];
+  counts.forEach((count, item) => landed.push({ item, count }));
+  return landed;
+};
+
+// A reset row on a container (ObjectReference.Reset; ADR-063): the server
+// never rolls a container's contents, so the owner's report carries what its
+// engine's reset left in it, read a tick after the reset. True for a Reset on
+// a reference whose base is a container
+export const isContainerReset = (message: { cls: string; fn: string }, baseType: number | undefined): boolean =>
+  message.cls.toLowerCase() === "objectreference" && message.fn.toLowerCase() === "reset" && baseType === CONTAINER_FORM_TYPE;
+
+// FormType::Container (CommonLibSSE-NG include/RE/F/FormTypes.h:168, 0x1C), the
+// form type Form.getType answers for a container base
+export const CONTAINER_FORM_TYPE = 28;
 
 // the server's recorded restock day of a merchant's container, from its
 // create word or its property, handed to the platform, which lays it as the

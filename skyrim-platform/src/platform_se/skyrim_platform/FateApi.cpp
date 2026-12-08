@@ -687,11 +687,24 @@ void RerollOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
   // facegen node present after a respawn's and a login's re-roll). No
   // DoReset3D: on a model-less actor it only parked flags the reload
   // consumed (an invisible copy was the drop with no reload).
+  // A Load3D alone leaves the actor out of its cell's Havok world: no
+  // character controller and the loaded data's attach flag clear, since
+  // 37323's Set3D(nullptr) ran DetachHavok on the old 3D. The engine's own
+  // load follows Load3D with InitHavok (A/Actor.h:311, slot 0x66 of
+  // T/TESObjectREFR.h:298), which binds the controller to the new 3D and adds
+  // its bodies to the cell's world; called here the same way, on this thread,
+  // so a reloaded copy whose AI never runs takes projectiles and contacts
+  // again. It starts no AI and evaluates no package.
   bool reloaded = false;
+  bool havok = false;
   bool updated = false;
   if (had3D && !actor->Is3DLoaded()) {
     actor->Load3D(false);
     reloaded = true;
+    if (actor->Is3DLoaded()) {
+      actor->InitHavok();
+      havok = true;
+    }
   }
   RedressOnGameThread(refrId, fate);
   if (had3D && actor->Is3DLoaded()) {
@@ -706,10 +719,11 @@ void RerollOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
   logger::info("[verb:npc-fate] rerolled {:x} through the engine from pick "
                "{:x} toward the fate's {:x} (3D loaded {} before, {} after; "
                "armed {} time(s) by 37323's own init, the inventory reset {}, "
-               "the model reloaded {}, the record dressed on it, the skin, "
-               "head and face passes run {}) on {}",
+               "the model reloaded {}, its Havok attached {}, the record "
+               "dressed on it, the skin, head and face passes run {}) on {}",
                refrId, pickedId, fate.baseId, had3D, actor->Is3DLoaded(),
-               armedBy37323, reset, reloaded, updated, FateThreadNote());
+               armedBy37323, reset, reloaded, havok, updated,
+               FateThreadNote());
 }
 
 void RerollTask(uint32_t refrId, uint32_t tick);

@@ -4,6 +4,7 @@ import { isHandCastEvent } from "../services/services/actionSyncService";
 // @ts-expect-error (TODO: Remove in 2.10.0)
 import { applyAnimationVariablesToActor, armActorFate, castReady, performAction, performActionResult, setActivateTextHidden, setActorAimHeading, setActorAimPitch } from "skyrimPlatform";
 import { figureAimOffset } from "../sync/figureAim";
+import { serverRefChanges } from "../sync/serverRefs";
 import { Appearance, applyAppearance } from "../sync/appearance";
 import { applyRaceOverlay, parseRaceOverlay } from "../sync/raceOverlay";
 import { RaceOverlay } from "../services/messages/raceOverlay";
@@ -219,7 +220,7 @@ export class FormView {
         );
         this.lastWorldOrCell = model.movement.worldOrCell;
         this.destroy();
-        this.refrId = 0;
+        this.setLocalRefr(0);
         this.appearanceBasedBaseId = 0;
         return;
       }
@@ -268,7 +269,7 @@ export class FormView {
           return;
         }
         this.destroy();
-        this.refrId = 0;
+        this.setLocalRefr(0);
         return;
       }
     }
@@ -315,7 +316,7 @@ export class FormView {
     if (refId) {
       if (this.refrId !== refId) {
         this.destroy();
-        this.refrId = model.refrId as number;
+        this.setLocalRefr(model.refrId as number);
         this.ready = true;
         const refr = ObjectReference.from(Game.getFormEx(this.refrId));
         if (refr) {
@@ -356,7 +357,7 @@ export class FormView {
       // (worldCleanerService.ts:72-83)
       if (this.refrId !== ownLocal) {
         this.destroy();
-        this.refrId = ownLocal;
+        this.setLocalRefr(ownLocal);
         this.ready = true;
         this.ownLocalBound = true;
         SpApiInteractor.getControllerInstance().lookupListener(WorldCleanerService).modWcProtection(ownLocal, 1);
@@ -536,7 +537,7 @@ export class FormView {
           refr?.setDisplayName("" + model.appearance.name, true);
         }
       }
-      this.refrId = (refr as ObjectReference).getFormID();
+      this.setLocalRefr((refr as ObjectReference).getFormID());
       if (model.summonEffect && !this.arrivalArmed) {
         this.arrivalArmed = true;
         this.arrival = { effect: model.summonEffect, until: Date.now() + FormView.arrivalWaitMs };
@@ -577,6 +578,9 @@ export class FormView {
     // every spawn still running for the reference let go here is superseded
     this.spawnGeneration++;
     const refrId = this.refrId;
+    // the reference let go is no longer a server's reference here, whatever
+    // this view takes next (serverRefs.ts)
+    FormView.markServerRefs(refrId, 0);
     // whether the reference this
     // view lets go is a bound summon, the engine's own, which the destroy
     // releases the protection of but never deletes or disables (the summon
@@ -1423,7 +1427,7 @@ export class FormView {
               }
               this.lastWorldOrCell = model.movement.worldOrCell;
               this.destroy();
-              this.refrId = 0;
+              this.setLocalRefr(0);
               this.appearanceBasedBaseId = 0;
               return;
             } else {
@@ -1848,6 +1852,20 @@ export class FormView {
   private getDefaultAnimState() {
     return { lastNumChanges: 0, useAnimOverrides: true };
   };
+
+  // the view's local reference, its change mirrored to the native SendEvent
+  // gate's server references (serverRefs.ts): the reference it takes is the
+  // server's, the one it let go no longer
+  private setLocalRefr(next: number): void {
+    FormView.markServerRefs(this.refrId, next);
+    this.refrId = next;
+  }
+
+  private static markServerRefs(prev: number, next: number): void {
+    for (const [id, known] of serverRefChanges(prev, next)) {
+      sp.setServerReference(id, known);
+    }
+  }
 
   getLocalRefrId(): number {
     return this.refrId;

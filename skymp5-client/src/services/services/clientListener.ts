@@ -361,6 +361,10 @@ declare module "skyrimPlatform" {
     // mark that the engine's action entry is open on an actor right now
     function setHosted(actorFormId: number, hosted: boolean): boolean;
     function isHosted(actorFormId: number): boolean;
+    // ADR-063: the native SendEvent gate's server references (serverRefs.ts):
+    // a runtime reference a view holds is the server's; one this game's
+    // engine placed and no view holds passes the gate here
+    function setServerReference(localFormId: number, known: boolean): boolean;
     function isPerformingAction(actorFormId: number): boolean;
     // ADR-068 rung 5 (the acting scope): the player a relayed
     // quest request runs for on this seat, a native table written with no game

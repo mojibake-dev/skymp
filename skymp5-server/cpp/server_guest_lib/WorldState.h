@@ -561,8 +561,6 @@ public:
   // propsPersist) restores both. Set by PartOne::SetPropsPersist.
   bool propsPersist = true;
 
-  bool disableVanillaScriptsInExterior = true;
-
   ConditionsEvaluatorSettings conditionsEvaluatorSettings;
   ConditionFunctionMap conditionFunctionMap;
   std::vector<GameModeEvent*> currentGameModeEventsStack;

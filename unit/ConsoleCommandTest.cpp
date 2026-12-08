@@ -826,6 +826,106 @@ TEST_CASE("A teleport the server makes is not undone by the reports sent "
   DoDisconnect(p, 0);
 }
 
+// arrivals through a load door (ADR-079
+// decision 7): a player's load door is the server's teleport, so the
+// movement reports its game sent from the door's side before the load are
+// dropped, nothing sent back, and the record stays at the landing, where the
+// other player's game keeps its figure; the report from the landing is the
+// arrival and passes. The door is Whiterun's gate WRDoorMainGate01 0x1b1f3
+// into Tamriel (PartOne_ActivateTest, "Activate WRDoorMainGate01 in
+// Whiterun")
+TEST_CASE("A player's load door is not undone by the movement reports its "
+          "game sent before it",
+          "[PartOne][espm]")
+{
+  constexpr uint32_t kGate = 0x1b1f3;
+  constexpr uint32_t kWhiterun = 0x1a26f;
+  constexpr uint32_t kTamriel = 0x3c;
+  constexpr uint32_t kCrosser = 0xff000000;
+  constexpr uint32_t kWatcher = 0xff000001;
+  // the gate's side in Whiterun and its landing in Tamriel
+  const NiPoint3 kAtGate{ 19367.3379f, -7433.0698f, -3547.4492f };
+  const NiPoint3 kLanding{ 19243.53515625f, -7427.3427734375f,
+                           -3595.4052734375f };
+  PartOne& p = GetPartOne();
+  const auto& files = p.worldState.espmFiles;
+
+  DoConnect(p, 0);
+  p.CreateActor(kCrosser, kAtGate, 0, kWhiterun);
+  p.SetUserActor(0, kCrosser);
+  auto& crosser = p.worldState.GetFormAt<MpActor>(kCrosser);
+  crosser.SetPos(crosser.GetPos());
+  // the other player, waiting at the landing
+  DoConnect(p, 1);
+  p.CreateActor(kWatcher, kLanding + NiPoint3{ 200.f, 0.f, 0.f }, 0, kTamriel);
+  p.SetUserActor(1, kWatcher);
+  auto& watcher = p.worldState.GetFormAt<MpActor>(kWatcher);
+  watcher.SetPos(watcher.GetPos());
+  REQUIRE(crosser.GetListeners().count(&watcher) == 0);
+
+  // the messages of type `t` user `user` received since the last clear
+  const auto sent = [&](Networking::UserId user, MsgType t) {
+    std::vector<nlohmann::json> out;
+    for (auto& m : p.Messages()) {
+      if (m.userId == user && m.j.value("t", -1) == static_cast<int>(t)) {
+        out.push_back(m.j);
+      }
+    }
+    return out;
+  };
+
+  // the first report, where the player stands at the gate
+  Report(p, crosser, kWhiterun, kAtGate);
+  REQUIRE(crosser.GetCellOrWorld().ToFormId(files) == kWhiterun);
+
+  // it takes the gate: its game is sent the landing once, and the other
+  // player's game sees it there
+  p.Messages().clear();
+  DoMessage(p, 0,
+            nlohmann::json{ { "t", MsgType::Activate },
+                            { "data",
+                              { { "caster", 0x14 },
+                                { "target", kGate },
+                                { "isSecondActivation", false } } } });
+  REQUIRE(crosser.GetCellOrWorld().ToFormId(files) == kTamriel);
+  REQUIRE((crosser.GetPos() - kLanding).Length() < 1.f);
+  const auto landings = sent(0, MsgType::Teleport);
+  REQUIRE(landings.size() == 1);
+  REQUIRE(landings[0]["worldOrCell"] == kTamriel);
+  REQUIRE(crosser.GetListeners().count(&watcher) == 1);
+
+  // two reports its game sent from the gate's side before the load: the
+  // record stays at the landing, the player is not sent back, and the other
+  // player's game keeps the figure
+  p.Messages().clear();
+  Report(p, crosser, kWhiterun, kAtGate);
+  REQUIRE(crosser.GetCellOrWorld().ToFormId(files) == kTamriel);
+  REQUIRE((crosser.GetPos() - kLanding).Length() < 1.f);
+  Report(p, crosser, kWhiterun, kAtGate + NiPoint3{ 10.f, 0.f, 0.f });
+  REQUIRE(crosser.GetCellOrWorld().ToFormId(files) == kTamriel);
+  REQUIRE((crosser.GetPos() - kLanding).Length() < 1.f);
+  REQUIRE(sent(0, MsgType::Teleport2).empty());
+  REQUIRE(crosser.GetListeners().count(&watcher) == 1);
+  for (const auto& j : sent(1, MsgType::DestroyActor)) {
+    REQUIRE(j["idx"] != crosser.GetIdx());
+  }
+
+  // the arrival, and moves from there as ever
+  const NiPoint3 arrived = kLanding + NiPoint3{ 5.f, 0.f, 0.f };
+  Report(p, crosser, kTamriel, arrived);
+  REQUIRE(crosser.GetCellOrWorld().ToFormId(files) == kTamriel);
+  REQUIRE(crosser.GetPos() == arrived);
+  const NiPoint3 walked = kLanding + NiPoint3{ 50.f, 0.f, 0.f };
+  Report(p, crosser, kTamriel, walked);
+  REQUIRE(crosser.GetPos() == walked);
+  REQUIRE(sent(0, MsgType::Teleport2).empty());
+
+  p.DestroyActor(kWatcher);
+  p.DestroyActor(kCrosser);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 0);
+}
+
 // AddSpell is an admin's, the spell in the
 // target's learned spells on the server and the target's game told; Firebolt
 // (Skyrim.esm 0x12FD0) is no new character's

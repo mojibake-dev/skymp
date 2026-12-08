@@ -2059,6 +2059,50 @@ mod tests {
         assert_eq!(seen, 27);
     }
 
+    // Intuitive Dragon Ride Control's natives (its _ts_DR_RideControlScript
+    // .psc): its settings, key mapping and display (the script's MCM
+    // interface, initialization and display sections) are the player's own
+    // configuration on this game, Local; a ride command drives the dragon its
+    // player rides, the rider's own ride (ADR-073 decision 6: a mount is its
+    // rider's), so the reference a landing, a take-off, a hover or a stopped
+    // fast travel takes is its destination, not its subject; a combat target
+    // cleared is the dragon's own state, its owner asked
+    #[test]
+    fn dragon_ride_controls_are_the_riders() {
+        use natives::Kind as K;
+        let g = generated();
+        let settings = [
+            "InitializeData_SKSE", "SetINIVars_SKSE", "SetKeyMapping_SKSE", "UpdateDisplay_SKSE", "SetInitialAutoCombatMode_SKSE",
+            "SetDisplayFlyingMode_SKSE", "SetDragonSpeeds_SKSE", "SetTargetReticleMode_SKSE", "SetReticleLockAnimationStyle_SKSE",
+            "SetTDMLock_SKSE", "SetPrimaryTargetMode_SKSE", "SetMaxTargetDistance_SKSE", "SetDistanceMultiplierSmall_SKSE",
+            "SetDistanceMultiplierLarge_SKSE", "SetDistanceMultiplierExtraLarge_SKSE", "SetMaxTargetScanAngle_SKSE",
+            "SetCameraLockInitiallyEnabled_SKSE", "SetIgnoredCameraPitch_SKSE", "SetBreathShoutList_SKSE", "SetBallShoutList_SKSE",
+            "SetDisplayMessages_SKSE",
+        ];
+        let destinations = ["DragonLandPlayerRiding_SKSE", "DragonTakeOffPlayerRiding_SKSE", "DragonHoverPlayerRiding_SKSE", "TriggerLand_SKSE", "StopFastTravel_SKSE"];
+        let mut seen = 0;
+        for r in g.rows.iter().filter(|r| r.cls.starts_with("_ts_DR_")) {
+            seen += 1;
+            let class = r.entry.map(|e| e.class);
+            let cells = (r.cells.kind, r.cells.subject, r.cells.owner, r.cells.relay);
+            if settings.contains(&r.func) {
+                assert!(r.cells.kind == K::Local && matches!(class, Some(Class::Decided { .. })), "{}: {cells:?}", r.func);
+            } else if destinations.contains(&r.func) {
+                assert_eq!(cells, (K::State, Subject::Nothing, Owner::Player, Relay::Never), "{}", r.func);
+                assert!(matches!(class, Some(Class::Decided { cites }) if cites.contains("ADR-073 decision 6")), "{}", r.func);
+            } else if r.func == "ClearCombatTargets" {
+                assert_eq!((r.derived.rule, cells.0, cells.1, cells.2, class), (Rule::Owned, K::State, Subject::Arg0, Owner::Asked, None));
+            } else if r.derived.rule == Rule::OwnGame {
+                // the other ride commands: the rider's own ride, as the rules read them
+                assert_eq!((cells, class), ((K::State, Subject::Nothing, Owner::Player, Relay::Never), None), "{}", r.func);
+            } else {
+                assert!(matches!(r.derived.rule, Rule::Read | Rule::Vm) && r.cells.kind == K::Local && class.is_none(), "{}", r.func);
+            }
+        }
+        // _ts_DR_RideControlScript 47 and _ts_DR_PlayerAliasScript 1
+        assert_eq!(seen, 48);
+    }
+
     #[test]
     fn four_twins_and_no_latent_row_relayed_as_itself() {
         let d = dump();

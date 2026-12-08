@@ -249,7 +249,7 @@ mod tests {
             Message::Arrest(skymp::Arrest::default()),
             Message::CrimeGold(skymp::CrimeGold::default()),
             Message::JailTerm(skymp::JailTerm::default()),
-            Message::ScriptStateOverride(skymp::ScriptStateOverride::default()),
+            Message::ReservedScriptStateOverride { refr_id: 0 },
             Message::JailEscape(skymp::JailEscape::default()),
         ];
         let mut ids = Vec::new();

@@ -78,7 +78,7 @@ macro_rules! skymp_family {
             72 ChangeForm, 73 ChangeFormAck, 74 ChangeFormApply, 75 ScriptCall,
             76 ScriptState, 77 ScriptStateApply, 78 DestructionStage, 79 AliasFill,
             80 WorldGlobal, 81 ScriptVariables, 82 OwnHeadParts, 83 Summon,
-            84 CraftReport, 85 PushActor, 86 Arrest, 87 CrimeGold, 88 JailTerm, 89 ScriptStateOverride, 90 JailEscape
+            84 CraftReport, 85 PushActor, 86 Arrest, 87 CrimeGold, 88 JailTerm, 90 JailEscape
         }
     };
 }
@@ -363,9 +363,10 @@ mod tests {
             assert_eq!(again, want, "{}", path.display());
             n += 1;
         }
-        // every MsgType the schema names (WordWall's 69 retired at 87)
+        // every MsgType the schema names (WordWall's 69 retired at 87,
+        // ScriptStateOverride's 89 at 93)
         let named = (1..=u8::MAX).filter(|t| wire_schema::name_of_msg_type(*t).is_some()).count();
-        assert_eq!(named, 89);
+        assert_eq!(named, 88);
         assert!(n >= named, "{n} fixtures");
         assert_eq!(types.len(), named, "every SkyMP type has fixtures");
     }

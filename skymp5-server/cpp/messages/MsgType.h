@@ -159,10 +159,10 @@ enum class MsgType : uint8_t
   JailTerm = 88,        // a player's jail term as the server's record holds
                         // it, told to that player's own game, its end on the
                         // shared clock
-  ScriptStateOverride = 89, // the state of a world object's scripts a
-                            // player's own record decides, put back by name
-                            // on its owner's copy
-  JailEscape = 90,          // the escape a prisoner's own game ran, which
-                            // ends that hold's term on the record
+  // 89: ScriptStateOverride, retired at the wire's SCHEMA_VERSION 93 (a
+  // world object's one-time work is the player's whose visit taught it,
+  // ADR-097)
+  JailEscape = 90, // the escape a prisoner's own game ran, which
+                   // ends that hold's term on the record
   Max
 };

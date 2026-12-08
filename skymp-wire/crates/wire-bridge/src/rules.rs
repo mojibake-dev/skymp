@@ -675,8 +675,8 @@ mod ffi {
     /// (wire-rules reset's `Held`): a container and its kind (a merchant's,
     /// with its recorded restock day, or an ordinary one), a dead actor's
     /// body (`dead`, and what keeps it down: a player's, a unique base,
-    /// placed dead, a summon), a harvested flora or a taken item, a script
-    /// record.
+    /// placed dead, a summon), a harvested flora or a taken item, a placed
+    /// leveled item's recorded roll, a script record.
     #[derive(Debug, Clone, Copy, PartialEq, Default)]
     struct ResetHeld {
         /// A container (CONT).
@@ -699,6 +699,8 @@ mod ffi {
         summon: bool,
         /// A harvested flora or a taken item.
         harvested: bool,
+        /// A placed leveled item whose roll the server keeps (ADR-049).
+        leveled_pick: bool,
         /// A script record.
         scripted: bool,
     }
@@ -730,6 +732,8 @@ mod ffi {
         stand: bool,
         /// The harvest or the take undone.
         regrow: bool,
+        /// The placed leveled item rolled again at its recorded level.
+        reroll: bool,
         /// The script record dropped.
         forget: bool,
         /// Reset at this grant already: the record stands.
@@ -5312,7 +5316,7 @@ fn reference_reset(held: &ResetHeld, report: &ResetReport) -> ResetVerdict {
         (true, true) => reset::Container::Merchant { restocked_on: held.restocked.then_some(held.restocked_on) },
     };
     let judged = reset::judge(
-        reset::Held { container, body, harvested: held.harvested, scripted: held.scripted },
+        reset::Held { container, body, harvested: held.harvested, leveled_pick: held.leveled_pick, scripted: held.scripted },
         reset::Report { landed: report.landed, reset_at: report.reset_at, epoch: report.epoch, days_passed: report.days_passed },
     );
     let contents = match judged.contents {
@@ -5326,6 +5330,7 @@ fn reference_reset(held: &ResetHeld, report: &ResetReport) -> ResetVerdict {
         contents,
         stand: judged.stand,
         regrow: judged.regrow,
+        reroll: judged.reroll,
         forget: judged.forget,
         grant_done: judged.grant_done,
         stamp_epoch: judged.stamp_epoch,
@@ -8742,7 +8747,7 @@ mod tests {
     fn the_bridge_judges_an_owners_reset_of_a_reference() {
         // grant 3, day 4 of the shared clock
         let report = |landed: bool, reset_at: u32| ResetReport { landed, reset_at, epoch: 3, days_passed: 4.5 };
-        let verdict = |contents: u8| ResetVerdict { contents, stand: false, regrow: false, forget: false, grant_done: false, stamp_epoch: false, day: 4, stamp_day: false };
+        let verdict = |contents: u8| ResetVerdict { contents, stand: false, regrow: false, reroll: false, forget: false, grant_done: false, stamp_epoch: false, day: 4, stamp_day: false };
         // an ordinary container (the bandit chest): never rolled, its
         // reported contents its record once per grant
         let chest = ResetHeld { container: true, ..ResetHeld::default() };
@@ -8760,7 +8765,11 @@ mod tests {
         assert!(reference_reset(&body, &report(false, 0)).stand);
         assert!(!reference_reset(&ResetHeld { unique: true, ..body }, &report(false, 0)).stand);
         let both = reference_reset(&ResetHeld { harvested: true, scripted: true, ..ResetHeld::default() }, &report(false, 0));
-        assert!(both.regrow && both.forget && both.stamp_epoch && !both.stand);
+        assert!(both.regrow && both.forget && both.stamp_epoch && !both.stand && !both.reroll);
+        // a placed leveled item's roll: rolled again once per grant
+        let helmet = ResetHeld { leveled_pick: true, ..ResetHeld::default() };
+        assert_eq!(reference_reset(&helmet, &report(false, 0)), ResetVerdict { reroll: true, stamp_epoch: true, ..verdict(0) });
+        assert_eq!(reference_reset(&helmet, &report(false, 3)), ResetVerdict { grant_done: true, ..verdict(0) });
     }
 
     #[test]

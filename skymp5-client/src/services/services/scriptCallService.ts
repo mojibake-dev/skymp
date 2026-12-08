@@ -12,7 +12,7 @@ import { HostService } from "./hostService";
 import { ObjectAnimationService } from "./objectAnimationService";
 import { OwnLookService } from "./ownLookService";
 import { PropService } from "./propService";
-import { holdPcInventoryBase } from "./remoteServer";
+import { RemoteServer, holdPcInventoryBase } from "./remoteServer";
 import { ScriptStateService } from "./scriptStateService";
 import { TrapResultService } from "./trapResultService";
 import { noteSpellAddedSinceLogin } from "../../sync/spell";
@@ -22,6 +22,7 @@ import { getInventory } from "../../sync/inventory";
 import { aiVariableSlot } from "../../sync/aiVariables";
 import { worldFormSlot } from "../../sync/worldForms";
 import { destructionSlot, queuesWrite } from "../../sync/destructionRecord";
+import { isTeachingNative, teachingCall } from "../../sync/oneTime";
 
 // ADR-068 (rung 2, the one seam): the platform's one hook on the
 // VM's native dispatch (NativeFunctionBase::Call, a replacement keyed by
@@ -148,6 +149,16 @@ export class ScriptCallService extends ClientListener {
     private onCalls(e: ScriptCallsEvent) {
         const scripts = this.controller.lookupListener(ScriptStateService);
         for (const call of e.calls) {
+            // ADR-097 decision 2: a call that taught its player something it
+            // keeps marks that player's visit at the calling object (JS state
+            // alone)
+            if (isTeachingNative(call.cls, call.fn)) {
+                const remote = this.controller.lookupListener(RemoteServer);
+                const taught = teachingCall(call, remote ? remote.getMyRemoteRefrId() % 0x100000000 : 0);
+                if (taught) {
+                    scripts.noteTeach(taught.object, taught.player);
+                }
+            }
             // ADR-068 rung 3 (the script record): every call in the batch makes
             // its self and its caller's self due for a record read
             // (ScriptStateService, JS state alone); a "touch" is an owned

@@ -14,6 +14,9 @@ import { ObjectAnimationService } from "./objectAnimationService";
 import { SpSnippetService } from "./spSnippetService";
 import { graphRestore } from "../../sync/graphRestore";
 import { overrideByName } from "../../sync/scriptOverride";
+import { ObjectRead, OneTimeBook, StackStart, Step, setImage } from "../../sync/oneTime";
+import { presserRule } from "../../sync/trapGrace";
+import { RemoteServer } from "./remoteServer";
 
 // ADR-068 decision 5 and amendment A (the
 // script record): a
@@ -180,6 +183,14 @@ const VIEW_RETRY_MS = 1000;
 const VIEW_TRIES = 3;
 // a per-reference line at most this often
 const LINE_EVERY_MS = 10_000;
+// ADR-097 decision 2: a raised walk-out's stack has ended once a quiet read
+// comes at least this many updates after it (UNMEASURED: SendTriggerEvent
+// queues the event, which the VM runs on its next update; a listener's leave
+// calls no latent native unless its "done" state's Disable)
+const WALK_OUT_UPDATES = 2;
+// the owner's budget for a visit's pre-image, its JSON's length beside the
+// record (wire-schema's ScriptState row holds the record and 48 KiB more)
+const PRE_IMAGE_BUDGET = 48 * 1024;
 // the references whose pending mark this plugin set, kept over a plugin
 // reload (sp.storage survives one, ADR-041) so a reloaded client lifts them
 // instead of leaving their load events held for the session
@@ -234,6 +245,24 @@ type HeldOverride = {
     nextTryAt: number;
     busy: string;       // the last busy read's text, or the last refusal's, for the give-up line
     waiting: Array<() => void>;
+};
+
+// ADR-097 decision 2: a player's stack held until its apply lands (a relayed
+// walk-up, walk-out or press, or this game's own player's walk-up or
+// walk-out the gate held), its steps once a quiet read planned them
+type OneTimeApply = {
+    object: number;
+    player: number;
+    start: StackStart;
+    release: () => void;
+    raiseWalkOut: (() => void) | undefined;
+    receivedAt: number;
+    nextTryAt: number;
+    steps: Step[] | undefined;
+    at: number;          // the next step
+    read: ObjectRead | undefined;  // the copy as the last quiet read had it
+    raisedUpdates: number;  // updates since the raised walk-out, the wait's floor
+    busy: string;
 };
 
 type ReadAnswer =
@@ -539,6 +568,12 @@ export class ScriptStateService extends ClientListener {
         this.setTouches(this.enabled);
         this.controller.emitter.on("scriptStateApplyMessage", (e) => this.onRecord(e));
         this.controller.emitter.on("scriptStateOverrideMessage", (e) => this.onOverride(e));
+        // ADR-097 decision 2: this game's own player's walk-up and walk-out, as
+        // the engine raises them (the platform's sinks of the same
+        // TESTriggerEnterEvent and TESTriggerLeaveEvent the VM sends the script
+        // events from), each kept for the next update
+        this.controller.on("triggerEnter", (e) => this.onOwnTrigger(e.cause, e.target, true));
+        this.controller.on("triggerLeave", (e) => this.onOwnTrigger(e.cause, e.target, false));
         this.controller.emitter.on("connectionAccepted", () => this.onConnectionAccepted());
         this.controller.emitter.on("createActorMessage", (e) => this.onOwnActor(e));
         this.controller.on("update", () => this.onUpdate());
@@ -775,6 +810,278 @@ export class ScriptStateService extends ClientListener {
         }
     }
 
+    // ADR-097 decision 2, RelayedActivationService's and this service's own:
+    // a player's stack on a world object this game runs, held until the
+    // apply of that player's image lands. `player` is the player's server id;
+    // `release` lets the stack through (the relayed entry or press played,
+    // this game's own player's held event sent again); `raiseWalkOut` raises
+    // that player's walk-out on this copy, for a walk-up at an object with
+    // trigger events. The apply waits for the object's cell's grant pass and
+    // for a quiet read; an object that needs none (no record, no visit of it
+    // taught) is let through at once, its visit's pre-image the read now or,
+    // the object busy, the next quiet one
+    beforeStack(localId: number, player: number, start: StackStart, release: () => void, raiseWalkOut?: () => void): void {
+        if (!this.enabled || this.serializeMissing || this.applyMissing || localId === 0 || localId > LAST_GAME_FILE_ID) {
+            release();
+            return;
+        }
+        const queue = this.applies.get(localId) ?? [];
+        queue.push({ object: localId, player: player >>> 0, start, release, raiseWalkOut, receivedAt: Date.now(), nextTryAt: 0, steps: undefined, at: 0, read: undefined, raisedUpdates: 0, busy: "" });
+        this.applies.set(localId, queue);
+    }
+
+    // ScriptCallService's: a call of the seam's batch that taught `player`
+    // something it keeps, its calling object `object` (JS state alone)
+    noteTeach(object: number, player: number): void {
+        if (!this.enabled) {
+            return;
+        }
+        if (this.oneTime.teach(object, player >>> 0)) {
+            this.markHold(object);
+            if (this.say(object, "taught", Date.now())) {
+                logLab("verb:one-time", `${(player >>> 0).toString(16)}'s visit at ${object.toString(16)} taught: its read at the visit's end names it`);
+            }
+        } else if (this.say(object, "taught-none", Date.now())) {
+            logLab("verb:one-time", `${(player >>> 0).toString(16)} taught at ${object.toString(16)} with no visit of it open here: nothing marked`);
+        }
+    }
+
+    // the engine's own trigger event of this game's own player, kept for the
+    // next update (the sink's task: no game call in its handler)
+    private onOwnTrigger(cause: ObjectReference | null | undefined, target: ObjectReference | null | undefined, enter: boolean): void {
+        if (!this.enabled || !cause || !target || cause.getFormID() !== PLAYER_ID) {
+            return;
+        }
+        const object = target.getFormID();
+        if (object === 0 || object > LAST_GAME_FILE_ID || this.ownTriggers.length >= KNOWN_MAX) {
+            return;
+        }
+        this.ownTriggers.push({ object, enter });
+    }
+
+    // this game's own player's walk-ups and walk-outs at triggers in cells it
+    // hosts: at a trigger the gate holds (marked, the presser rule on, the
+    // platform's switch there) the held event waits for its apply and is
+    // sent again through SendTriggerEvent; elsewhere it ran as the engine's
+    // own, and its visit opens (its pre-image the next quiet read) or ends
+    private takeOwnTriggers(now: number): void {
+        const own = this.controller.lookupListener(RemoteServer).getMyRemoteRefrId() % 0x100000000;
+        const taken = this.ownTriggers;
+        this.ownTriggers = [];
+        if (own <= 0) {
+            return;
+        }
+        for (const t of taken) {
+            const refr = this.sp.ObjectReference.from(this.sp.Game.getFormEx(t.object));
+            if (!refr || this.controller.lookupListener(HostService).epochForActor(refr) === 0) {
+                continue;
+            }
+            const start: StackStart = t.enter ? "walk-up" : "walk-out";
+            const held = this.oneTime.marked(t.object) && presserRule() && !this.holdMissing;
+            if (!held) {
+                this.oneTime.released(t.object, own, start, undefined, now);
+                this.noteDue(t.object, false, 0);
+                continue;
+            }
+            const send = (event: string) => () => {
+                const trigger = this.sp.ObjectReference.from(this.sp.Game.getFormEx(t.object));
+                const player = this.sp.Game.getPlayer();
+                if (!trigger || !player) {
+                    return;
+                }
+                try {
+                    this.sp.callNative("TESModPlatform", "SendTriggerEvent", undefined, trigger, event, player);
+                } catch (e) {
+                    logError(this, `one-time ${t.object.toString(16)}: SendTriggerEvent threw (${String(e).slice(0, 60)}); this game's own player's held ${event} is lost`);
+                }
+            };
+            this.beforeStack(t.object, own, start, send(t.enter ? "OnTriggerEnter" : "OnTriggerLeave"), send("OnTriggerLeave"));
+        }
+    }
+
+    // the platform's gate holds this game's own player's events at the object
+    // (setOneTimeHold); an older platform without the switch holds none, said
+    // once, and its own player's events run as the engine's own
+    private markHold(object: number): void {
+        if (this.holdMissing) {
+            return;
+        }
+        try {
+            if (this.sp.setOneTimeHold(object, true) === false) {
+                logError(this, `one-time ${object.toString(16)}: setOneTimeHold refused it; this game's own player's events there run unheld`);
+            }
+        } catch (e) {
+            this.holdMissing = true;
+            logLab("verb:one-time", `setOneTimeHold unavailable on this platform (${e}); this game's own player's events run unheld`);
+        }
+    }
+
+    // the object as a quiet read has it (its scripts and its own disabled
+    // flag), its busy text, or undefined for a read the native refused
+    private readObject(refr: ObjectReference): ObjectRead | string | undefined {
+        let raw: unknown;
+        try {
+            raw = this.sp.callNative("TESModPlatform", "SerializeScriptState", undefined, refr);
+        } catch (e) {
+            return undefined;
+        }
+        if (typeof raw !== "string" || raw === "") {
+            return undefined;
+        }
+        const read = parseRead(raw);
+        if (read.kind === "busy") {
+            return read.busy;
+        }
+        if (read.kind === "bad") {
+            return undefined;
+        }
+        return { scripts: read.scripts, disabled: refr.isDisabled() };
+    }
+
+    // each object's first held stack: its steps planned from a quiet read
+    // (ADR-097 decision 2's order: an image set, a raised walk-out, a wait
+    // for that stack's end, the image set again, the stack let through), each
+    // carried out as far as the update allows. The give-up (HOLD_MAX_MS after
+    // its arrival, a final refusal of the apply) lets the stack through on
+    // the copy as it stands, said
+    private runApplies(now: number): void {
+        for (const [object, queue] of Array.from(this.applies)) {
+            const a = queue[0];
+            if (!a) {
+                this.applies.delete(object);
+                continue;
+            }
+            if (now < a.nextTryAt) {
+                continue;
+            }
+            try {
+                if (this.stepApply(a, now)) {
+                    queue.shift();
+                    if (queue.length === 0) {
+                        this.applies.delete(object);
+                    }
+                }
+            } catch (e) {
+                queue.shift();
+                logError(this, `one-time ${object.toString(16)}: its apply threw`, e);
+                a.release();
+            }
+        }
+    }
+
+    // one held stack's steps, as far as this update allows; true once it is
+    // let through
+    private stepApply(a: OneTimeApply, now: number): boolean {
+        const hex = a.object.toString(16);
+        const who = a.player.toString(16);
+        const letThrough = (pre: ObjectRead | undefined, line: string) => {
+            this.oneTime.released(a.object, a.player, a.start, pre, now);
+            a.release();
+            this.noteDue(a.object, false, 0);
+            if (this.oneTime.marked(a.object)) {
+                this.markHold(a.object);
+            }
+            if (line !== "") {
+                logLab("verb:one-time", `${hex} ${a.start} by ${who}: ${line}`);
+            }
+            return true;
+        };
+        const wait = (why: string) => {
+            if (now - a.receivedAt >= HOLD_MAX_MS) {
+                logError(this, `one-time ${hex} ${a.start} by ${who}: given up after ${now - a.receivedAt} ms (${why}); let through on the copy as it stands`);
+                return letThrough(undefined, "");
+            }
+            a.busy = why;
+            a.nextTryAt = now + BUSY_RETRY_MS;
+            return false;
+        };
+        const refr = this.sp.ObjectReference.from(this.sp.Game.getFormEx(a.object));
+        if (!refr) {
+            return letThrough(undefined, "no reference here, let through");
+        }
+        const parent = refr.getParentCell();
+        if (parent && this.passes.has(parent.getFormID())) {
+            return false;
+        }
+        if (!a.steps) {
+            const read = this.readObject(refr);
+            if (read === undefined) {
+                // no record of this object is read here (no script, the trap
+                // family): nothing to apply, no visit
+                a.release();
+                return true;
+            }
+            const needs = this.oneTime.marked(a.object);
+            if (typeof read === "string") {
+                return needs ? wait(`busy: ${read}`) : letThrough(undefined, "");
+            }
+            a.read = read;
+            a.steps = this.oneTime.plan(a.object, a.player, a.start, read);
+        }
+        while (a.at < a.steps.length) {
+            const step = a.steps[a.at];
+            if (step.do === "set") {
+                if (!a.read) {
+                    const read = this.readObject(refr);
+                    if (typeof read !== "object") {
+                        return wait(typeof read === "string" ? `busy: ${read}` : "the read refused");
+                    }
+                    a.read = read;
+                }
+                const merged = setImage(a.read.scripts, step.image);
+                let applied: unknown;
+                try {
+                    applied = this.sp.callNative("TESModPlatform", "ApplyScriptState", undefined, refr, JSON.stringify(merged.scripts));
+                } catch (e) {
+                    this.applyGone(e);
+                    return letThrough(undefined, "ApplyScriptState is unavailable on this platform, let through as it stands");
+                }
+                const answer = typeof applied === "string" ? parseApply(applied) : undefined;
+                if (!answer || !answer.applied) {
+                    if (answer && answer.retry) {
+                        a.read = undefined;
+                        return wait(answer.reason !== "" ? answer.reason : "refused");
+                    }
+                    return letThrough(undefined, `its image not applied (${answer ? answer.reason : "no answer"}), let through as it stands`);
+                }
+                if (merged.left.length > 0) {
+                    logLab("verb:one-time", `${hex} ${a.start} by ${who}: its image set, left: ${merged.left.join(", ")}`);
+                }
+                a.read = undefined;
+                a.at++;
+            } else if (step.do === "raise-walk-out") {
+                if (a.raiseWalkOut) {
+                    a.raiseWalkOut();
+                }
+                a.raisedUpdates = 0;
+                a.at++;
+                // the raised stack runs on the VM's next updates
+                return false;
+            } else if (step.do === "wait-quiet") {
+                a.raisedUpdates++;
+                if (a.raisedUpdates < WALK_OUT_UPDATES) {
+                    return false;
+                }
+                const read = this.readObject(refr);
+                if (typeof read !== "object") {
+                    return wait(typeof read === "string" ? `busy after its walk-out: ${read}` : "the read refused");
+                }
+                a.read = read;
+                a.at++;
+            } else {
+                // the copy as the stack is let through: the visit's pre-image,
+                // the plan's own read when no image was set since
+                const pre = a.read ?? this.readObject(refr);
+                if (typeof pre === "string") {
+                    return wait(`busy: ${pre}`);
+                }
+                const did = a.steps.filter((x) => x.do !== "release").map((x) => (x.do === "set" ? "image set" : x.do === "raise-walk-out" ? "walk-out raised" : "its stack ended")).join(", ");
+                return letThrough(pre, did !== "" ? `${did}, let through` : "");
+            }
+        }
+        return false;
+    }
+
     // a record of the reference was applied by the cell's last grant's pass
     // with its view played, current here, or none to play (the rung's review:
     // a view the gate gave up leaves the graph unset)
@@ -858,6 +1165,12 @@ export class ScriptStateService extends ClientListener {
             logError(this, `script state ${hex} from the record: dropped, it does not parse (${scripts})`);
             return;
         }
+        // ADR-097 decision 2: the object's one-time record as the server keeps
+        // it, for this game's applies should it run the object's scripts
+        if (m.pre && m.made && Array.isArray(m.doneFor)) {
+            this.oneTime.setRecord(m.formId, { pre: m.pre, made: m.made, doneFor: m.doneFor.map((p) => p >>> 0) });
+            this.markHold(m.formId);
+        }
         const view = typeof m.event === "string" ? m.event : "";
         const graph = pickGraphVars(m.graphVars);
         if (graph.bad > 0) {
@@ -916,6 +1229,10 @@ export class ScriptStateService extends ClientListener {
         });
         this.held.clear();
         this.overrides.clear();
+        this.oneTime.clear();
+        this.ownTriggers = [];
+        this.applies.forEach((queue) => queue.forEach((a) => a.release()));
+        this.applies.clear();
         this.views.clear();
         this.passes.clear();
         this.grantApplied.clear();
@@ -961,6 +1278,12 @@ export class ScriptStateService extends ClientListener {
         }
         if (this.overrides.size > 0) {
             this.applyOverrides(now);
+        }
+        if (this.ownTriggers.length > 0) {
+            this.takeOwnTriggers(now);
+        }
+        if (this.applies.size > 0) {
+            this.runApplies(now);
         }
         if (this.held.size > 0) {
             this.lookHeld(now);
@@ -1618,6 +1941,25 @@ export class ScriptStateService extends ClientListener {
         if (!d.hop) {
             this.followHops(id, answer.scripts, cell, d.epoch, d.grace);
         }
+        // ADR-097 decision 2: this quiet read closes the object's visits whose
+        // end is due; a taught one's read names its player and carries the
+        // pre-image's values of the fields it changed
+        const closed = this.oneTime.close(id, { scripts: answer.scripts, disabled: refr.isDisabled() }, now);
+        if (closed.again !== undefined) {
+            this.noteDue(id, false, 0);
+            const again = this.due.get(id);
+            if (again) {
+                again.notBefore = Math.max(again.notBefore, closed.again);
+            }
+        }
+        let mark = closed.mark;
+        if (mark && JSON.stringify(mark.pre).length > PRE_IMAGE_BUDGET) {
+            logError(this, `script state ${hex}: ${mark.madeFor.toString(16)}'s visit changed fields past the pre-image's ${PRE_IMAGE_BUDGET} bytes; recorded as the world's`);
+            mark = undefined;
+        }
+        if (mark) {
+            this.markHold(id);
+        }
         // the reference's
         // animation graph as its engine saves it, beside the scripts; a graph
         // that moved under unchanged scripts is a record to send too (its own
@@ -1626,13 +1968,21 @@ export class ScriptStateService extends ClientListener {
         const graph = this.readGraph(refr);
         const graphKey = graph !== undefined ? fnvOfText(graph) : undefined;
         const graphMoved = graphKey !== undefined && graphKey !== this.lastGraph.get(id);
-        if (answer.fnv === this.lastSent.get(id) && !graphMoved) {
+        if (answer.fnv === this.lastSent.get(id) && !graphMoved && !mark) {
             this.unchanged++;
             return true;
         }
         // the form id is the game file's, the same on every seat (read() takes
         // nothing at 0xff000000 and up)
-        const message: ScriptStateMessage = { t: MsgType.ScriptState, epoch, formId: id, fnv1a: answer.fnv, scripts: answer.scripts, ...(graph !== undefined ? { graph } : {}) };
+        const message: ScriptStateMessage = {
+            t: MsgType.ScriptState,
+            epoch,
+            formId: id,
+            fnv1a: answer.fnv,
+            scripts: answer.scripts,
+            ...(graph !== undefined ? { graph } : {}),
+            ...(mark ? { madeFor: mark.madeFor, pre: mark.pre } : {}),
+        };
         this.controller.emitter.emit("sendMessage", { message, reliability: "reliable" });
         this.tokens -= 1;
         this.setLastSent(id, answer.fnv);
@@ -1642,6 +1992,9 @@ export class ScriptStateService extends ClientListener {
         this.sent++;
         if (d.epoch !== 0 || d.grace || this.say(id, "sent", now)) {
             logLab(TAG, `script state ${hex} sent: ${answer.scripts.length} script(s), ${answer.vars} variable(s), fnv ${answer.fnv.toString(16)}, epoch ${epoch}${graph !== undefined ? `, graph state ${graph.length / 2} bytes${graphMoved ? " (moved)" : ""}` : ""}${d.epoch !== 0 ? " (the release read)" : d.grace ? " (the grace read)" : ""}${d.hop ? " (named by another record)" : ""}`);
+        }
+        if (mark) {
+            logLab("verb:one-time", `script state ${hex}: ${mark.madeFor.toString(16)}'s teaching visit closed, its pre-image of ${mark.pre.scripts.length} script(s)${typeof mark.pre.disabled === "boolean" ? " and the object's own on and off" : ""} sent`);
         }
         return true;
     }
@@ -1964,6 +2317,13 @@ export class ScriptStateService extends ClientListener {
     private dueDropped = 0;
     private serializeMissing = false;
     private overrides = new Map<number, HeldOverride>();
+    // ADR-097 decision 2: the owner's book of one-time work, the stacks held
+    // for their applies by object, this game's own player's trigger events
+    // for the next update, and the platform's hold switch's absence
+    private readonly oneTime = new OneTimeBook();
+    private readonly applies = new Map<number, OneTimeApply[]>();
+    private ownTriggers: { object: number; enter: boolean }[] = [];
+    private holdMissing = false;
     private applyMissing = false;
     private sendEventMissing = false;
     private pendingMissing = false;

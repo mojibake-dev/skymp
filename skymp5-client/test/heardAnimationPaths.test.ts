@@ -77,7 +77,7 @@ const seat = (older = false) => {
   let onces: Array<() => void> = [];
   const messages: Record<string, (e: unknown) => void> = {};
   const listeners: Record<string, unknown> = {
-    ScriptStateService: { noteCall: () => {}, viewOf: () => undefined, afterHosting: (_cell: number, fn: () => void) => fn() },
+    ScriptStateService: { noteCall: () => {}, viewOf: () => undefined, afterHosting: (_cell: number, fn: () => void) => fn(), beforeStack: (_id: number, _player: number, _start: string, release: () => void) => release() },
     SpSnippetService: { seqOf: () => undefined, raiseSeq: () => {} },
     HostService: { epochForActor: () => 0, ownerFlips: () => 0, hostsCell: () => true, isHostedHere: () => true },
     PuppetService: { figureOf: () => GUEST_FIGURE },

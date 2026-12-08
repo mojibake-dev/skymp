@@ -1,7 +1,7 @@
-// A fired word wall put back for a second learner, through the owner's own paths (scriptStateService.ts: the
-// override's apply on the update, by name over its own read; relayedActivationService.ts: the relayed entry that
-// follows it, held until the override is applied). The platform module is a stand-in loaded under its name; the
-// natives' answers and the order they are called in are this file's. Bleak Falls Sanctum 0x371dd, its trigger 0x709d2.
+// ADR-097 decision 2 through the owner's own paths (scriptStateService.ts: the apply of a player's image on the
+// update, over its own read; relayedActivationService.ts: the guest's relayed walk-up held until it lands, its own
+// walk-out raised first). The platform module is a stand-in loaded under its name; the natives' answers and the order
+// they are called in are this file's. Bleak Falls Sanctum 0x371dd, its trigger 0x709d2; another player learned there first.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import type { ScriptStateService as ScriptStateServiceClass } from "../src/services/services/scriptStateService";
@@ -23,6 +23,7 @@ const anything: any = new Proxy(function () {
 const trigger = {
   getFormID: () => TRIGGER,
   getParentCell: () => ({ getFormID: () => SANCTUM }),
+  isDisabled: () => false,
 };
 const figure = { getFormID: () => GUEST_FIGURE };
 
@@ -48,14 +49,15 @@ require.cache["skyrimPlatform"] = { id: "skyrimPlatform", filename: "skyrimPlatf
 const { ScriptStateService } = require("../src/services/services/scriptStateService") as { ScriptStateService: typeof ScriptStateServiceClass };
 const { RelayedActivationService } = require("../src/services/services/relayedActivationService") as { RelayedActivationService: typeof RelayedActivationServiceClass };
 
-// the owner's read of the trigger: the wall fired, its script and listener in "done"
+// the owner's read of the trigger: the first learner's visit done, the word script and the listener in "done", the
+// count of players inside at one
 const READ = JSON.stringify({
   formId: TRIGGER,
   quiescent: true,
   fnv1a: 1,
   seatLocal: 0,
   scripts: [
-    { type: "WordWallTriggerScript", state: "done", flags: 11, vars: [{ k: 5, b: true }, { k: 3, i: 60 }], names: ["::wordLearned_var", "::myStage_var"] },
+    { type: "WordWallTriggerScript", state: "done", flags: 11, vars: [{ k: 5, b: true }, { k: 3, i: 1 }], names: ["::wordLearned_var", "iInTrigger"] },
     { type: "WordWallTriggerBleakFallsScript", state: "done", flags: 11, vars: [], names: [] },
   ],
 });
@@ -135,78 +137,85 @@ const seat = (busyReads: number) => {
       fn();
     }
   };
-  const override = handlers["scriptStateOverrideMessage"];
   const entry = handlers["relayedActivationMessage"];
   const record = handlers["scriptStateApplyMessage"];
-  return { calls, tick, override, entry, record, state };
+  const setBusy = (n: number) => {
+    busy = n;
+  };
+  return { calls, tick, entry, record, state, setBusy };
 };
 
-const OVERRIDE = {
-  t: 89,
-  refrId: TRIGGER,
-  scripts: [
-    { type: "WordWallTriggerScript", state: "", vars: [{ name: "::WordLearned_var", k: 5, b: false }] },
-    { type: "WordWallTriggerBleakFallsScript", state: "Listening", vars: [] },
-  ],
-};
+const FIRST = 0xff000f7a;
 const ENTRY = { t: 33, target: TRIGGER, caster: GUEST, entry: 1 };
-const APPLIED =
+// the server's serve of the trigger: the first learner done, its visit's pre-image the word script empty with its flag
+// clear and the count at none, the listener listening
+const SERVE = {
+  t: 77,
+  formId: TRIGGER,
+  fnv1a: 1,
+  seq: 0,
+  scripts: [
+    { type: "WordWallTriggerScript", state: "done", flags: 11, vars: [{ k: 5, b: true }, { k: 3, i: 1 }] },
+    { type: "WordWallTriggerBleakFallsScript", state: "done", flags: 11, vars: [] },
+  ],
+  pre: {
+    scripts: [
+      { type: "WordWallTriggerScript", state: "", vars: [{ at: 0, v: { k: 5, b: false } }, { at: 1, v: { k: 3, i: 0 } }] },
+      { type: "WordWallTriggerBleakFallsScript", state: "listening", vars: [] },
+    ],
+    disabled: false,
+  },
+  made: {
+    scripts: [
+      { type: "WordWallTriggerScript", state: "done", vars: [{ at: 0, v: { k: 5, b: true } }, { at: 1, v: { k: 3, i: 1 } }] },
+      { type: "WordWallTriggerBleakFallsScript", state: "done", vars: [] },
+    ],
+    disabled: true,
+  },
+  doneFor: [FIRST],
+};
+const PRE_APPLIED =
   "apply " +
   JSON.stringify([
-    { type: "WordWallTriggerScript", state: "", flags: 11, vars: [{ k: 5, b: false }, { k: 3, i: 60 }] },
-    { type: "WordWallTriggerBleakFallsScript", state: "Listening", flags: 11, vars: [] },
+    { type: "WordWallTriggerScript", state: "", flags: 11, vars: [{ k: 5, b: false }, { k: 3, i: 0 }] },
+    { type: "WordWallTriggerBleakFallsScript", state: "listening", flags: 11, vars: [] },
   ]);
+const figureHex = GUEST_FIGURE.toString(16);
 
-test("the owner's game puts the override over its own read by name, then sends the guest's relayed entry to the trigger", () => {
-  const { calls, tick, override, entry } = seat(0);
-  assert.equal(typeof override, "function", "the owner's game takes the override");
-  override({ message: OVERRIDE });
-  entry({ message: ENTRY });
-  for (let i = 0; i < 4; i++) {
+test("A later learner's relayed walk-up at a wall another player learned: the owner sets the pre-image over its own read, raises the learner's walk-out, sets the pre-image again once that stack has ended, then sends the walk-up", () => {
+  const { calls, tick, entry, record } = seat(0);
+  record({ message: SERVE });
+  for (let i = 0; i < 3; i++) {
     tick();
   }
-  assert.deepEqual(calls, ["read", APPLIED, `OnTriggerEnter by ${GUEST_FIGURE.toString(16)}`]);
+  calls.length = 0;
+  entry({ message: ENTRY });
+  for (let i = 0; i < 6; i++) {
+    tick();
+  }
+  assert.deepEqual(calls, ["read", PRE_APPLIED, `OnTriggerLeave by ${figureHex}`, "read", PRE_APPLIED, "read", `OnTriggerEnter by ${figureHex}`]);
 });
 
-test("a read the wall's scripts keep busy holds the guest's entry until the override is applied", () => {
-  const { calls, tick, override, entry } = seat(1);
-  assert.equal(typeof override, "function", "the owner's game takes the override");
-  override({ message: OVERRIDE });
+test("A relayed walk-up at an object no visit marked is let through at once, its read the visit's pre-image", () => {
+  const { calls, tick, entry } = seat(0);
   entry({ message: ENTRY });
   for (let i = 0; i < 3; i++) {
     tick();
   }
-  assert.deepEqual(calls, ["read"], "the entry waits while the read is busy");
-  // past the busy retry's wait
-  const waitUntil = Date.now() + 300;
-  while (Date.now() < waitUntil) {
-    // the retry's 250 ms
-  }
-  for (let i = 0; i < 4; i++) {
-    tick();
-  }
-  assert.deepEqual(calls, ["read", "read", APPLIED, `OnTriggerEnter by ${GUEST_FIGURE.toString(16)}`]);
+  assert.deepEqual(calls, ["read", `OnTriggerEnter by ${figureHex}`]);
 });
 
-// the trigger's record as a grant serves it ahead of the grant's word: the
-// wall's script and its listener in "done"
-const SERVED = [
-  { type: "WordWallTriggerScript", state: "done", flags: 11, vars: [{ k: 5, b: true }, { k: 3, i: 60 }] },
-  { type: "WordWallTriggerBleakFallsScript", state: "done", flags: 11, vars: [] },
-];
-
-test("at a new host's grant the served record applies first and the override goes back over it, never the record over the put-back", () => {
-  const { calls, tick, override, record, state } = seat(0);
-  assert.equal(typeof override, "function", "the owner's game takes the override");
-  // the record served ahead of the grant, the grant's pass, then the override
-  record({ message: { t: 77, formId: TRIGGER, fnv1a: 1, seq: 0, scripts: SERVED } });
-  state.beforeHosting(SANCTUM, () => calls.push("gate"));
-  override({ message: OVERRIDE });
-  for (let i = 0; i < 4; i++) {
-    tick();
+test("A busy read holds a later learner's walk-up at a marked wall until the object is quiet", () => {
+  const busy = seat(0);
+  busy.record({ message: SERVE });
+  for (let i = 0; i < 3; i++) {
+    busy.tick();
   }
-  const servedApply = `apply ${JSON.stringify(SERVED)}`;
-  assert.ok(calls.includes(servedApply), "the grant's pass applies the served record");
-  assert.ok(calls.includes(APPLIED), "the override is applied");
-  assert.ok(calls.indexOf(servedApply) < calls.indexOf(APPLIED), `the served record first, the put-back over it: ${calls.join(" | ")}`);
+  busy.calls.length = 0;
+  busy.setBusy(2);
+  busy.entry({ message: ENTRY });
+  for (let i = 0; i < 3; i++) {
+    busy.tick();
+  }
+  assert.ok(!busy.calls.some((c) => c.startsWith("OnTrigger")), `nothing sent while the read is busy: ${busy.calls.join(" | ")}`);
 });

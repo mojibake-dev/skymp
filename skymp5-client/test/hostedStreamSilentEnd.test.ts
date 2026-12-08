@@ -57,11 +57,18 @@ const service = () => {
     lookupListener: (cls: { name: string }) => (cls.name === "HostService" ? host : anything),
   };
   const magic = new MagicSyncService(platform as any, controller);
-  // the stream its cast event reported in the left hand (onSpellCast's record for a hosted caster), its news now
-  const reportStream = () => {
-    const msg = { caster: DRAUGR, target: 0, spell: FROST, castingSource: LEFT, interruptCast: false, isDualCasting: false };
-    (magic as any).lastHostedCastByHand.set(DRAUGR, new Map([[LEFT, { msg, stream: true, newsAt: Date.now() }]]));
-  };
+  // the stream's cast event on the host, as the platform raises it: an aimed concentration spell (casting type 2,
+  // delivery 2) in the left hand, which onSpellCast reports and records for the hand
+  const reportStream = () => (magic as any).onSpellCast({
+    caster: { getFormID: () => DRAUGR },
+    spell: {
+      getFormID: () => FROST,
+      getNumEffects: () => 1,
+      getNthEffectMagicEffect: () => ({ getCastingType: () => 2, getDeliveryType: () => 2 }),
+      getNthEffectArea: () => 0,
+    },
+    target: null, castingSource: LEFT, isDualCasting: false, aimAngle: 0, aimHeading: 0,
+  });
   // the engine's relaunch of the stream's beam on the host, as the platform's hook reports it
   const launch = () => (magic as any).onHostedSpellLaunch({
     shooter: DRAUGR, spell: FROST, castingSource: LEFT, originX: 10, originY: 20, originZ: 30, angleX: 0, angleZ: 1,

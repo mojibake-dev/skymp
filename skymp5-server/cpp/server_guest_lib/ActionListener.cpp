@@ -6197,14 +6197,16 @@ void RecordDestructionWrite(PartOne& partOne, MpActor& reporter,
 // step). One clock, the reporting engine's: what the server records of the
 // reference returns to what its cell's reset makes of it, by wire-rules
 // reset's `judge`: a dead NPC stood at its placement rolled anew, a harvested
-// flora or a taken item back, its script record dropped, once per grant. A
-// container's contents are never rolled here: the report's own (ScriptCall's
-// `landed`, each base once, its count above zero by the wire's check; R2, the
-// reporting engine's roll) are the record, set exactly and heard by every
-// game that watches the container, once per grant for an ordinary container
-// and once a day by the shared clock for a merchant's (a vendor faction's
-// VENC names it), whose restock day is stamped and sent with them; a report
-// without them leaves the record as it stands, and says so
+// flora or a taken item back, a placed leveled item the server rolled rolled
+// again and its new roll sent to every game (ADR-049), its script record
+// dropped, once per grant. A container's contents are never rolled here: the
+// report's own (ScriptCall's `landed`, each base once, its count above zero
+// by the wire's check; R2, the reporting engine's roll) are the record, set
+// exactly and heard by every game that watches the container, once per grant
+// for an ordinary container and once a day by the shared clock for a
+// merchant's (a vendor faction's VENC names it), whose restock day is stamped
+// and sent with them; a report without them leaves the record as it stands,
+// and says so
 void RecordReset(PartOne& partOne, MpActor& reporter,
                  const ScriptCallMessage& msg,
                  const skymp::rules::ScriptCallVerdict& verdict,
@@ -6244,6 +6246,8 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
     }
   }
   held.harvested = subject->IsHarvested();
+  // ADR-049: a placed leveled item the server rolled is rolled again
+  held.leveled_pick = !actor && subject->GetLeveledPick().has_value();
   held.scripted = subject->GetScriptState().has_value();
   skymp::rules::ResetReport report{};
   report.landed = msg.landed.has_value();
@@ -6303,6 +6307,15 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   if (judged.stand && actor) {
     actor->RespawnFated();
     done.push_back("its body stood at its placement");
+  }
+  // the new roll goes out before the item is back, so a game holds it when
+  // the reference shows again
+  if (judged.reroll && subject->RerollLeveledPick()) {
+    if (partOne.worldState.onPlacementFate) {
+      partOne.worldState.onPlacementFate(*subject);
+    }
+    done.push_back(fmt::format("its leveled item rolled again: {:x}",
+                               subject->GetLeveledPick().value_or(0)));
   }
   if (judged.regrow) {
     subject->SetHarvested(false);

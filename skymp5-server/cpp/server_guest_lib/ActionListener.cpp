@@ -676,9 +676,6 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
       partOne.TellCrimeRecord(*actor);
     }
 
-    if (isPlayersOwn && !wallOverridesSent.empty()) {
-      CheckWallOverrides(*actor);
-    }
     // ADR-048's B: a game-file actor's
     // heights from its host's samples, a fall report's evidence
     if (actor->IsFateRespawned()) {
@@ -5652,187 +5649,20 @@ void ActionListener::OnPerkPick(const RawMessageData& rawMsgData,
   partOne.PickPerk(*actor, msg.perk);
 }
 
-void ActionListener::ForgetWallOverrides(uint32_t actorId)
+void ActionListener::NoteActRelayed(uint32_t reference, uint32_t player,
+                                    uint32_t owner)
 {
-  for (auto it = wallOverridesSent.begin(); it != wallOverridesSent.end();) {
-    it = it->first == actorId ? wallOverridesSent.erase(it) : std::next(it);
+  constexpr size_t kActsHeld = 256;
+  const uint64_t key = (static_cast<uint64_t>(reference) << 32) | player;
+  if (actsRelayed.size() >= kActsHeld && !actsRelayed.count(key)) {
+    const auto oldest =
+      std::min_element(actsRelayed.begin(), actsRelayed.end(),
+                       [](const auto& a, const auto& b) {
+                         return a.second.second < b.second.second;
+                       });
+    actsRelayed.erase(oldest);
   }
-}
-
-namespace {
-// inside the wall's chamber: the trigger's primitive when it has one, else
-// its cell (a player whose walk-up the put-back raises)
-bool InWallChamber(const MpActor& actor, const MpObjectReference& trigger)
-{
-  return actor.GetCellOrWorld() == trigger.GetCellOrWorld() &&
-    (!trigger.HasPrimitive() ||
-     trigger.IsPointInsidePrimitive(actor.GetPos()));
-}
-}
-
-bool ActionListener::OverrideFiredWall(MpActor& player,
-                                       MpObjectReference& trigger, bool once,
-                                       bool raise, const char* why)
-{
-  const auto key = std::make_pair(player.GetFormId(), trigger.GetFormId());
-  if (once && wallOverridesSent.count(key)) {
-    return false;
-  }
-  // the wall has fired for someone: its trigger's own switch-off is in the
-  // record; a wall still on plays itself
-  const auto& record = trigger.GetScriptState();
-  if (!trigger.IsDisabled() || !record) {
-    return false;
-  }
-  // the owner: the host of the trigger's cell, whose engine runs its scripts
-  const auto cell = partOne.worldState.CellOf(
-    trigger.GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
-    trigger.GetPos());
-  if (!cell) {
-    return false;
-  }
-  const auto host = partOne.GetCellHost(*cell);
-  const auto& hostForm =
-    host.hosted ? partOne.worldState.LookupFormById(host.player) : nullptr;
-  MpActor* owner = hostForm ? hostForm->AsActor() : nullptr;
-  if (!owner ||
-      partOne.serverState.UserByActor(owner) == Networking::InvalidUserId) {
-    return false;
-  }
-  // each script of the wall's record by its row of the shapes table: one
-  // standing where its row's put-back leaves goes back to the state the row
-  // names, with the row's variables, by name on the owner's copy
-  ScriptStateOverrideMessage override;
-  override.refrId = trigger.GetFormId();
-  for (const auto& script : record->scripts) {
-    rust::Vec<rust::String> properties;
-    for (const auto& name :
-         partOne.ScriptPropertyNames(trigger, script.type)) {
-      properties.push_back(rust::String(name));
-    }
-    const auto back = partOne.GetScriptShapes().script_shape_put_back(
-      std::move(properties), script.state);
-    if (!back.found) {
-      continue;
-    }
-    ScriptStateOverrideScript put;
-    put.type = script.type;
-    put.state = std::string(back.to);
-    for (const auto& var : back.vars) {
-      ScriptStateOverrideVar set;
-      set.name = std::string(var.name);
-      set.k = var.k;
-      if (var.k == 3) {
-        set.i = var.i;
-      } else if (var.k == 4) {
-        set.f = var.f;
-      } else {
-        set.b = var.b;
-      }
-      put.vars.push_back(set);
-    }
-    override.scripts.push_back(put);
-  }
-  // nothing stands where a put-back leaves: the owner's copy plays the wall
-  // as it is
-  if (override.scripts.empty()) {
-    return false;
-  }
-  owner->SendToUser(override, true);
-  // the player's walk-out raised on the owner's copy ahead of any walk-up,
-  // the relay of a trigger leave (its own actor to the owner itself, which
-  // its client maps to 0x14): the scripts, put back to listening with the
-  // word unlearned, run their own leave, which in the game is a walk-out
-  // without a learn and turns back on what an earlier learner's walk-up
-  // turned off (a wall of three words switches the two words it did not
-  // pick off at the enter and on again only at such a leave), and counts
-  // the player out (the put-back's count stands at one for it)
-  RelayedActivationMessage out;
-  out.target = trigger.GetFormId();
-  out.caster = player.GetFormId();
-  out.entry = 2;
-  owner->SendToUser(out, true);
-  // the player's walk-up raised on the owner's copy, the relay of a trigger
-  // entry, for a player inside the trigger
-  const bool inside = InWallChamber(player, trigger);
-  if (raise && inside) {
-    RelayedActivationMessage relay;
-    relay.target = trigger.GetFormId();
-    relay.caster = player.GetFormId();
-    relay.entry = 1;
-    owner->SendToUser(relay, true);
-  }
-  wallOverridesSent.insert(key);
-  spdlog::info("[verb:word-wall] {:x} lacks a word of wall {:x}, which "
-               "taught already: its {} script(s) put back on its owner {:x}'s "
-               "copy and its walk-out raised{} ({})",
-               player.GetFormId(), trigger.GetFormId(),
-               override.scripts.size(), owner->GetFormId(),
-               raise && inside ? " and its walk-up raised there" : "", why);
-  return true;
-}
-
-void ActionListener::CheckWallOverrides(MpActor& actor)
-{
-  const uint32_t id = actor.GetFormId();
-  for (auto it = wallOverridesSent.lower_bound(std::make_pair(id, 0u));
-       it != wallOverridesSent.end() && it->first == id;) {
-    const auto& form = partOne.worldState.LookupFormById(it->second);
-    const MpObjectReference* trigger =
-      form ? form->AsObjectReference() : nullptr;
-    if (trigger && InWallChamber(actor, *trigger)) {
-      ++it;
-      continue;
-    }
-    spdlog::info("[verb:word-wall] {:x} left wall {:x}'s trigger: its next "
-                 "walk-in puts the wall back again",
-                 id, it->second);
-    it = wallOverridesSent.erase(it);
-  }
-}
-
-void ActionListener::OnCellGranted(uint32_t cell)
-{
-  std::vector<std::pair<MpActor*, MpObjectReference*>> again;
-  for (const auto& [actorId, triggerId] : wallOverridesSent) {
-    const auto& triggerForm = partOne.worldState.LookupFormById(triggerId);
-    auto* trigger = triggerForm ? triggerForm->AsObjectReference() : nullptr;
-    const auto& actorForm = partOne.worldState.LookupFormById(actorId);
-    auto* actor = actorForm ? actorForm->AsActor() : nullptr;
-    if (!trigger || !actor || !InWallChamber(*actor, *trigger)) {
-      continue;
-    }
-    const auto at = partOne.worldState.CellOf(
-      trigger->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
-      trigger->GetPos());
-    if (!at || *at != cell || partOne.DisabledFor(*trigger, *actor)) {
-      continue;
-    }
-    again.emplace_back(actor, trigger);
-  }
-  // the new host's own player at each fired wall its game sees in the cell
-  // (the grant's record went to it ahead of the grant, the wall's scripts as
-  // they stood)
-  const auto host = partOne.GetCellHost(cell);
-  const auto& hostForm =
-    host.hosted ? partOne.worldState.LookupFormById(host.player) : nullptr;
-  if (MpActor* owner = hostForm ? hostForm->AsActor() : nullptr) {
-    for (MpObjectReference* emitter : owner->GetEmitters()) {
-      if (!emitter || emitter->AsActor() || !emitter->IsDisabled() ||
-          !emitter->GetScriptState() ||
-          partOne.worldState.CellOf(*emitter) != cell ||
-          partOne.DisabledFor(*emitter, *owner)) {
-        continue;
-      }
-      const auto pair = std::make_pair(owner, emitter);
-      if (std::find(again.begin(), again.end(), pair) == again.end()) {
-        again.push_back(pair);
-      }
-    }
-  }
-  for (auto& [actor, trigger] : again) {
-    OverrideFiredWall(*actor, *trigger, false, true, "the cell's new host");
-  }
+  actsRelayed[key] = { owner, MonotonicMs() };
 }
 
 void ActionListener::OnObjectAnimation(const RawMessageData& rawMsgData,
@@ -6122,6 +5952,20 @@ constexpr size_t kWorldGlobalsPerMessage = 512;
 }
 
 namespace {
+// ADR-097 decision 2: the owner's own copy of an object whose own on and off
+// is each player's, turned back on for its own player outside the object's
+// one-time record, so that player's walk-up raises the object's entry (a
+// platform call on the owner's game, which its script channel does not
+// report again)
+void TurnOwnersCopyBackOn(MpActor& owner, uint32_t id, const char* when)
+{
+  SpSnippet("ObjectReference", "EnableNoWait", { false }, id)
+    .Execute(&owner, SpSnippetMode::kNoReturnResult);
+  spdlog::info("[verb:one-time] {:x} is outside {:x}'s one-time record: its "
+               "own copy turned back on {}",
+               owner.GetFormId(), id, when);
+}
+
 // ADR-068 rung 4 (amendment B; the notes on
 // rung 4's state rows, RefState): the owner's
 // Enable, EnableNoWait, Disable, DisableNoWait or Delete of a reference,
@@ -6161,12 +6005,14 @@ void RecordRefState(PartOne& partOne, MpActor& reporter,
   if (rule.code == 2) {
     return; // the table's row names no ref state native
   }
-  // a word wall's trigger: its on and off is each player's (DisabledFor), so
-  // each listener hears its own, a repeat too (a player who learned since the
-  // record's Disable holds its copy on until the wall's next one)
-  const bool wordWall = !subject->AsActor() && !rule.deleted &&
-    !partOne.WordsOfWall(*subject).empty();
-  if (rule.code == 1 && !wordWall) {
+  // an object whose own on and off a marked visit changed (ADR-097 decision
+  // 2): its on and off is each player's (DisabledFor), so each listener
+  // hears its own, a repeat too (a player done since the record's Disable
+  // holds its copy on until the object's next one)
+  const auto& oneTimeRecord = subject->GetScriptState();
+  const bool perPlayer = !subject->AsActor() && !rule.deleted &&
+    oneTimeRecord && OneTime::OnOffPerPlayer(oneTimeRecord->oneTime);
+  if (rule.code == 1 && !perPlayer) {
     spdlog::debug("[verb:scripts] {:x} sets {:x} {} ({}.{} from {}.{}): here "
                   "already, nothing recorded",
                   reporter.GetFormId(), id, state, msg.cls, msg.fn, msg.caller,
@@ -6193,7 +6039,7 @@ void RecordRefState(PartOne& partOne, MpActor& reporter,
             Networking::InvalidUserId) {
         continue;
       }
-      if (wordWall) {
+      if (perPlayer) {
         DestructionStageMessage own = word;
         own.disabled = partOne.DisabledFor(*subject, *listener);
         listener->SendToUser(own, true);
@@ -6217,17 +6063,13 @@ void RecordRefState(PartOne& partOne, MpActor& reporter,
                reporter.GetFormId(), id, state, msg.cls, msg.fn, msg.caller,
                msg.handler, verdict.seq,
                rule.code == 1 ? "here already" : "recorded", relayed,
-               wordWall ? ", each by its player's word" : "");
-  // the owner's engine ran the call on its own copy: a word wall's trigger
-  // the owner's own player still needs is turned back on there, so that
-  // player's walk-in raises the wall's entry (a platform call on its game,
+               perPlayer ? ", each by its player's one-time record" : "");
+  // the owner's engine ran the call on its own copy: an object the owner's
+  // own player is outside the one-time record of is turned back on there, so
+  // that player's walk-in raises its entry (a platform call on its game,
   // which its script channel does not report again)
-  if (wordWall && rule.disabled && !partOne.DisabledFor(*subject, reporter)) {
-    SpSnippet("ObjectReference", "EnableNoWait", { false }, id)
-      .Execute(&reporter, SpSnippetMode::kNoReturnResult);
-    spdlog::info("[verb:word-wall] {:x} lacks wall trigger {:x}'s word: its "
-                 "own copy turned back on after its Disable",
-                 reporter.GetFormId(), id);
+  if (perPlayer && rule.disabled && !partOne.DisabledFor(*subject, reporter)) {
+    TurnOwnersCopyBackOn(reporter, id, "after its Disable");
   }
 }
 
@@ -9300,9 +9142,11 @@ void ActionListener::OnScriptState(const RawMessageData& rawMsgData,
   // the one the last record was served with
   auto& scriptCalls = partOne.GetScriptCalls();
   std::optional<std::string> graphBefore;
+  std::optional<ScriptOneTime> oneTimeBefore;
   if (const auto& before = refr->GetScriptState()) {
     scriptCalls.seed(msg.formId, before->seq);
     graphBefore = before->graph;
+    oneTimeBefore = before->oneTime;
   }
   ScriptStateRecord record;
   record.epoch = msg.epoch;
@@ -9325,41 +9169,78 @@ void ActionListener::OnScriptState(const RawMessageData& rawMsgData,
   const size_t graphBytes = record.graph ? record.graph->size() / 2 : 0;
   const uint32_t seq = record.seq;
   const std::string view = record.event.value_or("");
+  // ADR-097 decision 2: the object's one-time record goes from record to
+  // record; a record that closes a teaching visit (madeFor with its
+  // pre-image) is taken into it when the rung's check takes its player: the
+  // owner's own, or a player whose act on the object the server relayed to
+  // this owner within the joined scope's window (wire-rules
+  // script_state::made_for). Otherwise the record is the world's and the
+  // disagreement is logged (ADR-079's shape)
+  record.oneTime = std::move(oneTimeBefore);
+  bool marked = false;
+  if (msg.madeFor && msg.pre) {
+    uint64_t age = std::numeric_limits<uint64_t>::max();
+    const auto act = actsRelayed.find(
+      (static_cast<uint64_t>(msg.formId) << 32) | *msg.madeFor);
+    if (act != actsRelayed.end() && act->second.first == sender->GetFormId()) {
+      const uint64_t nowMs = MonotonicMs();
+      age = nowMs >= act->second.second ? nowMs - act->second.second
+                                        : uint64_t{ 0 };
+    }
+    const uint8_t taken = skymp::rules::script_state_made_for(
+      sender->GetFormId(), *msg.madeFor, age);
+    if (taken == 2) {
+      spdlog::info("[verb:one-time] disagreement: {:x}'s record of {:x} names "
+                   "{:x}, whose act on it the server did not relay to it "
+                   "within the window; recorded as the world's",
+                   sender->GetFormId(), msg.formId, *msg.madeFor);
+    } else {
+      marked = OneTime::Merge(record.oneTime, *msg.pre, msg.scripts,
+                              refr->IsDisabled(), *msg.madeFor);
+    }
+  }
+  const std::optional<ScriptOneTime> oneTime = record.oneTime;
   refr->SetScriptState(std::move(record));
 
-  // a word wall's record after its own switch-off (the Disable makes the
-  // trigger due for a read, so this record shows the scripts as the learn
-  // left them): one player who lacks a word of it has the wall put back on
-  // the owner's copy, its walk-up raised from inside. The owner's own player
-  // first; when it knows them all, the first guest inside the trigger who
-  // lacks one, whose walk-up the wall's own run spent going to done after
-  // another player's learn (the switch-off comes at the listener's next
-  // enter or leave, so that walk-up met a wall still on and was relayed as
-  // it was), a guest once a walk-in. One copy of the wall teaches one
-  // learner at a time: the next switch-off, after that learn, serves the
-  // next player
-  if (refr->IsDisabled()) {
-    if (!partOne.DisabledFor(*refr, *sender)) {
-      OverrideFiredWall(*sender, *refr, false, true,
-                        "its own record after the wall's switch-off");
-    } else {
-      const std::vector<MpActor*> listeners(refr->GetActorListeners().begin(),
-                                            refr->GetActorListeners().end());
-      for (MpActor* guest : listeners) {
-        if (!guest || guest == sender ||
-            partOne.serverState.UserByActor(guest) ==
-              Networking::InvalidUserId ||
-            partOne.DisabledFor(*refr, *guest) ||
-            !InWallChamber(*guest, *refr)) {
-          continue;
-        }
-        if (OverrideFiredWall(*guest, *refr, true, true,
-                              "the owner's record after the wall's "
-                              "switch-off")) {
-          break;
-        }
-      }
+  // a marked visit that changed the object's own on and off: each listener
+  // is served its own (the visit's switch-off reached every game before its
+  // record named the player), and the owner's own copy, which its engine
+  // switched, is turned back on for its own player outside the record
+  if (marked && OneTime::OnOffPerPlayer(oneTime)) {
+    DestructionStageMessage word;
+    word.refr = msg.formId;
+    if (const auto destruction = refr->GetDestruction()) {
+      word.stage = destruction->stage;
+      word.destroyed = destruction->destroyed;
     }
+    word.deleted = refr->IsDeleted();
+    word.seq = refr->GetRefStateSeq().value_or(0);
+    word.served = true;
+    size_t served = 0;
+    for (MpActor* listener : refr->GetActorListeners()) {
+      if (!listener || listener == sender ||
+          partOne.serverState.UserByActor(listener) ==
+            Networking::InvalidUserId) {
+        continue;
+      }
+      DestructionStageMessage own = word;
+      own.disabled = partOne.DisabledFor(*refr, *listener);
+      listener->SendToUser(own, true);
+      ++served;
+    }
+    if (refr->IsDisabled() && !partOne.DisabledFor(*refr, *sender)) {
+      TurnOwnersCopyBackOn(*sender, msg.formId, "at the visit's record");
+    }
+    spdlog::info("[verb:one-time] {:x}'s visit at {:x} recorded by its owner "
+                 "{:x}: {} player(s) done, its own on and off served to {} "
+                 "listener(s) by each one's record",
+                 *msg.madeFor, msg.formId, sender->GetFormId(),
+                 oneTime->doneFor.size(), served);
+  } else if (marked) {
+    spdlog::info("[verb:one-time] {:x}'s visit at {:x} recorded by its owner "
+                 "{:x}: {} player(s) done",
+                 *msg.madeFor, msg.formId, sender->GetFormId(),
+                 oneTime->doneFor.size());
   }
 
   // a graph state that moved goes at once to the reference's other
@@ -9478,6 +9359,7 @@ void ActionListener::SendScriptEventToOwner(MpActor& actor,
   const auto out = target.SendToOwnerAndActorListeners(
     &actor, false, [&](MpActor& to, bool) { to.SendToUser(event, true); });
   if (out.toOwner) {
+    NoteActRelayed(target.GetFormId(), actor.GetFormId(), out.owner);
     spdlog::info("[verb:owner] {:x}'s {} on {:x}: sent to its owner {:x} as "
                  "the script event",
                  actor.GetFormId(), what, target.GetFormId(), out.owner);
@@ -9661,16 +9543,6 @@ void ActionListener::OnTriggerEntry(MpActor& reporter,
     // script either, as the rule's own E_ENTRY_NO_HOST
     return refuse("E_ENTRY_NO_HOST", "the cell's host has no game connected");
   }
-  // a fired word wall the presser lacks a word of is put back on the host's
-  // copy ahead of the entry, so the relayed entry plays it (once a walk-in)
-  if (entry == 1 && presser) {
-    const auto& triggerForm = partOne.worldState.LookupFormById(triggerId);
-    auto* trigger = triggerForm ? triggerForm->AsObjectReference() : nullptr;
-    if (trigger && trigger->IsDisabled() &&
-        !partOne.DisabledFor(*trigger, *presser)) {
-      OverrideFiredWall(*presser, *trigger, true, false, "its entry");
-    }
-  }
   // the presser by its server id, the host's own player's too: a relay back
   // to the host names its own actor, which its client maps to 0x14
   RelayedActivationMessage relay;
@@ -9678,6 +9550,7 @@ void ActionListener::OnTriggerEntry(MpActor& reporter,
   relay.caster = presserId;
   relay.entry = entry;
   host->SendToUser(relay, true);
+  NoteActRelayed(triggerId, presserId, host->GetFormId());
   if (verdict.host == reporter.GetFormId()) {
     spdlog::info("[verb:traps] {:x} reports {:x} {} {:x} in cell {:x}, "
                  "which it hosts: its gate blanked it before the grant, "
@@ -9845,6 +9718,9 @@ void ActionListener::RelayActivationToHost(MpActor& caster,
     });
   const size_t sent = out.sent;
   const bool toHost = out.toOwner;
+  if (player && toHost) {
+    NoteActRelayed(target.GetFormId(), caster.GetFormId(), out.owner);
+  }
   // the press is noted for the frame its presser's game may send back once
   // its own copy has played the animation the owner's script answers with
   if (player && toHost) {

@@ -29,7 +29,11 @@
 // reference's animation graph state as its owner's engine saved it, the last
 // one an owner's record gave (a record without one keeps it), stored raw as
 // the wire's lowercase hex; absent in older records and read as none, the
-// same optional key's migration.
+// same optional key's migration. The one-time record (ADR-097 decision 2,
+// ScriptOneTime.h): `oneTime`, the per-player fields' images and the players
+// done, carried from record to record; absent in older records and read as
+// none, the same optional key's migration (a reference saved before it has
+// no marked visit, so every player gets the record as it stands).
 struct ScriptStateRecord
 {
   template <class Archive>
@@ -42,7 +46,8 @@ struct ScriptStateRecord
       .Serialize("seq", seq)
       .Serialize("event", event)
       .Serialize("scripts", scripts)
-      .Serialize("graph", graph);
+      .Serialize("graph", graph)
+      .Serialize("oneTime", oneTime);
   }
 
   uint32_t epoch = 0;  // the cell's host epoch the report named

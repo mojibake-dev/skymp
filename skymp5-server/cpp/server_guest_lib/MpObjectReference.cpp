@@ -1108,6 +1108,16 @@ bool MpObjectReference::BuildScriptStateApply(
   // the last graph state an
   // owner's record gave, as its engine saved it
   out.graph = record->graph;
+  // ADR-097 decision 2: the object's one-time record, so the game that runs
+  // its scripts sets each player's image before that player's stack starts
+  out.pre.reset();
+  out.made.reset();
+  out.doneFor.reset();
+  if (const auto& oneTime = record->oneTime) {
+    out.pre = oneTime->pre;
+    out.made = oneTime->made;
+    out.doneFor = oneTime->doneFor;
+  }
   // the reference's graph variables as kept now, at the serve, each with
   // its own sequence, never stamped at the record's take (a stack whose only
   // act sets a variable takes no new record). A name comes from a script

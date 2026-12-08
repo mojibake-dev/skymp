@@ -348,3 +348,75 @@ TEST_CASE("A script record's one-time record survives the save and the "
   REQUIRE_FALSE(olderLoaded.scriptState->oneTime.has_value());
   REQUIRE(olderLoaded.scriptState->scripts == record.scripts);
 }
+
+TEST_CASE("A record no teaching visit closed keeps no one-time record, and "
+          "the trigger's switch-off then reaches every player as the "
+          "world's",
+          "[OneTime][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  GuestMoves(p, 1);
+  GuestMoves(p, 2);
+  WallDisables(p);
+  HostRecords(p, std::nullopt);
+  auto& trigger = p.worldState.GetFormAt<MpObjectReference>(kTrigger);
+  REQUIRE(trigger.GetScriptState().has_value());
+  REQUIRE_FALSE(trigger.GetScriptState()->oneTime.has_value());
+  ScriptStateApplyMessage apply;
+  REQUIRE(trigger.BuildScriptStateApply(apply));
+  REQUIRE_FALSE(apply.pre.has_value());
+  REQUIRE_FALSE(apply.doneFor.has_value());
+  REQUIRE(p.DisabledFor(trigger, p.worldState.GetFormAt<MpActor>(kHostActor)));
+  REQUIRE(
+    p.DisabledFor(trigger, p.worldState.GetFormAt<MpActor>(kGuestActor)));
+  REQUIRE(TriggerWordsTo(p, 1) == std::vector<bool>{ true });
+  REQUIRE(TurnedBackOn(p, 0) == 0);
+  Leave(p);
+}
+
+TEST_CASE("A record naming a guest whose act on the object the server never "
+          "relayed to the owner is recorded as the world's, and one naming "
+          "the owner's own player is taken",
+          "[OneTime][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  auto& trigger = p.worldState.GetFormAt<MpObjectReference>(kTrigger);
+  // no walk-up of the guest's reached the host through the server
+  WallDisables(p);
+  HostRecords(p, kGuestActor);
+  REQUIRE(trigger.GetScriptState().has_value());
+  REQUIRE_FALSE(trigger.GetScriptState()->oneTime.has_value());
+  REQUIRE(TurnedBackOn(p, 0) == 0);
+  // the host's own player learned at its own copy
+  HostRecords(p, kHostActor);
+  REQUIRE(trigger.GetScriptState()->oneTime.has_value());
+  REQUIRE(trigger.GetScriptState()->oneTime->doneFor ==
+          std::vector<uint32_t>{ kHostActor });
+  // the guest outside it is served the trigger on
+  REQUIRE_FALSE(
+    p.DisabledFor(trigger, p.worldState.GetFormAt<MpActor>(kGuestActor)));
+  Leave(p);
+}
+
+TEST_CASE("A second learner's visit keeps the first visit's pre-image and "
+          "joins the players done, each once",
+          "[OneTime][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p);
+  GuestLearns(p);
+  // the host's own visit after the guest's, from the pre-image the apply set
+  HostRecords(p, kHostActor);
+  // the guest learns again (a record repeated) and stays named once
+  GuestLearns(p);
+  auto& trigger = p.worldState.GetFormAt<MpObjectReference>(kTrigger);
+  const auto& oneTime = trigger.GetScriptState()->oneTime;
+  REQUIRE(oneTime.has_value());
+  REQUIRE(oneTime->pre == WallPre());
+  REQUIRE(oneTime->doneFor ==
+          std::vector<uint32_t>{ kGuestActor, kHostActor });
+  REQUIRE(p.DisabledFor(trigger, p.worldState.GetFormAt<MpActor>(kHostActor)));
+  Leave(p);
+}

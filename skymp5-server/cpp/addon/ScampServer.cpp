@@ -451,12 +451,6 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
       serverSettings.contains("playerGlobals")
         ? serverSettings.at("playerGlobals").dump()
         : std::string("[]"));
-    // the script shapes a world object is known by: `scriptShapes`, the same
-    // way
-    partOne->SetScriptShapesSettings(
-      serverSettings.contains("scriptShapes")
-        ? serverSettings.at("scriptShapes").dump()
-        : std::string("[]"));
     // the quests whose stages are the world's (ADR-056): `sharedQuests`, the
     // curated list
     // (mode list), or `sharedQuestsMode` {mode: "all", denied: [...],

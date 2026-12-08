@@ -2,7 +2,7 @@
 //! facts from its world model and asks; wire-rules decides. Plain values both
 //! ways; the movement budgets and the game clock (ADR-021) live here.
 
-use wire_rules::{activation, actor_looks, actor_values, ai_variables, alias_fills, appearance, ash, attributes, barter, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, perks, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, ref_state, reset, rest, script_shapes, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_forms, world_globals, world_streamer};
+use wire_rules::{activation, actor_looks, actor_values, ai_variables, alias_fills, appearance, ash, attributes, barter, block, bonds, casts, cells, clock, console, created, damage, destruction, effects, favorites, forms, headshots, hosted_state, hostility, leveling, locks, magic, markers, melee, movement, natives, object_animation, perks, placements, player_globals, player_own, props, quest_runs, quest_scope, quest_stages, racemenu, ranged, ref_state, reset, rest, script_state, script_variables, scripted_effects, shouts, stagger, standing, summons, teleports, trigger_entry, weather, world_forms, world_globals, world_streamer};
 
 // the perk table's effect calls carry a CTDA's five parts flat, as add_condition does
 #[allow(clippy::too_many_arguments)]
@@ -398,37 +398,6 @@ mod ffi {
         form: u32,
         /// -1 for none, 0 to 7.
         hotkey: i8,
-    }
-
-    /// One variable a script's put-back sets (wire-rules script_shapes): its
-    /// name as the chain declares it, `k` the override's kind (3 int, 4
-    /// float, 5 bool) and that kind's value.
-    #[derive(Debug, Clone, PartialEq)]
-    struct ScriptPutBackVar {
-        /// The variable's name.
-        name: String,
-        /// 3, 4 or 5.
-        k: u8,
-        /// An int's value.
-        i: i32,
-        /// A float's value.
-        f: f32,
-        /// A bool's value.
-        b: bool,
-    }
-
-    /// The put-back of one script of a fired object (wire-rules
-    /// script_shapes): `found` false when its shapes row puts nothing back
-    /// from where it stands; else the state it goes to ("" the empty state)
-    /// and the variables it sets.
-    #[derive(Debug, Clone, PartialEq)]
-    struct ScriptPutBack {
-        /// A row's put-back applies.
-        found: bool,
-        /// The state it goes to.
-        to: String,
-        /// The variables it sets.
-        vars: Vec<ScriptPutBackVar>,
     }
 
     /// One global a player's game wrote for its player, by its FormDesc's
@@ -3398,16 +3367,6 @@ mod ffi {
         /// The actor is gone: its bonds with it.
         fn forget(self: &mut Bonds, actor: u32);
 
-        /// the script shapes server-settings.json's `scriptShapes` names
-        /// (wire-rules script_shapes).
-        type ScriptShapesTable;
-        /// The table from the block as JSON text (`[]` for none); the error
-        /// names the bad row.
-        fn new_script_shapes(settings_json: &str) -> Result<Box<ScriptShapesTable>>;
-        /// The put-back of one script of an object's record, by the property
-        /// names its record gives it and its recorded state.
-        fn script_shape_put_back(self: &ScriptShapesTable, properties: Vec<String>, state: &str) -> ScriptPutBack;
-
         /// the globals server-settings.json's
         /// `playerGlobals` names, kept per player.
         type PlayerGlobalsList;
@@ -4176,6 +4135,13 @@ mod ffi {
         fn released(self: &mut ScriptStates, cell: u32, player: u32, epoch: u32);
         /// `cell` was granted, to any seat: the release read ends.
         fn granted(self: &mut ScriptStates, cell: u32);
+        /// ADR-097 decision 2's rung (wire-rules script_state::made_for): a
+        /// record's `made_for` from `sender`, `relayed_age_ms` since the
+        /// server last relayed that player's act on the object to the
+        /// sender (u64::MAX for never): 0 taken as the owner's own player, 1
+        /// taken as a player the server relayed within the window, 2 not
+        /// taken (the record is the world's, the disagreement logged).
+        fn script_state_made_for(sender: u32, made_for: u32, relayed_age_ms: u64) -> u8;
 
         /// ADR-068 (the trigger entry channel): a trap trigger's
         /// reported firing over the facts the core gathered, the cell's host
@@ -4508,7 +4474,7 @@ mod ffi {
     }
 }
 
-pub use ffi::{AiVariableValue, AiVariableVerdict, AliasActorFill, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, AshCall, AshPlan, AshStep, AvBase, AvChange, AvLegendary, AvMerge, AvSkill, AvSnapshot, BarterHoldFacts, BarterHoldVerdict, BedFacts, BlockFacts, BlockSettings, BondBreak, CastCheck, CastClaim, CastFacts, CastHit, CastKind, CellFollowRow, CellHost, CellHostRow, CellMove, ConeFacts, ConsoleDecision, CreatedVerdict, DeathBlast, DerivedParts, DestructionRow, DestructionVerdict, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, GraphVariableKept, GraphVariableSlot, HeadshotCheck, HeadshotFacts, HostDecision, HostKind, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, HostilityFacts, JumpCheck, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, LookAppearance, LookCallRow, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PercentHold, PerkVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, PropReturn, PropSampleFacts, PropSampleVerdict, QuestAliasRow, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, QuestStageEntry, RaceFacts, RefStateVerdict, Regen, ResetHeld, ResetReport, ResetVerdict, RestFacts, RestRefusal, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptPlacementRow, ScriptProperty, ScriptPropertyRow, ScriptPutBack, ScriptPutBackVar, ScriptRequestRow, ScriptSetOpen, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, ServedLookRow, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, StandingFaction, StandingRelation, StandingVerdict, StreamerElection, SummonDue, SummonFacts, SummonRow, SummonVerdict, TeleportLook, ThrallRecord, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, WorldFormVerdict, WorldFormWrite, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge};
+pub use ffi::{AiVariableValue, AiVariableVerdict, AliasActorFill, AliasCreationRow, AliasFillEntry, AliasFillFacts, AliasFillVerdict, AliasMarkRow, AshCall, AshPlan, AshStep, AvBase, AvChange, AvLegendary, AvMerge, AvSkill, AvSnapshot, BarterHoldFacts, BarterHoldVerdict, BedFacts, BlockFacts, BlockSettings, BondBreak, CastCheck, CastClaim, CastFacts, CastHit, CastKind, CellFollowRow, CellHost, CellHostRow, CellMove, ConeFacts, ConsoleDecision, CreatedVerdict, DeathBlast, DerivedParts, DestructionRow, DestructionVerdict, EffectApplied, EffectArrival, EffectEntry, EffectFacts, EffectKind, FavoriteEntry, FavoriteFacts, FavoriteKind, FightPair, FlagFacts, Flags, GameTime, GraphVariableKept, GraphVariableSlot, HeadshotCheck, HeadshotFacts, HostDecision, HostKind, HostedStateFacts, HostedStateVerdict, HostedValueFacts, HostedValueVerdict, HostilityFacts, JumpCheck, LevelingCharacter, LevelingEvent, LevelingOutcome, LevelingSkill, LockActivationVerdict, LockReportVerdict, LockStateRow, LookAppearance, LookCallRow, LookPartFacts, LookRef, LookStash, MarkerCandidate, MarkerChoice, MeleeFacts, ObjectAnimationCode, ObjectAnimationFacts, ObjectAnimationVerdict, OwnHeadPartFacts, OwnHeadPartsFacts, OwnHeadPartsVerdict, PercentHold, PerkVerdict, PlacedCast, PlacementRefusal, PlacementRemoval, PlacementReport, PlacementReportVerdict, PlacementRequestRow, PlacementRow, PlayerGlobalEntry, PlayerOverlayRow, PlayerOwnFacts, PlayerOwnVerdict, PropReturn, PropSampleFacts, PropSampleVerdict, QuestAliasRow, QuestRunRow, QuestRunVerdict, QuestRunsLogin, QuestScopeAliasRow, QuestStageEntry, RaceFacts, RefStateVerdict, Regen, ResetHeld, ResetReport, ResetVerdict, RestFacts, RestRefusal, ScriptArg, ScriptCallCode, ScriptCallFacts, ScriptCallSubject, ScriptCallVerdict, ScriptPlacementRow, ScriptProperty, ScriptPropertyRow, ScriptRequestRow, ScriptSetOpen, ScriptStateCode, ScriptStateFacts, ScriptStateVerdict, ScriptVarKeyRow, ScriptVarReport, ScriptVarRow, ScriptVarVerdict, ServedLookRow, ShotCheck, ShotClaim, ShotFacts, SneakMults, StaggerFacts, StaggerSettings, StandingFaction, StandingRelation, StandingVerdict, StreamerElection, SummonDue, SummonFacts, SummonRow, SummonVerdict, TeleportLook, ThrallRecord, TriggerEntryCode, TriggerEntryFacts, TriggerEntryHeld, TriggerEntryVerdict, TriggerFiringCode, TriggerFiringFacts, TriggerFiringVerdict, Verdict, VoiceFacts, VoiceRefusal, WeatherWord, WorldFormVerdict, WorldFormWrite, WorldGlobalFacts, WorldGlobalValue, WorldGlobalsMerge};
 
 fn verdict(v: wire_rules::Verdict) -> Verdict {
     Verdict { allowed: v.allowed, bound: v.bound }
@@ -5071,34 +5037,6 @@ impl MovementBudgets {
 
     fn cast_jump_lands(&self, actor: u32, cell_or_world: u32, x: f32, y: f32, z: f32, now_ms: u64) -> bool {
         self.0.cast_jump_lands(actor, cell_or_world, x, y, z, now_ms)
-    }
-}
-
-/// The script shapes table (wire-rules script_shapes).
-pub struct ScriptShapesTable(script_shapes::ScriptShapes);
-
-fn new_script_shapes(settings_json: &str) -> Result<Box<ScriptShapesTable>, clock::SettingsError> {
-    script_shapes::ScriptShapes::from_json(settings_json).map(|s| Box::new(ScriptShapesTable(s)))
-}
-
-impl ScriptShapesTable {
-    fn script_shape_put_back(&self, properties: Vec<String>, state: &str) -> ScriptPutBack {
-        let Some(back) = self.0.put_back(&properties, state) else {
-            return ScriptPutBack { found: false, to: String::new(), vars: Vec::new() };
-        };
-        let vars = back
-            .vars
-            .iter()
-            .filter_map(|v| {
-                let (k, i, f, b) = match v.value()? {
-                    script_shapes::Value::Int(i) => (3, i, 0.0, false),
-                    script_shapes::Value::Float(f) => (4, 0, f, false),
-                    script_shapes::Value::Bool(b) => (5, 0, 0.0, b),
-                };
-                Some(ScriptPutBackVar { name: v.name.clone(), k, i, f, b })
-            })
-            .collect();
-        ScriptPutBack { found: true, to: back.to.clone(), vars }
     }
 }
 
@@ -7191,6 +7129,15 @@ fn new_script_states() -> Box<ScriptStates> {
     Box::default()
 }
 
+fn script_state_made_for(sender: u32, made_for: u32, relayed_age_ms: u64) -> u8 {
+    let age = (relayed_age_ms != u64::MAX).then_some(relayed_age_ms);
+    match script_state::made_for(sender, made_for, age) {
+        script_state::MadeFor::Owner => 0,
+        script_state::MadeFor::Relayed => 1,
+        script_state::MadeFor::Disagree => 2,
+    }
+}
+
 impl ScriptStates {
     fn judge(&self, f: &ScriptStateFacts) -> ScriptStateVerdict {
         let kind = match f.ref_kind {
@@ -8785,25 +8732,6 @@ mod tests {
         assert_eq!(barter_hold(&BarterHoldFacts { names_container: false, ..at }).name, "E_BARTER_NOT_MERCHANT");
         let busy = barter_hold(&BarterHoldFacts { holder: 0xff00_0000, ..at });
         assert_eq!((busy.name.as_str(), busy.why.as_str()), ("E_CONTAINER_BUSY", "ff000000 holds the container"));
-    }
-
-    #[test]
-    fn the_bridge_puts_a_script_back_by_its_shape() {
-        let table = new_script_shapes(
-            r#"[{"shape": "w", "properties": ["myWord01"], "states": ["done"],
-                 "putBack": {"from": "done", "to": "", "vars": [{"name": "a", "bool": false}, {"name": "b", "int": 2}, {"name": "c", "float": 0.5}]}}]"#,
-        );
-        assert!(table.is_ok());
-        let Ok(table) = table else { return };
-        let back = table.script_shape_put_back(vec!["MYWORD01".to_owned()], "done");
-        assert!(back.found);
-        assert_eq!(back.to, "");
-        assert_eq!(
-            back.vars.iter().map(|v| (v.name.as_str(), v.k, v.i, v.f, v.b)).collect::<Vec<_>>(),
-            vec![("a", 5, 0, 0.0, false), ("b", 3, 2, 0.0, false), ("c", 4, 0, 0.5, false)]
-        );
-        assert!(!table.script_shape_put_back(vec!["myWord01".to_owned()], "").found);
-        assert!(new_script_shapes("{").is_err());
     }
 
     #[test]

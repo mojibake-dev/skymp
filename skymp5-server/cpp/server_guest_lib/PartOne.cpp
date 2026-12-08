@@ -356,11 +356,6 @@ struct PartOne::Impl
   rust::Box<skymp::rules::PlayerGlobalsList> playerGlobals =
     skymp::rules::new_player_globals("[]");
 
-  // the script shapes a world object is known by, with their put-backs:
-  // server-settings.json's `scriptShapes`
-  rust::Box<skymp::rules::ScriptShapesTable> scriptShapes =
-    skymp::rules::new_script_shapes("[]");
-
   // the quests whose stages are the world's (ADR-056): server-settings.json's
   // `sharedQuests`
   rust::Box<skymp::rules::SharedQuests> sharedQuests =
@@ -1264,11 +1259,6 @@ void PartOne::HandlePacket(void* partOneInstance, Networking::UserId userId,
           this_->ForgetHeldSightings(actor->GetFormId());
           this_->pImpl->lastSquareByPlayer.erase(actor->GetFormId());
           this_->pImpl->fatedSquares.erase(actor->GetFormId());
-          // and its walk-ins at fired word walls
-          if (this_->pImpl->actionListener) {
-            this_->pImpl->actionListener->ForgetWallOverrides(
-              actor->GetFormId());
-          }
           // ADR-068 rung 5: its quest words' churn counters go, and
           // its race overlay ends with the connection (a relaunch
           // mid-form logs in as its own race)
@@ -3412,9 +3402,6 @@ void ApplyHostDecisions(PartOne& partOne,
                                      grant, true);
         FlipHostedFlags(partOne, *host, d.cell, host);
         partOne.ReplayHeldSightings(d.cell, *host);
-        // a fired word wall in the cell, put back for a player inside who
-        // lacks its word, is put back on the new host's copy too
-        partOne.GetActionListener().OnCellGranted(d.cell);
         // the C-entry: the trigger enters held while nobody hosted
         // the cell, judged again now, after the grant's word on the same
         // ordered channel; the host's client plays a relayed entry only once
@@ -5704,17 +5691,6 @@ bool PartOne::BreakBondsOf(uint32_t actorFormId)
                broken.caster, casterTo.pos.x, casterTo.pos.y, casterTo.pos.z,
                broken.target, targetTo.pos.x, targetTo.pos.y, targetTo.pos.z);
   return true;
-}
-
-void PartOne::SetScriptShapesSettings(const std::string& scriptShapesJson)
-{
-  pImpl->scriptShapes = skymp::rules::new_script_shapes(scriptShapesJson);
-  spdlog::info("PartOne::SetScriptShapesSettings - {}", scriptShapesJson);
-}
-
-const skymp::rules::ScriptShapesTable& PartOne::GetScriptShapes() const
-{
-  return *pImpl->scriptShapes;
 }
 
 void PartOne::SetPlayerGlobalsSettings(const std::string& playerGlobalsJson)
@@ -10136,81 +10112,6 @@ bool PartOne::PerksEnabled() const
 }
 
 namespace {
-// each attached script of a reference's record, its base's VMAD first, then
-// its own; a removed script (status 3) is no script
-template <class F>
-void ForEachRecordScript(WorldState& worldState, const MpObjectReference& ref,
-                         F&& f)
-{
-  if (!worldState.HasEspm()) {
-    return;
-  }
-  auto& browser = worldState.GetEspm().GetBrowser();
-  auto& cache = worldState.GetEspmCache();
-  const auto read = [&](const espm::LookupResult& lookup) {
-    if (!lookup.rec) {
-      return;
-    }
-    espm::ScriptData scriptData;
-    lookup.rec->GetScriptData(&scriptData, cache);
-    for (const auto& script : scriptData.scripts) {
-      if (script.status != 3) {
-        f(lookup, script);
-      }
-    }
-  };
-  read(browser.LookupById(ref.GetBaseId()));
-  if (ref.IsEspmForm()) {
-    read(browser.LookupById(ref.GetFormId()));
-  }
-}
-}
-
-std::vector<uint32_t> PartOne::WordsOfWall(const MpObjectReference& ref)
-{
-  std::vector<uint32_t> words;
-  ForEachRecordScript(
-    worldState, ref,
-    [&](const espm::LookupResult& lookup, const espm::Script& script) {
-      for (const auto& property : script.properties) {
-        if (property.type != espm::Property::Type::Object ||
-            !property.value.formId) {
-          continue;
-        }
-        const uint32_t form = lookup.ToGlobalId(property.value.formId);
-        const auto value = worldState.GetEspm().GetBrowser().LookupById(form);
-        if (value.rec && value.rec->GetType() == "WOOP" &&
-            std::find(words.begin(), words.end(), form) == words.end()) {
-          words.push_back(form);
-        }
-      }
-    });
-  return words;
-}
-
-std::vector<std::string> PartOne::ScriptPropertyNames(
-  const MpObjectReference& ref, const std::string& type)
-{
-  std::vector<std::string> names;
-  ForEachRecordScript(
-    worldState, ref,
-    [&](const espm::LookupResult&, const espm::Script& script) {
-      if (Utils::stricmp(script.scriptName.data(), type.data()) != 0) {
-        return;
-      }
-      for (const auto& property : script.properties) {
-        const std::string name = property.name.data();
-        if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
-              return Utils::stricmp(n.data(), name.data()) == 0;
-            })) {
-          names.push_back(name);
-        }
-      }
-    });
-  return names;
-}
-
-namespace {
 // every word of power a SHOU's variations name (its SNAM,
 // libespm SHOU::GetData), with that shout, both as global ids, read once per
 // set of game files (ScriptAttachmentIndexOf's shape: built whole before it
@@ -10284,16 +10185,12 @@ const std::unordered_map<uint32_t, uint32_t>& ShoutOfWordIndexOf(
 
 bool PartOne::DisabledFor(const MpObjectReference& ref, const MpActor& player)
 {
-  if (!ref.IsDisabled() || ref.IsDeleted() || ref.AsActor()) {
+  if (ref.IsDeleted() || ref.AsActor()) {
     return ref.IsDisabled();
   }
-  const auto words = WordsOfWall(ref);
-  if (words.empty()) {
-    return true;
-  }
-  return std::all_of(words.begin(), words.end(), [&](uint32_t word) {
-    return player.HasShoutEntry(MpActor::ShoutEntry::WordKnown, word);
-  });
+  const auto& record = ref.GetScriptState();
+  return OneTime::DisabledFor(record ? record->oneTime : std::nullopt,
+                              ref.IsDisabled(), player.GetFormId());
 }
 
 std::optional<uint32_t> PartOne::ShoutOfWord(uint32_t word)

@@ -5448,9 +5448,21 @@ void ActionListener::OverrideFiredWall(MpActor& player,
     return;
   }
   owner->SendToUser(override, true);
+  // the player's walk-out raised on the owner's copy ahead of any walk-up,
+  // the relay of a trigger leave (its own actor to the owner itself, which
+  // its client maps to 0x14): the scripts, put back to listening with the
+  // word unlearned, run their own leave, which in the game is a walk-out
+  // without a learn and turns back on what an earlier learner's walk-up
+  // turned off (a wall of three words switches the two words it did not
+  // pick off at the enter and on again only at such a leave), and counts
+  // the player out (the put-back's count stands at one for it)
+  RelayedActivationMessage out;
+  out.target = trigger.GetFormId();
+  out.caster = player.GetFormId();
+  out.entry = 2;
+  owner->SendToUser(out, true);
   // the player's walk-up raised on the owner's copy, the relay of a trigger
-  // entry (its own actor to the owner itself, which its client maps to 0x14),
-  // for a player inside the trigger
+  // entry, for a player inside the trigger
   const bool inside = InWallChamber(player, trigger);
   if (raise && inside) {
     RelayedActivationMessage relay;
@@ -5462,7 +5474,7 @@ void ActionListener::OverrideFiredWall(MpActor& player,
   wallOverridesSent.insert(key);
   spdlog::info("[verb:word-wall] {:x} lacks a word of wall {:x}, which "
                "taught already: its {} script(s) put back on its owner {:x}'s "
-               "copy{} ({})",
+               "copy and its walk-out raised{} ({})",
                player.GetFormId(), trigger.GetFormId(),
                override.scripts.size(), owner->GetFormId(),
                raise && inside ? " and its walk-up raised there" : "", why);

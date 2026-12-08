@@ -78,7 +78,7 @@ const char* kShapes = R"([
    "states": ["done"],
    "putBack": {"from": "done", "to": "",
                "vars": [{"name": "::wordLearned_var", "bool": false},
-                        {"name": "iInTrigger", "int": 0}]}},
+                        {"name": "iInTrigger", "int": 1}]}},
   {"shape": "wordwall-listener", "properties": [],
    "states": ["listening", "done"],
    "putBack": {"from": "done", "to": "listening", "vars": []}}
@@ -286,7 +286,7 @@ void RequireWordScriptPutBack(const nlohmann::json& script, const Wall& wall)
   REQUIRE(script["vars"][0]["b"] == false);
   REQUIRE(script["vars"][1]["name"] == "iInTrigger");
   REQUIRE(script["vars"][1]["k"] == 3);
-  REQUIRE(script["vars"][1]["i"] == 0);
+  REQUIRE(script["vars"][1]["i"] == 1);
 }
 }
 
@@ -346,7 +346,8 @@ TEST_CASE("A guest's entry into Dimhollow Crypt's fired wall, a word of it "
   Fired(p, kDimhollowCrypt);
   GuestEnters(p, kDimhollowCrypt);
   REQUIRE(SentAboutTheWall(p, 0, kDimhollowCrypt) ==
-          std::vector<std::string>{ "override", "enter ff000f92" });
+          std::vector<std::string>{ "override", "leave ff000f92",
+                                    "enter ff000f92" });
   const auto override = OverrideTo(p, 0);
   REQUIRE(override["scripts"].size() == 1);
   RequireWordScriptPutBack(override["scripts"][0], kDimhollowCrypt);
@@ -373,7 +374,8 @@ TEST_CASE("A guest's entry into the Sanctuary's fired wall puts back its "
   Fired(p, kSanctuary);
   GuestEnters(p, kSanctuary);
   REQUIRE(SentAboutTheWall(p, 0, kSanctuary) ==
-          std::vector<std::string>{ "override", "enter ff000f92" });
+          std::vector<std::string>{ "override", "leave ff000f92",
+                                    "enter ff000f92" });
   const auto override = OverrideTo(p, 0);
   REQUIRE(override["scripts"].size() == 2);
   RequireWordScriptPutBack(override["scripts"][0], kSanctuary);
@@ -396,7 +398,8 @@ TEST_CASE("The wall's own Disable puts the owner's copy back when the owner's "
   REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow).empty());
   OwnerRecords(p, kBloodskalBarrow, "done", "done", 1);
   REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow) ==
-          std::vector<std::string>{ "override", "enter ff000f91" });
+          std::vector<std::string>{ "override", "leave ff000f91",
+                                    "enter ff000f91" });
   RequireWordScriptPutBack(OverrideTo(p, 0)["scripts"][0], kBloodskalBarrow);
   // the DLC listener's leave went to "done": back to listening
   REQUIRE(OverrideTo(p, 0)["scripts"].size() == 2);
@@ -410,7 +413,7 @@ TEST_CASE("The wall's own Disable puts the owner's copy back when the owner's "
   OwnerDisables(p, kBloodskalBarrow);
   OwnerRecords(p, kBloodskalBarrow, "done", "done", 2);
   REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow) ==
-          std::vector<std::string>{ "override" });
+          std::vector<std::string>{ "override", "leave ff000f91" });
   // the owner's player knows every word: nothing put back
   trigger.SetRefState(false, false, trigger.GetRefStateSeq().value_or(0));
   for (uint32_t word : kBloodskalBarrow.words) {

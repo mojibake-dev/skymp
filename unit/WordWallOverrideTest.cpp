@@ -63,7 +63,7 @@ const char* kShapes = R"([
    "states": ["done"],
    "putBack": {"from": "done", "to": "",
                "vars": [{"name": "::wordLearned_var", "bool": false},
-                        {"name": "iInTrigger", "int": 0}]}},
+                        {"name": "iInTrigger", "int": 1}]}},
   {"shape": "wordwall-listener", "properties": [],
    "states": ["listening", "done"],
    "putBack": {"from": "done", "to": "listening", "vars": []}}
@@ -170,8 +170,9 @@ void HostRecordsFired(PartOne& p)
   p.GetActionListener().OnScriptState(raw, msg);
 }
 
-// the overrides of the trigger and the relayed entries into it sent to
-// `user`, in order: "override" or "enter <caster>"
+// the overrides of the trigger and the relayed entries into it and leaves
+// of it sent to `user`, in order: "override", "enter <caster>" or
+// "leave <caster>"
 std::vector<std::string> SentAboutTheWall(PartOne& p, Networking::UserId user)
 {
   p.Tick();
@@ -183,8 +184,11 @@ std::vector<std::string> SentAboutTheWall(PartOne& p, Networking::UserId user)
     if (m.j["t"] == kScriptStateOverride && m.j["refrId"] == kTrigger) {
       out.push_back("override");
     } else if (m.j["t"] == static_cast<int>(MsgType::RelayedActivation) &&
-               m.j["target"] == kTrigger && m.j["entry"] == 1) {
-      out.push_back(fmt::format("enter {:x}", m.j["caster"].get<uint32_t>()));
+               m.j["target"] == kTrigger &&
+               (m.j["entry"] == 1 || m.j["entry"] == 2)) {
+      out.push_back(fmt::format("{} {:x}",
+                                m.j["entry"] == 1 ? "enter" : "leave",
+                                m.j["caster"].get<uint32_t>()));
     }
   }
   return out;
@@ -217,7 +221,8 @@ TEST_CASE("A guest who lacks a word wall's word gets nothing while the wall "
   FiredWall(p);
   GuestEnters(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
-          std::vector<std::string>{ "override", "enter ff000f7b" });
+          std::vector<std::string>{ "override", "leave ff000f7b",
+                                    "enter ff000f7b" });
   REQUIRE(SentAboutTheWall(p, 1).empty());
   // the override names each script's state to go back to and the wall's
   // learned flag, as the owner's game resolves them by name
@@ -252,8 +257,9 @@ TEST_CASE("A guest who lacks a word wall's word gets nothing while the wall "
 }
 
 TEST_CASE("A fired word wall put back for a later learner has its count of "
-          "players inside set to none, so the walk-up raised after it is the "
-          "one the wall's loop counts",
+          "players inside set to one, which the walk-out raised after it "
+          "takes to none, so the walk-up raised after that is the one the "
+          "wall's loop counts",
           "[WordWallOverride][espm]")
 {
   PartOne& p = GetPartOne();
@@ -273,7 +279,9 @@ TEST_CASE("A fired word wall put back for a later learner has its count of "
   // StopWordWall takes one away; a learner leaves through the listener's
   // "done" state, which calls neither, so a fired wall's count is one too
   // many and its update loop (while iInTrigger > 0) would outlive a later
-  // learner's walk-out
+  // learner's walk-out. The put-back's walk-out runs the listener's leave,
+  // whose StopWordWall takes one away, so the count stands at one for it
+  // and the walk-up's StartWordWall counts the later learner in from none
   nlohmann::json count;
   for (auto& v : override["scripts"][0]["vars"]) {
     if (v["name"] == "iInTrigger") {
@@ -282,7 +290,7 @@ TEST_CASE("A fired word wall put back for a later learner has its count of "
   }
   REQUIRE(count.is_object());
   REQUIRE(count["k"] == 3);
-  REQUIRE(count["i"] == 0);
+  REQUIRE(count["i"] == 1);
   Leave(p);
 }
 
@@ -305,7 +313,8 @@ TEST_CASE("At a fired word wall a guest who knows the word gets nothing, and "
   p.Messages().clear();
   HostRecordsFired(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
-          std::vector<std::string>{ "override", "enter ff000f7a" });
+          std::vector<std::string>{ "override", "leave ff000f7a",
+                                    "enter ff000f7a" });
   Leave(p);
 }
 
@@ -493,7 +502,8 @@ TEST_CASE("A player who walks out of a fired wall's trigger before it "
   FiredWall(p);
   GuestEnters(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
-          std::vector<std::string>{ "override", "enter ff000f7b" });
+          std::vector<std::string>{ "override", "leave ff000f7b",
+                                    "enter ff000f7b" });
   // out of the sphere, then back in: its next entry plays the wall again
   p.Messages().clear();
   WalkTo(p, 1, kGuestActor, kOutOfTheSphere);
@@ -501,7 +511,8 @@ TEST_CASE("A player who walks out of a fired wall's trigger before it "
   WalkTo(p, 1, kGuestActor, kFarInTheSphere);
   GuestEnters(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
-          std::vector<std::string>{ "override", "enter ff000f7b" });
+          std::vector<std::string>{ "override", "leave ff000f7b",
+                                    "enter ff000f7b" });
   Leave(p);
 }
 
@@ -514,7 +525,8 @@ TEST_CASE("A new host of a fired wall's cell hears the wall put back for a "
   FiredWall(p);
   GuestEnters(p);
   REQUIRE(SentAboutTheWall(p, 0) ==
-          std::vector<std::string>{ "override", "enter ff000f7b" });
+          std::vector<std::string>{ "override", "leave ff000f7b",
+                                    "enter ff000f7b" });
   // the host leaves; the guest, inside the trigger, is granted the cell and
   // hears the wall put back on its own copy and its own walk-up raised there
   p.Messages().clear();
@@ -523,7 +535,8 @@ TEST_CASE("A new host of a fired wall's cell hears the wall put back for a "
   REQUIRE(p.GetCellHost(kSanctum).hosted);
   REQUIRE(p.GetCellHost(kSanctum).player == kGuestActor);
   REQUIRE(SentAboutTheWall(p, 1) ==
-          std::vector<std::string>{ "override", "enter ff000f7b" });
+          std::vector<std::string>{ "override", "leave ff000f7b",
+                                    "enter ff000f7b" });
   EnableTrigger(p);
   p.worldState.GetFormAt<MpObjectReference>(kTrigger).SetScriptState(
     std::nullopt);

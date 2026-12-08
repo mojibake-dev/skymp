@@ -88,3 +88,7 @@ export const sceneOwnHere = (seat: QuestSeat, seen: SceneSeen): boolean | undefi
 // no swap for an unstamped relay
 export const relayScope = (acting: number | undefined, me: boolean): "acting" | "none" | "relayed" =>
   acting === undefined ? "relayed" : me ? "none" : "acting";
+
+// the place a stage report names (QuestStage `cell`): none
+export const reportPlace = (_world: boolean, _selfCell: () => number, _playerCell: () => number): number | undefined =>
+  undefined;

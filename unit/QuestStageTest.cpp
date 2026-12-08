@@ -4,9 +4,12 @@
 #include "TestUtils.hpp"
 #include "libespm/Convert.h"
 #include "libespm/QUST.h"
+#include "wire_bridge_cxx/rules.h"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <fmt/format.h>
+#include <optional>
 #include <simdjson.h>
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
@@ -1160,6 +1163,200 @@ TEST_CASE("Under questPlayerAliasCause seat a world-caused run word rooted at "
   REQUIRE(log.Count("E_QUEST_") == 1);
   p.SetQuestPlayerAliasCauseSettings("\"seat\"");
   Leave(p);
+}
+
+// ADR-063, ADR-073: a world-caused stage that names no acting player is no
+// player's act. Its report names its place, the cell its root ran in, and
+// from that cell's host the stage is relayed with no acting player to the
+// games that have the cell loaded, so the fragment's rows on the acting seat
+// alone (a screen effect, a rumble) run there as each player's own; every
+// other game gets it stamped with the reporter and skips them. A place the
+// reporter does not host is ignored and named (E_QUEST_PLACE); a seat cause
+// and a named acting player keep the stamp. The reporter and the watcher
+// stand at Tamriel's origin, whose cell the reporter's game hosts and the
+// watcher's has loaded; the far player stands outside both games' reach
+namespace {
+// the next server-made actor id after the watcher's
+constexpr uint32_t kFar = kWatcher + 1;
+const NiPoint3 kFarAway{ 123000.f, -80000.f, 10705.f };
+const char* const kTriggerRoot = "defaultSetStageTrigScript.OnTriggerEnter";
+
+uint64_t PlaceNowMs()
+{
+  return static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count());
+}
+
+// every earlier host's grace run out, so a cell no connected game holds is
+// nobody's
+void PassGraces(PartOne& p)
+{
+  p.TickCellHosts(PlaceNowMs() + skymp::rules::host_grace_ms() + 2'000);
+}
+
+void LoadCell(PartOne& p, Networking::UserId user, uint32_t cell,
+              bool loaded = true)
+{
+  DoMessage(p, user,
+            nlohmann::json{ { "t", static_cast<int>(MsgType::CellLoaded) },
+                            { "cell", cell },
+                            { "loaded", loaded } });
+}
+
+// Enter's two players and the far one; the origin's cell hosted by the
+// reporter's game and loaded by the watcher's
+uint32_t EnterPlaced(PartOne& p, const char* sharedQuests)
+{
+  Enter(p, sharedQuests);
+  DoConnect(p, 2);
+  p.CreateActor(kFar, kFarAway, 0, 0x3c);
+  p.SetUserActor(2, kFar);
+  PassGraces(p);
+  const auto cell = p.worldState.CellOf(0x3c, { 0, 0, 0 });
+  REQUIRE(cell.has_value());
+  LoadCell(p, 0, *cell);
+  LoadCell(p, 1, *cell);
+  REQUIRE(p.GetCellHost(*cell).hosted);
+  REQUIRE(p.GetCellHost(*cell).player == kReporter);
+  p.Messages().clear();
+  return *cell;
+}
+
+// a stage report with its cause, its root and its place, and an acting
+// player when named
+void ReportPlaced(PartOne& p, Networking::UserId user, uint32_t quest,
+                  int stage, uint32_t cause, uint32_t cell,
+                  std::optional<uint32_t> acting = std::nullopt)
+{
+  nlohmann::json j{ { "t", static_cast<int>(MsgType::QuestStage) },
+                    { "quest", quest },
+                    { "stage", stage },
+                    { "shared", nlohmann::json::array() },
+                    { "mode", 0 },
+                    { "cause", cause },
+                    { "root", kTriggerRoot },
+                    { "cell", cell } };
+  if (acting) {
+    j["acting"] = *acting;
+  }
+  DoMessage(p, user, j);
+}
+
+// whether every QuestStage message to `user` leaves out the acting key
+bool NoActingKeyTo(PartOne& p, Networking::UserId user)
+{
+  for (auto& m : p.Messages()) {
+    if (m.userId == user && m.j.is_object() &&
+        m.j.value("t", -1) == static_cast<int>(MsgType::QuestStage) &&
+        m.j.contains("acting")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// the connections gone first, so each one's cells start their grace, then
+// the graces run out
+void LeavePlaced(PartOne& p)
+{
+  p.SetSharedQuestsSettings("[]");
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 2);
+  p.DestroyActor(kReporter);
+  p.DestroyActor(kWatcher);
+  p.DestroyActor(kFar);
+  PassGraces(p);
+}
+}
+
+TEST_CASE("A world-caused stage naming no acting player is relayed with no "
+          "acting player to the games that have its place loaded, and "
+          "stamped with its reporter to the others",
+          "[QuestStage][espm]")
+{
+  PartOne& p = GetPartOne();
+  const uint32_t cell = EnterPlaced(p, kSharedQuests);
+  QuestLog log;
+
+  // the host's game ran the trigger's script in its cell: the watcher's game
+  // has that cell loaded and runs the fragment's screen effects as its own
+  // player's; the far game runs them as the reporter's act, skipping them
+  ReportPlaced(p, 0, kMs13, 10, 1, cell);
+  REQUIRE(WordsTo(p, 1) == std::vector<Word>{ W(kMs13, 10, 0, 0) });
+  REQUIRE(NoActingKeyTo(p, 1));
+  REQUIRE(WordsTo(p, 2) == std::vector<Word>{ W(kMs13, 10, 0, kReporter) });
+  REQUIRE(WordsTo(p, 0).empty());
+  REQUIRE(log.Count(fmt::format(
+            "[verb:quest-stage] ff000bd0 set 39645:Skyrim.esm stage 10: "
+            "recorded, relayed to 2 (cause world, root "
+            "defaultSetStageTrigScript.OnTriggerEnter, R2); its place, cell "
+            "{:x}: 1 with no acting player",
+            cell)) == 1);
+  REQUIRE(log.Count("E_QUEST_") == 0);
+
+  // the watcher's game leaves the cell: the next world-caused stage there
+  // reaches it stamped
+  p.Messages().clear();
+  LoadCell(p, 1, cell, false);
+  ReportPlaced(p, 0, kMs13, 20, 1, cell);
+  REQUIRE(WordsTo(p, 1) == std::vector<Word>{ W(kMs13, 20, 0, kReporter) });
+  REQUIRE(WordsTo(p, 2) == std::vector<Word>{ W(kMs13, 20, 0, kReporter) });
+  REQUIRE(log.Count(fmt::format("its place, cell {:x}: 0 with no acting "
+                                "player",
+                                cell)) == 1);
+  LeavePlaced(p);
+}
+
+TEST_CASE("A place the reporter does not host is ignored and named "
+          "(E_QUEST_PLACE), every game getting the reporter's stamp; a seat "
+          "cause and a named acting player keep the stamp",
+          "[QuestStage][espm]")
+{
+  PartOne& p = GetPartOne();
+  const uint32_t cell = EnterPlaced(p, kDeniedQuests);
+  const auto farCell = p.worldState.CellOf(0x3c, kFarAway);
+  REQUIRE(farCell.has_value());
+  REQUIRE_FALSE(p.GetCellHost(*farCell).hosted);
+  QuestLog log;
+
+  // the watcher names the cell the reporter's game hosts
+  ReportPlaced(p, 1, kMs13, 10, 1, cell);
+  REQUIRE(WordsTo(p, 0) == std::vector<Word>{ W(kMs13, 10, 0, kWatcher) });
+  REQUIRE(WordsTo(p, 2) == std::vector<Word>{ W(kMs13, 10, 0, kWatcher) });
+  REQUIRE(log.Count(fmt::format(
+            "E_QUEST_PLACE: user 1 actor ff000bd1 reported stage 10 of "
+            "39645:Skyrim.esm in cell {:x}, a cell ff000bd0 hosts: its place "
+            "ignored, stamped as the reporter",
+            cell)) == 1);
+
+  // the far player names its own cell, which nobody hosts
+  p.Messages().clear();
+  ReportPlaced(p, 2, kMs13, 20, 1, *farCell);
+  REQUIRE(WordsTo(p, 0) == std::vector<Word>{ W(kMs13, 20, 0, kFar) });
+  REQUIRE(WordsTo(p, 1) == std::vector<Word>{ W(kMs13, 20, 0, kFar) });
+  REQUIRE(log.Count(fmt::format(
+            "E_QUEST_PLACE: user 2 actor ff000bd2 reported stage 20 of "
+            "39645:Skyrim.esm in cell {:x}, a cell nobody hosts: its place "
+            "ignored, stamped as the reporter",
+            *farCell)) == 1);
+
+  // the host's own seat cause, and its world cause inside the far player's
+  // acting scope: stamped to every game as before, the place never read
+  p.Messages().clear();
+  ReportPlaced(p, 0, kEmbershard, 40, 2, cell);
+  ReportPlaced(p, 0, kHeartwoodMill, 20, 1, cell, kFar);
+  REQUIRE(WordsTo(p, 1) ==
+          std::vector<Word>{ W(kEmbershard, 40, 0, kReporter),
+                             W(kHeartwoodMill, 20, 0, kFar) });
+  REQUIRE(WordsTo(p, 2) ==
+          std::vector<Word>{ W(kEmbershard, 40, 0, kReporter),
+                             W(kHeartwoodMill, 20, 0, kFar) });
+  REQUIRE(log.Count("its place") == 0);
+  REQUIRE(log.Count("E_QUEST_") == 2);
+  LeavePlaced(p);
 }
 
 // ADR-068 rung 5: a served replay's fragments are the world's

@@ -83,8 +83,7 @@ inline bool RecordedKind(std::uint8_t a_baseFormType, bool a_carriedLight)
 // gets the look when its 3D loads
 inline bool ReappliesLook(std::uint8_t a_baseFormType, bool a_has3d)
 {
-  return a_has3d &&
-    (a_baseFormType == kTree || a_baseFormType == kFlora);
+  return a_has3d && (a_baseFormType == kTree || a_baseFormType == kFlora);
 }
 
 // whether a reset event's reference is queued as its owner's Reset: this

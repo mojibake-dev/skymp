@@ -410,6 +410,14 @@ inline REL::ID ZoneMayReset(18200);
 // zone's reset: the zone's reset time is set and the cell's detach time is
 // before it. With ZoneMayReset it is the pass's answer for a cell in a zone
 inline REL::ID CellBehindZone(18196);
+// `void (TESObjectREFR*, NiAVObject* a_root)`: puts a tree's or a flora's
+// harvested look onto its 3D as its harvested flag says (a switch node's
+// index, or each geometry's alpha threshold between the iFloraFullAlpha and
+// iFloraEmptyAlpha settings); it does nothing for another kind or no 3D. The
+// engine's revert (19532) and its 3D load (19727) call it after the flag is
+// set; 0x1e9450 on 1.6.1170 by `just addr`, its two arguments as those
+// callers pass them
+inline REL::ID HarvestLook(14865);
 }
 
 // the engine calls the fate natives make

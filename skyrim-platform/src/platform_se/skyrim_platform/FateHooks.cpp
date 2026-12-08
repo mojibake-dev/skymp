@@ -1,4 +1,5 @@
 #include "FatePick.h"
+#include "FateRoute.h"
 #include "Fates.h"
 #include "FridaHookHandler.h"
 #include "game/Offsets.h"
@@ -22,7 +23,10 @@
 //
 // The leveled detour's observations:
 //   1. 14374 runs once per placement inside InitItemImpl at the cell's load
-//      and never at 3D load (the pin stays on 14752);
+//      and never at 3D load (the pin stays on 14752); a placed leveled item
+//      (a REFR whose XLIB names an LVLI) is rolled through 14752 once per
+//      session at its first load, its list the LVLI (ADR-049's item route,
+//      FateRoute.h);
 //   2. 14752's out array holds exactly one NPC_ after the engine's own roll
 //      (the detour's out shape: one CALCED_OBJECT, count 1).
 // Measured as well: every load is a fresh engine roll (an earlier
@@ -70,7 +74,8 @@ using LeveledRollFn =
 LeveledRollFn g_leveledRollOriginal = nullptr;
 
 // For a fated reference the engine's roll is replaced by the server's: a_out
-// is emptied and the server's NPC_ written as its one CALCED_OBJECT (include/
+// is emptied and the server's NPC_ (for a placed leveled item, the server's
+// item, ADR-049) written as its one CALCED_OBJECT (include/
 // RE/T/TESLeveledList.h:27-37: form, count, two pads and the engine's empty
 // container extra, FatePick.h), through CommonLib's own BSScrapArray API:
 // BSTArray::clear (include/RE/B/BSTArray.h:518), emplace_back (:544-553,
@@ -80,9 +85,10 @@ LeveledRollFn g_leveledRollOriginal = nullptr;
 // own destructor frees what the detour grew (assuming the caller's array
 // is fresh and the engine's BSScrapArray matches the header's 0x18 allocator
 // plus the size word). A fate of none leaves a_out empty: the engine deletes
-// the placement (step 1), consistent with the server holding no actor there.
-// A base this game cannot find is a load-order mismatch, not a roll: the
-// warn names it and the engine's own roll stands.
+// the placement (step 1), consistent with the server holding no actor there;
+// an item's fate of none leaves the engine's roll alone (the server sends
+// none). A base this game cannot find is a load-order mismatch, not a roll:
+// the warn names it and the engine's own roll stands.
 std::uintptr_t LeveledRollReplacement(RE::TESLeveledList* list,
                                       RE::TESObjectREFR* ref,
                                       RE::BSScrapArray<RE::CALCED_OBJECT>* out)
@@ -97,29 +103,58 @@ std::uintptr_t LeveledRollReplacement(RE::TESLeveledList* list,
       !(Fates::BindArmed(ref) && Fates::Get(ref->formID, fate))) {
     return g_leveledRollOriginal(list, ref, out);
   }
-  RE::TESNPC* npc = nullptr;
-  if (fate.baseId != 0) {
-    // LookupByID<T> is As<T> on the form (include/RE/T/TESForm.h:223-227),
-    // TESNPC::FORMTYPE = FormType::NPC (include/RE/T/TESNPC.h:42)
-    npc = RE::TESForm::LookupByID<RE::TESNPC>(fate.baseId);
-    if (!npc) {
-      logger::warn("[verb:npc-fate] fate for {:x} names {:x}, not an NPC_ in "
-                   "this game: the engine's roll stands",
-                   ref->formID, fate.baseId);
+  // ADR-049: the route by the fate's base and what the engine handed the
+  // roll (FateRoute.h). LookupByID<T> is As<T> on the form (include/RE/T/
+  // TESForm.h:223-227), TESNPC::FORMTYPE = FormType::NPC (include/RE/T/
+  // TESNPC.h:42); a TESLevItem is a TESLeveledList at 0x30 (include/RE/T/
+  // TESLevItem.h:9-11), found from the list by the engine's RTTI
+  // (skyrim_cast, include/RE/RTTI.h:226)
+  RE::TESForm* base =
+    fate.baseId != 0 ? RE::TESForm::LookupByID(fate.baseId) : nullptr;
+  RE::TESNPC* npc = base ? base->As<RE::TESNPC>() : nullptr;
+  RE::TESBoundObject* bound = base ? base->As<RE::TESBoundObject>() : nullptr;
+  FateRoute::Facts facts;
+  facts.baseId = fate.baseId;
+  facts.baseIsNpc = npc != nullptr;
+  facts.baseIsBound = bound != nullptr;
+  facts.refIsActor = ref->As<RE::Actor>() != nullptr;
+  facts.listIsItemList = list && skyrim_cast<RE::TESLevItem*>(list) != nullptr;
+  switch (FateRoute::Route(facts)) {
+    case FateRoute::Pin::Npc:
+      out->clear();
+      FatePick::Append(*out, npc, 1);
+      logger::info("[verb:npc-fate] pinned {:x} to {:x}", ref->formID,
+                   npc->formID);
+      return 0;
+    case FateRoute::Pin::None:
+      out->clear();
+      logger::info("[verb:npc-fate] pinned {:x} to none: the placement is "
+                   "the engine's to delete",
+                   ref->formID);
+      return 0;
+    case FateRoute::Pin::Item:
+      // one of the server's item, the roll's one row (the server rolls only
+      // a list whose every roll gives one item of a count of one); the item
+      // caller, the placed reference's inventory init from InitItemImpl
+      // (19507), takes the row as the reference's base as the actor's
+      // caller takes its NPC_ pick (assumed: a static read, unconfirmed by
+      // a trace)
+      out->clear();
+      FatePick::Append(*out, bound, 1);
+      logger::info("[verb:npc-fate] pinned placed leveled item {:x} to {:x}",
+                   ref->formID, bound->formID);
+      return 0;
+    case FateRoute::Pin::Mismatch:
+      logger::warn("[verb:npc-fate] fate for {:x} names {:x}, no {} in this "
+                   "game: the engine's roll stands",
+                   ref->formID, fate.baseId,
+                   facts.listIsItemList && !facts.refIsActor ? "item"
+                                                             : "NPC_");
       return g_leveledRollOriginal(list, ref, out);
-    }
+    case FateRoute::Pin::Pass:
+    default:
+      return g_leveledRollOriginal(list, ref, out);
   }
-  out->clear();
-  if (npc) {
-    FatePick::Append(*out, npc, 1);
-    logger::info("[verb:npc-fate] pinned {:x} to {:x}", ref->formID,
-                 npc->formID);
-  } else {
-    logger::info("[verb:npc-fate] pinned {:x} to none: the placement is the "
-                 "engine's to delete",
-                 ref->formID);
-  }
-  return 0;
 }
 
 // (c) 16155, the outfit-array resolver (unnamed in

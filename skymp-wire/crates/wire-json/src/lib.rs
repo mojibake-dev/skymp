@@ -443,13 +443,8 @@ mod tests {
         let text = std::fs::read_to_string(fixtures_dir().join("51-ActorFate-2.json")).unwrap_or_default();
         let m = recognize(&text).unwrap_or_else(|e| panic!("51-ActorFate-2.json: {e}"));
         assert_eq!(validate_server(&m), Ok(()));
-        match &m {
-            Message::ActorFate(f) => {
-                let entries: Vec<(u32, u32, u16, usize, usize)> = f.fates.iter().map(|e| (e.refr_id, e.base_id, e.level, e.worn.len(), e.inv.len())).collect();
-                assert_eq!(entries, vec![(0x5b27d, 0x13913, 1, 0, 0)]);
-            }
-            other => panic!("{other:?}"),
-        }
+        let entries: Vec<(u32, u32, u16, usize, usize)> = if let Message::ActorFate(f) = &m { f.fates.iter().map(|e| (e.refr_id, e.base_id, e.level, e.worn.len(), e.inv.len())).collect() } else { Vec::new() };
+        assert_eq!(entries, vec![(0x5b27d, 0x13913, 1, 0, 0)]);
         let rendered = render(&m).unwrap_or_default();
         assert!(rendered.contains("\"worn\":[]") && rendered.contains("\"inv\":[]"), "{rendered}");
     }

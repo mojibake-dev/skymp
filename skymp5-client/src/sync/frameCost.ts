@@ -214,3 +214,9 @@ export class PassTimes {
     return line;
   }
 }
+
+// The time a view's far-apply clock counts from after an apply at `now`
+// (movementApplyDue's sinceLastApplyMs), for the view `id`.
+export const appliedClock = (now: number, firstApply: boolean, id: number, farRateMs: number): number => {
+  return now;
+};

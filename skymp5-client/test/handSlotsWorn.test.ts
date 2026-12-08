@@ -10,6 +10,7 @@ const DEFAULT_OBJECTS = 0x31;
 // a plugin's weapons on a plugin's own slots, so the rule is judged, not an id
 const GREATSWORD = 0x5000d62;
 const DAGGER = 0x5000d63;
+const TORCH_STAFF = 0x5000d64;
 
 const anything: any = new Proxy(function () {
   return anything;
@@ -29,8 +30,10 @@ const both = slot(0x5000802, [left, right]);
 const defaults = new Map<string, Slot>([["RHEQ", right], ["LHEQ", left], ["EHEQ", either]]);
 const dobj = { getForm: (key: string) => defaults.get(key) ?? null };
 const weapon = (id: number, s: Slot) => ({ getFormID: () => id, getType: () => WEAPON, getEquipType: () => s });
+// a weapon whose record names no equip slot
+const unslotted = { getFormID: () => TORCH_STAFF, getType: () => WEAPON, getEquipType: () => null };
 const forms = new Map<number, unknown>([
-  [DEFAULT_OBJECTS, dobj], [GREATSWORD, weapon(GREATSWORD, both)], [DAGGER, weapon(DAGGER, either)],
+  [GREATSWORD, weapon(GREATSWORD, both)], [DAGGER, weapon(DAGGER, either)], [TORCH_STAFF, unslotted],
 ]);
 
 const platform = new Proxy({
@@ -64,6 +67,16 @@ const dress = (entries: Array<{ baseId: number; worn?: boolean; wornLeft?: boole
   applyWorn(copy as any, { inv: { entries: entries.map((e) => ({ count: 1, ...e })) }, numChanges: 0 } as any);
   return equips;
 };
+
+// first in the file: the hands are read once, when the default object record answers
+test("with no default object record read, no slot is both hands: a two-hander the record names in the left hand stays there", () => {
+  assert.deepEqual(dress([{ baseId: GREATSWORD, wornLeft: true }]), [[GREATSWORD, 2]]);
+  forms.set(DEFAULT_OBJECTS, dobj);
+});
+
+test("a weapon whose record names no equip slot is not both hands", () => {
+  assert.deepEqual(dress([{ baseId: TORCH_STAFF, wornLeft: true }]), [[TORCH_STAFF, 2]]);
+});
 
 test("a two-hander the record names in the left hand alone goes in the right hand, once, by its slot's parents", () => {
   assert.deepEqual(dress([{ baseId: GREATSWORD, wornLeft: true }]), [[GREATSWORD, 1]]);

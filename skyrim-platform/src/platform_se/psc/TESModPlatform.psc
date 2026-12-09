@@ -100,6 +100,11 @@ Bool Function StopArtObject(ObjectReference refr, Art art) global native
 ; sound otherwise; false for no actor or an item that is no bound object
 Bool Function PlayPickUpSound(Actor akActor, Form item, Bool pickup) global native
 
+; the engine's own escape at a press of a door: when akActivator is the player,
+; the door teleports and the player holds a sentence, SetEscaping runs as the
+; door's own activation runs it; true when it was asked
+Bool Function EscapeAtDoor(ObjectReference door, ObjectReference akActivator) global native
+
 ; the engine's own stagger of target at
 ; magnitude from source, as a hit's reaction starts it (the server's verdict)
 Bool Function Stagger(Actor target, Float magnitude, Actor source) global native

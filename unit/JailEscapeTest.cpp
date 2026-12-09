@@ -22,3 +22,22 @@ TEST_CASE("An escape is reported only when the engine's SetEscaping has its "
   // a hold whose escape costs nothing runs no escape in the engine either
   REQUIRE_FALSE(JailEscape::Reports(true, true, 0));
 }
+
+TEST_CASE("The player's press of a load door while it holds a sentence asks "
+          "the engine's own escape; another actor's press, a door that "
+          "teleports nowhere and a player serving no sentence ask none",
+          "[JailEscape]")
+{
+  // a one-day sentence, as an arrest for a small bounty gives
+  constexpr std::int32_t kSentence = 1;
+  // the jail's way out, pressed by the jailed player: the escape the door's
+  // own activation would make, which the server's teleport never runs
+  REQUIRE(JailEscape::AtDoor(true, true, kSentence));
+  // a guard's press of the same door is no escape
+  REQUIRE_FALSE(JailEscape::AtDoor(false, true, kSentence));
+  // the cell's own door teleports nowhere: its press marks the player
+  // escaping in the engine and escapes nothing
+  REQUIRE_FALSE(JailEscape::AtDoor(true, false, kSentence));
+  // a free player, or one whose term is served and released, walks out
+  REQUIRE_FALSE(JailEscape::AtDoor(true, true, 0));
+}

@@ -10681,7 +10681,8 @@ PartOne::ArrestCheck PartOne::OnArrest(
                prisoner.GetFormId(), faction, days, term.releaseAt, now,
                jail->landingWorldOrCell, jail->evidenceChest,
                jail->belongingsChest, kArrestWindow.count());
-  AddArrestOutfit(prisoner, faction, jail->outfit, outfit);
+  AddArrestOutfit(prisoner, faction, jail->outfit, outfit,
+                  jail->belongingsChest != 0);
   TellJailTerm(prisoner);
   return ArrestCheck::Recorded;
 }
@@ -10705,26 +10706,50 @@ uint32_t JailOutfitGives(const espm::CombineBrowser& browser,
   }
   return most;
 }
+
+// the Lockpick, Skyrim.esm MISC 0xa: the arrest's strip (40746) adds one to
+// the prisoner after its move into the faction's belongings chest, through
+// the engine's inventory add (16053), which raises no container event
+constexpr uint32_t kStripLockpick = 0xa;
+
+// how many of a base the strip itself gives the prisoner after its move into
+// the belongings chest (40746): one lockpick, none of any other base
+uint32_t StripGives(uint32_t item)
+{
+  return item == kStripLockpick ? 1 : 0;
+}
 }
 
 void PartOne::AddArrestOutfit(
   MpActor& prisoner, uint32_t faction, const std::vector<uint32_t>& jout,
-  const std::vector<std::pair<uint32_t, int32_t>>& outfit)
+  const std::vector<std::pair<uint32_t, int32_t>>& outfit, bool strips)
 {
   // the jail outfit the prisoner's engine put on it (InitOutfitItems over
   // the faction's JOUT, 16155): one of each item the JOUT names, or of what a
-  // leveled list it names rolled, at most one roll's worth of that base
+  // leveled list it names rolled, at most one roll's worth of that base; and,
+  // for a faction whose strip moves into a belongings chest, the strip's own
+  // add (StripGives), counted by the report as a gain when the prisoner
+  // carried none of that base
   const auto& browser = GetEspm().GetBrowser();
   for (const auto& [item, count] : outfit) {
-    const uint32_t most = JailOutfitGives(browser, jout, item);
+    const uint32_t dressed = JailOutfitGives(browser, jout, item);
+    const uint32_t given = strips ? StripGives(item) : 0;
+    const uint32_t most = dressed + given;
     if (count <= 0 || most == 0 || static_cast<uint32_t>(count) > most) {
       spdlog::warn("[verb:jail] E_ARREST_OUTFIT: {:x}'s arrest by {:x} "
-                   "reports {} of {:x} as its jail outfit, which the "
-                   "faction's JOUT gives {} of; not added",
+                   "reports {} of {:x} as its arrest's gain, which the "
+                   "faction's JOUT and its strip give {} of; not added",
                    prisoner.GetFormId(), faction, count, item, most);
       continue;
     }
     prisoner.AddItem(item, static_cast<uint32_t>(count));
+    if (dressed == 0) {
+      spdlog::info("[verb:jail] {:x} keeps {} of {:x}, which its arrest's "
+                   "strip gave it after its move into the belongings chest; "
+                   "added to the record",
+                   prisoner.GetFormId(), count, item);
+      continue;
+    }
     spdlog::info("[verb:jail] {:x} wears {} of {:x}, its arrest's jail "
                  "outfit, which its engine made; added to the record",
                  prisoner.GetFormId(), count, item);
@@ -10913,21 +10938,31 @@ bool PartOne::OnArrestStripPut(MpActor& prisoner, MpObjectReference& chest,
   prisoner.RemoveItems(*removals);
   chest.AddItems({ laid });
   // The engine dresses the prisoner in the faction's jail outfit after its
-  // strip (InitOutfitItems over the JOUT, 16155). A strip that took a piece
-  // of that outfit, one an earlier term put on, leaves the record short of
-  // the piece the engine put back, which the game's own arrest report cannot
-  // count: its gains net the strip's loss and the outfit's add of one base
-  // to none. The record keeps what one dressing gives of that base
-  const uint32_t gives = jout.empty() || !HasEspm()
+  // strip (InitOutfitItems over the JOUT, 16155), and the strip itself adds
+  // its own after its move into the belongings chest (StripGives, 40746). A
+  // strip that took a stack of such a base (a piece an earlier term put on,
+  // the lockpicks the prisoner carried) leaves the record short of what the
+  // engine added back, which the game's own arrest report cannot count: its
+  // gains net the strip's loss and the add of one base to a loss. The record
+  // keeps what one dressing and the strip give of that base
+  const uint32_t dressed = jout.empty() || !HasEspm()
     ? 0
     : JailOutfitGives(GetEspm().GetBrowser(), jout, entry.baseId);
+  const uint32_t gives = dressed + StripGives(entry.baseId);
   const uint32_t held = prisoner.GetInventory().GetItemCount(entry.baseId);
   if (gives > held) {
     prisoner.AddItem(entry.baseId, gives - held);
-    spdlog::info("[verb:jail] {:x} wears {} of {:x} again, its arrest's jail "
-                 "outfit, which its engine put back after its strip took an "
-                 "earlier piece; added to the record",
-                 prisoner.GetFormId(), gives - held, entry.baseId);
+    if (dressed > 0) {
+      spdlog::info("[verb:jail] {:x} wears {} of {:x} again, its arrest's "
+                   "jail outfit, which its engine put back after its strip "
+                   "took an earlier piece; added to the record",
+                   prisoner.GetFormId(), gives - held, entry.baseId);
+    } else {
+      spdlog::info("[verb:jail] {:x} keeps {} of {:x}, which its arrest's "
+                   "strip gave it after it moved the ones it carried; added "
+                   "to the record",
+                   prisoner.GetFormId(), gives - held, entry.baseId);
+    }
   }
   if (chest.GetFormId() != belongingsChest) {
     spdlog::info("[verb:jail] {:x}'s strip: {} of {:x}{} into the stolen "

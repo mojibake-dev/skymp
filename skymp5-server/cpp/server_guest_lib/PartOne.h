@@ -734,11 +734,13 @@ public:
   ArrestCheck OnArrest(
     MpActor& prisoner, uint32_t faction, uint32_t days,
     const std::vector<std::pair<uint32_t, int32_t>>& outfit = {});
-  // The arrest's jail outfit added to the prisoner, each item as OnArrest
-  // says
-  void AddArrestOutfit(
-    MpActor& prisoner, uint32_t faction, const std::vector<uint32_t>& jout,
-    const std::vector<std::pair<uint32_t, int32_t>>& outfit);
+  // The arrest's gains added to the prisoner, each item as OnArrest says: its
+  // jail outfit, and the strip's own add when `strips` (the faction names a
+  // belongings chest)
+  void AddArrestOutfit(MpActor& prisoner, uint32_t faction,
+                       const std::vector<uint32_t>& jout,
+                       const std::vector<std::pair<uint32_t, int32_t>>& outfit,
+                       bool strips);
 
   // One hold's bounty as the player's own game holds it (R0 record; its
   // engine's crime reports are its own): recorded when the faction is a

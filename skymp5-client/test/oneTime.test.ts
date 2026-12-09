@@ -234,6 +234,40 @@ test("A later learner walks up at the Sanctum's wall 5 s after the first learner
     assert.deepEqual(w.taught, [FIRST, LATER]);
 });
 
+test("At Dustman's Cairn's three-word wall the owner's own player learns and stays inside, and another player walks up: its walk-up picks its own next word, and the first learner's walk-out before its learn leaves its visit running, so it learns that word", () => {
+    const book = new OneTimeBook();
+    const w = wall(3);
+    // the owner's own player knows the shout's first word (its pick the second slot); the other player two (the third)
+    w.counts.set(FIRST, 1);
+    w.counts.set(LATER, 2);
+    // the owner's own player's walk-up at an unmarked wall runs as the engine's own and opens its visit
+    book.released(DUSTMAN_WALL, FIRST, "walk-up", readOf(w), 0);
+    enter(w, FIRST);
+    assert.deepEqual(w.words, [false, true, false]);
+    learn(w, FIRST);
+    assert.ok(book.teach(DUSTMAN_WALL, FIRST));
+    // the other player's relayed walk-up while the first learner stays inside
+    carryOut(w, book.plan(DUSTMAN_WALL, LATER, "walk-up", readOf(w)), LATER);
+    book.released(DUSTMAN_WALL, LATER, "walk-up", readOf(w), 2000);
+    assert.deepEqual(w.words, [false, false, true]);
+    assert.ok(loopRuns(w));
+    // the first learner walks out before the other player's look reaches its learn: a released walk-out runs the
+    // listener's leave on the owner's copy, any other step leaves the copy as it is
+    for (const s of book.plan(DUSTMAN_WALL, FIRST, "walk-out", readOf(w))) {
+        if (s.do === "set") {
+            fromRead(w, { scripts: setImage(readOf(w).scripts, s.image).scripts, disabled: w.disabled });
+        } else if (s.do === "release") {
+            leave(w);
+        }
+    }
+    assert.equal(w.listener, "listening");
+    assert.ok(!w.disabled);
+    assert.deepEqual(w.words, [false, false, true]);
+    assert.ok(loopRuns(w), "the other player's visit still runs its loop");
+    learn(w, LATER);
+    assert.deepEqual(w.taught, [FIRST, LATER]);
+});
+
 test("A player who learned walks back to the wall: it gets the made image and no walk-out, and the wall stays done for it", () => {
     const book = new OneTimeBook();
     const w = wall(1);

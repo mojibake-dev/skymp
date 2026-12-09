@@ -866,6 +866,10 @@ export class ScriptStateService extends ClientListener {
                 logError(this, `one-time ${hex} ${a.start} by ${who}: given up after ${now - a.receivedAt} ms (${why}); let through on the copy as it stands`);
                 return letThrough(undefined, "");
             }
+            if (a.busy === "") {
+                // said once per held stack: what it waits for, and its bound
+                logLab("verb:one-time", `${hex} ${a.start} by ${who}: held (${why}), let through by ${HOLD_MAX_MS} ms at most`);
+            }
             a.busy = why;
             a.nextTryAt = now + BUSY_RETRY_MS;
             return false;
@@ -876,7 +880,9 @@ export class ScriptStateService extends ClientListener {
         }
         const parent = refr.getParentCell();
         if (parent && this.passes.has(parent.getFormID())) {
-            return false;
+            // its cell's grant pass lands the served records first; the wait
+            // is the hold's, bounded as any other
+            return wait(`its cell ${parent.getFormID().toString(16)}'s grant pass`);
         }
         if (!a.steps) {
             const read = this.readObject(refr);

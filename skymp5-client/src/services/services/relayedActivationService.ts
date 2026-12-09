@@ -193,20 +193,28 @@ export class RelayedActivationService extends ClientListener {
     this.controller.once('update', () => {
       const trigger = ObjectReference.from(this.sp.Game.getFormEx(remoteIdToLocalId(target)));
       const cell = trigger?.getParentCell()?.getFormID() ?? 0;
+      // the trigger's id read in this update: a platform handle lives for the
+      // update it was fetched in, and the gate runs what follows in a later
+      // one, where the handle throws
+      const triggerId = trigger?.getFormID() ?? 0;
       // ADR-097 decision 2: the player's image of the trigger's one-time
       // fields is set on this copy before its stack runs, and before a
       // walk-up its own walk-out is raised here first (the same relayed
       // leave, for the same presser)
       const scripts = this.controller.lookupListener(ScriptStateService);
-      scripts.afterHosting(cell, () =>
-        scripts.beforeStack(
-          trigger?.getFormID() ?? 0,
-          caster,
-          entry === 1 ? 'walk-up' : 'walk-out',
-          () => this.playEntry(target, caster, entry),
-          () => this.playEntry(target, caster, 2),
-        ),
-      );
+      scripts.afterHosting(cell, () => {
+        try {
+          scripts.beforeStack(
+            triggerId,
+            caster,
+            entry === 1 ? 'walk-up' : 'walk-out',
+            () => this.playEntry(target, caster, entry),
+            () => this.playEntry(target, caster, 2),
+          );
+        } catch (e) {
+          logLab(TAG, `relayed entry ${target.toString(16)} by ${caster.toString(16)}: not sent, its gate's run threw (${String(e).slice(0, 80)})`);
+        }
+      });
     });
   }
 

@@ -66,3 +66,18 @@ TEST_CASE("A reset static, an unscripted activator and a fixed light are "
   torch.carriedLight = true;
   REQUIRE(ResetPass::Queues(torch));
 }
+
+TEST_CASE("A reset tree or flora whose 3D stands has its harvested look put "
+          "back on this game, whoever owns it for the record",
+          "[ResetPass]")
+{
+  for (const std::uint8_t kind : { ResetPass::kTree, ResetPass::kFlora }) {
+    REQUIRE(ResetPass::ReappliesLook(kind, true));
+    // no 3D: the look is drawn when its 3D loads
+    REQUIRE_FALSE(ResetPass::ReappliesLook(kind, false));
+  }
+  for (const std::uint8_t kind :
+       { ResetPass::kContainer, ResetPass::kMisc, kStatic, kActivator }) {
+    REQUIRE_FALSE(ResetPass::ReappliesLook(kind, true));
+  }
+}

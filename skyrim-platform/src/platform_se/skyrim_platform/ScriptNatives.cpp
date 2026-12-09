@@ -25,6 +25,7 @@
 #include "Settings.h"
 #include "SkyrimPlatform.h"
 #include "TrapFamily.h"
+#include "game/Offsets.h"
 #include "skymp_wire.h"
 #include <RE/A/Actor.h>
 #include <RE/B/BGSListForm.h>
@@ -6357,6 +6358,55 @@ std::size_t g_resetRow = kRowCount;
 // (EventHandler.cpp) stays off: its sink answers kStop, which would end the
 // event for every sink after it, the VM's OnReset among them. Filtered here,
 // so nothing crosses for the pass's other references
+// the trees and flora a pass reset with their 3D standing, whose harvested
+// look is put back on the main thread once the pass is done
+// (ResetPass::ReappliesLook): one task for each batch, each reference taken
+// again by its handle, so one unloaded since is passed over
+std::mutex g_lookMutex;
+std::vector<RE::ObjectRefHandle> g_lookPending;
+
+using HarvestLookFn = void (*)(RE::TESObjectREFR*, RE::NiAVObject*);
+
+void QueueLookReapply(RE::TESObjectREFR* a_ref)
+{
+  auto* tasks = SKSE::GetTaskInterface();
+  if (!tasks) {
+    return;
+  }
+  bool first = false;
+  {
+    std::lock_guard<std::mutex> lock(g_lookMutex);
+    first = g_lookPending.empty();
+    g_lookPending.push_back(a_ref->GetHandle());
+  }
+  if (!first) {
+    return;
+  }
+  tasks->AddTask([]() {
+    std::vector<RE::ObjectRefHandle> batch;
+    {
+      std::lock_guard<std::mutex> lock(g_lookMutex);
+      batch.swap(g_lookPending);
+    }
+    REL::Relocation<HarvestLookFn> harvestLook{
+      Offsets::CellReset::HarvestLook
+    };
+    std::size_t put = 0;
+    for (const auto& handle : batch) {
+      const auto ref = handle.get();
+      auto* root = ref ? ref->Get3D() : nullptr;
+      if (!root) {
+        continue;
+      }
+      harvestLook(ref.get(), root);
+      ++put;
+    }
+    logger::info("[verb:cell-reset] harvested look put back on {} of {} "
+                 "reset tree(s) and flora with 3D",
+                 put, batch.size());
+  });
+}
+
 class ResetPassSink final : public RE::BSTEventSink<RE::TESResetEvent>
 {
 public:
@@ -6374,11 +6424,18 @@ public:
     const RE::TESBoundObject* base = ref ? ref->GetBaseObject() : nullptr;
     // a game-file reference alone: a created one (0xff000000 and up) is a
     // mirror of a server copy, whose record is the server's own
-    if (!base || ref->formID >= 0xff000000 || g_resetRow >= kRowCount) {
+    if (!base || ref->formID >= 0xff000000) {
+      return RE::BSEventNotifyControl::kContinue;
+    }
+    const auto baseFormType = static_cast<std::uint8_t>(base->GetFormType());
+    if (ResetPass::ReappliesLook(baseFormType, ref->Get3D() != nullptr)) {
+      QueueLookReapply(ref);
+    }
+    if (g_resetRow >= kRowCount) {
       return RE::BSEventNotifyControl::kContinue;
     }
     ResetPass::Reached reached;
-    reached.baseFormType = static_cast<std::uint8_t>(base->GetFormType());
+    reached.baseFormType = baseFormType;
     reached.actor = ref->GetFormType() == RE::FormType::ActorCharacter;
     if (const auto* light = base->As<RE::TESObjectLIGH>()) {
       reached.carriedLight = light->CanBeCarried();

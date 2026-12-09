@@ -1,0 +1,23 @@
+{
+  "args": [
+    null
+  ],
+  "caller": "BarterRestock",
+  "cls": "ObjectReference",
+  "epoch": 0,
+  "fn": "Reset",
+  "handler": "",
+  "landed": [
+    {
+      "count": 20,
+      "item": 80253
+    },
+    {
+      "count": 750,
+      "item": 15
+    }
+  ],
+  "latent": false,
+  "selfId": 642809,
+  "t": 75
+}

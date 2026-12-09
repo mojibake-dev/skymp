@@ -3,7 +3,11 @@ import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { MsgType } from "../../messages";
 import { getInventory } from "../../sync/inventory";
+import { pressActivation } from "../../sync/barter";
 import { setPresserRule } from "../../sync/trapGrace";
+import { TOUCH_TRIGGER, touchOfTell, touchesOfAnswer, wordOf } from "../../sync/triggerToucher";
+import { PropOwnerMessage } from "../messages/propOwnerMessage";
+import { RemoteServer } from "./remoteServer";
 import { toWireInventory } from "../../sync/createdForms";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { SpSnippetMessage } from "../messages/spSnippetMessage";
@@ -17,6 +21,7 @@ import { FIRED_MS, RelayedActivationService } from "./relayedActivationService";
 import { logError, logLab, logTrace } from "../../logging";
 import { notePickupAsked } from "../../sync/bookHold";
 import { notePress } from "../../sync/shownFrame";
+import { asksEscapeAtPress } from "../../sync/doorEscape";
 import { FormTypeEx } from "../../extensions/formTypeEx";
 
 // a reference as the lab's lines name it: its server id (a game-file
@@ -35,6 +40,8 @@ const FIRED_MAX = 256;
 // inside the validator's entry_budget of 8 at once then 4 a second,
 // UNMEASURED)
 const ENTRIES_MAX = 64;
+// the server's words on family triggers waiting for the update (ADR-063's toucher)
+const TRIGGER_WORDS_MAX = 64;
 const ENTRIES_PER_S = 4;
 // the platform's held entries are asked again this long after an
 // answer that still holds some (the platform's 60 s expiry and a second), so
@@ -69,6 +76,11 @@ export class ActivationService extends ClientListener {
         if (this.presserRule) {
             this.controller.on("update", () => this.replayHeldEntries());
             this.controller.on("update", () => this.sendEntries());
+            this.toucher = this.startToucher();
+            if (this.toucher) {
+                this.controller.emitter.on("propOwnerMessage", (e) => this.onTriggerWord(e));
+                this.controller.on("update", () => this.sendTriggerWords());
+            }
         }
     }
 
@@ -263,11 +275,31 @@ export class ActivationService extends ClientListener {
             notePress(localTarget, Date.now());
         }
 
+        // a jailed player's escape at a load door, which the door's own
+        // activation runs and the server's teleport never does
+        // (sync/doorEscape.ts): asked before the press goes to the server
+        if (asksEscapeAtPress(e.caster ? e.caster.getFormID() : 0, !!targetBase && targetBase.getType() === this.sp.FormType.Door)) {
+            try {
+                if (this.sp.callNative("TESModPlatform", "EscapeAtDoor", undefined, e.target, e.caster) === true) {
+                    logLab("verb:jail", `escape asked at load door ${localTarget.toString(16)}: this game's player pressed it holding a sentence (the engine's own SetEscaping, as the door's activation runs it)`);
+                }
+            } catch (err) {
+                logError(this, `TESModPlatform.EscapeAtDoor threw at door ${localTarget.toString(16)}: ${err}`);
+            }
+        }
+
+        // ADR-063, the opener owns the container: the player's press of a
+        // container carries its engine's contents of it (pressActivation),
+        // the record of one the server holds none of
+        const pressedTarget = e.target;
         this.controller.emitter.emit("sendMessage", {
-            message: {
-                t: MsgType.Activate,
-                data: { caster, target, isSecondActivation: false }
-            },
+            message: pressActivation(caster, target, targetBase ? targetBase.getType() : undefined, () => {
+                try {
+                    return getInventory(pressedTarget).entries;
+                } catch (err) {
+                    return undefined;
+                }
+            }),
             reliability: "reliable"
         });
 
@@ -642,6 +674,14 @@ export class ActivationService extends ClientListener {
     if (typeof refrId !== "number" || typeof presserId !== "number" || refrId === 0 || presserId === 0) {
       return;
     }
+    // ADR-063's toucher: the gate's claim (this game's player entered a
+    // family trigger it does not hold, its enter held for the word) and its
+    // release (the last body left one this game holds)
+    const touch = this.toucher ? touchOfTell(e) : null;
+    if (touch !== null) {
+      this.sendTriggerTouch(refrId, touch);
+      return;
+    }
     const enter = e.enter === true;
     if (e.family === true) {
       if (enter) {
@@ -768,6 +808,82 @@ export class ActivationService extends ClientListener {
     this.heldAgainAtMs = held > 0 ? now + HELD_AGAIN_MS : 0;
   }
 
+  // ADR-063's toucher over the presser rule's triggers: the client setting
+  // triggerToucher, on unless false, told to the platform's gate through
+  // setTriggerToucher (off by default there); on only with the presser rule
+  // on and the platform taking it
+  private startToucher(): boolean {
+    const settings = this.sp.settings["skymp5-client"] as Record<string, unknown> | undefined;
+    const on = !(settings && settings["triggerToucher"] === false);
+    try {
+      if (this.sp.setTriggerToucher(on) === false || !on) {
+        logTrace(this, on ? "setTriggerToucher(true) refused: a trigger runs on each presser's own game" : "triggerToucher is off in settings: a trigger runs on each presser's own game");
+        return false;
+      }
+    } catch (e) {
+      logLab(TAG, `setTriggerToucher unavailable on this platform (${e}); a trigger runs on each presser's own game`);
+      return false;
+    }
+    logTrace(this, "the toucher is on: a trigger is the game's whose player entered it first, until its last body leaves");
+    return true;
+  }
+
+  // a trigger's claim (touch 4) or release (touch 5), PropClaim's list of one
+  private sendTriggerTouch(refrId: number, touch: number) {
+    this.controller.emitter.emit("sendMessage", {
+      message: { t: MsgType.PropClaim, refrs: [refrId], touch },
+      reliability: "reliable",
+    });
+    logLab(TAG, `trigger ${idOf(refrId)} ${touch === TOUCH_TRIGGER ? "claimed (touch 4): its enter held for the word" : "emptied here, released (touch 5)"}`);
+  }
+
+  // the server's word on a family trigger, read off the message as it lands
+  // (JS state alone, a message's context) and given to the platform at the
+  // update (TESModPlatform.TriggerWord), at most TRIGGER_WORDS_MAX waiting
+  private onTriggerWord(e: ConnectionMessage<PropOwnerMessage>) {
+    const m = e.message;
+    if (typeof m.refr !== "number" || m.refr === 0 || m.refr >= 0xff000000) {
+      return;
+    }
+    if (this.triggerWords.length >= TRIGGER_WORDS_MAX) {
+      logTrace(this, `trigger word for ${idOf(m.refr)} dropped: ${TRIGGER_WORDS_MAX} words already wait for the update`);
+      return;
+    }
+    const myId = this.controller.lookupListener(RemoteServer).getMyRemoteRefrId();
+    this.triggerWords.push({ refr: m.refr, word: wordOf(m.player, myId) });
+  }
+
+  // the update's half: each waiting word on a family trigger goes to the
+  // platform, which replays a grant's held enters; its answer may ask a claim
+  // again or the release
+  private sendTriggerWords() {
+    if (this.triggerWords.length === 0) {
+      return;
+    }
+    const words = this.triggerWords;
+    this.triggerWords = [];
+    for (const { refr, word } of words) {
+      if (ObjectReferenceEx.trapRole(refr)?.trigger !== true) {
+        continue;
+      }
+      const target = ObjectReference.from(this.sp.Game.getFormEx(refr));
+      if (!target) {
+        continue;
+      }
+      let raw: unknown;
+      try {
+        raw = this.sp.callNative("TESModPlatform", "TriggerWord", undefined, target, word);
+      } catch (e) {
+        logLab(TAG, `TriggerWord unavailable on this platform (${String(e).slice(0, 64)}); the word on ${idOf(refr)} reaches no trigger`);
+        continue;
+      }
+      for (const touch of touchesOfAnswer(raw)) {
+        this.sendTriggerTouch(refr, touch);
+      }
+      logTrace(this, `trigger word ${word} on ${idOf(refr)}: ${String(raw).slice(0, 120)}`);
+    }
+  }
+
   // the presser rule's A/B switch: the client
   // setting triggerPresser, on unless false (ScriptStateService's read of
   // scriptRecord), told to the platform's gate through setTriggerPresserRule
@@ -888,6 +1004,9 @@ export class ActivationService extends ClientListener {
   private readonly presserRule: boolean;
   private readonly firedAt = new Map<number, number>();
   private entries: { refrId: number; presserId: number; enter: boolean }[] = [];
+  // ADR-063's toucher: on with the presser rule unless triggerToucher is false, and the server's words on family triggers for the update
+  private toucher = false;
+  private triggerWords: { refr: number; word: 0 | 1 | 2 }[] = [];
   private readonly entryBudget = new SecondWindow(ENTRIES_PER_S);
   // the owner flips seen (HostService.ownerFlips), this service's
   // update count, the update at which the platform's held entries are asked

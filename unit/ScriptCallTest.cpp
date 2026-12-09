@@ -9,6 +9,7 @@
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <fmt/format.h>
+#include <limits>
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 #include <sstream>
@@ -766,6 +767,61 @@ TEST_CASE("A forward names its acting player to the owner and one cause's "
   toHost = SnippetsTo(p, 0);
   REQUIRE(toHost.size() == 1);
   REQUIRE(toHost[0]["acting"] == kGuestActor);
+  Leave(p);
+}
+
+// ADR-063: a line the server relayed from its owner, the host of its
+// speaker's cell, is a world-caused act in its place. Each non-owner says it
+// on its own copy of the speaker and runs the line's fragment there, rooted
+// at the relay; the owner's engine already ran that fragment, so a state call
+// the non-owner forwards from it (its cause a conversation line, kind 2, its
+// form the INFO) is folded, said each time (FOLD_LINE). A line no relay named
+// goes to the owner as before. The chest stands for the speaker, a reference
+// that is no actor in the host's cell; INFO 0xb646a of topic 0xb6469 and INFO
+// 0x93bc8 are Skyrim.esm's
+TEST_CASE("A forward whose cause is a line the server relayed from its owner "
+          "is folded, and one with no relayed line goes to the owner",
+          "[ScriptCall][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p, kByTheChest);
+  Loaded(p, 1, kTemple, true);
+  p.Messages().clear();
+  constexpr uint32_t kRelayedInfo = 0xb646a;
+  constexpr uint32_t kOtherInfo = 0x93bc8;
+  DoMessage(p, 0,
+            nlohmann::json{ { "t", static_cast<int>(MsgType::ActorSpeech) },
+                            { "idx", std::numeric_limits<uint32_t>::max() },
+                            { "topic", 0xb6469 },
+                            { "info", kRelayedInfo },
+                            { "speaker", kBanditChest } });
+  size_t lines = 0;
+  for (auto& m : p.Messages()) {
+    lines += m.userId == 1 && m.j.is_object() &&
+        m.j.value("t", -1) == static_cast<int>(MsgType::ActorSpeech) &&
+        m.j.value("speaker", 0u) == kBanditChest
+      ? 1
+      : 0;
+  }
+  REQUIRE(lines == 1);
+  p.Messages().clear();
+  {
+    LogCapture log;
+    ForwardCaused(p, 1, kBanditChest, { Arg(true), Arg(true) }, 2,
+                  kRelayedInfo, 0);
+    REQUIRE(SnippetsTo(p, 0).empty());
+    REQUIRE(log.Count(fmt::format(
+              "FOLD_LINE: {:x} forwards ObjectReference.Lock on {:x} (from "
+              "TestTopicInfoFragment.Fragment_0, cause 2 b646a): its cause "
+              "is a line the server relayed from the owner, whose own engine "
+              "ran the call; folded, not delivered",
+              kGuestActor, kBanditChest)) == 1);
+  }
+  ForwardCaused(p, 1, kBanditChest, { Arg(true), Arg(true) }, 2, kOtherInfo,
+                0);
+  const auto toHost = SnippetsTo(p, 0);
+  REQUIRE(toHost.size() == 1);
+  REQUIRE(toHost[0]["function"] == "Lock");
   Leave(p);
 }
 

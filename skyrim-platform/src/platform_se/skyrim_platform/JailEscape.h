@@ -19,4 +19,16 @@ inline bool Reports(bool a_escaped, bool a_heldFaction,
 {
   return a_escaped && a_heldFaction && a_escapeGold > 0;
 }
+
+// whether a press of a door asks the escape the engine's own door activation
+// would make: TESObjectDOOR::Activate (17922) calls SetEscaping with its
+// escape set when the activator is the player, the door teleports and the
+// player's sentence is not 0. A player's press of a load door goes to the
+// server's teleport (ADR-060) behind the door's activation block, so that
+// activation never runs, and the press asks the escape itself
+inline bool AtDoor(bool a_byPlayer, bool a_doorTeleports,
+                   std::int32_t a_sentence)
+{
+  return a_byPlayer && a_doorTeleports && a_sentence != 0;
+}
 }

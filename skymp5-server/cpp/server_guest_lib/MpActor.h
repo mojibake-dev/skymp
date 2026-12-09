@@ -54,9 +54,10 @@ public:
   bool IsSpellLearned(uint32_t spellId) const; // including from base
   bool IsSpellLearnedFromBase(uint32_t spellId) const;
   // the record's own spell set as global ids: the base's SPLO list, the
-  // template the chain names for spells (NPC_'s UseSpelllist) and the race's
-  // list. The abilities a creature bears from its birth (its cloak) are
-  // among them, which no cast event ever names
+  // template the chain names for spells (NPC_'s UseSpelllist) and the list of
+  // the race it wears (its appearance's, else its base's). The abilities a
+  // creature bears from its birth (its cloak) are among them, which no cast
+  // event ever names
   std::vector<uint32_t> KnownBaseSpells() const;
   std::vector<uint32_t> GetSpellList() const;
 
@@ -181,6 +182,12 @@ public:
   // the serve's difference
   std::vector<Faction> GetFactionRanks();
   void SetFactionRank(const FormDesc& factionForm, int8_t rank);
+  // ADR-063: the merchant containers this actor's factions name (FACT
+  // VENC, global ids, each once): the factions its record holds once a
+  // standing row wrote them, else its base's through its template chain (as
+  // LoadFactions reads them, read once and kept); none for a player's actor
+  // or without game files. Reads only: nothing is loaded into the record
+  std::vector<uint32_t> GetMerchantContainers() const;
   void RemoveFromAllFactions();
   std::optional<FormDesc> GetCrimeFactionRecord() const;
   void SetCrimeFactionRecord(const FormDesc& faction);
@@ -776,10 +783,8 @@ public:
   void ResetBlockCount() noexcept;
   uint32_t GetBlockCount() const noexcept;
   void ApplyMagicEffect(espm::Effects::Effect& effect,
-                        bool hasSweetpie = false,
                         bool durationOverriden = false);
   void ApplyMagicEffects(std::vector<espm::Effects::Effect>& effects,
-                         bool hasSweetpie = false,
                          bool durationOverriden = false);
   void RemoveMagicEffect(const espm::ActorValue actorValue);
   void RemoveAllMagicEffects();
@@ -1053,6 +1058,9 @@ private:
   struct Impl;
   std::shared_ptr<Impl> pImpl;
   bool factionsLoaded = false;
+  // the base's factions through the template chain, global ids, read once
+  // (GetMerchantContainers); the base never changes
+  mutable std::optional<std::vector<uint32_t>> baseFactionIds;
 
   void SendAndSetDeathState(bool isDead, bool shouldTeleport);
   void RebuildAndRespawn(bool shouldTeleport, bool rebuildAlways);

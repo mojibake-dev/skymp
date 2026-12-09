@@ -8,6 +8,7 @@
 namespace RE {
 class Actor;
 class DialogueItem;
+class TESObjectREFR;
 }
 
 namespace RE::BSScript {
@@ -44,6 +45,14 @@ void SetCellHosted(uint32_t cellFormId, bool hosted);
 // outside this file (ScriptNatives.cpp)
 bool IsCellHosted(uint32_t cellFormId);
 
+// ADR-097 decision 2 (OneTimeHold.h): a trigger whose own player's walk-up
+// and walk-out the gate holds for the client's apply of that player's image
+// (marked) or no longer; skymp5-client's setOneTimeHold. False, nothing
+// stored, for a form id of 0 or past the set's bound. Threadsafe; one
+// atomic read on the gate's path while nothing is marked
+bool SetOneTimeHold(uint32_t triggerFormId, bool marked);
+size_t OneTimeHolds();
+
 // ADR-068, the presser rule: the Papyrus event gate's
 // rule over a world object's OnTriggerEnter and OnTriggerLeave on or off
 // (OnSendEventEnter). On, an entry whose presser this seat does not own is
@@ -53,6 +62,20 @@ bool IsCellHosted(uint32_t cellFormId);
 // never sets it changes nothing. skymp5-client's setting triggerPresser
 // turns it on through setTriggerPresserRule (PuppetApi.cpp). Threadsafe
 void SetTriggerPresserRule(bool on);
+// ADR-063's toucher over the presser rule's triggers (TriggerTouch.h): on, a
+// trap family trigger is the game's whose player's body entered it first,
+// until its last body leaves; this game's entry on a trigger it does not
+// hold is held and claimed (triggerEntry with claim), and its last leave on
+// one it holds asks the release (emptied). Off by default; skymp5-client's
+// setting triggerToucher turns it on through setTriggerToucher
+// (PuppetApi.cpp). Threadsafe
+void SetTriggerToucher(bool on);
+// the server's word on a trigger (PropOwner): 0 it names this game's player,
+// 1 another player, 2 nobody. A grant replays the held enters through
+// SendTriggerEvent's body; a JSON string { formId, applied, replayed,
+// emptied, reclaim } (emptied: send touch 5; reclaim: send touch 4). The VM's
+// thread (TESModPlatform.TriggerWord)
+std::string TriggerWord(RE::TESObjectREFR* trigger, int word);
 // the presser rule's switch as last set: the firing window's look acts only
 // with it on (ScriptNatives.cpp OnFamilyCall)
 bool TriggerPresserRuleOn();

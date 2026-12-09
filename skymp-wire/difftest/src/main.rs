@@ -964,15 +964,15 @@ mod tests {
 
     #[test]
     fn a_declared_refusal_is_set_aside_and_must_occur() {
-        let error = "E_CLIENT_RECOGNIZE: E_TX_DIRECTION: a client does not send ScriptStateOverride";
+        let error = "E_CLIENT_RECOGNIZE: E_TX_DIRECTION: a client does not send JailTerm";
         let summary = |sent: Value, errors: &[&str]| {
             let mut m = BTreeMap::new();
             m.insert("c1".to_string(), json!({"rc": 0, "sent": sent, "errors": errors, "received": []}));
             m
         };
-        let legacy = summary(json!({"1": 1, "89": 1}), &[]);
+        let legacy = summary(json!({"1": 1, "88": 1}), &[]);
         let wire = summary(json!({"1": 1}), &[error]);
-        let refusal = Refusal { client: "c1".into(), t: 89, error: error.into(), reason: "a server-to-client type".into() };
+        let refusal = Refusal { client: "c1".into(), t: 88, error: error.into(), reason: "a server-to-client type".into() };
         // undeclared: the send count and the error both differ
         let o = diff("legacy", &legacy, "wire", &wire, &[], &[]);
         assert_eq!(o.differences.len(), 2, "{:?}", o.differences);
@@ -982,7 +982,7 @@ mod tests {
         assert_eq!(o.declared.len(), 1);
         assert!(o.declared[0].contains("refused by the client"), "{:?}", o.declared);
         // the wire client sent it after all: the stale declaration fails
-        let sent = summary(json!({"1": 1, "89": 1}), &[]);
+        let sent = summary(json!({"1": 1, "88": 1}), &[]);
         let o = diff("legacy", &legacy, "wire", &sent, &[], std::slice::from_ref(&refusal));
         assert_eq!(o.differences.len(), 1, "{:?}", o.differences);
         assert!(o.differences[0].contains("did not occur"), "{:?}", o.differences);
@@ -991,7 +991,7 @@ mod tests {
         let o = diff("legacy", &legacy, "wire", &other, &[], std::slice::from_ref(&refusal));
         assert_eq!(o.differences.len(), 3, "{:?}", o.differences);
         // two sends refused, one declared: the second is still a difference
-        let twice_legacy = summary(json!({"1": 1, "89": 2}), &[]);
+        let twice_legacy = summary(json!({"1": 1, "88": 2}), &[]);
         let twice_wire = summary(json!({"1": 1}), &[error, error]);
         let o = diff("legacy", &twice_legacy, "wire", &twice_wire, &[], std::slice::from_ref(&refusal));
         assert!(!o.differences.is_empty(), "{:?}", o.differences);

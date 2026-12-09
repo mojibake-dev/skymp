@@ -155,6 +155,86 @@ struct ScriptStateObject
   std::vector<ScriptStateVar> vars; // at most 512
 };
 
+// ADR-097 decision 2 (a world object's one-time work is the player's whose
+// visit taught it): a per-player image, the fields a teaching visit changed,
+// as ScriptState's `pre` and ScriptStateApply's `pre` and `made` carry them
+// (wire-schema skymp.rs ScriptImage, ScriptImageScript, ScriptImageVar;
+// wire-validate check_script_image: each type once, no NUL, each index once
+// and below 512, each value a record variable's shape). One variable: its
+// index in its script's record (positional, parent-first) and its value
+struct ScriptStateImageVar
+{
+  template <class Archive>
+  void Serialize(Archive& archive)
+  {
+    archive.Serialize("at", at).Serialize("v", v);
+  }
+  auto ToTuple() const { return std::make_tuple(at, v); }
+  friend bool operator==(const ScriptStateImageVar& lhs,
+                         const ScriptStateImageVar& rhs)
+  {
+    return lhs.ToTuple() == rhs.ToTuple();
+  }
+  friend bool operator<(const ScriptStateImageVar& lhs,
+                        const ScriptStateImageVar& rhs)
+  {
+    return lhs.ToTuple() < rhs.ToTuple();
+  }
+  uint32_t at = 0; // the index, below 512 (a u16 on the wire)
+  ScriptStateVar v;
+};
+
+// one script's fields in an image: its type (the record's exact name), its
+// state when the image sets one, and the variables it sets
+struct ScriptStateImageScript
+{
+  template <class Archive>
+  void Serialize(Archive& archive)
+  {
+    archive.Serialize("type", type)
+      .Serialize("state", state)
+      .Serialize("vars", vars);
+  }
+  auto ToTuple() const { return std::make_tuple(type, state, vars); }
+  friend bool operator==(const ScriptStateImageScript& lhs,
+                         const ScriptStateImageScript& rhs)
+  {
+    return lhs.ToTuple() == rhs.ToTuple();
+  }
+  friend bool operator<(const ScriptStateImageScript& lhs,
+                        const ScriptStateImageScript& rhs)
+  {
+    return lhs.ToTuple() < rhs.ToTuple();
+  }
+  std::string type;                 // the script type, never empty
+  std::optional<std::string> state; // absent when the image leaves it
+  std::vector<ScriptStateImageVar> vars;
+};
+
+// an image: the scripts' fields and the object's own disabled flag, absent
+// when the visit left it alone
+struct ScriptStateImage
+{
+  template <class Archive>
+  void Serialize(Archive& archive)
+  {
+    archive.Serialize("scripts", scripts).Serialize("disabled", disabled);
+  }
+  auto ToTuple() const { return std::make_tuple(scripts, disabled); }
+  friend bool operator==(const ScriptStateImage& lhs,
+                         const ScriptStateImage& rhs)
+  {
+    return lhs.ToTuple() == rhs.ToTuple();
+  }
+  friend bool operator<(const ScriptStateImage& lhs,
+                        const ScriptStateImage& rhs)
+  {
+    return lhs.ToTuple() < rhs.ToTuple();
+  }
+  std::vector<ScriptStateImageScript> scripts;
+  std::optional<bool> disabled;
+};
+
 // one behavior graph variable of a world object as its owner's script last
 // set it (ObjectReference.SetAnimationVariableBool, Int or Float, kept on the
 // reference with the call's sequence), served in ScriptStateApply beside the

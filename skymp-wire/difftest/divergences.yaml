@@ -110,3 +110,22 @@ divergences:
     legacy: 0
     wire: 4
     reason: the condition-read variables' watch at login (ScriptVariables, ADR-068 rung 5, four chunks of 256 keys); the legacy server has none
+
+  # ADR-049: a placed leveled item's roll is the server's. At the login
+  # the server rolls each placement whose base is a leveled item list
+  # (XLIB) in the 7x7 grid squares around the player (PartOne::SendFates,
+  # kFateRing 3) and sends the picks in one ActorFate (MsgType 51) ahead of
+  # the engine's own roll. Around the spawn, (133857, -61130) in Tamriel,
+  # square (32, -14), there are three: 0xd1fa6 (LItemOrcStrongholdBow
+  # 0x8ca3e, square (29, -15)) and 0x6f146 and 0x6f147
+  # (LItemPotionFortifyBlock 0x39ecf, square (35, -16)). Neither list has a
+  # chance of none, and at a new character's level each gives one item
+  # (HuntingBow 0x13985 below its level-6 entry, FortifySkillBlock01
+  # 0x3eb32 below its level-10 entries), so the picks are the same every
+  # run. A session's own fates (a placed copy's, a summon's) come in their
+  # own messages and keep their own declarations. The legacy server has no
+  # fates.
+  - msg: {t: 51, fates: [{refrId: 0xd1fa6, baseId: 0x13985, level: 1}, {refrId: 0x6f147, baseId: 0x3eb32, level: 1}, {refrId: 0x6f146, baseId: 0x3eb32, level: 1}]}
+    legacy: 0
+    wire: 1
+    reason: the placed leveled items' rolls around the spawn at login (ActorFate, ADR-049); the legacy server has no fates

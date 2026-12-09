@@ -171,6 +171,19 @@ bool ApplyArtObject(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
                     float duration);
 bool StopArtObject(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
                    RE::TESObjectREFR* refr, RE::BGSArtObject* art);
+// The engine's own sound for an item that came to actor or left it
+// (Actor::PlayPickUpSound): its pickup sound when pickup is true, its putdown
+// sound otherwise, never its use sound; false for no actor or an item that is
+// no bound object
+bool PlayPickUpSound(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
+                     RE::Actor* actor, RE::TESForm* item, bool pickup);
+
+// The engine's own escape at a press of a door (JailEscape::AtDoor): when the
+// activator is the player, the door teleports and the player holds a
+// sentence, PlayerCharacter::SetEscaping(false, true) is queued on the game
+// thread, as the door's own activation calls it; true when it was queued
+bool EscapeAtDoor(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
+                  RE::TESObjectREFR* door, RE::TESObjectREFR* activator);
 
 // The server's stagger in this game: the
 // engine's own start of a stagger on `target` at `magnitude` from `source`,
@@ -267,6 +280,12 @@ RE::BSFixedString SendTriggerEvent(IVM* vm, StackID stackId,
                                    RE::TESObjectREFR* trigger,
                                    std::string_view name,
                                    RE::TESObjectREFR* actionRef);
+// ADR-063's toucher: the server's word on a presser rule trigger (0 it names
+// this game's player, 1 another, 2 nobody), a grant's held enters replayed
+// through SendTriggerEvent's body (a JSON string: formId, applied, replayed,
+// emptied, reclaim; FridaHooks.cpp Frida::TriggerWord)
+RE::BSFixedString TriggerWord(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
+                              RE::TESObjectREFR* trigger, int32_t word);
 // a guest's relayed press, the pressed reference's acting
 // scope armed for the presser's figure before the client's activate call
 // (a JSON string: formId, armed, scripts, reason; ScriptState.h)

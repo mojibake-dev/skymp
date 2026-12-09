@@ -31,6 +31,17 @@ Napi::Value SetActorFateEnabled(const Napi::CallbackInfo& info);
 // reference has no fate or the switch is off, since the engine would then
 // roll its own.
 Napi::Value RerollActor(const Napi::CallbackInfo& info);
+// applyLeveledItemFate(refrId) (ADR-049): the late path for a placed leveled
+// item's fate (a reference that is no actor, its fate naming an item): on the
+// main thread (SKSE's UI task queue), the reference's base set to the fate's
+// item through the engine's own TESObjectREFR::SetObjectReference, inside a
+// Disable and an Enable when its 3D is shown, so the engine rebuilds it as
+// that item; nothing when its base is the item already (the leveled detour
+// pinned it at its load). False when the id is invalid, the reference holds
+// no fate or a fate of none, or the switch is off; a reference the game
+// cannot find, an actor, or an item this game holds as no bound object is a
+// warn on the main thread (the lookup runs there).
+Napi::Value ApplyLeveledItemFate(const Napi::CallbackInfo& info);
 // redressActor(refrId): for a fate that arrives after an unleveled actor was
 // dressed (the late path): on the main thread, for
 // a fated actor with a base defaultOutfit, the engine's RemoveOutfitItems
@@ -104,6 +115,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "redressActor",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(RedressActor)));
+  exports.Set("applyLeveledItemFate",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(ApplyLeveledItemFate)));
   exports.Set(
     "dressBody",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(DressBody)));

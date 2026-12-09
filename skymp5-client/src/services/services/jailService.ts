@@ -63,6 +63,13 @@ const kTimeScaleId = 0x3a;
 //   a walk out of the cell is its own escape (PlayerCharacter::SetEscaping,
 //   40660) with the faction's escape bounty. Its Arrest reaches the server,
 //   which keeps the standing term.
+// - the server's clear (its JailTerm with `cleared`, the console's
+//   `mp clearcrime`): the record's term and bounties are gone, and the server
+//   told each hold's bounty zero and no enemy (Faction.SetCrimeGold,
+//   SetCrimeGoldViolent, SetPlayerEnemy). This game drops its term as at an
+//   escape, so nothing releases or re-arrests the player, and at the next
+//   update runs its engine's own clear of what only it holds
+//   (clearEngineCrime).
 interface JailTerm {
     faction: number;
     releaseAt: number;
@@ -72,6 +79,30 @@ interface JailTerm {
 const TERM_KEY = "jailService.term";
 const SPAWN_SETTLED_KEY = "jailService.spawnSettled";
 const ENGINE_JAIL_KEY = "jailService.engineJail";
+
+// What the engine's own clear needs of this game: Game.ClearPrison and the
+// player's Actor
+export interface EngineCrimeGame {
+    clearPrison(): void;
+    getPlayer(): { stopCombatAlarm(): void } | null;
+}
+
+// The engine's own clear of this game's player's prison state, which only
+// this game's engine holds. Game.ClearPrison clears the prison faction and
+// the sentence (its native a stub over 40709, which clears them with the
+// faction's part of the crime state and the move-pending bit). The player's
+// StopCombatAlarm clears the escaping mark (PlayerCharacter.h:278's
+// `escaping`), assumed: its native is taken to reach
+// ProcessLists::StopCombatAndAlarmOnActor (ProcessLists.h:47; 41340), whose
+// call of PlayerCharacter::SetEscaping(0, 0) (40660) clears the bit, a
+// static read not yet traced. What it cleared, for the lab line
+export function clearEngineCrime(game: EngineCrimeGame): string {
+    game.clearPrison();
+    const player = game.getPlayer();
+    player?.stopCombatAlarm();
+    const escaping = player ? " and the escaping mark (the player's StopCombatAlarm)" : "; no player for StopCombatAlarm";
+    return `the prison faction and the sentence (Game.ClearPrison)${escaping}`;
+}
 
 export class JailService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {
@@ -97,10 +128,18 @@ export class JailService extends ClientListener {
         this.controller.emitter.on("ownSpawnSettled", () => { this.spawnSettled = true; });
         this.controller.on("update", () => this.releaseIfServed());
         this.controller.on("update", () => this.arrestIfRelaunched());
+        this.controller.on("update", () => this.clearIfAsked());
     }
 
     private onJailTermMessage(e: ConnectionMessage<JailTermMessage>): void {
         const m = e.message;
+        if (m.cleared) {
+            this.term = undefined;
+            this.engineJail = undefined;
+            this.arrestAsked = undefined;
+            this.clearAsked = { faction: m.faction, said: false };
+            return;
+        }
         this.term = { faction: m.faction, releaseAt: m.releaseAt, served: m.served };
         logLab(TAG, `the server's term by ${m.faction.toString(16)}: ends at day ${m.releaseAt.toFixed(3)} of the shared clock${m.served ? ", served" : ""}`);
     }
@@ -194,6 +233,30 @@ export class JailService extends ClientListener {
             }
             logLab(TAG, `the standing term by ${hex}: its arrest failed (${e}); asked again at the next update`);
         });
+    }
+
+    // The server's clear, run on this game's engine at the update after its
+    // word (the update's context, as releaseIfServed makes its calls): the
+    // prison state only this game's engine holds (clearEngineCrime). A call
+    // that throws is asked again at the next update, its reason said once
+    private clearIfAsked(): void {
+        const asked = this.clearAsked;
+        if (!asked) {
+            return;
+        }
+        let cleared: string;
+        try {
+            cleared = clearEngineCrime(this.sp.Game);
+        } catch (e) {
+            if (!asked.said) {
+                asked.said = true;
+                logLab(TAG, `the server's clear: this game's engine clear threw (${e}); asked again each update`);
+            }
+            return;
+        }
+        this.clearAsked = undefined;
+        const term = asked.faction !== 0 ? ` of the term by ${asked.faction.toString(16)}` : "";
+        logLab(TAG, `the server's clear${term}: no term kept here; this game's engine cleared ${cleared}`);
     }
 
     // a release's held reason, said once per term and reason
@@ -323,6 +386,10 @@ export class JailService extends ClientListener {
     // the term whose relaunch arrest this client asked (arrestIfRelaunched)
     private arrestAsked: string | undefined = undefined;
     private said: string | undefined = undefined;
+    // the server's clear not yet run on this game's engine (clearIfAsked): the
+    // faction of the term that stood (0 for none), and whether a failed run
+    // was said
+    private clearAsked: { faction: number; said: boolean } | undefined = undefined;
     // the bounty per faction last sent, so each change goes once
     private sent = new Map<number, { violent: number; nonViolent: number }>();
     // this game's player's jail term as the server's record holds it (the

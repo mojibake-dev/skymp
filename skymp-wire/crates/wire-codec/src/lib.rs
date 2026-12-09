@@ -249,7 +249,7 @@ mod tests {
             Message::Arrest(skymp::Arrest::default()),
             Message::CrimeGold(skymp::CrimeGold::default()),
             Message::JailTerm(skymp::JailTerm::default()),
-            Message::ScriptStateOverride(skymp::ScriptStateOverride::default()),
+            Message::ReservedScriptStateOverride { refr_id: 0 },
             Message::JailEscape(skymp::JailEscape::default()),
         ];
         let mut ids = Vec::new();
@@ -269,6 +269,22 @@ mod tests {
         assert_eq!(decode(&encode(&m)?), Ok(m));
         let s = skymp_movement(3, 133857.0, "Running");
         assert_eq!(decode(&encode(&s)?), Ok(s));
+        Ok(())
+    }
+
+    /// A cleared jail term (JailTerm's `cleared`, a byte after `served`),
+    /// with no term on the record and naming the term that stood, comes back
+    /// as sent; a term without that byte, a peer of the schema before it,
+    /// decodes as nothing.
+    #[test]
+    fn round_trip_a_cleared_jail_term() -> Result<(), WireError> {
+        for faction in [0, 0x267ea] {
+            let m = Message::JailTerm(skymp::JailTerm { faction, cleared: true, ..Default::default() });
+            assert_eq!(decode(&encode(&m)?), Ok(m));
+        }
+        let standing = encode(&Message::JailTerm(skymp::JailTerm { faction: 0x267ea, release_at: 2.5, ..Default::default() }))?;
+        let older = standing.get(..standing.len().saturating_sub(1)).unwrap_or_default();
+        assert_eq!(decode(older), Err(WireError::Malformed));
         Ok(())
     }
 
@@ -357,7 +373,7 @@ mod tests {
         // presence byte and `local_args`' zero (the spell channel) and since
         // SCHEMA_VERSION 68 by `forward`'s, `cause`'s, `acting`'s and
         // `answer`'s absent presence bytes, and since SCHEMA_VERSION 80 by
-        // `graph`'s; the same
+        // `graph`'s, and since SCHEMA_VERSION 93 by `cell`'s; the same
         // call with 255 landings of Gold001 x1 (each the varint 0x0f, then 1
         // zigzagged to 0x02) decodes, and with 256 it is malformed at the
         // bound
@@ -370,6 +386,7 @@ mod tests {
             ..Default::default()
         });
         let mut prefix = encode(&empty)?;
+        assert_eq!(prefix.pop(), Some(0x00), "cell's absent presence byte");
         assert_eq!(prefix.pop(), Some(0x00), "graph's absent presence byte");
         assert_eq!(prefix.pop(), Some(0x00), "answer's absent presence byte");
         assert_eq!(prefix.pop(), Some(0x00), "acting's absent presence byte");
@@ -384,7 +401,7 @@ mod tests {
             for _ in 0..n {
                 bytes.extend([0x0f, 0x02]);
             }
-            bytes.extend([0x00; 7]);
+            bytes.extend([0x00; 8]);
             bytes
         };
         let full = decode(&body([0xff, 0x01], wire_schema::cap::SCRIPT_CALL_LANDED))?;

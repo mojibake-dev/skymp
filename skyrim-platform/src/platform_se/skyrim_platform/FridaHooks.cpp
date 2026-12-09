@@ -13,6 +13,7 @@
 #include "JailEscape.h"
 #include "JsUtils.h"
 #include "MagicApi.h"
+#include "OneTimeHold.h"
 #include "PapyrusTESModPlatform.h"
 #include "PlatformCall.h"
 #include "PropBodies.h"
@@ -21,9 +22,11 @@
 #include "ScriptNatives.h"
 #include "ScriptShapes.h"
 #include "ScriptState.h"
+#include "ServerRefs.h"
 #include "SkyrimPlatform.h"
 #include "StringHolder.h"
 #include "TrapFamily.h"
+#include "TriggerTouch.h"
 
 #include <RE/A/AIProcess.h>
 #include <RE/A/ActiveEffect.h>
@@ -273,6 +276,20 @@ bool PlayerQuestLineDue(uint32_t questId)
   }
   return g_playerQuestLines.insert(questId).second;
 }
+
+// the gate's placed-here line, once per reference (a mutex set, cleared past
+// 1024 references)
+std::mutex g_placedHereLinesMutex;
+std::unordered_set<uint32_t> g_placedHereLines;
+
+bool PlacedHereLineDue(uint32_t refId)
+{
+  std::lock_guard<std::mutex> lock(g_placedHereLinesMutex);
+  if (g_placedHereLines.size() > 1024 && g_placedHereLines.count(refId) == 0) {
+    g_placedHereLines.clear();
+  }
+  return g_placedHereLines.insert(refId).second;
+}
 }
 
 // every grant and
@@ -300,6 +317,37 @@ bool Frida::IsCellHosted(uint32_t cellFormId)
 {
   std::lock_guard<std::mutex> lock(g_hostedCellsMutex);
   return g_hostedCells.count(cellFormId) > 0;
+}
+
+namespace {
+// ADR-097 decision 2: the triggers whose own player's events the gate holds
+// for the client's apply (OneTimeHold.h), and their count for the read that
+// takes no lock
+std::mutex g_oneTimeMutex;
+OneTimeHold::Marked g_oneTimeMarked;
+std::atomic<size_t> g_oneTimeCount{ 0 };
+
+bool OneTimeMarked(uint32_t triggerFormId)
+{
+  if (g_oneTimeCount.load(std::memory_order_relaxed) == 0) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(g_oneTimeMutex);
+  return g_oneTimeMarked.Is(triggerFormId);
+}
+}
+
+bool Frida::SetOneTimeHold(uint32_t triggerFormId, bool marked)
+{
+  std::lock_guard<std::mutex> lock(g_oneTimeMutex);
+  const bool stored = g_oneTimeMarked.Mark(triggerFormId, marked);
+  g_oneTimeCount.store(g_oneTimeMarked.Size(), std::memory_order_relaxed);
+  return stored;
+}
+
+size_t Frida::OneTimeHolds()
+{
+  return g_oneTimeCount.load(std::memory_order_relaxed);
 }
 
 // the steady clock in milliseconds, defined below beside the cast starts
@@ -337,6 +385,32 @@ uint64_t NowMs();
 namespace {
 // the rule's switch (Frida::SetTriggerPresserRule), off by default
 std::atomic<bool> g_triggerPresserRule{ false };
+
+// ADR-063's toucher over the presser rule's triggers (TriggerTouch.h): its
+// switch (Frida::SetTriggerToucher), off by default, and the table, under its
+// own lock (the gate's events and the client's words come on any thread)
+std::atomic<bool> g_triggerToucher{ false };
+std::mutex g_triggerTouchLock;
+TriggerTouch::Table g_triggerTouch;
+
+// the gate's word to the client on a toucher trigger, on the next tick
+// (triggerEntry): an owned presser's entry (as the presser rule tells it), a
+// claim to send (PropClaim touch 4) or the trigger emptied (touch 5)
+void TellToucher(uint32_t refrId, uint32_t presserId, bool enter, bool claim,
+                 bool emptied)
+{
+  SkyrimPlatform::GetSingleton()->AddTickTask(
+    [refrId, presserId, enter, claim, emptied](Napi::Env env) {
+      auto obj = Napi::Object::New(env);
+      AddObjProperty(&obj, "refrId", refrId);
+      AddObjProperty(&obj, "presserId", presserId);
+      AddObjProperty(&obj, "enter", enter);
+      AddObjProperty(&obj, "family", true);
+      AddObjProperty(&obj, "claim", claim);
+      AddObjProperty(&obj, "emptied", emptied);
+      EventsApi::SendEvent("triggerEntry", { obj });
+    });
+}
 
 // the actionRef member's place in the engine's trigger argument (above)
 constexpr std::ptrdiff_t kTriggerArgumentActionRef = 0x08;
@@ -597,7 +671,9 @@ enum class TriggerLine : uint32_t
   kHeldFamily = 5,
   kHeldLeft = 6,
   kHeldSettled = 7,
-  kHeldExpired = 8
+  kHeldExpired = 8,
+  // ADR-097 decision 2: this game's own player's event held for the apply
+  kOneTimeHeld = 9
 };
 
 std::mutex g_triggerLinesMutex;
@@ -783,6 +859,55 @@ RE::TESObjectREFR* ReferenceOf(uint32_t formId)
 bool Frida::TriggerPresserRuleOn()
 {
   return g_triggerPresserRule.load(std::memory_order_relaxed);
+}
+
+void Frida::SetTriggerToucher(bool on)
+{
+  g_triggerToucher.store(on, std::memory_order_relaxed);
+  logger::info("[verb:traps] setTriggerToucher({}): {}", on,
+               on ? "a presser rule trigger is the game's whose player's "
+                    "body entered it first, until its last body leaves "
+                    "(ADR-063's toucher)"
+                  : "a presser rule trigger runs on each presser's own game");
+}
+
+std::string Frida::TriggerWord(RE::TESObjectREFR* trigger, int word)
+{
+  nlohmann::json j;
+  j["formId"] = trigger ? trigger->formID : 0;
+  if (!trigger || word < 0 || word > 2) {
+    j["applied"] = false;
+    j["reason"] = !trigger ? "no reference" : "a word other than 0, 1 or 2";
+    return j.dump();
+  }
+  TriggerTouch::WordResult res;
+  {
+    std::lock_guard<std::mutex> lock(g_triggerTouchLock);
+    res = g_triggerTouch.OnWord(trigger->formID,
+                                static_cast<TriggerTouch::Word>(word));
+  }
+  // the grant's held enters, replayed through SendTriggerEvent's body under
+  // the platform's mark (the gate's platform pass runs them, counted by the
+  // table already); an own presser's replay opens the firing window and is
+  // told as the presser rule tells an owned entry
+  uint32_t replayed = 0;
+  for (const uint32_t presserId : res.replay) {
+    auto* presser = RE::TESForm::LookupByID<RE::TESObjectREFR>(presserId);
+    if (!presser) {
+      continue;
+    }
+    ScriptState::SendTrigger(trigger, "OnTriggerEnter", presser);
+    ++replayed;
+    if (OwnerOf(presser) == CauseOwner::kThisSeat) {
+      TrapFamily::Firing::Note(trigger->formID, NowMs());
+      TellToucher(trigger->formID, presserId, true, false, false);
+    }
+  }
+  j["applied"] = true;
+  j["replayed"] = replayed;
+  j["emptied"] = res.emptied;
+  j["reclaim"] = res.reclaim;
+  return j.dump();
 }
 
 void Frida::SetTriggerPresserRule(bool on)
@@ -1859,7 +1984,52 @@ void OnSendEventEnter(GumInvocationContext* ic)
       RE::TESObjectREFR* presser =
         ReadPresser(gum_invocation_context_get_nth_argument(ic, 3), how);
       const CauseOwner owner = presser ? OwnerOf(presser) : CauseOwner::kOther;
-      if (!presser) {
+      // ADR-063's toucher (TriggerTouch.h): a trap family trigger is the
+      // game's whose player's body entered it first, until its last body
+      // leaves; an exempt class keeps the family rule
+      const bool toucher = presser &&
+        g_triggerToucher.load(std::memory_order_relaxed) && isFamily() &&
+        TrapFamily::IsTrigger(handle) && !TrapFamily::Exempt::Is(handle);
+      if (toucher) {
+        const bool own = owner == CauseOwner::kThisSeat;
+        bool emptied = false;
+        TriggerTouch::Verdict verdict;
+        {
+          std::lock_guard<std::mutex> lock(g_triggerTouchLock);
+          verdict = g_triggerTouch.OnEvent(selfId, presser->formID, entry == 1,
+                                           own, emptied);
+        }
+        if (verdict != TriggerTouch::Verdict::kPass) {
+          // held for the claim's word, or another game's: never run here
+          if (verdict == TriggerTouch::Verdict::kHoldAndClaim) {
+            TellToucher(selfId, presser->formID, true, true, false);
+          }
+          if (TriggerLineDue(TriggerLine::kIgnored, selfId)) {
+            logger::info("[verb:traps] {} to {:x} by {:x}: {}", eventNameStr,
+                         selfId, presser->formID,
+                         verdict == TriggerTouch::Verdict::kHoldAndClaim
+                           ? "held, its claim sent (the toucher rule)"
+                           : verdict == TriggerTouch::Verdict::kHold
+                           ? "held with a claim in flight or waiting (the "
+                             "toucher rule)"
+                           : "not this game's trigger, ignored (the toucher "
+                             "rule)");
+          }
+          static const auto fsEmptyToucher = new FixedString("");
+          gum_invocation_context_replace_nth_argument(ic, 2, fsEmptyToucher);
+          return;
+        }
+        // this game's trigger: every body's event runs here, counted; an own
+        // presser's opens the firing window and is told, and the last leave
+        // asks the release
+        if (own) {
+          TrapFamily::Firing::Note(selfId, NowMs());
+          TellToucher(selfId, presser->formID, entry == 1, false, false);
+        }
+        if (emptied) {
+          TellToucher(selfId, presser->formID, false, false, true);
+        }
+      } else if (!presser) {
         static std::atomic<uint64_t> s_presserUnread{ 0 };
         static std::atomic<uint64_t> s_presserUnreadLineMs{ 0 };
         const auto n = ++s_presserUnread;
@@ -1939,6 +2109,21 @@ void OnSendEventEnter(GumInvocationContext* ic)
           gum_invocation_context_replace_nth_argument(ic, 2, fsEmptyPresser);
           return;
         }
+      } else if (OneTimeHold::Holds(OneTimeMarked(selfId), entry,
+                                    presser->formID, inHostedCell)) {
+        // ADR-097 decision 2 (OneTimeHold.h): this game's own player's
+        // walk-up or walk-out at a trigger the client marked, in a cell this
+        // game hosts, waits for the client's apply of the player's image;
+        // the client, told by the engine's own trigger event, sends it again
+        // through TESModPlatform.SendTriggerEvent once the apply lands
+        if (TriggerLineDue(TriggerLine::kOneTimeHeld, selfId)) {
+          logger::info("[verb:one-time] {} to {:x} by this game's own player: "
+                       "held for the apply of its image",
+                       eventNameStr, selfId);
+        }
+        static const auto fsEmptyOneTime = new FixedString("");
+        gum_invocation_context_replace_nth_argument(ic, 2, fsEmptyOneTime);
+        return;
       } else {
         // the held entries, above: an owned presser's event on a
         // pair still held (its owner came between the hold and the replay's
@@ -2175,6 +2360,23 @@ void OnSendEventEnter(GumInvocationContext* ic)
         TallyOwnedEvent(*owned, cls, eventNameStr, handle);
         blockEvents = false;
       }
+    }
+  }
+
+  // ADR-063: a reference this game's own engine placed (a runtime id no view
+  // of a server's form holds, ServerRefs.h) is this game's, so its scripts'
+  // events pass here whatever their class: a cast's marker, an explosion's
+  // placed bolt. A runtime reference the server sent stays with the rules
+  // above, and the never admitted list and the spent trap returned above
+  if (blockEvents && selfId != 0 && ServerRefs::PlacedHere(selfId)) {
+    blockEvents = false;
+    static std::atomic<uint64_t> s_placedHerePassed{ 0 };
+    const auto n = ++s_placedHerePassed;
+    if (PlacedHereLineDue(selfId)) {
+      logger::info("[verb:papyrus-events] {} to handle {:x} passed (placed "
+                   "here): a script of {:x}, a reference this game's engine "
+                   "placed ({} so far)",
+                   eventNameStr, handle, selfId, n);
     }
   }
 

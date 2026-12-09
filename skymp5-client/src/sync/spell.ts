@@ -7,10 +7,16 @@ import { Actor, Game, Spell, printConsole } from 'skyrimPlatform';
 // process up, removing every spell and adding the server's fifteen in the
 // same frame left the player with its save's two base spells alone while a
 // fresh launch, which removes nothing, applied all seventeen.
-// A spell the server lists stays untouched; a
-// spell the actor added that the server does not list is removed; a listed
-// spell the actor lacks is added; one summary line names the counts, and a
-// second pass a second later adds whatever did not stick.
+// A spell the server lists stays untouched; a listed spell the actor lacks
+// is added; one summary line names the counts, and a second pass a second
+// later adds whatever did not stick.
+// The sync owns only the spells a record put on the player (ADR-063): each
+// login's list in this game process, and each add the server made since a
+// login. Of the actor's spells the new list lacks it removes those alone. A
+// spell a quest alias, a perk or a script of this game granted (an alias's
+// ability, a full armor set's bonus, an init quest's grant) is the grant's,
+// whatever its type, and stays: a first login in a process removes nothing,
+// and a later one takes back what an earlier record gave.
 
 const spellIdsOf = (actor: Actor): number[] => {
   const ids = new Array<number>();
@@ -29,11 +35,18 @@ const spellIdsOf = (actor: Actor): number[] => {
 // snippet on this seat's own player, or a script's AddSpell on it that this
 // seat reported) was removed as one the server does not list. Every spell
 // added to the player since its CreateActor is kept here, noted by
-// SpSnippetService and ScriptCallService and cleared at the player's
-// CreateActor (remoteServer.ts), and no pass removes one of them.
+// SpSnippetService and ScriptCallService, and no pass of that login removes
+// one of them; the player's next CreateActor (remoteServer.ts) folds them
+// into the sync's own and clears the set.
 const addedSinceLogin = new Set<number>();
 
+// the spells a record of this game process put on the player: every login's
+// list, and every add noted since a login. No other spell is the sync's to
+// remove.
+const putOnByRecord = new Set<number>();
+
 export const resetSpellsAddedSinceLogin = (): void => {
+  addedSinceLogin.forEach((id) => putOnByRecord.add(id));
   addedSinceLogin.clear();
 };
 
@@ -43,8 +56,9 @@ export const noteSpellAddedSinceLogin = (spellId: number): void => {
   }
 };
 
-// Removes the actor's added spells the server does not list and adds the
-// listed ones it lacks; returns what it changed and what it could not.
+// Removes the actor's added spells the server does not list that a record
+// put on, and adds the listed ones it lacks; returns what it changed and what
+// it could not.
 // addOnly: the login's second pass, a second after the
 // first, adds what did not stick and removes nothing. Its list is the
 // login's, so a spell the server or a script added in that second (the
@@ -59,8 +73,9 @@ export const syncSpells = (
 ): { removed: number; added: number; missing: number[] } => {
   const wanted = new Set<number>(serverSpellIds);
   const unlisted = addOnly ? [] : spellIdsOf(actor).filter((id) => !wanted.has(id));
-  const extra = unlisted.filter((id) => !addedSinceLogin.has(id));
-  const kept = unlisted.length - extra.length;
+  const extra = unlisted.filter((id) => !addedSinceLogin.has(id) && putOnByRecord.has(id));
+  const kept = unlisted.filter((id) => addedSinceLogin.has(id)).length;
+  const granted = unlisted.length - extra.length - kept;
   let removed = 0;
   for (const id of extra) {
     const spell = Spell.from(Game.getFormEx(id));
@@ -90,8 +105,10 @@ export const syncSpells = (
       (missing.length
         ? ` (${missing.map((id) => id.toString(16)).join(' ')})`
         : '') +
-      (kept ? `, ${kept} kept, added since the login` : ''),
+      (kept ? `, ${kept} kept, added since the login` : '') +
+      (granted ? `, ${granted} left, the game's own grants` : ''),
   );
+  serverSpellIds.forEach((id) => putOnByRecord.add(id));
   return { removed, added, missing };
 };
 

@@ -246,10 +246,14 @@ declare module "skyrimPlatform" {
     // player's acting scope, a read only that player's own game can make:
     // self 0x14, args [{ formId }] the target, acting that player's server
     // id, sent for the server to ask that game
+    // Kind "place" (ADR-063) is a scene's own fragment's call of a row that
+    // renders on this game's player's screen alone (the table's look column
+    // Place), run here and crossing with its place: self 0x14 for a static,
+    // the form for a method on one; cause the scene ({ kind 3, form, 0 })
     interface ScriptCall {
         cls: string;
         fn: string;
-        kind: "action" | "state" | "everyone" | "touch" | "look" | "created" | "forward" | "question";
+        kind: "action" | "state" | "everyone" | "touch" | "look" | "created" | "forward" | "question" | "place";
         self: number;
         callerSelf?: number;
         args: (boolean | number | string | { formId: number } | null)[];
@@ -361,6 +365,10 @@ declare module "skyrimPlatform" {
     // mark that the engine's action entry is open on an actor right now
     function setHosted(actorFormId: number, hosted: boolean): boolean;
     function isHosted(actorFormId: number): boolean;
+    // ADR-063: the native SendEvent gate's server references (serverRefs.ts):
+    // a runtime reference a view holds is the server's; one this game's
+    // engine placed and no view holds passes the gate here
+    function setServerReference(localFormId: number, known: boolean): boolean;
     function isPerformingAction(actorFormId: number): boolean;
     // ADR-068 rung 5 (the acting scope): the player a relayed
     // quest request runs for on this seat, a native table written with no game
@@ -394,11 +402,19 @@ declare module "skyrimPlatform" {
     // hands the id back to the engine. An older platform has none, and its use
     // is guarded
     function setFigurePerks(actorFormId: number, perks: number[], fresh?: boolean): boolean;
+    // another player's figure crouches with its player (Definitions.txt,
+    // ADR-094): the figure's own ActorState1 sneaking bit, which the
+    // engine's sneaking test and so detection read, set or cleared on the
+    // game thread; false for an id below 0xff000000. An older platform has
+    // none, and its use is guarded
+    function setFigureSneaking(actorFormId: number, sneaking: boolean): boolean;
     // the relayed scope (Definitions.txt): a
     // relay's stage (0 to 65535), start (-1) or stop (-2) whose acting player
-    // is this seat's own or unnamed, scoped at the relay with no swap; false,
-    // nothing stored, for a quest 0, a stage outside -2 to 65535 or a ttl
-    // outside 1 to 60000; an older platform has none, and its use is guarded
+    // is this seat's own or unnamed, scoped at the relay with no swap; -5 a
+    // relayed spoken line, questId its topic info, armed at once (ADR-063);
+    // false, nothing stored, for a quest 0, a stage outside -2 to 65535 but
+    // -5, or a ttl outside 1 to 60000; an older platform has none, and its
+    // use is guarded
     function setRelayedScope(questId: number, stage: number, ttlMs: number): boolean;
     function getActingPlayer(questId: number, stage: number): number;
     // ADR-068 rung 5, the quest cause (the platform's QuestCause.h): a cause this
@@ -579,6 +595,11 @@ declare module "skyrimPlatform" {
         presserId: number;
         enter: boolean;
         family: boolean;
+        // ADR-063's toucher (setTriggerToucher): this game's player entered
+        // a family trigger it does not hold, its enter held for the claim
+        claim?: boolean;
+        // the last body left a family trigger this game holds: the release
+        emptied?: boolean;
     }
     function on(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle;
     function once(eventName: 'triggerEntry', callback: (event: TriggerEntryEvent) => void): EventHandle;
@@ -593,6 +614,9 @@ declare module "skyrimPlatform" {
     function on(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle;
     function once(eventName: 'heardAnimation', callback: (event: HeardAnimationEvent) => void): EventHandle;
     function setTriggerPresserRule(enabled: boolean): boolean;
+    // ADR-063's toucher over the presser rule's triggers, off by default in
+    // the platform (FridaHooks.cpp, TriggerTouch.h)
+    function setTriggerToucher(enabled: boolean): boolean;
     // the plan's 7.2(a): the gate's look switch, off by default in
     // the platform and acting only with the presser rule on, turned on by
     // ActivationService from the client setting triggerLook; and the fallback
@@ -644,21 +668,33 @@ declare module "skyrimPlatform" {
     // Optional here as in Definitions.txt, so the two merge
     // rootSelf (the platform's QuestCause::Verdict): the
     // root frame's self's form id, a scene fragment's scene, 0 for none
+    // rootSceneLine (ADR-063): true when that self is a scene's line, a
+    // topic info whose topic is a scene's (the platform's read of the
+    // topic's type); absent otherwise
     interface QuestStartStopEvent {
         cause?: 'world' | 'seat';
         root?: string;
         rootSelf?: number;
+        rootSceneLine?: boolean;
     }
     interface QuestStageEvent {
         cause?: 'world' | 'seat';
         root?: string;
         rootSelf?: number;
+        rootSceneLine?: boolean;
     }
     // ADR-068 amendment A (rung 3, the script record): a reference whose
     // served record carries a view, so the gate holds its OnLoad and OnCellLoad
     // (and notes which it held) until ApplyScriptState clears the mark; a plain
     // table write, safe from a message handler (the platform's PuppetApi idiom)
     function setScriptRecordPending(formId: number, pending: boolean): boolean;
+    // ADR-097 decision 2: a trigger whose own player's walk-up and walk-out
+    // the gate holds, in a cell this game hosts, for the apply of that
+    // player's image (true) or no longer (false), sent again through
+    // TESModPlatform.SendTriggerEvent once the apply lands; a plain table
+    // write, safe from a message handler. An older platform has none, and its
+    // use is guarded
+    function setOneTimeHold(formId: number, marked: boolean): boolean;
     // the mark lowered without an apply (a record given up), answering the
     // load events the gate held for the reference as a JSON array of names
     // ("[]" for none), so the client re-sends them; and the scriptRecord switch
@@ -721,6 +757,8 @@ declare module "skyrimPlatform" {
     function clearActorFate(refrId: number): boolean;
     function setActorFateEnabled(on: boolean): void;
     function rerollActor(refrId: number): boolean;
+    // ADR-049: a placed leveled item's late fate, its base set to the fate's item on the game thread
+    function applyLeveledItemFate(refrId: number): boolean;
     function resurrectActor(refrId: number, simulatedHere?: boolean): boolean;
     function redressActor(refrId: number): boolean;
     // the loot strip: a dead body's

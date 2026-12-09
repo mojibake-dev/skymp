@@ -39,7 +39,10 @@ struct ScriptStateApplyMessage : public MessageBase<ScriptStateApplyMessage>
       .Serialize("event", event)
       .Serialize("scripts", scripts)
       .Serialize("graphVars", graphVars)
-      .Serialize("graph", graph);
+      .Serialize("graph", graph)
+      .Serialize("pre", pre)
+      .Serialize("made", made)
+      .Serialize("doneFor", doneFor);
   }
 
   uint32_t formId = 0; // the reference
@@ -55,4 +58,12 @@ struct ScriptStateApplyMessage : public MessageBase<ScriptStateApplyMessage>
   // graph state as the server keeps it from its owner's records (lowercase
   // hex of the engine's frame); absent when none is kept
   std::optional<std::string> graph;
+  // since wire schema 94 (ADR-097 decision 2): the object's one-time
+  // record, the per-player fields' values before the first marked visit
+  // (the image a player outside doneFor gets), as the latest marked record
+  // left them (the image a player in doneFor gets), and the players done,
+  // each once; all three or none
+  std::optional<ScriptStateImage> pre;
+  std::optional<ScriptStateImage> made;
+  std::optional<std::vector<uint32_t>> doneFor;
 };

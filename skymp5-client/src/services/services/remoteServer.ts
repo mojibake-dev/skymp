@@ -6,7 +6,6 @@ import { holdFigureAimOffset, releaseFigureAimOffset } from "../../sync/figureAi
 import { landsOnItsTarget } from "../../sync/spellDelivery";
 import { localIdOf } from "../../sync/createdForms";
 import {
-  Armor,
   Cell,
   Game,
   ObjectReference,
@@ -40,6 +39,7 @@ import { LatestPerKey } from '../../sync/latestPerKey';
 import { ContainerApplyQueue } from '../../view/containerApplyQueue';
 import { Movement } from '../../sync/movement';
 import { resetSpellsAddedSinceLogin, syncSpells } from '../../sync/spell';
+import { layRecordedDay } from '../../sync/barter';
 import { ModelApplyUtils } from '../../view/modelApplyUtils';
 import { FormModel, WorldModel } from '../../view/model';
 import { LoadGameService } from './loadGameService';
@@ -263,14 +263,6 @@ on('update', () => {
     }
   }
 });
-
-const unequipIronHelmet = () => {
-  const ironHelment = Armor.from(Game.getFormEx(0x00012e4d));
-  const pl = Game.getPlayer();
-  if (pl) {
-    pl.unequipItem(ironHelment, false, true);
-  }
-};
 
 // SkyMP's rotations are degrees (the client sends ObjectReference.GetAngleX,
 // Y and Z); TESModPlatform.moveRefrToPosition hands them to the engine's
@@ -900,6 +892,11 @@ export class RemoteServer extends ClientListener {
     const msg = event.message;
     if (this.skipFormViewCreation(msg)) {
       const refrId = msg.refrId!;
+      // a merchant's container's recorded restock day, for the platform's
+      // next barter fill (sync/barter.ts)
+      if (msg.props?.vendorResetDay !== undefined) {
+        layRecordedDay(sp, refrId, msg.props.vendorResetDay);
+      }
       this.onceLoad(refrId, (refr: ObjectReference) => {
         if (refr) {
           ObjectReferenceEx.dealWithRef(refr, refr.getBaseObject() as Form, msg.props?.lock);
@@ -1200,8 +1197,9 @@ export class RemoteServer extends ClientListener {
       }
     };
 
-    // the spells added to the player since this
-    // CreateActor, which the login's passes below never remove, start empty
+    // the spells the server added to the player since the last CreateActor
+    // become the sync's own (sync/spell.ts), and this login's, which its
+    // passes below never remove, start empty
     if (msg.isMe) {
       resetSpellsAddedSinceLogin();
     }
@@ -1551,6 +1549,12 @@ export class RemoteServer extends ClientListener {
       if (msg.propName === 'inventory' && !this.pendingContainerInventory.put(refrId, msgData as Inventory)) {
         return;
       }
+      // a merchant's container's recorded restock day: the platform's alone,
+      // nothing of the reference to apply
+      if (msg.propName === 'vendorResetDay') {
+        layRecordedDay(sp, refrId, msgData);
+        return;
+      }
       once('update', () => {
         const pendingInventory = msg.propName === 'inventory' ? this.pendingContainerInventory.take(refrId) : undefined;
         const refr = ObjectReference.from(Game.getFormEx(refrId));
@@ -1800,7 +1804,6 @@ export class RemoteServer extends ClientListener {
         // and showing this menu at the same time in onConnect
         once('update', () =>
           Utility.wait(0.3).then(() => {
-            unequipIronHelmet();
             Game.showRaceMenu();
           }),
         );

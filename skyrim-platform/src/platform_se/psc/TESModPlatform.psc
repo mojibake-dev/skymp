@@ -95,6 +95,16 @@ Bool Function ModPlayerActorValue(Int av, Float delta) global native
 Bool Function ApplyArtObject(ObjectReference refr, Art art, Float duration) global native
 Bool Function StopArtObject(ObjectReference refr, Art art) global native
 
+; the engine's own sound for an item that came to akActor or left it
+; (Actor::PlayPickUpSound): its pickup sound when pickup is true, its putdown
+; sound otherwise; false for no actor or an item that is no bound object
+Bool Function PlayPickUpSound(Actor akActor, Form item, Bool pickup) global native
+
+; the engine's own escape at a press of a door: when akActivator is the player,
+; the door teleports and the player holds a sentence, SetEscaping runs as the
+; door's own activation runs it; true when it was asked
+Bool Function EscapeAtDoor(ObjectReference door, ObjectReference akActivator) global native
+
 ; the engine's own stagger of target at
 ; magnitude from source, as a hit's reaction starts it (the server's verdict)
 Bool Function Stagger(Actor target, Float magnitude, Actor source) global native
@@ -164,6 +174,12 @@ String Function ApplyGraphState(ObjectReference refr, String graphHex) global na
 ; event, sent, scripts, reason); refused for a name that is no trigger event,
 ; a None actionRef, an actor trigger and a reference with no attached script
 String Function SendTriggerEvent(ObjectReference trigger, String name, ObjectReference actionRef) global native
+
+; ADR-063's toucher: the server's word on a presser rule trigger (word 0 it
+; names this game's player, 1 another player, 2 nobody), a grant's held
+; enters replayed through SendTriggerEvent's body (a JSON string: formId,
+; applied, replayed, emptied, reclaim)
+String Function TriggerWord(ObjectReference trigger, Int word) global native
 
 ; a guest's press of a
 ; scripted reference relayed to the cell's host, the reference's acting scope

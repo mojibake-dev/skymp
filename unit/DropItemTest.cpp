@@ -25,6 +25,9 @@ TEST_CASE("Dropping an item", "[DropItemTest]")
   REQUIRE(ac.GetInventory().GetTotalItemCount() == 0);
   ac.AddItem(ironDagger, 1);
   REQUIRE(ac.GetInventory().GetTotalItemCount() == 1);
+  // the login's fate pass first (the placed leveled items around the
+  // player, ADR-049), so the messages counted below are the drop's alone
+  partOne.Tick();
   partOne.Messages().clear();
   REQUIRE(partOne.Messages().size() == 0);
   DoMessage(partOne, 0,

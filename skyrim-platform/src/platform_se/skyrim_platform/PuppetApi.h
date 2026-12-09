@@ -63,6 +63,7 @@ Napi::Value SetPuppetFurniture(const Napi::CallbackInfo& info);
 // reads (Hosted.h); the JS thread alone, no game call. False for 0 and for
 // the player's own id (its actions are reported regardless).
 Napi::Value SetHosted(const Napi::CallbackInfo& info);
+Napi::Value SetServerReference(const Napi::CallbackInfo& info);
 // isHosted(actorFormId): whether the set holds the actor
 Napi::Value IsHosted(const Napi::CallbackInfo& info);
 // ADR-094: setFigurePerks(actorFormId, perks, fresh), another player's
@@ -74,6 +75,14 @@ Napi::Value IsHosted(const Napi::CallbackInfo& info);
 // figure's process table was just rebuilt from its base, so every perk is
 // applied again. False for 0 and for the player's own id
 Napi::Value SetFigurePerks(const Napi::CallbackInfo& info);
+// ADR-094: setFigureSneaking(actorFormId, sneaking), another player's
+// figure's crouch, its player's: on the game thread the figure's own
+// ActorState1 sneaking bit (CommonLibSSE-NG include/RE/A/ActorState.h:109)
+// set or cleared, the bit the engine's sneaking test reads where the
+// graph's SneakStart and SneakStop never reach. False, nothing queued, for
+// an id below 0xff000000 (0, the player's own 0x14, a load-order form); a
+// form that is not an Actor is left alone on the game thread
+Napi::Value SetFigureSneaking(const Napi::CallbackInfo& info);
 // settleOwedTurns(formId, turns): the client's word that `turns` of the turns
 // owed to this game's graph on a world object it owns will not be played
 // there (ScriptNatives::SettleOwedTurns); the turns still owed. The JS thread
@@ -175,6 +184,7 @@ Napi::Value GetActivateParents(const Napi::CallbackInfo& info);
 // a scripted trigger in a cell this seat does not host, raises triggerEntry
 // on the next tick. Stored with no game call; true when stored
 Napi::Value SetTriggerPresserRule(const Napi::CallbackInfo& info);
+Napi::Value SetTriggerToucher(const Napi::CallbackInfo& info);
 // (the furniture branch,
 // FridaHooks.h): setFurnitureAnimation(on), the animation hook's rule over a
 // furniture's own graph event on or off, off by default: on, an event the
@@ -290,6 +300,13 @@ Napi::Value SetScriptRecordPending(const Napi::CallbackInfo& info);
 // still send them through SendScriptEvent (setScriptRecordPending(id, false)
 // drops them); a table operation on the JS thread alone, no game call
 Napi::Value ReleaseScriptRecordPending(const Napi::CallbackInfo& info);
+// ADR-097 decision 2 (OneTimeHold.h): setOneTimeHold(formId, marked), a
+// trigger whose own player's walk-up and walk-out the Papyrus event gate
+// holds for skymp5-client's apply of that player's image (true) or no longer
+// (false), sent again by the client through TESModPlatform.SendTriggerEvent;
+// stored on the JS thread alone, no game call: true when stored, false for 0,
+// the player's own id and past the set's bound
+Napi::Value SetOneTimeHold(const Napi::CallbackInfo& info);
 // setScriptRecordTouches(enabled): the seam's switch on its touch (an owned
 // state row's call batched as kind "touch", ScriptNatives.h), one atomic
 // flag, on by default; with false no such call is read for its caller or
@@ -399,6 +416,13 @@ Napi::Value TakeForceGreetStarts(const Napi::CallbackInfo& info);
 // alarm package run), as { claim, holding }, and queues a new scan of the
 // candidates
 Napi::Value TakeCrimeWitnesses(const Napi::CallbackInfo& info);
+// ADR-063: setVendorResetDay(containerFormId, day) keeps a merchant's
+// container's recorded restock day for the barter fill hook to lay
+// (Hooks::SetVendorResetDay); takeBarterFills() answers the barter fills
+// since the last take (Hooks::TakeBarterFills) as { merchant, container,
+// restocked, day } objects, oldest first
+Napi::Value SetVendorResetDay(const Napi::CallbackInfo& info);
+Napi::Value TakeBarterFills(const Napi::CallbackInfo& info);
 // forceGreetReach(packageId) answers how near a player must stand to the
 // actor for that package to force-greet the player (ForceGreet::Reach): the
 // nearest of its places near the player when its procedure tree holds a
@@ -507,12 +531,18 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "setHosted",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetHosted)));
+  exports.Set("setServerReference",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetServerReference)));
   exports.Set(
     "isHosted",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(IsHosted)));
   exports.Set(
     "setFigurePerks",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetFigurePerks)));
+  exports.Set("setFigureSneaking",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetFigureSneaking)));
   exports.Set(
     "settleOwedTurns",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SettleOwedTurns)));
@@ -558,6 +588,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("setTriggerPresserRule",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetTriggerPresserRule)));
+  exports.Set("setTriggerToucher",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetTriggerToucher)));
   exports.Set("setFurnitureAnimation",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetFurnitureAnimation)));
@@ -597,6 +630,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("setScriptRecordPending",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(SetScriptRecordPending)));
+  exports.Set(
+    "setOneTimeHold",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetOneTimeHold)));
   exports.Set(
     "releaseScriptRecordPending",
     Napi::Function::New(
@@ -655,6 +691,12 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set("takeCrimeWitnesses",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(TakeCrimeWitnesses)));
+  exports.Set("setVendorResetDay",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetVendorResetDay)));
+  exports.Set(
+    "takeBarterFills",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(TakeBarterFills)));
   exports.Set(
     "forceGreetReach",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(ForceGreetReach)));

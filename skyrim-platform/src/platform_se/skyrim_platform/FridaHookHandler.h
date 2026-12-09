@@ -77,7 +77,11 @@ enum HookID
   HOOK_CRIME_STEAL_ALARM,
   HOOK_CRIME_WARNING,
   HOOK_CRIME_REACTION,
-  HOOK_CRIME_REACT_TO
+  HOOK_CRIME_REACT_TO,
+  // ADR-063: a barter's fill (the merchant inventory, Address Library 13770):
+  // the server's recorded restock day laid as the vendor faction's last
+  // reset day before the fill, and the fill's restock reported (Hooks.cpp)
+  HOOK_BARTER_FILL
 };
 
 struct Hook

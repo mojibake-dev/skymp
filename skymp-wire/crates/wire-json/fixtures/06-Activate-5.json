@@ -1,0 +1,19 @@
+{
+  "data": {
+    "caster": 20,
+    "contents": [
+      {
+        "count": 30,
+        "item": 15
+      },
+      {
+        "count": 5,
+        "item": 80253
+      }
+    ],
+    "isSecondActivation": false,
+    "t": 6,
+    "target": 225769
+  },
+  "t": 6
+}

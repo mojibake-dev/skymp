@@ -69,6 +69,21 @@ inline Subjects JoinSubjects(bool aliasStack, std::uint32_t aliasRef,
   return { aliasRef, rootForm };
 }
 
+// The form a quest stage's cause names as its root's self, the form the
+// stage report's place is read from (ADR-063): a stack rooted at a quest
+// alias names the reference that fills the alias, where the event that ran
+// the alias's script was sent; an empty alias, or one the player fills
+// (`playerRef`), whose events are the player's own, names its quest
+// (`rootForm`), as any other stack names its root's own form.
+inline std::uint32_t CauseSelf(bool aliasStack, std::uint32_t aliasRef,
+                               std::uint32_t rootForm, std::uint32_t playerRef)
+{
+  if (aliasStack && aliasRef != 0 && aliasRef != playerRef) {
+    return aliasRef;
+  }
+  return rootForm;
+}
+
 // How many stacks an arm on a reference admits: one per script its event
 // reaches, the reference's own attached scripts and those attached to the
 // quest aliases it fills.

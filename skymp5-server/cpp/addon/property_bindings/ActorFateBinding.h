@@ -6,7 +6,10 @@
 // leveled roll is pinned to, level: the roll's level (0: the old rule),
 // raceId: that NPC_'s race from the game files (the species a seat shows),
 // worn: the outfit roll's items by form id}; read-only, for the lab's parity
-// read of both seats against the record. null for a form that is no actor.
+// read of both seats against the record. A placed leveled item the server
+// rolled answers its roll the same way: {baseId: the item its fate names,
+// level: the loader's level of the roll, raceId 0, worn empty}. null for any
+// other form, and for such an item not rolled yet.
 class ActorFateBinding : public PropertyBinding
 {
 public:

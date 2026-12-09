@@ -65,4 +65,10 @@ export interface ScriptCallMessage {
     // after the play (TESModPlatform.SerializeGraphState's frame as lowercase
     // hex), for the object's owner; absent on every other call
     graph?: string;
+    // since SCHEMA_VERSION 93 (ADR-063): on a scene's own fragment's call of
+    // a row that renders on this game's player's screen alone, beside its
+    // cause (the scene), its place: the cell this game's player stands in, a
+    // load-order form, which the server takes from that cell's host at the
+    // epoch and serves the call to every other game with it loaded
+    cell?: number;
 }

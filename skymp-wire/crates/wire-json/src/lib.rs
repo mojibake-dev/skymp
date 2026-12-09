@@ -78,7 +78,7 @@ macro_rules! skymp_family {
             72 ChangeForm, 73 ChangeFormAck, 74 ChangeFormApply, 75 ScriptCall,
             76 ScriptState, 77 ScriptStateApply, 78 DestructionStage, 79 AliasFill,
             80 WorldGlobal, 81 ScriptVariables, 82 OwnHeadParts, 83 Summon,
-            84 CraftReport, 85 PushActor, 86 Arrest, 87 CrimeGold, 88 JailTerm, 89 ScriptStateOverride, 90 JailEscape
+            84 CraftReport, 85 PushActor, 86 Arrest, 87 CrimeGold, 88 JailTerm, 90 JailEscape
         }
     };
 }
@@ -230,13 +230,17 @@ mod tests {
                 target: 0xff00_0001,
                 is_second_activation: false,
                 entry: None,
+                merchant: None,
+                contents: None,
             },
         });
         let v = render_value(&m).unwrap_or(Value::Null);
         assert_eq!(v["t"], 6);
         assert_eq!(v["data"]["t"], 6);
-        // an absent entry is no key
+        // an absent entry, an absent merchant and absent contents are no key
         assert!(v["data"].get("entry").is_none());
+        assert!(v["data"].get("merchant").is_none());
+        assert!(v["data"].get("contents").is_none());
         let d = Message::DeathStateContainer(skymp::DeathStateContainer {
             t: skymp::MsgT,
             t_teleport: Some(skymp::Teleport::default()),
@@ -359,9 +363,10 @@ mod tests {
             assert_eq!(again, want, "{}", path.display());
             n += 1;
         }
-        // every MsgType the schema names (WordWall's 69 retired at 87)
+        // every MsgType the schema names (WordWall's 69 retired at 87,
+        // ScriptStateOverride's 89 at 93)
         let named = (1..=u8::MAX).filter(|t| wire_schema::name_of_msg_type(*t).is_some()).count();
-        assert_eq!(named, 89);
+        assert_eq!(named, 88);
         assert!(n >= named, "{n} fixtures");
         assert_eq!(types.len(), named, "every SkyMP type has fixtures");
     }
@@ -426,6 +431,55 @@ mod tests {
             let m = recognize(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(validate_server(&m), Ok(()), "{name}");
         }
+    }
+
+    /// A cleared term: the server's own end of a player's jail term, told to
+    /// that player's game. 88-JailTerm-0 and -1 are standing terms (-1
+    /// served); 88-JailTerm-2 clears with no term on the record (faction 0)
+    /// and -3 clears Whiterun's (CrimeFactionWhiterun 0x267ea). All four
+    /// validate; a term with no `cleared` key, an older sender's, is no
+    /// clear.
+    #[test]
+    fn jail_term_fixtures_validate_as_named() {
+        use wire_validate::{validate_server, Reject};
+        let named: [(&str, bool); 4] = [
+            ("88-JailTerm-0.json", false),
+            ("88-JailTerm-1.json", false),
+            ("88-JailTerm-2.json", true),
+            ("88-JailTerm-3.json", true),
+        ];
+        for (name, cleared) in named {
+            let text = std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(validate_server(&m), Ok(()), "{name}");
+            let back: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+            assert_eq!(back.get("cleared"), Some(&Value::Bool(cleared)), "{name}");
+        }
+        let older = r#"{"t":88,"faction":157674,"releaseAt":2.625,"served":false}"#;
+        let m = recognize(older).unwrap_or_else(|e| panic!("{e}"));
+        let back: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(back.get("cleared"), Some(&Value::Bool(false)));
+        // a standing term still names its faction
+        let no_faction = r#"{"t":88,"faction":0,"releaseAt":2.625,"served":false,"cleared":false}"#;
+        let m = recognize(no_faction).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(validate_server(&m), Err(Reject::Range));
+    }
+
+    /// ADR-049: 51-ActorFate-2 is a placed leveled item's fate, the actor's
+    /// entry in shape: Dustman's Cairn's helmet 0x5b27d (DummyHelmet, XLIB
+    /// LItemArmorHelmetAny) rolled a HideHelmet 0x13913 at the loader's
+    /// level 1, with no worn items and no inventory rows, which render as
+    /// empty arrays. 0 and 1 are generated.
+    #[test]
+    fn a_placed_leveled_items_fate_fixture_is_an_entry_with_no_worn_and_no_rows() {
+        use wire_validate::validate_server;
+        let text = std::fs::read_to_string(fixtures_dir().join("51-ActorFate-2.json")).unwrap_or_default();
+        let m = recognize(&text).unwrap_or_else(|e| panic!("51-ActorFate-2.json: {e}"));
+        assert_eq!(validate_server(&m), Ok(()));
+        let entries: Vec<(u32, u32, u16, usize, usize)> = if let Message::ActorFate(f) = &m { f.fates.iter().map(|e| (e.refr_id, e.base_id, e.level, e.worn.len(), e.inv.len())).collect() } else { Vec::new() };
+        assert_eq!(entries, vec![(0x5b27d, 0x13913, 1, 0, 0)]);
+        let rendered = render(&m).unwrap_or_default();
+        assert!(rendered.contains("\"worn\":[]") && rendered.contains("\"inv\":[]"), "{rendered}");
     }
 
     /// ADR-068 (the one seam): the ScriptCall fixtures are the
@@ -733,6 +787,211 @@ mod tests {
             let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
             assert!(!text.contains("\"cause\"") && !text.contains("\"root\""), "{name}: an absent cause and root are no keys");
         }
+    }
+
+    /// ADR-063: a world-caused stage report names its place, the cell its
+    /// root ran in, which the server takes from that cell's host alone.
+    /// 57-QuestStage-10 is a host's report of MS13 0x39645's stage 10 from a
+    /// trigger's OnTriggerEnter in RiverwoodAlvorsHouse, CELL 0x133c8
+    /// (Skyrim.esm; the pairing illustrative). A place is a load-order form,
+    /// 1 to 0xfeffffff, on a world-caused stage alone; the other QuestStage
+    /// fixtures carry none and render none.
+    #[test]
+    fn a_world_caused_stages_place_validates_and_renders_only_when_present() {
+        use wire_validate::{validate, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let fixture = read("57-QuestStage-10.json");
+        let m = recognize(&fixture).unwrap_or_else(|e| panic!("57-QuestStage-10.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("cell"), Some(&Value::from(0x133c8u32)));
+        for n in 0..=9 {
+            let name = format!("57-QuestStage-{n}.json");
+            let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+            assert!(!text.contains("\"cell\""), "{name}: an absent place is no key");
+        }
+        // the fixture's report with its keys edited: Some sets a key, None
+        // removes it
+        let edited = |keys: &[(&str, Option<Value>)]| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(&fixture).unwrap_or_default();
+            for (key, value) in keys {
+                match value {
+                    Some(value) => o.insert((*key).to_owned(), value.clone()),
+                    None => o.remove(*key),
+                };
+            }
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate(&m, &mut ClientGuard::default(), 0)
+        };
+        // the last load-order form is a place
+        assert_eq!(edited(&[("cell", Some(Value::from(0xfeff_ffffu32)))]), Ok(()));
+        // no cell, a server-made form
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(edited(&[("cell", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
+        }
+        // a place beside the seat's own cause, beside no cause, on a run word
+        assert_eq!(edited(&[("cause", Some(Value::from(2u8)))]), Err(Reject::Range));
+        assert_eq!(edited(&[("cause", None), ("root", None)]), Err(Reject::Range));
+        assert_eq!(edited(&[("stage", Some(Value::from(0u16))), ("word", Some(Value::from(2u8)))]), Err(Reject::Range));
+    }
+
+    /// ADR-063: a scene runs on its owner's game alone, and what its own
+    /// fragment renders on that game's player's screen names its place, the
+    /// cell that player stands in, which the server takes from that cell's
+    /// host alone. 75-ScriptCall-17 is the host's report of
+    /// MQ204GreybeardsIntroScene's (SCEN 0xb3a40) Fragment_0 rumbling its
+    /// player's controller in High Hrothgar (CELL 0x87764; Skyrim.esm, the
+    /// numbers illustrative). A place is a load-order form, 1 to 0xfeffffff,
+    /// beside the call's cause, on a call of the sender's own player or of a
+    /// load-order form, and beside nothing else of the channel's (a forward,
+    /// an acting player, an answer, a frame, a landing, a creation); the
+    /// other ScriptCall fixtures carry none and render none.
+    #[test]
+    fn a_scenes_screen_call_names_its_place_and_validates_only_as_one() {
+        use wire_validate::{validate, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let fixture = read("75-ScriptCall-17.json");
+        let m = recognize(&fixture).unwrap_or_else(|e| panic!("75-ScriptCall-17.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("cell"), Some(&Value::from(0x87764u32)));
+        for n in 0..=16 {
+            let name = format!("75-ScriptCall-{n}.json");
+            let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+            assert!(!text.contains("\"cell\""), "{name}: an absent place is no key");
+        }
+        // the fixture's call with its keys edited: Some sets a key, None
+        // removes it
+        let edited = |keys: &[(&str, Option<Value>)]| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(&fixture).unwrap_or_default();
+            for (key, value) in keys {
+                match value {
+                    Some(value) => o.insert((*key).to_owned(), value.clone()),
+                    None => o.remove(*key),
+                };
+            }
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate(&m, &mut ClientGuard::default(), 0)
+        };
+        // the last load-order form is a place; a method on a form names one
+        assert_eq!(edited(&[("cell", Some(Value::from(0xfeff_ffffu32)))]), Ok(()));
+        assert_eq!(edited(&[("cls", Some(Value::from("ImageSpaceModifier"))), ("fn", Some(Value::from("Apply"))), ("selfId", Some(Value::from(0x4e77bu32))), ("args", Some(serde_json::json!([1.0])))]), Ok(()));
+        // no cell, a form made in play
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(edited(&[("cell", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
+        }
+        // a place beside no cause, on a reference the sender's game created
+        assert_eq!(edited(&[("cause", None)]), Err(Reject::Range));
+        assert_eq!(edited(&[("selfId", Some(Value::from(0xff00_08fau32)))]), Err(Reject::Range));
+        // beside a forward, an acting player, an answer, a frame, a landing
+        for (key, value) in [
+            ("forward", Value::from(true)),
+            ("acting", Value::from(0xff00_0001u32)),
+            ("answer", Value::from(true)),
+            ("graph", Value::from("00")),
+            ("landed", serde_json::json!([])),
+        ] {
+            assert_eq!(edited(&[(key, Some(value))]), Err(Reject::Range), "{key}");
+        }
+    }
+
+    /// ADR-063: a line a reference speaks, the reference by its form id and
+    /// no actor named. 54-ActorSpeech-2 is a host's line spoken by XMarker
+    /// 0xb649e, INFO 0xb646a of topic 0xb6469 (Skyrim.esm): its idx is
+    /// u32::MAX and its speaker a load-order form, 1 to 0xfeffffff; an
+    /// actor's line names its idx and no speaker. The actor lines 54-0 and
+    /// 54-1 carry none and render none.
+    #[test]
+    fn a_reference_speakers_line_validates_and_renders_only_when_present() {
+        use wire_validate::{validate, validate_server, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let fixture = read("54-ActorSpeech-2.json");
+        let m = recognize(&fixture).unwrap_or_else(|e| panic!("54-ActorSpeech-2.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        assert_eq!(validate_server(&m), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("speaker"), Some(&Value::from(0xb649eu32)));
+        for n in 0..=1 {
+            let name = format!("54-ActorSpeech-{n}.json");
+            let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+            assert!(!text.contains("\"speaker\""), "{name}: an actor's line names no speaker");
+        }
+        // the fixture's line with its keys edited: Some sets a key, None
+        // removes it
+        let edited = |keys: &[(&str, Option<Value>)]| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(&fixture).unwrap_or_default();
+            for (key, value) in keys {
+                match value {
+                    Some(value) => o.insert((*key).to_owned(), value.clone()),
+                    None => o.remove(*key),
+                };
+            }
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate(&m, &mut ClientGuard::default(), 0)
+        };
+        // the last load-order form speaks
+        assert_eq!(edited(&[("speaker", Some(Value::from(0xfeff_ffffu32)))]), Ok(()));
+        // no reference, a server-made form
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(edited(&[("speaker", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
+        }
+        // a reference speaker beside an actor's idx, and no actor with no
+        // speaker
+        assert_eq!(edited(&[("idx", Some(Value::from(7u32)))]), Err(Reject::Range));
+        assert_eq!(edited(&[("speaker", None)]), Err(Reject::Range));
+    }
+
+    /// ADR-097 decision 2: a visit's record and the serve of a one-time
+    /// record. 76-ScriptState-4 is the Sanctum's wall 0x709d2 (461266) at
+    /// the end of a guest's teaching visit, its player 0xff000f7b and the
+    /// pre-image of the fields the visit changed (the word script back to its
+    /// empty state, the listener to listening, the trigger on);
+    /// 77-ScriptStateApply-5 is its serve with both images and the player
+    /// done. Records and serves without them (76-0 to 3, 77-0 to 4) render
+    /// none of the keys.
+    #[test]
+    fn a_visits_mark_and_the_one_time_serve_validate_and_render_only_when_present() {
+        use wire_validate::{validate, validate_server, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let state = read("76-ScriptState-4.json");
+        let m = recognize(&state).unwrap_or_else(|e| panic!("76-ScriptState-4.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("madeFor"), Some(&Value::from(0xff00_0f7bu32)));
+        let apply = read("77-ScriptStateApply-5.json");
+        let served = recognize(&apply).unwrap_or_else(|e| panic!("77-ScriptStateApply-5.json: {e}"));
+        assert_eq!(validate_server(&served), Ok(()));
+        for n in 0..=4 {
+            let names = if n < 4 { vec![format!("76-ScriptState-{n}.json"), format!("77-ScriptStateApply-{n}.json")] } else { vec![format!("77-ScriptStateApply-{n}.json")] };
+            for name in names {
+                let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+                for key in ["\"madeFor\"", "\"pre\"", "\"made\"", "\"doneFor\""] {
+                    assert!(!text.contains(key), "{name}: a record of the world's names no {key}");
+                }
+            }
+        }
+        // the fixtures with a key edited: Some sets it, None removes it
+        let edited = |text: &str, key: &str, value: Option<Value>| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(text).unwrap_or_default();
+            match value {
+                Some(value) => o.insert(key.to_owned(), value),
+                None => o.remove(key),
+            };
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate_server(&m)
+        };
+        // a player and its pre-image travel together
+        assert_eq!(edited(&state, "pre", None), Err(Reject::Range));
+        assert_eq!(edited(&state, "madeFor", None), Err(Reject::Range));
+        // a seat's own player is no server id
+        assert_eq!(edited(&state, "madeFor", Some(Value::from(0x14u32))), Err(Reject::Range));
+        // the serve's three travel together, each player once
+        assert_eq!(edited(&apply, "made", None), Err(Reject::Range));
+        assert_eq!(edited(&apply, "doneFor", Some(serde_json::json!([0xff00_0f7bu32, 0xff00_0f7bu32]))), Err(Reject::Range));
     }
 
     /// ADR-073 step 3 (decision 12): an owner's engine write.

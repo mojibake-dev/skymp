@@ -28,18 +28,15 @@ TEST_CASE("Animations system processes animation events correctly",
   p.animationSystem.Process(&actor, data);
   REQUIRE(actor.GetChangeForm().actorValues.staminaPercentage == 1.f);
 
-  // Sweetpie
+  // and so whatever the load order holds: no plugin's name adds a stamina
+  // cost to an animation
   p.worldState.espmFiles.push_back("SweetPie.esp");
   p.animationSystem.Init(&p.worldState);
 
   data.animEventName = "attackStart";
+  p.animationSystem.Process(&actor, data);
   REQUIRE(actor.GetChangeForm().actorValues.staminaPercentage == 1.f);
-  p.animationSystem.Process(&actor, data);
-  // attackStart consumes 7 points of stamina
-  REQUIRE(actor.GetChangeForm().actorValues.staminaPercentage == 0.93f);
   data.animEventName = "JumpStandingStart";
-  REQUIRE(actor.GetChangeForm().actorValues.staminaPercentage == 0.93f);
   p.animationSystem.Process(&actor, data);
-  // JumpStandingStart consumes 10 points of stamina
-  REQUIRE(actor.GetChangeForm().actorValues.staminaPercentage == 0.83f);
+  REQUIRE(actor.GetChangeForm().actorValues.staminaPercentage == 1.f);
 }

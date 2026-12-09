@@ -12,13 +12,16 @@
 #include "PropBodies.h"
 #include "Puppets.h"
 #include "QuestCause.h"
+#include "SayCut.h"
 #include "ScriptNatives.h"
 #include "ScriptShapes.h"
 #include "ScriptState.h"
+#include "ServerRefs.h"
 #include "TrapFamily.h"
 #include "game/Offsets.h"
 #include <RE/A/ActivateHandler.h>
 #include <RE/A/ActiveEffect.h>
+#include <RE/A/ActorState.h>
 #include <RE/B/BGSEntryPointPerkEntry.h>
 #include <RE/B/BGSPackageDataLocation.h>
 #include <RE/B/BGSPerk.h>
@@ -776,6 +779,21 @@ Napi::Value PuppetApi::GetDetectionLevels(const Napi::CallbackInfo& info)
   return out;
 }
 
+// ADR-063: the runtime references this game holds for the server's forms
+// (ServerRefs.h), fed by skymp5-client's views at every change of a view's
+// local reference (serverRefs.ts); the JS thread alone, no game call. False
+// for an id below 0xff000000, which the gate's rule never reads
+Napi::Value PuppetApi::SetServerReference(const Napi::CallbackInfo& info)
+{
+  const auto localFormId = NapiHelper::ExtractUInt32(info[0], "localFormId");
+  const auto known = NapiHelper::ExtractBoolean(info[1], "known");
+  if (localFormId < 0xff000000) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  ServerRefs::Set(localFormId, known);
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 // ADR-050: the hosted set the action hook
 // reads (Hosted.h), fed by skymp5-client's HostService at every flip of the
 // server's word per actor; the JS thread alone, no game call. The count is
@@ -875,6 +893,46 @@ Napi::Value PuppetApi::SetFigurePerks(const Napi::CallbackInfo& info)
         actorFormId, perks.size(), change.add.size(), change.remove.size(),
         applied, left,
         actor->AsActorValueOwner()->GetActorValue(RE::ActorValue::kSneak));
+    });
+  return Napi::Boolean::New(info.Env(), true);
+}
+
+// Another player's figure crouches with its player (ADR-094). The client
+// tells the figure's graph SneakStart and SneakStop, which the engine's own
+// sneaking test (id 24917) never reads: it reads the actor's ActorState1
+// sneaking bit (CommonLibSSE-NG include/RE/A/ActorState.h:109,
+// ActorState::IsSneaking :184; Actor::IsSneaking, src/RE/A/Actor.cpp:912),
+// and CalculateDetection (id 37774) asks it of its target. The bit is
+// written here on the game thread, where the actor is looked up (setPuppet's
+// note on a lookup from the JS thread); nothing else on this game writes a
+// figure's ActorState1 after its making, so the bit holds until the next
+// call. Logged when the bit changes; the client calls again at each graph
+// resend
+Napi::Value PuppetApi::SetFigureSneaking(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  const auto sneaking = NapiHelper::ExtractBoolean(info[1], "sneaking");
+  if (actorFormId < 0xFF000000) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  g_nativeCallRequirements.gameThrQ->AddTask(
+    [actorFormId, sneaking](Viet::Void) {
+      auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+      if (!actor) {
+        logger::warn("[verb:the-player] setFigureSneaking({:x}, {}): no "
+                     "such actor",
+                     actorFormId, sneaking);
+        return;
+      }
+      auto& state = actor->AsActorState()->actorState1;
+      if (static_cast<bool>(state.sneaking) == sneaking) {
+        return;
+      }
+      state.sneaking = sneaking ? 1 : 0;
+      logger::info("[verb:the-player] figure {:x} sneaking {}: its "
+                   "ActorState1 bit, which the engine's sneaking test reads, "
+                   "follows its player's crouch",
+                   actorFormId, sneaking);
     });
   return Napi::Boolean::New(info.Env(), true);
 }
@@ -1021,20 +1079,36 @@ Napi::Value PuppetApi::SetActingPlayer(const Napi::CallbackInfo& info)
 // makes is skipped (the cause
 // seat starts it and claims its actors, ADR-073 step 5a's scene claim) and
 // the stages it chains carry the root on, their reports
-// naming no acting player as before (getActingPlayer answers 0). False,
-// nothing stored, for a quest 0, a stage outside -2 to 65535 (an entry is a
-// trigger's, setActingPlayer's -3), or a ttl outside 1 to
+// naming no acting player as before (getActingPlayer answers 0). A relayed
+// spoken line (ActingScope::kSpoken, ADR-063) arms its subject, the line's
+// topic info, at once for ttlMs, nothing requested, so the info's fragments
+// this game runs when it says the line are rooted at the relay. False,
+// nothing stored, for a subject 0, a stage outside -2 to 65535 but kSpoken
+// (an entry is a trigger's, setActingPlayer's -3), or a ttl outside 1 to
 // ActingScope::kMaxRequestMs. Logged for the lab
 Napi::Value PuppetApi::SetRelayedScope(const Napi::CallbackInfo& info)
 {
   const auto questId = NapiHelper::ExtractUInt32(info[0], "questId");
   const auto stage = NapiHelper::ExtractInt32(info[1], "stage");
   const auto ttlMs = NapiHelper::ExtractUInt32(info[2], "ttlMs");
-  if (questId == 0 || stage < ActingScope::kStop || stage > 0xFFFF ||
+  const bool spoken = stage == ActingScope::kSpoken;
+  if (questId == 0 ||
+      (!spoken && (stage < ActingScope::kStop || stage > 0xFFFF)) ||
       ttlMs == 0 || ttlMs > ActingScope::kMaxRequestMs) {
     return Napi::Boolean::New(info.Env(), false);
   }
   const ActingScope::Player none{};
+  if (spoken) {
+    ActingScope::Arm(questId, none, ttlMs, ActingScope::RootKind::kRelayed);
+    const ActingScope::Counts counts = ActingScope::Count();
+    logger::info("[verb:quests] setRelayedScope({:x}, {}, {}): a relayed "
+                 "spoken line's topic info armed, rooted at the relay with "
+                 "no acting player swapped; {} request(s), {} arm(s), {} "
+                 "joined stack(s)",
+                 questId, stage, ttlMs, counts.requests, counts.arms,
+                 counts.joined);
+    return Napi::Boolean::New(info.Env(), true);
+  }
   ActingScope::Request(questId, stage, none, ttlMs,
                        ActingScope::Origin::kRelayed,
                        ActingScope::RootKind::kRelayed);
@@ -1364,6 +1438,16 @@ Napi::Value PuppetApi::SetTriggerPresserRule(const Napi::CallbackInfo& info)
 {
   const auto on = NapiHelper::ExtractBoolean(info[0], "on");
   Frida::SetTriggerPresserRule(on);
+  return Napi::Boolean::New(info.Env(), true);
+}
+
+// ADR-063's toucher over the presser rule's triggers (FridaHooks.cpp,
+// TriggerTouch.h): skymp5-client's setting triggerToucher (default true)
+// turns it on. No game call; the setter logs the switch for the lab
+Napi::Value PuppetApi::SetTriggerToucher(const Napi::CallbackInfo& info)
+{
+  const auto on = NapiHelper::ExtractBoolean(info[0], "on");
+  Frida::SetTriggerToucher(on);
   return Napi::Boolean::New(info.Env(), true);
 }
 
@@ -2806,6 +2890,24 @@ Napi::Value PuppetApi::SetScriptRecordPending(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), true);
 }
 
+// ADR-097 decision 2: the triggers the gate holds this game's own player's
+// events at for the client's apply (Frida::SetOneTimeHold); setHosted's
+// shape. The count is logged for the lab
+Napi::Value PuppetApi::SetOneTimeHold(const Napi::CallbackInfo& info)
+{
+  const auto formId = NapiHelper::ExtractUInt32(info[0], "formId");
+  const auto marked = NapiHelper::ExtractBoolean(info[1], "marked");
+  if (formId == 0x14) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  const bool stored = Frida::SetOneTimeHold(formId, marked);
+  logger::info("[verb:one-time] setOneTimeHold({:x}, {}): {}, {} trigger(s) "
+               "marked",
+               formId, marked, stored ? "stored" : "not stored",
+               Frida::OneTimeHolds());
+  return Napi::Boolean::New(info.Env(), stored);
+}
+
 // ADR-068 rung 3 (the review's FIX FIRST 2): the mark lowered with the
 // names the gate blanked while it was up handed back (ScriptState.h's
 // Pending::Release, under the set's own lock), where setScriptRecordPending's
@@ -3457,20 +3559,20 @@ Napi::Value PuppetApi::SayTopicInfo(const Napi::CallbackInfo& info)
         const bool repeat = topicInfo && highBefore &&
           highBefore->greetingPlayer && highBefore->greetTopic &&
           highBefore->greetTopic->info == topicInfo;
-        // Faendal and Alvor: a line asked
-        // while the last one still plays with no state byte (the sound
-        // descriptor path: timer running, state -1) takes that path too and
-        // plays with no lips (4540c, bccc6, 105384, each "played"); the host's
-        // own engine cuts a line for the next, so the one in flight is stopped
-        // and its item cleared here first, and this line starts through
-        // SpeakSoundFunction's lip branch.
-        // the rumor ca6da asked 1.7 s after the greeting
-        // 45447,
-        // a lip-path line still in flight (state 3), took the sound path too
-        // ("played", quiet 3D, no lips), since the pre-clear skipped state 3.
-        // The host's engine cuts any line for the next, so does this seat
+        // A line asked while another is in flight takes the sound descriptor
+        // path and plays in 3D with no lip sync. The host's engine cuts any
+        // line for the next, so this seat cuts the line in flight first
+        // (SayCut.h): one on the sound descriptor path (its voice timer
+        // running) or on SpeakSoundFunction's lip path (the state byte at
+        // 3, the timer not yet armed). It is stopped, its item cleared, and
+        // the voice state left as the engine's END leaves it: the done bits
+        // set and the state byte idle. This line then starts through
+        // SpeakSoundFunction's lip branch, and a say that starts nothing
+        // leaves no state 3 for the puppet's voice pair (PuppetHooks.cpp
+        // DriveVoice) to run on a cleared item
         bool precleared = false;
-        if (!repeat && highBefore && timerBefore > 0.f) {
+        if (SayCut::CutsLineInFlight(repeat, highBefore != nullptr,
+                                     timerBefore, stateBefore)) {
           // the line in flight ends here, not by the
           // engine's END, so the spoken-line read gets a CUT row for its
           // item (read before the stop and the clear)
@@ -3488,6 +3590,9 @@ Napi::Value PuppetApi::SayTopicInfo(const Napi::CallbackInfo& info)
           // inaudible branch below)
           runtime.boolBits.set(RE::Actor::BOOL_BITS::kSoundFileDone,
                                RE::Actor::BOOL_BITS::kVoiceFileDone);
+          // and its state byte idle, as the END's would be
+          runtime.soundCallBackSet =
+            static_cast<std::int8_t>(SayCut::kCallbackIdle);
           precleared = true;
         }
         // with no info resolved here the say carries the relayed topic
@@ -3985,6 +4090,29 @@ Napi::Array ToArray(Napi::Env env, const std::vector<std::uint32_t>& ids)
   }
   return array;
 }
+}
+
+Napi::Value PuppetApi::SetVendorResetDay(const Napi::CallbackInfo& info)
+{
+  Hooks::SetVendorResetDay(
+    NapiHelper::ExtractUInt32(info[0], "containerFormId"),
+    NapiHelper::ExtractUInt32(info[1], "day"));
+  return info.Env().Undefined();
+}
+
+Napi::Value PuppetApi::TakeBarterFills(const Napi::CallbackInfo& info)
+{
+  const std::vector<Hooks::BarterFill> fills = Hooks::TakeBarterFills();
+  auto out = Napi::Array::New(info.Env(), fills.size());
+  for (uint32_t i = 0; i < fills.size(); ++i) {
+    auto row = Napi::Object::New(info.Env());
+    row.Set("merchant", Napi::Number::New(info.Env(), fills[i].merchant));
+    row.Set("container", Napi::Number::New(info.Env(), fills[i].container));
+    row.Set("restocked", Napi::Boolean::New(info.Env(), fills[i].restocked));
+    row.Set("day", Napi::Number::New(info.Env(), fills[i].day));
+    out.Set(i, row);
+  }
+  return out;
 }
 
 Napi::Value PuppetApi::TakeCrimeWitnesses(const Napi::CallbackInfo& info)

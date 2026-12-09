@@ -1253,9 +1253,13 @@ fn check_player_globals(m: &skymp::PlayerGlobals) -> Result<(), Reject> {
 /// cap. Since SCHEMA_VERSION 42: a run word may name the stages
 /// whose fragments the engine runs with it (`wordStages`), on a word alone,
 /// never empty when present, each stage once; a client names none
-/// ([`validate`]: the record's flags are the server's to read). The mode's
-/// membership, the class and the records are the server's rules
-/// (wire-rules `quest_stages`, `quest_scope` and `quest_runs`).
+/// ([`validate`]: the record's flags are the server's to read). Since
+/// SCHEMA_VERSION 91 (ADR-063): a world-caused stage's place, `cell`, is a
+/// form of the load order (never 0 nor 0xff000000 and up), on a stage beside
+/// a world cause alone, never on a run word. The mode's
+/// membership, the class, the records and whether the reporter hosts the
+/// place are the server's rules (wire-rules `quest_stages`, `quest_scope` and
+/// `quest_runs`; the cell host table).
 fn check_quest_stage(m: &skymp::QuestStage) -> Result<(), Reject> {
     if m.mode > 1 {
         return Err(Reject::Range);
@@ -1306,6 +1310,14 @@ fn check_quest_stage(m: &skymp::QuestStage) -> Result<(), Reject> {
     }
     if let Some(root) = &m.root {
         if m.cause.is_none() || root.is_empty() || !root.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.') {
+            return Err(Reject::Range);
+        }
+    }
+    // SCHEMA_VERSION 91 (ADR-063): a world-caused stage's place is a cell of
+    // the load order, on a stage beside a world cause alone. Whether the
+    // reporter hosts it is the server's rule (R1)
+    if let Some(cell) = m.cell {
+        if cell == 0 || cell >= PLAYER_FORMS || m.cause != Some(skymp::QUEST_CAUSE_WORLD) || m.word.is_some() {
             return Err(Reject::Range);
         }
     }
@@ -1434,11 +1446,12 @@ fn check_actor_claim(m: &skymp::ActorClaim) -> Result<(), Reject> {
 /// A seat's prop claim (v2, ADR-071
 /// decision 6): one to sixteen references (the cap at decode), none 0, each
 /// once, and a touch the contract names (0 contact, 1 grab, 2 drop, 3
-/// impulse). Whether the claimant was sent each prop and whether another
+/// impulse, 4 a trigger entered, 5 that trigger emptied; 4 and 5 name one
+/// reference, the trigger). Whether the claimant was sent each prop and whether another
 /// seat holds or streams it is the server's rule (wire-rules props, A2 and
 /// A3), one reference at a time.
 fn check_prop_claim(m: &skymp::PropClaim) -> Result<(), Reject> {
-    if m.refrs.is_empty() || m.touch > 3 {
+    if m.refrs.is_empty() || m.touch > 5 || (m.touch >= 4 && m.refrs.len() != 1) {
         return Err(Reject::Range);
     }
     for (n, refr) in m.refrs.iter().enumerate() {
@@ -1561,11 +1574,57 @@ fn is_entry_event(entry: u8) -> bool {
 /// the presser within reach is the server's rule (wire-rules
 /// trigger_entry); the budget is [`ClientGuard::entry_budget`].
 fn check_activate(m: &skymp::Activate) -> Result<(), Reject> {
+    if let Some(merchant) = m.data.merchant {
+        check_barter_hold(m, merchant)?;
+    }
+    if let Some(contents) = &m.data.contents {
+        check_opened_contents(m, contents)?;
+    }
     let Some(entry) = m.data.entry else {
         return Ok(());
     };
     if !is_entry_event(entry) || m.data.is_second_activation || m.data.caster == 0 || m.data.target == 0 || m.data.target >= u64::from(PLAYER_FORMS) || m.data.caster > u64::from(u32::MAX) {
         return Err(Reject::Range);
+    }
+    Ok(())
+}
+
+/// Since SCHEMA_VERSION 90, a barter's hold: an Activate with `merchant` is
+/// the sender's own player's (`caster` 0x14), no entry and no second
+/// activation, and names a merchant and a container of the shared load order
+/// (neither 0 nor 0xff000000 and up). Whether the merchant's faction names
+/// the container, the merchant within reach and the container free is the
+/// server's rule.
+fn check_barter_hold(m: &skymp::Activate, merchant: u64) -> Result<(), Reject> {
+    let in_load_order = |id: u64| id != 0 && id < u64::from(PLAYER_FORMS);
+    if m.data.entry.is_some() || m.data.is_second_activation || m.data.caster != u64::from(OWN_PLAYER) || !in_load_order(merchant) || !in_load_order(m.data.target) {
+        return Err(Reject::Range);
+    }
+    Ok(())
+}
+
+/// Since SCHEMA_VERSION 90, a container's contents on its first activation,
+/// the opener's engine's: never beside an entry, a merchant or a second
+/// activation, on a target of the shared load order (neither 0 nor
+/// 0xff000000 and up), each an item of the shared load order, its count
+/// above zero (0 is `E_VAL_ZERO_DELTA`, the ItemDelta rule; a negative one
+/// `E_VAL_RANGE`), each base once; at most `cap::SCRIPT_CALL_LANDED`, which
+/// holds at decode. Whether the target is a container, and whether the
+/// server takes them, is the server's rule.
+fn check_opened_contents(m: &skymp::Activate, contents: &[ItemDelta]) -> Result<(), Reject> {
+    if m.data.entry.is_some() || m.data.merchant.is_some() || m.data.is_second_activation || m.data.target == 0 || m.data.target >= u64::from(PLAYER_FORMS) {
+        return Err(Reject::Range);
+    }
+    for (i, item) in contents.iter().enumerate() {
+        if item.item.0 == 0 || item.item.0 >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
+        if item.count == 0 {
+            return Err(Reject::ZeroDelta);
+        }
+        if item.count < 0 || contents.iter().take(i).any(|earlier| earlier.item == item.item) {
+            return Err(Reject::Range);
+        }
     }
     Ok(())
 }
@@ -1757,49 +1816,15 @@ fn check_script_variables(m: &skymp::ScriptVariables) -> Result<(), Reject> {
 }
 
 /// A player's jail term as the server's record holds it: a crime faction,
-/// never 0, and its end on the shared clock, finite and at least 0; the
-/// transport refuses it from a client by direction.
+/// never 0 for a standing term, and its end on the shared clock, finite and
+/// at least 0; a cleared term names the term that stood or 0 for none, and
+/// is never served too. The transport refuses it from a client by direction.
 fn check_jail_term(m: &skymp::JailTerm) -> Result<(), Reject> {
     if !m.release_at.is_finite() {
         return Err(Reject::NonFinite);
     }
-    if m.faction == 0 || m.release_at < 0.0 {
+    if (m.faction == 0 && !m.cleared) || (m.cleared && m.served) || m.release_at < 0.0 {
         return Err(Reject::Range);
-    }
-    Ok(())
-}
-
-/// A script override (ScriptStateOverride): a reference of the
-/// shared load order, at least one script, each type named once and without a
-/// NUL, each state without a NUL, each variable named once in its script and
-/// without a NUL, and each value exactly its kind's (3 an int, 4 a float, 5 a
-/// bool), every float finite; the transport refuses it from a client by
-/// direction.
-fn check_script_state_override(m: &skymp::ScriptStateOverride) -> Result<(), Reject> {
-    if !all_finite(m) {
-        return Err(Reject::NonFinite);
-    }
-    if m.refr_id == 0 || m.refr_id >= PLAYER_FORMS || m.scripts.is_empty() {
-        return Err(Reject::Range);
-    }
-    for (n, script) in m.scripts.iter().enumerate() {
-        let twice = m.scripts.iter().take(n).any(|s| s.cls.eq_ignore_ascii_case(&script.cls));
-        if script.cls.is_empty() || has_nul(&script.cls) || has_nul(&script.state) || twice {
-            return Err(Reject::Range);
-        }
-        for (v, var) in script.vars.iter().enumerate() {
-            let carried = [var.i.is_some(), var.f.is_some(), var.b.is_some()];
-            let fits = match var.k {
-                3 => carried == [true, false, false],
-                4 => carried == [false, true, false],
-                5 => carried == [false, false, true],
-                _ => false,
-            };
-            let named_twice = script.vars.iter().take(v).any(|w| w.name.eq_ignore_ascii_case(&var.name));
-            if !fits || named_twice || var.name.is_empty() || has_nul(&var.name) {
-                return Err(Reject::Range);
-            }
-        }
     }
     Ok(())
 }
@@ -1898,10 +1923,20 @@ fn check_hosted_state(m: &skymp::HostedActorState) -> Result<(), Reject> {
 }
 
 /// A host's spoken line (the voice slice): an actor
-/// index below u32::MAX, a topic and an info that are forms. Whether the
-/// sender hosts the actor is the server's rule.
+/// index below u32::MAX, a topic and an info that are forms. Since
+/// SCHEMA_VERSION 92 (ADR-063) a line a reference that is no actor speaks
+/// names that reference (`speaker`), a form of the load order (never 0 nor
+/// 0xff000000 and up), and no actor (`idx` u32::MAX). Whether the sender
+/// hosts the actor, or the reference's cell, is the server's rule.
 fn check_actor_speech(m: &skymp::ActorSpeech) -> Result<(), Reject> {
-    if m.idx == u32::MAX || m.topic == 0 || m.info == 0 {
+    if m.topic == 0 || m.info == 0 {
+        return Err(Reject::Range);
+    }
+    let shaped = match m.speaker {
+        None => m.idx != u32::MAX,
+        Some(speaker) => m.idx == u32::MAX && speaker != 0 && speaker < PLAYER_FORMS,
+    };
+    if !shaped {
         return Err(Reject::Range);
     }
     Ok(())
@@ -2169,7 +2204,8 @@ fn check_change_form_ack(m: &skymp::ChangeFormAck) -> Result<(), Reject> {
 /// epoch and the sender within its budget is the server's rule (wire-rules
 /// natives); a value is never judged. Since SCHEMA_VERSION 44 a call may
 /// carry `landed`, its leveled roll's landings ([`check_landed`]), and since
-/// SCHEMA_VERSION 68 `forward` ([`check_forward`]).
+/// SCHEMA_VERSION 68 `forward` ([`check_forward`]), and since SCHEMA_VERSION
+/// 93 `cell`, its place (ADR-063).
 fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
     if !all_finite(m) {
         return Err(Reject::NonFinite);
@@ -2217,6 +2253,18 @@ fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
             return Err(Reject::Range);
         }
         check_graph_state(m.graph.as_deref())?;
+    }
+    // since SCHEMA_VERSION 93 (ADR-063): a call's place is a cell of the
+    // load order, beside the call's cause, on a call of the sender's own
+    // player or of a load-order form, and beside nothing else of the
+    // channel's. Whether the row takes a place, the cause is a scene's and
+    // the sender hosts the cell are the server's rule (wire-rules natives'
+    // place)
+    if let Some(cell) = m.cell {
+        let beside = m.forward.is_some() || m.acting.is_some() || m.answer.is_some() || m.graph.is_some() || m.landed.is_some() || m.placed.is_some() || m.local_args.is_some();
+        if cell == 0 || cell >= PLAYER_FORMS || m.cause.is_none() || beside || m.self_id == 0 || m.self_id >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
     }
     Ok(())
 }
@@ -2272,6 +2320,8 @@ fn check_placed(m: &skymp::ScriptCall, placed: u32) -> Result<(), Reject> {
 /// A reported call's landings (SCHEMA_VERSION
 /// 44), structural only: they ride an ObjectReference.AddItem (names without
 /// case, as the server's table reads them) on the sender's own player, 0x14,
+/// or since SCHEMA_VERSION 90 an ObjectReference.Reset on a reference of the
+/// shared load order (a held container's contents after the engine's reset),
 /// and no other call (`E_VAL_RANGE`); each names an item of the load order
 /// both ends share (not 0, below 0xff000000, the server's forms), a count
 /// above zero (0 is `E_VAL_ZERO_DELTA`, the ItemDelta rule; a negative one
@@ -2281,8 +2331,13 @@ fn check_placed(m: &skymp::ScriptCall, placed: u32) -> Result<(), Reject> {
 /// list can roll is the server's rule (wire-rules player_own,
 /// `E_SCRIPTCALL_ROLL`).
 fn check_landed(m: &skymp::ScriptCall, landed: &[ItemDelta]) -> Result<(), Reject> {
-    let add_item = m.cls.as_str().eq_ignore_ascii_case("ObjectReference") && m.func.as_str().eq_ignore_ascii_case("AddItem");
-    if !add_item || m.self_id != OWN_PLAYER {
+    let refr_call = |name: &str| m.cls.as_str().eq_ignore_ascii_case("ObjectReference") && m.func.as_str().eq_ignore_ascii_case(name);
+    // since SCHEMA_VERSION 90 a container's reset by its holder's engine:
+    // the container's whole contents, the subject a reference of the
+    // shared load order
+    let own_roll = refr_call("AddItem") && m.self_id == OWN_PLAYER;
+    let held_reset = refr_call("Reset") && m.self_id != 0 && m.self_id != OWN_PLAYER && m.self_id < PLAYER_FORMS;
+    if !own_roll && !held_reset {
         return Err(Reject::Range);
     }
     for (i, landing) in landed.iter().enumerate() {
@@ -2418,21 +2473,52 @@ fn check_script_objects(form_id: u32, scripts: &[skymp::ScriptObjectState]) -> R
     Ok(())
 }
 
+/// A per-player image (ADR-097 decision 2): each script typed, its
+/// type holding no NUL and named once, a state holding no NUL, each variable
+/// at an index below SCRIPT_VARS, each index once in its script, and every
+/// value a record's variable ([`check_script_var`]). Which fields an image
+/// names is the owner's word (R2); nothing here reads them against a record.
+fn check_script_image(image: &skymp::ScriptImage) -> Result<(), Reject> {
+    for (n, script) in image.scripts.iter().enumerate() {
+        let twice = image.scripts.iter().take(n).any(|s| s.cls.as_str() == script.cls.as_str());
+        if script.cls.is_empty() || has_nul(&script.cls) || script.state.as_deref().is_some_and(has_nul) || twice {
+            return Err(Reject::Range);
+        }
+        for (i, var) in script.vars.iter().enumerate() {
+            let at_twice = script.vars.iter().take(i).any(|w| w.at == var.at);
+            if usize::from(var.at) >= wire_schema::cap::SCRIPT_VARS || at_twice {
+                return Err(Reject::Range);
+            }
+            check_script_var(&var.v)?;
+        }
+    }
+    Ok(())
+}
+
 /// An owner's script record (ADR-068 rung 3): every float finite, then
 /// the shape [`check_script_objects`] holds, and its graph state's frame
-/// ([`check_graph_state`]).
+/// ([`check_graph_state`]); since SCHEMA_VERSION 94 a marked record's
+/// player, a player's server id, with its pre-image, both or neither
+/// ([`check_script_image`]).
 fn check_script_state(m: &skymp::ScriptState) -> Result<(), Reject> {
     if !all_finite(m) {
         return Err(Reject::NonFinite);
     }
     check_script_objects(m.form_id, m.scripts.as_slice())?;
-    check_graph_state(m.graph.as_deref())
+    check_graph_state(m.graph.as_deref())?;
+    match (m.made_for, m.pre.as_ref()) {
+        (None, None) => Ok(()),
+        (Some(player), Some(pre)) if player >= PLAYER_FORMS => check_script_image(pre),
+        _ => Err(Reject::Range),
+    }
 }
 
 /// The server's serve of a script record (ADR-068 rung 3): the
 /// record's shape, since SCHEMA_VERSION 40 its graph variables'
 /// ([`check_graph_vars`]) and its graph state's frame
-/// ([`check_graph_state`]); the transport refuses it from a client by
+/// ([`check_graph_state`]), since SCHEMA_VERSION 94 its one-time record,
+/// the two images and the players done all present or all absent, each
+/// player a server id named once; the transport refuses it from a client by
 /// direction.
 fn check_script_state_apply(m: &skymp::ScriptStateApply) -> Result<(), Reject> {
     if !all_finite(m) {
@@ -2440,7 +2526,20 @@ fn check_script_state_apply(m: &skymp::ScriptStateApply) -> Result<(), Reject> {
     }
     check_script_objects(m.form_id, m.scripts.as_slice())?;
     check_graph_vars(m.graph_vars.as_deref().unwrap_or_default())?;
-    check_graph_state(m.graph.as_deref())
+    check_graph_state(m.graph.as_deref())?;
+    match (m.pre.as_ref(), m.made.as_ref(), m.done_for.as_deref()) {
+        (None, None, None) => Ok(()),
+        (Some(pre), Some(made), Some(done)) => {
+            for (n, player) in done.iter().enumerate() {
+                if *player < PLAYER_FORMS || done.iter().take(n).any(|p| p == player) {
+                    return Err(Reject::Range);
+                }
+            }
+            check_script_image(pre)?;
+            check_script_image(made)
+        }
+        _ => Err(Reject::Range),
+    }
 }
 
 /// A record's graph state:
@@ -2849,7 +2948,6 @@ pub fn validate_server(msg: &Message) -> Result<(), Reject> {
         Message::LockPrompt(m) => check_lock_prompt(m),
         Message::SetWeather(m) => check_set_weather(m),
         Message::JailTerm(m) => check_jail_term(m),
-        Message::ScriptStateOverride(m) => check_script_state_override(m),
         Message::PerkPick(m) => check_perk_pick(m),
         Message::PerkState(m) => check_perk_state(m),
         Message::Activate(m) => check_activate(m),
@@ -4278,6 +4376,21 @@ mod tests {
         assert_eq!(validate(&speech(7, 0x2_0000, 0x2_0001), &mut guard, 1_200), Ok(()));
     }
 
+    // SCHEMA_VERSION 92 (ADR-063): a line a reference that is no actor
+    // speaks names the reference and no actor; XMarker 0xb649e speaks INFO
+    // 0xb646a of topic 0xb6469 (Skyrim.esm)
+    #[test]
+    fn a_spoken_line_names_a_reference_that_is_no_actor_and_no_actor() {
+        let by = |idx: u32, speaker: Option<u32>| Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic: 0xb6469, info: 0xb646a, speaker, ..Default::default() });
+        assert_eq!(validate_server(&by(u32::MAX, Some(0xb649e))), Ok(()));
+        assert_eq!(validate_server(&by(u32::MAX, Some(0xfeff_ffff))), Ok(()));
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(validate_server(&by(u32::MAX, Some(bad))), Err(Reject::Range), "{bad:x}");
+        }
+        assert_eq!(validate_server(&by(7, Some(0xb649e))), Err(Reject::Range));
+        assert_eq!(validate(&by(u32::MAX, Some(0xb649e)), &mut ClientGuard::default(), 0), Ok(()));
+    }
+
     // ADR-049: the server's fates name
     // game-file placements; a base of 0 is a roll of none; a worn id is a form
     fn fates(entries: &[(u32, u32, u16, &[u32])]) -> Message {
@@ -4505,7 +4618,11 @@ mod tests {
         assert_eq!(validate_server(&claim(0x54a44, 0)), Ok(()));
         assert_eq!(validate_server(&claim(0xff00_0004, 3)), Ok(()));
         assert_eq!(validate_server(&claim(0, 0)), Err(Reject::Range));
-        assert_eq!(validate_server(&claim(0x54a44, 4)), Err(Reject::Range));
+        // a trigger its player entered (4) and that trigger emptied (5):
+        // Dustman's Cairn's dart plate
+        assert_eq!(validate_server(&claim(0x2a2b6, 4)), Ok(()));
+        assert_eq!(validate_server(&claim(0x2a2b6, 5)), Ok(()));
+        assert_eq!(validate_server(&claim(0x54a44, 6)), Err(Reject::Range));
         let mut guard = ClientGuard::default();
         for _ in 0..8 {
             assert_eq!(validate(&claim(0x54a44, 0), &mut guard, 1_000), Ok(()));
@@ -4528,6 +4645,9 @@ mod tests {
         assert_eq!(validate_server(&claim(&[], 3)), Err(Reject::Range));
         assert_eq!(validate_server(&claim(&[0x1c0c6, 0], 3)), Err(Reject::Range));
         assert_eq!(validate_server(&claim(&[0x1c0c6, 0x1c0c7, 0x1c0c6], 3)), Err(Reject::Range));
+        // a trigger touch names the one trigger its body entered or left
+        assert_eq!(validate_server(&claim(&[0x2a2b6, 0x2a2b7], 4)), Err(Reject::Range));
+        assert_eq!(validate_server(&claim(&[0x2a2b6, 0x2a2b7], 5)), Err(Reject::Range));
         // the claim budget charges a message, whatever it names: eight of
         // sixteen at once, then two a second
         let mut guard = ClientGuard::default();
@@ -5304,6 +5424,70 @@ mod tests {
     }
 
     #[test]
+    fn a_barter_hold_is_the_own_players_and_names_a_merchant_and_a_container_of_the_load_order() {
+        // SCHEMA_VERSION 90: Belethor 0x1a672 and his merchant chest 0x9caf9
+        use wire_schema::skymp::{Activate, ActivateData};
+        let hold = |caster: u64, target: u64, second: bool, entry: Option<u8>, merchant: u64| {
+            Message::Activate(Activate { data: ActivateData { caster, target, is_second_activation: second, entry, merchant: Some(merchant), ..Default::default() }, ..Default::default() })
+        };
+        assert_eq!(validate_server(&hold(0x14, 0x9caf9, false, None, 0x1a672)), Ok(()));
+        assert_eq!(validate_server(&hold(0x14, 0x9caf9, true, None, 0x1a672)), Err(Reject::Range), "the close is the plain second activation");
+        assert_eq!(validate_server(&hold(0x14, 0x9caf9, false, Some(1), 0x1a672)), Err(Reject::Range), "no entry beside it");
+        assert_eq!(validate_server(&hold(0x380b3, 0x9caf9, false, None, 0x1a672)), Err(Reject::Range), "an NPC the sender simulates barters with nobody");
+        for (target, merchant) in [(0x9caf9, 0), (0, 0x1a672), (0x9caf9, 0xff00_0001), (0xff00_0002, 0x1a672), (0x9caf9, u64::MAX)] {
+            assert_eq!(validate_server(&hold(0x14, target, false, None, merchant)), Err(Reject::Range), "{target:x} {merchant:x}");
+        }
+    }
+
+    #[test]
+    fn a_first_open_carries_the_openers_contents_of_a_container_of_the_load_order() {
+        // SCHEMA_VERSION 90: the bandit chest 0x371e9 as the opener's engine
+        // holds it, Gold001 0xf x30 and IronArrow 0x1397d x5
+        use wire_schema::skymp::{Activate, ActivateData};
+        let open = |target: u64, contents: &[(u32, i32)]| ActivateData {
+            caster: 0x14,
+            target,
+            contents: contents.iter().map(|&(item, count)| ItemDelta { item: wire_schema::FormId(item), count }).collect::<Vec<_>>().try_into().ok(),
+            ..Default::default()
+        };
+        let m = |data: ActivateData| Message::Activate(Activate { data, ..Default::default() });
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, 30), (0x1397d, 5)]))), Ok(()));
+        assert_eq!(validate_server(&m(open(0x371e9, &[]))), Ok(()), "an empty container");
+        assert_eq!(validate_server(&m(ActivateData { is_second_activation: true, ..open(0x371e9, &[(0xf, 30)]) })), Err(Reject::Range), "never on the close");
+        assert_eq!(validate_server(&m(ActivateData { entry: Some(1), ..open(0x371e9, &[(0xf, 30)]) })), Err(Reject::Range), "never on an entry");
+        assert_eq!(validate_server(&m(ActivateData { merchant: Some(0x1a672), ..open(0x9caf9, &[(0xf, 30)]) })), Err(Reject::Range), "never on a barter's hold");
+        for target in [0, 0xff00_0001, u64::MAX] {
+            assert_eq!(validate_server(&m(open(target, &[(0xf, 30)]))), Err(Reject::Range), "{target:x}");
+        }
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0, 1)]))), Err(Reject::Range), "no item 0");
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xff00_0003, 1)]))), Err(Reject::Range), "an item of the load order alone");
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, 0)]))), Err(Reject::ZeroDelta));
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, -2)]))), Err(Reject::Range));
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, 1), (0xf, 2)]))), Err(Reject::Range), "each base once");
+    }
+
+    #[test]
+    fn a_held_containers_reset_carries_its_whole_contents_on_a_reference_of_the_load_order() {
+        // SCHEMA_VERSION 90: Belethor's chest 0x9caf9 after the engine's
+        // restock: arrows 0x1397d x20, Gold001 0xf x750
+        let reset = |self_id: u32, func: &str, landed: &[(u32, i32)]| {
+            let mut m = skymp::ScriptCall { self_id, ..Default::default() };
+            m.cls = "ObjectReference".try_into().unwrap_or_default();
+            m.func = func.try_into().unwrap_or_default();
+            m.landed = landed.iter().map(|&(item, count)| ItemDelta { item: wire_schema::FormId(item), count }).collect::<Vec<_>>().try_into().ok();
+            Message::ScriptCall(m)
+        };
+        assert_eq!(validate_server(&reset(0x9caf9, "Reset", &[(0x1397d, 20), (0xf, 750)])), Ok(()));
+        assert_eq!(validate_server(&reset(0x9caf9, "reset", &[])), Ok(()), "an emptied container, names without case");
+        assert_eq!(validate_server(&reset(0x14, "Reset", &[(0xf, 1)])), Err(Reject::Range), "the own player is no container");
+        assert_eq!(validate_server(&reset(0, "Reset", &[(0xf, 1)])), Err(Reject::Range));
+        assert_eq!(validate_server(&reset(0xff00_0003, "Reset", &[(0xf, 1)])), Err(Reject::Range), "a reference of the load order alone");
+        assert_eq!(validate_server(&reset(0x9caf9, "Reset", &[(0xf, 1), (0xf, 2)])), Err(Reject::Range), "each base once");
+        assert_eq!(validate_server(&reset(0x9caf9, "Reset", &[(0xf, 0)])), Err(Reject::ZeroDelta));
+        assert_eq!(validate_server(&reset(0x9caf9, "Disable", &[(0xf, 1)])), Err(Reject::Range), "no other call");
+    }
+
+    #[test]
     fn trigger_entries_name_an_event_a_presser_and_a_trigger_and_are_rate_limited() {
         // SCHEMA_VERSION 40: c2's own player entering
         // and leaving Bleak Falls Temple's web 0x37281, an NPC it simulates
@@ -5357,38 +5541,17 @@ mod tests {
         assert_eq!(validate_server(&term(0x267ea, -1.0, false)), Err(Reject::Range));
         assert_eq!(validate_server(&term(0x267ea, f32::NAN, false)), Err(Reject::NonFinite));
         assert_eq!(validate_server(&term(0x267ea, f32::INFINITY, true)), Err(Reject::NonFinite));
+        // the server's clear: with no term on the record (faction 0) or the
+        // term that stood, never served too, its end finite and at least 0
+        let cleared = |faction, release_at, served| Message::JailTerm(JailTerm { faction, release_at, served, cleared: true, ..Default::default() });
+        assert_eq!(validate_server(&cleared(0, 0.0, false)), Ok(()));
+        assert_eq!(validate_server(&cleared(0x267ea, 0.0, false)), Ok(()));
+        assert_eq!(validate_server(&cleared(0x267ea, 2.615, false)), Ok(()));
+        assert_eq!(validate_server(&cleared(0x267ea, 0.0, true)), Err(Reject::Range));
+        assert_eq!(validate_server(&cleared(0, -1.0, false)), Err(Reject::Range));
+        assert_eq!(validate_server(&cleared(0, f32::NAN, false)), Err(Reject::NonFinite));
     }
 
-    #[test]
-    fn script_overrides_name_a_shared_reference_and_set_named_values_of_their_kinds() {
-        use wire_schema::skymp::{ScriptOverrideScript, ScriptOverrideVar, ScriptStateOverride};
-        let name = |s: &str| s.try_into().unwrap_or_default();
-        let flag = |n: &str, k: u8, b: Option<bool>| ScriptOverrideVar { name: name(n), k, i: None, f: None, b };
-        let script = |cls: &str, state: &str, vars: std::vec::Vec<ScriptOverrideVar>| ScriptOverrideScript { cls: name(cls), state: name(state), vars: vars.try_into().unwrap_or_default() };
-        let word = |refr_id: u32, scripts: std::vec::Vec<ScriptOverrideScript>| Message::ScriptStateOverride(ScriptStateOverride { refr_id, scripts: scripts.try_into().unwrap_or_default(), ..Default::default() });
-        let wall = || vec![
-            script("WordWallTriggerScript", "", vec![flag("::wordLearned_var", 5, Some(false))]),
-            script("WordWallTriggerBleakFallsScript", "Listening", vec![]),
-        ];
-        // Bleak Falls Sanctum's word wall trigger, put back for a second learner
-        assert_eq!(validate_server(&word(0x709d2, wall())), Ok(()));
-        assert_eq!(validate_server(&word(0, wall())), Err(Reject::Range));
-        assert_eq!(validate_server(&word(0xff00_0001, wall())), Err(Reject::Range), "a server-made reference is no shared form");
-        assert_eq!(validate_server(&word(0x709d2, vec![])), Err(Reject::Range), "no script");
-        assert_eq!(validate_server(&word(0x709d2, vec![script("", "", vec![])])), Err(Reject::Range));
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A\0", "", vec![])])), Err(Reject::Range));
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "do\0ne", vec![])])), Err(Reject::Range));
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![]), script("a", "", vec![])])), Err(Reject::Range), "a type twice, without case");
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![flag("", 5, Some(true))])])), Err(Reject::Range));
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![flag("x", 5, Some(true)), flag("X", 5, Some(false))])])), Err(Reject::Range), "a variable twice, without case");
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![flag("x", 3, Some(true))])])), Err(Reject::Range), "a bool under an int's kind");
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![flag("x", 2, None)])])), Err(Reject::Range), "a string is no override's kind");
-        let float = |f: f32| ScriptOverrideVar { name: name("x"), k: 4, i: None, f: Some(f), b: None };
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![float(0.5)])])), Ok(()));
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![float(f32::NAN)])])), Err(Reject::NonFinite));
-        let int = ScriptOverrideVar { name: name("x"), k: 3, i: Some(-1), f: None, b: None };
-        assert_eq!(validate_server(&word(0x709d2, vec![script("A", "", vec![int])])), Ok(()));
-    }
 
     #[test]
     fn weather_words_name_a_place_and_may_release() {
@@ -5451,6 +5614,18 @@ mod tests {
         assert_eq!(validate_server(&with_inv(&[])), Ok(()));
         assert_eq!(validate_server(&with_inv(&[(0, 1)])), Err(Reject::Range));
         assert_eq!(validate_server(&with_inv(&[(0x3b562, 0)])), Err(Reject::Range));
+    }
+
+    #[test]
+    fn a_placed_leveled_items_fate_is_an_entry_with_no_worn_and_no_inventory_rows() {
+        // Dustman's Cairn's helmet 0x5b27d (XLIB LItemArmorHelmetAny) rolled
+        // a HideHelmet 0x13913 at the loader's level 1: the actor's entry in
+        // shape, nothing widened
+        assert_eq!(validate_server(&fates(&[(0x5b27d, 0x13913, 1, &[])])), Ok(()));
+        // beside an actor's in one batch
+        assert_eq!(validate_server(&fates(&[(0x5b27d, 0x13913, 1, &[]), (0x85547, 0xff00_1234, 25, &[0x1397f])])), Ok(()));
+        // a placement of 0 is no placement, whatever it names
+        assert_eq!(validate_server(&fates(&[(0, 0x13913, 1, &[])])), Err(Reject::Range));
     }
 
     #[test]
@@ -5573,12 +5748,24 @@ mod tests {
             let _ = validate(&m, &mut g, now);
         }
 
+        // and since SCHEMA_VERSION 92 its speaker, a load-order reference
+        // or not, judged by its shape both ways
         #[test]
-        fn speech_never_panics(idx in any::<u32>(), topic in any::<u32>(), info in any::<u32>(), now in any::<u64>()) {
-            let m = Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic, info, ..Default::default() });
+        fn speech_never_panics(
+            idx in prop_oneof![Just(u32::MAX), any::<u32>()],
+            topic in any::<u32>(),
+            info in any::<u32>(),
+            speaker in proptest::option::of(prop_oneof![Just(0u32), Just(0xb649eu32), Just(0xfeff_ffffu32), Just(0xff00_0000u32), any::<u32>()]),
+            now in any::<u64>(),
+        ) {
+            let m = Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic, info, speaker, ..Default::default() });
+            let shaped = topic != 0 && info != 0 && match speaker {
+                None => idx != u32::MAX,
+                Some(s) => idx == u32::MAX && s != 0 && s < 0xff00_0000,
+            };
+            prop_assert_eq!(validate_server(&m).is_ok(), shaped);
             let mut g = ClientGuard::default();
             let _ = validate(&m, &mut g, now);
-            let _ = validate_server(&m);
         }
 
         #[test]
@@ -5660,26 +5847,16 @@ mod tests {
         }
 
         #[test]
-        fn jail_terms_never_panic(faction in any::<u32>(), release_at in any::<f32>(), served in any::<bool>()) {
+        fn jail_terms_never_panic(faction in any::<u32>(), release_at in any::<f32>(), served in any::<bool>(), cleared in any::<bool>()) {
             use wire_schema::skymp::JailTerm;
-            let m = Message::JailTerm(JailTerm { faction, release_at, served, ..Default::default() });
+            let m = Message::JailTerm(JailTerm { faction, release_at, served, cleared, ..Default::default() });
             let want = if !release_at.is_finite() {
                 Err(Reject::NonFinite)
-            } else if faction == 0 || release_at < 0.0 {
+            } else if (faction == 0 && !cleared) || (cleared && served) || release_at < 0.0 {
                 Err(Reject::Range)
             } else {
                 Ok(())
             };
-            prop_assert_eq!(validate_server(&m), want);
-        }
-
-        #[test]
-        fn script_overrides_never_panic(refr_id in any::<u32>(), k in any::<u8>(), b in any::<bool>(), state in "[A-Za-z\\x00]{0,4}") {
-            use wire_schema::skymp::{ScriptOverrideScript, ScriptOverrideVar, ScriptStateOverride};
-            let var = ScriptOverrideVar { name: "x".try_into().unwrap_or_default(), k, i: None, f: None, b: Some(b) };
-            let script = ScriptOverrideScript { cls: "A".try_into().unwrap_or_default(), state: state.as_str().try_into().unwrap_or_default(), vars: vec![var].try_into().unwrap_or_default() };
-            let m = Message::ScriptStateOverride(ScriptStateOverride { refr_id, scripts: vec![script].try_into().unwrap_or_default(), ..Default::default() });
-            let want = if refr_id == 0 || refr_id >= 0xff00_0000 || k != 5 || state.contains('\0') { Err(Reject::Range) } else { Ok(()) };
             prop_assert_eq!(validate_server(&m), want);
         }
 
@@ -6548,7 +6725,7 @@ mod script_state_tests {
     use super::*;
     use proptest::prelude::*;
     use wire_schema::cap;
-    use wire_schema::skymp::{ScriptHandle, ScriptObjectState, ScriptState, ScriptStateApply, ScriptValue, ScriptVar};
+    use wire_schema::skymp::{ScriptHandle, ScriptImage, ScriptImageScript, ScriptImageVar, ScriptObjectState, ScriptState, ScriptStateApply, ScriptValue, ScriptVar};
 
     // ADR-068 rung 3: Bleak Falls Temple's pillar 0xaa8cb, its
     // defaultPuzzlePillarScript in its turned state (the census's five
@@ -6606,6 +6783,96 @@ mod script_state_tests {
             ScriptVar { f: Some(1.5), ..var(4) },
         ];
         assert_eq!(validate_server(&record(PILLAR, vec![script(every)])), Ok(()));
+    }
+
+    // ADR-097 decision 2: the Sanctum's wall 0x709d2 at a visit's end, its
+    // word script back from "done" with its learned flag (variable 3 here)
+    // false in the pre-image, its trigger on before the visit
+    const WALL: u32 = 0x709d2;
+    const GUEST: u32 = 0xff00_0f7b;
+
+    fn image(cls: &str, state: Option<&str>, vars: Vec<(u16, ScriptVar)>, disabled: Option<bool>) -> ScriptImage {
+        let script = ScriptImageScript {
+            cls: cls.try_into().unwrap_or_default(),
+            state: state.map(|s| s.try_into().unwrap_or_default()),
+            vars: vars.into_iter().map(|(at, v)| ScriptImageVar { at, v }).collect::<Vec<_>>().try_into().unwrap_or_default(),
+        };
+        ScriptImage { scripts: vec![script].try_into().unwrap_or_default(), disabled }
+    }
+
+    fn wall_pre() -> ScriptImage {
+        image("WordWallTriggerScript", Some(""), vec![(3, ScriptVar { b: Some(false), ..var(5) })], Some(false))
+    }
+
+    fn marked(made_for: Option<u32>, pre: Option<ScriptImage>) -> Message {
+        Message::ScriptState(ScriptState {
+            epoch: 1,
+            form_id: WALL,
+            fnv1a: 0x5c1a_7e01,
+            scripts: vec![script(pillar_vars())].try_into().unwrap_or_default(),
+            made_for,
+            pre,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn a_visits_record_names_its_player_with_the_pre_image_or_neither() {
+        assert_eq!(validate_server(&marked(Some(GUEST), Some(wall_pre()))), Ok(()));
+        assert_eq!(validate_server(&marked(None, None)), Ok(()));
+        // one without the other
+        assert_eq!(validate_server(&marked(Some(GUEST), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&marked(None, Some(wall_pre()))), Err(Reject::Range));
+        // a player is a server id: a seat's own 0x14 or a game-file form is none
+        assert_eq!(validate_server(&marked(Some(0x14), Some(wall_pre()))), Err(Reject::Range));
+        assert_eq!(validate_server(&marked(Some(0xfeff_ffff), Some(wall_pre()))), Err(Reject::Range));
+        // an image of no field is an image
+        assert_eq!(validate_server(&marked(Some(GUEST), Some(ScriptImage::default()))), Ok(()));
+    }
+
+    #[test]
+    fn an_images_scripts_are_typed_once_and_its_variables_placed_once_with_a_records_values() {
+        let refused = |img: ScriptImage| validate_server(&marked(Some(GUEST), Some(img)));
+        let flag = || ScriptVar { b: Some(false), ..var(5) };
+        assert_eq!(refused(image("", None, vec![], None)), Err(Reject::Range));
+        assert_eq!(refused(image("Word\0Wall", None, vec![], None)), Err(Reject::Range));
+        assert_eq!(refused(image("WordWallTriggerScript", Some("do\0ne"), vec![], None)), Err(Reject::Range));
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(512, flag())], None)), Err(Reject::Range));
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(3, flag()), (3, flag())], None)), Err(Reject::Range));
+        // a value that is not its kind's
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(3, ScriptVar { i: Some(1), ..var(5) })], None)), Err(Reject::Range));
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(3, ScriptVar { f: Some(f32::NAN), ..var(4) })], None)), Err(Reject::NonFinite));
+        // the type twice
+        let mut twice = wall_pre();
+        let again = twice.scripts.first().cloned().unwrap_or_default();
+        let _ = twice.scripts.push(again);
+        assert_eq!(refused(twice), Err(Reject::Range));
+        // the last index and the state left alone are a shape
+        assert_eq!(refused(image("WordWallTriggerScript", None, vec![(511, flag())], Some(true))), Ok(()));
+    }
+
+    #[test]
+    fn a_serve_carries_both_images_and_the_players_done_or_none_of_them() {
+        let serve = |pre: Option<ScriptImage>, made: Option<ScriptImage>, done: Option<Vec<u32>>| {
+            Message::ScriptStateApply(ScriptStateApply {
+                form_id: WALL,
+                fnv1a: 1,
+                seq: 2,
+                scripts: vec![script(pillar_vars())].try_into().unwrap_or_default(),
+                pre,
+                made,
+                done_for: done.map(|d| d.try_into().unwrap_or_default()),
+                ..Default::default()
+            })
+        };
+        let made = || image("WordWallTriggerScript", Some("done"), vec![(3, ScriptVar { b: Some(true), ..var(5) })], Some(true));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![GUEST]))), Ok(()));
+        assert_eq!(validate_server(&serve(None, None, None)), Ok(()));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), None, Some(vec![GUEST]))), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![GUEST, GUEST]))), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(wall_pre()), Some(made()), Some(vec![0x14]))), Err(Reject::Range));
+        assert_eq!(validate_server(&serve(Some(image("", None, vec![], None)), Some(made()), Some(vec![GUEST]))), Err(Reject::Range));
     }
 
     #[test]
@@ -6918,6 +7185,30 @@ mod script_state_tests {
             prop_assert_eq!(validate_server(&m), want);
             let mut g = ClientGuard::default();
             let _ = validate(&m, &mut g, now);
+        }
+
+        // any player, any index and any value in a visit's pre-image: a
+        // verdict, never a panic, and the image's rules
+        #[test]
+        fn marked_records_never_panic_and_judge_their_images(
+            made_for in any::<u32>(), at in any::<u16>(), scalar in value_strategy(), state_code in proptest::option::of(0u8..3),
+        ) {
+            let v = value_of(scalar);
+            let as_var = ScriptVar { k: v.k, i: v.i, f: v.f, b: v.b, s: v.s, o: v.o, ..Default::default() };
+            let img = image("WordWallTriggerScript", None, vec![(at, as_var)], None);
+            let img = ScriptImage {
+                scripts: img.scripts.iter().map(|s| ScriptImageScript { state: state_code.map(|c| name_of(c, "done")), ..s.clone() }).collect::<Vec<_>>().try_into().unwrap_or_default(),
+                ..img
+            };
+            let m = marked(Some(made_for), Some(img));
+            let ok = made_for >= 0xff00_0000 && usize::from(at) < cap::SCRIPT_VARS && payload_ok(scalar) && state_code != Some(2);
+            let got = validate_server(&m);
+            if ok {
+                prop_assert_eq!(got, Ok(()));
+            } else {
+                prop_assert!(got.is_err());
+            }
+            let _ = validate(&m, &mut ClientGuard::default(), 0);
         }
     }
 }
@@ -7410,7 +7701,8 @@ mod quest_word_and_script_variable_tests {
     }
 
     // ADR-068 rung 5: a quest stage's word, acting, served and the
-    // word's engine stages as the generator drew them
+    // word's engine stages as the generator drew them, and since
+    // SCHEMA_VERSION 91 its cause's place (ADR-063)
     proptest! {
         // any word, stage, quest, acting player, replay flag and word stages:
         // a verdict, never a panic, and the verdict the rules give both ways
@@ -7426,6 +7718,8 @@ mod quest_word_and_script_variable_tests {
             // a script's name, empty, or with a character no name takes
             cause in proptest::option::of(prop_oneof![1u8..3, any::<u8>()]),
             root in proptest::option::of(prop_oneof![Just("QF_dunEmbershardQST_000B6FEF.Fragment_16".to_owned()), Just(String::new()), "[A-Za-z0-9_. :-]{1,24}"]),
+            // SCHEMA_VERSION 91: a place a load-order cell or not
+            cell in proptest::option::of(prop_oneof![Just(0u32), Just(0x133c8u32), Just(0xfeff_ffffu32), Just(0xff00_0000u32), any::<u32>()]),
             now in any::<u64>(),
         ) {
             let mut m = quest_word(quest, stage, word, acting, served);
@@ -7433,6 +7727,7 @@ mod quest_word_and_script_variable_tests {
                 q.word_stages = stages.clone().map(|s| s.try_into().unwrap_or_default());
                 q.cause = cause;
                 q.root = root.as_deref().map(|r| r.try_into().unwrap_or_default());
+                q.cell = cell;
             }
             let word_ok = word.is_none_or(|w| (w == 1 || w == 2) && stage == 0 && quest != 0);
             let acting_ok = acting.is_none_or(|a| a >= 0xff00_0000 && quest != 0);
@@ -7441,7 +7736,8 @@ mod quest_word_and_script_variable_tests {
             let stages_ok = stages.as_ref().is_none_or(|s| word.is_some() && !s.is_empty() && s.iter().enumerate().all(|(i, x)| !s.iter().take(i).any(|y| y == x)));
             let cause_ok = cause.is_none_or(|c| (c == 1 || c == 2) && quest != 0);
             let root_ok = root.as_ref().is_none_or(|r| cause.is_some() && !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.'));
-            let shape = if word_ok && acting_ok && list_ok && stages_ok && cause_ok && root_ok { Ok(()) } else { Err(Reject::Range) };
+            let cell_ok = cell.is_none_or(|c| c != 0 && c < 0xff00_0000 && cause == Some(1) && word.is_none());
+            let shape = if word_ok && acting_ok && list_ok && stages_ok && cause_ok && root_ok && cell_ok { Ok(()) } else { Err(Reject::Range) };
             prop_assert_eq!(validate_server(&m), shape);
             let mut g = ClientGuard::default();
             let client = if shape.is_ok() && served != Some(true) && stages.is_none() { Ok(()) } else { Err(Reject::Range) };

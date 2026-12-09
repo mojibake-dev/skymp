@@ -57,8 +57,10 @@ struct ActorFateMessage : public MessageBase<ActorFateMessage>
     }
 
     uint32_t refrId = 0; // the placement's own form id (under 0xff000000)
-    uint32_t baseId = 0; // the NPC_ the roll chose; 0 when it chose none
-    uint32_t level = 0;  // the level the roll used (0: the old rule's roll)
+    // the NPC_ the roll chose, 0 when it chose none; for a placed leveled
+    // item (no actor; worn and inv empty), the item its list's roll chose
+    uint32_t baseId = 0;
+    uint32_t level = 0; // the level the roll used (0: the old rule's roll)
     std::vector<uint32_t> worn; // the outfit roll's items, by form id
     std::vector<InvRow> inv;    // the record's other rows (wire cap 32)
   };

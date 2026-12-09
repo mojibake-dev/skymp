@@ -1,4 +1,5 @@
 #pragma once
+#include "ScriptOneTime.h"
 #include "ScriptStateTypes.h"
 #include <cstdint>
 #include <optional>
@@ -28,7 +29,11 @@
 // reference's animation graph state as its owner's engine saved it, the last
 // one an owner's record gave (a record without one keeps it), stored raw as
 // the wire's lowercase hex; absent in older records and read as none, the
-// same optional key's migration.
+// same optional key's migration. The one-time record (ADR-097 decision 2,
+// ScriptOneTime.h): `oneTime`, the per-player fields' images and the players
+// done, carried from record to record; absent in older records and read as
+// none, the same optional key's migration (a reference saved before it has
+// no marked visit, so every player gets the record as it stands).
 struct ScriptStateRecord
 {
   template <class Archive>
@@ -41,7 +46,8 @@ struct ScriptStateRecord
       .Serialize("seq", seq)
       .Serialize("event", event)
       .Serialize("scripts", scripts)
-      .Serialize("graph", graph);
+      .Serialize("graph", graph)
+      .Serialize("oneTime", oneTime);
   }
 
   uint32_t epoch = 0;  // the cell's host epoch the report named
@@ -52,11 +58,14 @@ struct ScriptStateRecord
   std::optional<std::string> event;       // the reference's lastAnimation
   std::vector<ScriptStateObject> scripts; // 1 to 16, as the owner read them
   std::optional<std::string> graph;       // the last graph state, hex
+  // ADR-097 decision 2: the object's one-time record (ScriptOneTime.h),
+  // carried from record to record; none while no visit marked the object
+  std::optional<ScriptOneTime> oneTime;
 
   auto ToTuple() const
   {
     return std::make_tuple(epoch, fnv1a, sender, atMs, seq, event, scripts,
-                           graph);
+                           graph, oneTime);
   }
   friend bool operator==(const ScriptStateRecord& lhs,
                          const ScriptStateRecord& rhs)

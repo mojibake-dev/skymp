@@ -64,6 +64,25 @@ std::vector<std::uint32_t> TakeForceGreetStarts();
 // empties them
 std::vector<std::uint32_t> TakeAlarmCrimeClaims();
 
+// ADR-063: a merchant's container's restock day as the server recorded it,
+// laid as its vendor faction's last reset day before the next barter fills
+// its menu (the barter fill hook, Hooks.cpp)
+void SetVendorResetDay(std::uint32_t container, std::uint32_t day);
+
+// a barter's fill as this game's engine made it: the merchant, its vendor
+// faction's merchant container, whether the fill restocked the container,
+// and the faction's last reset day after the fill
+struct BarterFill
+{
+  std::uint32_t merchant = 0;
+  std::uint32_t container = 0;
+  bool restocked = false;
+  std::uint32_t day = 0;
+};
+
+// the barter fills since the last take, oldest first; the take empties them
+std::vector<BarterFill> TakeBarterFills();
+
 // an actor's pending crime claim ends at its promote
 void ClearPendingCrimeClaim(std::uint32_t formId);
 

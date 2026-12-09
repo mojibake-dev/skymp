@@ -24,22 +24,21 @@
 #include <unordered_map>
 
 namespace skymp::rules {
-struct RestSettings;      // wire-bridge's (ADR-020), opaque here
-struct Fights;            // wire-bridge's (ADR-023), opaque here
-struct BondBreak;         // wire-bridge's (wire-rules bonds), opaque here
-struct CellHost;          // wire-bridge's (ADR-035), opaque here
-struct HostDecision;      // wire-bridge's (ADR-035), opaque here
-struct PlacementRow;      // wire-bridge's (wire-rules placements), opaque
-                          // here
-struct ScriptCalls;       // wire-bridge's (ADR-068), opaque here
-struct ScriptStates;      // wire-bridge's (ADR-068 rung 3), opaque here
-struct TriggerEntries;    // wire-bridge's (ADR-068 triggers), opaque here
-struct QuestRuns;         // wire-bridge's (ADR-068 rung 5), opaque here
-struct ScriptVariables;   // wire-bridge's (ADR-068 rung 5), opaque here
-struct PlayerOverlays;    // wire-bridge's (ADR-068 rung 5), opaque here
-struct CreatedRefs;       // wire-bridge's (ADR-073), opaque here
-struct ScriptShapesTable; // wire-bridge's (wire-rules script_shapes), opaque
-                          // here
+struct RestSettings;    // wire-bridge's (ADR-020), opaque here
+struct Fights;          // wire-bridge's (ADR-023), opaque here
+struct BondBreak;       // wire-bridge's (wire-rules bonds), opaque here
+struct CellHost;        // wire-bridge's (ADR-035), opaque here
+struct HostDecision;    // wire-bridge's (ADR-035), opaque here
+struct PlacementRow;    // wire-bridge's (wire-rules placements), opaque
+                        // here
+struct ScriptCalls;     // wire-bridge's (ADR-068), opaque here
+struct ScriptStates;    // wire-bridge's (ADR-068 rung 3), opaque here
+struct TriggerEntries;  // wire-bridge's (ADR-068 triggers), opaque here
+struct QuestRuns;       // wire-bridge's (ADR-068 rung 5), opaque here
+struct ScriptVariables; // wire-bridge's (ADR-068 rung 5), opaque here
+struct PlayerOverlays;  // wire-bridge's (ADR-068 rung 5), opaque here
+struct CreatedRefs;     // wire-bridge's (ADR-073), opaque here
+                        // here
 }
 
 using ProfileId = int32_t;
@@ -192,11 +191,6 @@ public:
   // player_globals). AtLogin: the record's values still listed. Merge: the
   // latest value wins.
   void SetPlayerGlobalsSettings(const std::string& playerGlobalsJson);
-  // The shapes table (the server's scriptShapes setting): the script shapes a
-  // world object is known by, each with the put-back of a fired object's
-  // script for a player its record says lacks what the object gives
-  void SetScriptShapesSettings(const std::string& scriptShapesJson);
-  const skymp::rules::ScriptShapesTable& GetScriptShapes() const;
   std::vector<uint32_t> PlayerGlobalsWatch() const;
   uint8_t CheckPlayerGlobals(const std::vector<PlayerGlobal>& report) const;
   std::vector<PlayerGlobal> PlayerGlobalsAtLogin(
@@ -661,22 +655,12 @@ public:
   void SetPerksEnabled(bool on);
   bool PerksEnabled() const;
 
-  // the words of power a reference's scripts name: every object property of
-  // its attached scripts (its base's VMAD, then its own) whose value is a
-  // WOOP record, as global ids, each once. A word wall's trigger names its
-  // words so, whatever its scripts are called (ADR-063); empty for any other
-  // reference
-  std::vector<uint32_t> WordsOfWall(const MpObjectReference& ref);
-  // the property names a reference's record gives its attached script
-  // `type` (its base's VMAD entry and its own, each name once); empty for a
-  // script it does not carry
-  std::vector<std::string> ScriptPropertyNames(const MpObjectReference& ref,
-                                               const std::string& type);
-  // a reference's disabled flag as `player`'s game is to hold it: a word
-  // wall's trigger that the record holds disabled (the wall's own switch-off
-  // after a learn) is disabled only for a player who knows every word of it,
-  // since a disabled trigger raises no entry and each player's walk-up must
-  // reach the wall; every other reference, the record's
+  // a reference's disabled flag as `player`'s game is to hold it (ADR-097
+  // decision 2): an object whose own on and off a marked visit changed is
+  // disabled as its record holds it for a player in its one-time record's
+  // doneFor and as the visit's pre-image held it for any other player, since
+  // a disabled trigger raises no entry and each player's walk-up must reach
+  // it (ScriptOneTime.h); every other reference, the record's
   bool DisabledFor(const MpObjectReference& ref, const MpActor& player);
   // the shout a word of power belongs to, the SHOU whose
   // variations (its SNAM, the three words) name the word, from an index over
@@ -816,6 +800,33 @@ public:
   // term, is refused (E_ESCAPE_NO_TERM). Being out of the cell is no escape:
   // only the engine's own call is. Whether it ended a term
   bool OnJailEscape(MpActor& prisoner, uint32_t faction);
+  // What ClearCrime put back to clean
+  struct CrimeCleared
+  {
+    // the holds whose bounty the record held
+    size_t bounties = 0;
+    // the factions the player's game was told a zero bounty and no enemy:
+    // the record's holds and every crime faction of the load order
+    size_t factionsTold = 0;
+    // the faction of the term that stood, none when none did
+    std::optional<uint32_t> term;
+  };
+  // A player's crime state put back to clean on the record and on its own
+  // game, which can hold a bounty, an enemy mark or a prisoner's state the
+  // record no longer does (the console's `mp clearcrime`): each hold the
+  // record holds a bounty in is told its zero (Faction.SetCrimeGold and
+  // SetCrimeGoldViolent) and cleared on the record; every crime faction of
+  // the load order (CrimeFactions) is told a zero bounty too, and every
+  // faction told is told Faction.SetPlayerEnemy(false); the term ends on the
+  // record as an escape ends it, its belongings left in the hold's chest; and
+  // the game is told the term is cleared (JailTerm's `cleared`), where its
+  // engine's own clear of the prison state runs
+  CrimeCleared ClearCrime(MpActor& player);
+  // Every crime faction of the load order: the FACT records whose flags
+  // track crime (libespm FACT.h's TrackCrime, TESFaction.h:28's
+  // kTrackCrime), each as the winning record has it, read once; none
+  // without the game's files
+  const std::vector<uint32_t>& CrimeFactions();
   // The arrest's strip as the prisoner's game reports it during the window,
   // each of its engine's moves as its own container event named it: a put
   // into either of the faction's chests moves that exact stack from the
@@ -1500,7 +1511,10 @@ public:
     // the claimant's game reported the prop's cell unloaded and not loaded
     // since, nor had it back in its reach: a late claim, refused until then
     // (the unload is a state, not a moment)
-    Away
+    Away,
+    // the holder's word that its trigger emptied (touch 5): the host's again
+    // at the epoch PropEpochOf reads, the word to every listener
+    Released
   };
   // A world body (since physics rung 4,
   // by any touch, ActionListener's PropKindOf) is claimed here like any prop

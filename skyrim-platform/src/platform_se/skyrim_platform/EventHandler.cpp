@@ -4,10 +4,12 @@
 #include "FridaHooks.h"
 #include "Hosted.h"
 #include "JsUtils.h"
+#include "PlaceRoute.h"
 #include "QuestCause.h"
 #include "ScriptNatives.h"
 #include "SkyrimPlatform.h"
 #include "TickHandler.h"
+#include "TopicInfoRoute.h"
 
 #include <RE/B/BGSArtObject.h>
 #include <RE/G/GameSettingCollection.h>
@@ -16,6 +18,8 @@
 #include <RE/S/SummonCreatureEffect.h>
 #include <RE/S/SummonPlacementEffect.h>
 #include <RE/T/TESFaction.h>
+#include <RE/T/TESTopic.h>
+#include <RE/T/TESTopicInfo.h>
 
 #include <algorithm>
 #include <mutex>
@@ -1496,6 +1500,29 @@ EventResult EventHandler::ProcessEvent(
 
   return EventResult::kContinue;
 }
+
+namespace {
+// the scene dialogue's topic type as PlaceRoute.h holds it and as the engine
+// names it (CommonLibSSE-NG include/RE/D/DialogueTypes.h:14)
+static_assert(PlaceRoute::kSceneDialogue ==
+              RE::DIALOGUE_TYPES::kSceneDialogue);
+
+// ADR-063: whether a quest event's root self is a scene's line, a topic info
+// whose topic's type is the scene dialogue's (PlaceRoute::SceneLine;
+// TESTopicInfo::parentTopic, include/RE/T/TESTopicInfo.h:135; TESTopic::data,
+// include/RE/T/TESTopic.h:167), raised as rootSceneLine so the client names
+// the stage it set by the scene's place, as the scene's own fragment's. Read
+// on the update task's thread, as the quest itself is read there
+bool RootIsSceneLine(uint32_t rootSelf)
+{
+  const auto* info = rootSelf != 0
+    ? RE::TESForm::LookupByID<RE::TESTopicInfo>(rootSelf)
+    : nullptr;
+  return info && info->parentTopic &&
+    PlaceRoute::SceneLine(info->parentTopic->data.type.underlying());
+}
+}
+
 EventResult EventHandler::ProcessEvent(
   const RE::TESQuestStageEvent* event,
   RE::BSTEventSource<RE::TESQuestStageEvent>*)
@@ -1530,6 +1557,9 @@ EventResult EventHandler::ProcessEvent(
       AddObjProperty(&obj, "cause", world ? "world" : "seat");
       AddObjProperty(&obj, "root", root);
       AddObjProperty(&obj, "rootSelf", rootSelf);
+      if (RootIsSceneLine(rootSelf)) {
+        AddObjProperty(&obj, "rootSceneLine", true);
+      }
 
       SendEvent("questStage", obj);
     });
@@ -1570,6 +1600,9 @@ EventResult EventHandler::ProcessEvent(
       AddObjProperty(&obj, "cause", world ? "world" : "seat");
       AddObjProperty(&obj, "root", root);
       AddObjProperty(&obj, "rootSelf", rootSelf);
+      if (RootIsSceneLine(rootSelf)) {
+        AddObjProperty(&obj, "rootSceneLine", true);
+      }
 
       if (started) {
         SendEvent("questStart", obj);
@@ -1666,13 +1699,17 @@ EventResult EventHandler::ProcessEvent(
   return EventResult::kContinue;
 }
 
-// the voice slice, ADR-050: a line an actor
-// this game hosts begins (type 0; its end is the engine's own on every
-// seat). The speaker's set is read natively (Hosted.h): every other
-// actor's line, the player's own included, never crosses into JavaScript.
-// The topic info and its parent topic are read here, on the dispatching
-// thread, as every sink's lookup is; JavaScript gets ids alone (no game
-// call in its handler: the sender maps the id on its next update)
+// the voice slice, ADR-050: a line begins (type 0; its end is the engine's
+// own on every seat) whose speaker this game owns (TopicInfoRoute.h,
+// ADR-063): an actor this game hosts (Hosted.h), or a reference that is no
+// actor in a cell this game hosts (FridaHooks.h IsCellHosted), which the
+// engine voices through its say for a non-actor speaker. Both are read
+// natively, the cell only for a reference's begin: every other line, the
+// player's own included, never crosses into JavaScript. The topic info and
+// its parent topic are read here, on the dispatching thread, as every sink's
+// lookup is; JavaScript gets ids alone (no game call in its handler: the
+// sender maps the id on its next update, and tells an actor from a
+// reference there)
 EventResult EventHandler::ProcessEvent(
   const RE::TESTopicInfoEvent* event,
   RE::BSTEventSource<RE::TESTopicInfoEvent>*)
@@ -1681,7 +1718,14 @@ EventResult EventHandler::ProcessEvent(
     return EventResult::kContinue;
   }
   auto* speaker = event->speaker.get();
-  if (!speaker || !Hosted::Is(speaker->formID)) {
+  if (!speaker) {
+    return EventResult::kContinue;
+  }
+  const bool isActor = speaker->GetFormType() == RE::FormType::ActorCharacter;
+  const RE::TESObjectCELL* cell = isActor ? nullptr : speaker->GetParentCell();
+  if (TopicInfoRoute::Of(true, isActor, isActor && Hosted::Is(speaker->formID),
+                         cell && Frida::IsCellHosted(cell->GetFormID())) ==
+      TopicInfoRoute::Speaker::kNone) {
     return EventResult::kContinue;
   }
   const uint32_t speakerId = speaker->formID;

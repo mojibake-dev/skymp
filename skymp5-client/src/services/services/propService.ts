@@ -288,6 +288,9 @@ type Prop = {
     simulating: boolean;           // this seat's body is Dynamic and streams
     effective: number | undefined; // the simulator last computed (0 the host, by fallback)
     motionAsked: MotionType | undefined;
+    // ADR-063: the body's motion is its own engine's, which this service
+    // never asked and leaves (engineOwnsMotion), decided once per 3D
+    engineMotion: boolean;
     loaded3D: boolean;
     // physics rung 4 (kindOf): a world body (no item),
     // and its parts as this seat's class reads them, 0 for a whole body (the
@@ -1187,7 +1190,7 @@ export class PropService extends ClientListener {
         // REST_DYNAMIC_MS after its translate landed
         const landed = prop.landsAt !== 0 && now - prop.landsAt >= REST_DYNAMIC_MS;
         const bodyLogDue = prop.bodyLogDue !== 0 && now >= prop.bodyLogDue;
-        const wantsRef = simulate || !prop.placed || prop.simulating !== simulate || prop.motionAsked === undefined
+        const wantsRef = simulate || !prop.placed || prop.simulating !== simulate || (prop.motionAsked === undefined && !prop.engineMotion)
             || prop.follow !== undefined || prop.keyframeDue || restDue || lostHold || landed || bodyLogDue || prop.live;
         if (!wantsRef) {
             return;
@@ -1202,6 +1205,7 @@ export class PropService extends ClientListener {
         const loaded3D = refr.is3DLoaded();
         if (loaded3D && !prop.loaded3D) {
             prop.motionAsked = undefined;
+            prop.engineMotion = false;
         }
         prop.loaded3D = loaded3D;
         if (!prop.placed) {
@@ -1210,7 +1214,6 @@ export class PropService extends ClientListener {
         }
         if (landed) {
             prop.landsAt = 0;
-            prop.motionAsked = undefined;
         }
         if (bodyLogDue) {
             prop.bodyLogDue = 0;
@@ -1237,8 +1240,15 @@ export class PropService extends ClientListener {
             // (a drop's copy may stand in the air, a passed prop mid-motion);
             // the host's default clutter rests until a contact wakes it
             this.flip(prop, refr, simulate, simulate && named, now);
-        } else if (loaded3D && prop.motionAsked === undefined) {
-            this.setMotion(prop, refr, this.restMotion(prop, simulate, now), true);
+        } else if (loaded3D && (landed || (prop.motionAsked === undefined && !prop.engineMotion))) {
+            // a placement's Keyframed decided again at its landing (E21), or
+            // a body's first decision; the engine's own motion is left
+            const motion = this.restMotion(prop, simulate, now);
+            if (motion === MotionType.Dynamic && PropService.engineOwnsMotion(prop)) {
+                prop.engineMotion = true;
+            } else {
+                this.setMotion(prop, refr, motion, true);
+            }
         }
         if (prop.keyframeDue) {
             prop.keyframeDue = false;
@@ -1446,6 +1456,12 @@ export class PropService extends ClientListener {
                 }
             } else if (live && newest !== undefined) {
                 this.takeOver(prop, refr, newest, now);
+            } else if (PropService.engineOwnsMotion(prop)) {
+                // ADR-063: a game-file body whose motion this service never
+                // asked holds its engine's own, which a script may have set
+                // (a rack's weapon Keyframed on its pivot): the take-over
+                // leaves it, as a Dynamic one needs no set
+                prop.engineMotion = true;
             } else if (prop.motionAsked === undefined || !PropService.isDynamic(prop.motionAsked)) {
                 // a body already Dynamic (a resting follower kicked or
                 // grabbed here, the claim granted) takes no motion set, so the
@@ -1564,12 +1580,22 @@ export class PropService extends ClientListener {
     // reach the Fixed anchor (assumed); its parts stay Dynamic,
     // driven while another seat streams them, so the motion asked reads
     // Dynamic
+    // ADR-063: a body's motion is its engine's own while this service never
+    // asked one and the reference is the game files' (below the runtime
+    // ids): the client keyframes no arriving item (ObjectReferenceEx.
+    // dealWithRef, ADR-071 rung 3), and a copy it spawns (a runtime id) it
+    // spawns Keyframed (SpawnProcess), which this service sets
+    private static engineOwnsMotion(prop: Prop): boolean {
+        return prop.motionAsked === undefined && prop.localId < 0xff000000;
+    }
+
     private setMotion(prop: Prop, refr: ObjectReference, type: MotionType, wake: boolean) {
         if (prop.parts > 0) {
             prop.motionAsked = MotionType.Dynamic;
             return;
         }
         prop.motionAsked = type;
+        prop.engineMotion = false;
         refr.setMotionType(type, wake).catch((err) => {
             prop.motionAsked = undefined;
             logError(this, `setMotionType(${type}) on prop ${prop.refr.toString(16)} failed`, err);
@@ -4343,6 +4369,7 @@ export class PropService extends ClientListener {
             simulating: false,
             effective: undefined,
             motionAsked: undefined,
+            engineMotion: false,
             loaded3D: false,
             world,
             parts,

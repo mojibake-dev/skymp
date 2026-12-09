@@ -160,12 +160,22 @@ export class RelayedActivationService extends ClientListener {
       this.controller.once('update', () => {
         const object = ObjectReference.from(this.sp.Game.getFormEx(remoteIdToLocalId(target)));
         const cell = object?.getParentCell()?.getFormID() ?? 0;
-        this.controller.lookupListener(ScriptStateService).afterHosting(cell, () => this.playEvent(target, caster, ev, presserInventory ?? undefined));
+        const scripts = this.controller.lookupListener(ScriptStateService);
+        // ADR-097 decision 2: a press (OnActivate) is a visit of its own
+        // stacks, the presser's image set before them; any other event runs on
+        // the copy as it stands
+        const run = () => this.playEvent(target, caster, ev, presserInventory ?? undefined);
+        scripts.afterHosting(cell, ev.code === 1 ? () => scripts.beforeStack(remoteIdToLocalId(target), caster, 'press', run) : run);
       });
       return;
     }
     if (entry === undefined || entry === null) {
-      this.controller.once('update', () => this.play(target, caster, presserInventory ?? undefined));
+      // ADR-097 decision 2: a press's visit is its own stacks; the presser's
+      // image is set before them
+      this.controller.once('update', () => {
+        const scripts = this.controller.lookupListener(ScriptStateService);
+        scripts.beforeStack(remoteIdToLocalId(target), caster, 'press', () => this.play(target, caster, presserInventory ?? undefined));
+      });
       return;
     }
     if (entry !== 1 && entry !== 2) {
@@ -183,10 +193,20 @@ export class RelayedActivationService extends ClientListener {
     this.controller.once('update', () => {
       const trigger = ObjectReference.from(this.sp.Game.getFormEx(remoteIdToLocalId(target)));
       const cell = trigger?.getParentCell()?.getFormID() ?? 0;
-      // a script override of the trigger the server sent ahead of this entry
-      // (the state a player's own record decides) is applied first
+      // ADR-097 decision 2: the player's image of the trigger's one-time
+      // fields is set on this copy before its stack runs, and before a
+      // walk-up its own walk-out is raised here first (the same relayed
+      // leave, for the same presser)
       const scripts = this.controller.lookupListener(ScriptStateService);
-      scripts.afterHosting(cell, () => scripts.afterOverride(remoteIdToLocalId(target), () => this.playEntry(target, caster, entry)));
+      scripts.afterHosting(cell, () =>
+        scripts.beforeStack(
+          trigger?.getFormID() ?? 0,
+          caster,
+          entry === 1 ? 'walk-up' : 'walk-out',
+          () => this.playEntry(target, caster, entry),
+          () => this.playEntry(target, caster, 2),
+        ),
+      );
     });
   }
 

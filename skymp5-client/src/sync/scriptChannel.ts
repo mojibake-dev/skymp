@@ -6,6 +6,10 @@
 // figure inside its acting scope) is sent with self 0x14, epoch 0, forward and
 // the acting player, whom the server asks; one with no acting player is never
 // sent (the wire's validator refuses it).
+// A place call (ADR-063: a scene's own fragment's call of a row that renders
+// on this game's player's screen alone) is sent with its cause, the scene, and
+// its place, the cell this game's player stands in, which the server serves
+// to every other game with that cell loaded; one with no place is never sent.
 // Receiving: an SpSnippet with `question` asks this game about its own player
 // (self 0x14): it starts a look watch (lookWatch.ts) and is never run. One
 // with `answer` is another player's game's answer to a question this seat
@@ -44,11 +48,16 @@ const formIdOf = (arg: unknown): number => {
 };
 
 // the ScriptCall a batched call is sent as, its self and epoch as the sender
-// mapped them and its arguments packed; undefined for a question with no
-// acting player
-export const callMessage = (call: ChannelCall, selfId: number, epoch: number, args: SpSnippetArgument[]): ScriptCallMessage | undefined => {
+// mapped them and its arguments packed, a place call (ADR-063) with its
+// place and its cause; undefined for a question with no acting player, and
+// for a place call that names no place
+export const callMessage = (call: ChannelCall, selfId: number, epoch: number, args: SpSnippetArgument[], place?: number): ScriptCallMessage | undefined => {
   const question = call.kind === "question";
   if (question && typeof call.acting !== "number") {
+    return undefined;
+  }
+  const placed = call.kind === "place";
+  if (placed && place === undefined) {
     return undefined;
   }
   const message: ScriptCallMessage = {
@@ -66,8 +75,11 @@ export const callMessage = (call: ChannelCall, selfId: number, epoch: number, ar
   if (call.landed !== undefined) {
     message.landed = call.landed.map((landing) => ({ item: landing.formId, count: landing.count }));
   }
-  if (call.kind === "forward" && call.cause !== undefined) {
+  if ((call.kind === "forward" || placed) && call.cause !== undefined) {
     message.cause = { kind: call.cause.kind, form: call.cause.form, n: call.cause.n };
+  }
+  if (placed) {
+    message.cell = place;
   }
   if ((question || call.kind === "forward") && typeof call.acting === "number") {
     message.acting = call.acting;

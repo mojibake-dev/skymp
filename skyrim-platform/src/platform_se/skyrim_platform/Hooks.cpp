@@ -1744,9 +1744,7 @@ std::uintptr_t g_helloSight = 0;
 std::uintptr_t g_helloDistance = 0;
 std::atomic<std::uint64_t> g_helloFigures{ 0 };
 using GreetFn = void (*)(RE::Actor*, void*);
-using GreetingTimerFn = void (*)(RE::AIProcess*, float);
 std::uintptr_t g_helloGreet = 0;
-std::uintptr_t g_greetingTimerStart = 0;
 std::atomic<std::uint64_t> g_greetingTimers{ 0 };
 
 std::int32_t HelloDetect(RE::Actor* a_speaker, RE::Actor* a_target,
@@ -1773,26 +1771,29 @@ float HelloDistance(RE::TESObjectREFR* a_player, RE::TESObjectREFR* a_speaker,
 // the hello's call of the greeting (BarkTarget::kHelloGreeting): the
 // engine's greeting, then, for a hello of another player's figure whose
 // greeting said no line (BarkTarget::StartsGreetingTimer), the speaker's
-// greeting timer started through the engine's own setter (39413) with
-// fAIGreetingTimer's value, as the greeting starts it after a said line
+// greeting timer (HighProcessData::greetingTimer, CommonLibSSE-NG
+// include/RE/H/HighProcessData.h:283) set to fAIGreetingTimer's value, as
+// the greeting sets it after a said line; the engine counts it down each
+// frame
 void HelloGreet(RE::Actor* a_speaker, void* a_line)
 {
   const bool greetsFigure = t_helloPlayer != nullptr;
   t_greetingSaid = false;
   reinterpret_cast<GreetFn>(g_helloGreet)(a_speaker, a_line);
-  if (!a_speaker || g_greetingTimerStart == 0 ||
+  if (!a_speaker ||
       !BarkTarget::StartsGreetingTimer(greetsFigure, t_greetingSaid)) {
     return;
   }
   RE::AIProcess* process = a_speaker->GetActorRuntimeData().currentProcess;
+  RE::HighProcessData* high = process ? process->high : nullptr;
   auto* settings = RE::GameSettingCollection::GetSingleton();
   RE::Setting* timer =
     settings ? settings->GetSetting("fAIGreetingTimer") : nullptr;
-  if (!process || !timer) {
+  if (!high || !timer) {
     return;
   }
   const float seconds = timer->GetFloat();
-  reinterpret_cast<GreetingTimerFn>(g_greetingTimerStart)(process, seconds);
+  high->greetingTimer = seconds;
   const std::uint64_t n = ++g_greetingTimers;
   if (n <= 5 || n % 1000 == 0) {
     logger::info("[verb:the-player] a hello by {:x} of figure {:x} said no "
@@ -2217,7 +2218,6 @@ void InstallHelloHook()
     reinterpret_cast<const std::uint8_t*>(greetRet - 5), greetRet,
     REL::ID(BarkTarget::kHelloGreeting.callee).address());
   if (greetFound) {
-    g_greetingTimerStart = REL::ID(39413).address();
     g_helloGreet = trampoline.write_call<5>(
       greetRet - 5, reinterpret_cast<std::uintptr_t>(&HelloGreet));
   } else {

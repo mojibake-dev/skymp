@@ -2512,8 +2512,8 @@ std::uint32_t CauseSelfOf(const RE::BSScript::StackFrame* root,
   const std::optional<std::uint16_t> alias =
     object ? AliasIdOfHandle(object->GetHandle()) : std::nullopt;
   return ScopeArm::CauseSelf(alias.has_value(),
-                             alias ? FilledRefOf(subject, *alias) : 0,
-                             subject, 0x14);
+                             alias ? FilledRefOf(subject, *alias) : 0, subject,
+                             0x14);
 }
 
 // a scope as the lines name it: its acting player's, or a relay's that names

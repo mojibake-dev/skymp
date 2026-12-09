@@ -897,17 +897,23 @@ Napi::Value PuppetApi::SetFigurePerks(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), true);
 }
 
-// Another player's figure crouches with its player (ADR-094). The client
-// tells the figure's graph SneakStart and SneakStop, which the engine's own
-// sneaking test (id 24917) never reads: it reads the actor's ActorState1
-// sneaking bit (CommonLibSSE-NG include/RE/A/ActorState.h:109,
-// ActorState::IsSneaking :184; Actor::IsSneaking, src/RE/A/Actor.cpp:912),
-// and CalculateDetection (id 37774) asks it of its target. The bit is
-// written here on the game thread, where the actor is looked up (setPuppet's
-// note on a lookup from the JS thread); nothing else on this game writes a
-// figure's ActorState1 after its making, so the bit holds until the next
-// call. Logged when the bit changes; the client calls again at each graph
-// resend
+// Another player's figure crouches with its player (ADR-094). The engine's
+// own sneaking test (id 24917), which CalculateDetection (id 37774) asks of
+// its target, reads the actor's ActorState1 sneaking bit (CommonLibSSE-NG
+// include/RE/A/ActorState.h:109, ActorState::IsSneaking :184), never the
+// graph the client tells SneakStart and SneakStop. A figure runs the
+// engine's actor update (Actor::Update, id 37348, Actor.h:371), and for an
+// actor out of combat that update compares the bit with whether the actor
+// wants to sneak, which its ActorState2 forceSneak bit (ActorState.h:126)
+// says, among others; where they differ it performs the sneak action, whose
+// SneakStart or SneakStop sets or clears the sneaking bit and the graph's
+// iIsInSneak together. So a sneaking bit written by hand is undone at the
+// next update. The figure's crouch goes to forceSneak instead, the bit the
+// console's SetForceSneak writes, and the engine's own action turns it into
+// the sneaking bit. Written on the game thread, where the actor is looked
+// up (setPuppet's note on a lookup from the JS thread). Logged when
+// forceSneak changes, with the sneaking bit as it reads then; the client
+// calls again at each graph resend
 Napi::Value PuppetApi::SetFigureSneaking(const Napi::CallbackInfo& info)
 {
   const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
@@ -924,15 +930,16 @@ Napi::Value PuppetApi::SetFigureSneaking(const Napi::CallbackInfo& info)
                      actorFormId, sneaking);
         return;
       }
-      auto& state = actor->AsActorState()->actorState1;
-      if (static_cast<bool>(state.sneaking) == sneaking) {
+      auto* state = actor->AsActorState();
+      if (static_cast<bool>(state->actorState2.forceSneak) == sneaking) {
         return;
       }
-      state.sneaking = sneaking ? 1 : 0;
+      state->actorState2.forceSneak = sneaking ? 1 : 0;
       logger::info("[verb:the-player] figure {:x} sneaking {}: its "
-                   "ActorState1 bit, which the engine's sneaking test reads, "
-                   "follows its player's crouch",
-                   actorFormId, sneaking);
+                   "forceSneak, which the engine's actor update turns into "
+                   "the sneak action (its sneaking bit {} now)",
+                   actorFormId, sneaking,
+                   static_cast<bool>(state->actorState1.sneaking));
     });
   return Napi::Boolean::New(info.Env(), true);
 }

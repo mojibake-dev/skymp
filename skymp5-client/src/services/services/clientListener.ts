@@ -402,6 +402,12 @@ declare module "skyrimPlatform" {
     // hands the id back to the engine. An older platform has none, and its use
     // is guarded
     function setFigurePerks(actorFormId: number, perks: number[], fresh?: boolean): boolean;
+    // another player's figure crouches with its player (Definitions.txt,
+    // ADR-094): the figure's own ActorState1 sneaking bit, which the
+    // engine's sneaking test and so detection read, set or cleared on the
+    // game thread; false for an id below 0xff000000. An older platform has
+    // none, and its use is guarded
+    function setFigureSneaking(actorFormId: number, sneaking: boolean): boolean;
     // the relayed scope (Definitions.txt): a
     // relay's stage (0 to 65535), start (-1) or stop (-2) whose acting player
     // is this seat's own or unnamed, scoped at the relay with no swap; -5 a

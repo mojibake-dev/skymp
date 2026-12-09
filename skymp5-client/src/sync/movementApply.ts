@@ -1,4 +1,4 @@
-import { ObjectReference, Actor, Game, TESModPlatform, Debug, setPuppetLocomotion, printConsole, settings, getBodyClass, readBodies, once, setCollision } from "skyrimPlatform";
+import { ObjectReference, Actor, Game, TESModPlatform, Debug, setPuppetLocomotion, printConsole, settings, getBodyClass, readBodies, once, setCollision, setFigureSneaking } from "skyrimPlatform";
 import { CollisionHolds } from "./collisionHold";
 import { puppetGazeHeld } from "./puppetGaze";
 import { RespawnNeededError } from "../lib/errors";
@@ -135,7 +135,7 @@ export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: bo
 
   applySprinting(ac, m.runMode === "Sprinting");
   applyBlocking(ac, m);
-  applySneaking(ac, m.isSneaking);
+  applySneaking(ac, m.isSneaking, figure);
   applyWeapDrawn(ac, m.isWeapDrawn);
   applyHealthPercentage(ac, m.healthPercentage);
 
@@ -309,22 +309,54 @@ const applyBlocking = (ac: Actor, m: AnimationVariables) => {
 // 3D reloaded) is told again at most once a second: with magic readied it
 // never agrees, and resending every update sent a crouched figure SneakStart
 // every 100 to 130 ms.
+//
+// Another player's figure crouches with its player for this game's engine
+// too (ADR-094): the engine's own sneaking test, detection's among its
+// callers, reads the actor's ActorState1 sneaking bit (CommonLibSSE-NG
+// include/RE/A/ActorState.h:109, IsSneaking :184), never the graph, so a
+// figure told SneakStart alone counts as standing there. The figure takes
+// the bit through the platform's setFigureSneaking wherever its graph is
+// told, the resend included: a figure made anew under its old id has a
+// fresh graph and its bit off, and is told both again. Whether its graph
+// took the crouch is read from the graph alone, since its isSneaking() may
+// read that bit back (assumed: Papyrus IsSneaking's body unread). This
+// seat's clone and a puppet keep their engine's own bit.
 const sneakSent = new Map<number, { isSneaking: boolean; at: number }>();
 const sneakResendMs = 1000;
+let figureSneakingMissingSaid = false;
 
-const applySneaking = (ac: Actor, isSneaking: boolean) => {
+const applySneaking = (ac: Actor, isSneaking: boolean, figure: boolean) => {
   const id = ac.getFormID();
   const sent = sneakSent.get(id);
   const now = Date.now();
   if (sent && sent.isSneaking === isSneaking) {
     const currentIsSneaking =
-      ac.isSneaking() || ac.getAnimationVariableBool("IsSneaking");
+      (!figure && ac.isSneaking()) || ac.getAnimationVariableBool("IsSneaking");
     if (currentIsSneaking === isSneaking || now - sent.at < sneakResendMs) {
       return;
     }
   }
   Debug.sendAnimationEvent(ac, isSneaking ? "SneakStart" : "SneakStop");
   sneakSent.set(id, { isSneaking, at: now });
+  if (figure) {
+    giveFigureSneaking(id, isSneaking);
+  }
+};
+
+const giveFigureSneaking = (id: number, isSneaking: boolean): void => {
+  // the platform's export, absent on an older dist
+  if (typeof setFigureSneaking !== "function") {
+    if (!figureSneakingMissingSaid) {
+      figureSneakingMissingSaid = true;
+      logLab("verb:the-player", "this platform has no setFigureSneaking (an older dist): a figure crouches by its graph alone, and this game's detection counts it standing");
+    }
+    return;
+  }
+  try {
+    setFigureSneaking(id, isSneaking);
+  } catch (e) {
+    logLab("verb:the-player", `figure ${id.toString(16)}: setFigureSneaking threw: ${e}`);
+  }
 };
 
 // the draw state last asked of each actor and when: the latent native is

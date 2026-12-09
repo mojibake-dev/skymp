@@ -75,6 +75,14 @@ Napi::Value IsHosted(const Napi::CallbackInfo& info);
 // figure's process table was just rebuilt from its base, so every perk is
 // applied again. False for 0 and for the player's own id
 Napi::Value SetFigurePerks(const Napi::CallbackInfo& info);
+// ADR-094: setFigureSneaking(actorFormId, sneaking), another player's
+// figure's crouch, its player's: on the game thread the figure's own
+// ActorState1 sneaking bit (CommonLibSSE-NG include/RE/A/ActorState.h:109)
+// set or cleared, the bit the engine's sneaking test reads where the
+// graph's SneakStart and SneakStop never reach. False, nothing queued, for
+// an id below 0xff000000 (0, the player's own 0x14, a load-order form); a
+// form that is not an Actor is left alone on the game thread
+Napi::Value SetFigureSneaking(const Napi::CallbackInfo& info);
 // settleOwedTurns(formId, turns): the client's word that `turns` of the turns
 // owed to this game's graph on a world object it owns will not be played
 // there (ScriptNatives::SettleOwedTurns); the turns still owed. The JS thread
@@ -532,6 +540,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "setFigurePerks",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetFigurePerks)));
+  exports.Set("setFigureSneaking",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetFigureSneaking)));
   exports.Set(
     "settleOwedTurns",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SettleOwedTurns)));

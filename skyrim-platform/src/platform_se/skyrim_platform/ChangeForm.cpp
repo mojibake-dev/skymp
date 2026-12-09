@@ -225,8 +225,9 @@ using FinishPassFn = void (*)(RE::BGSSaveLoadGame*, std::uint8_t fromFullLoad);
 using AnimationFlushFn = void (*)();
 using SetNumericIdFn = void (*)(RE::BGSNumericIDIndex*, RE::FormID);
 
-// the animation manager's queued work: the two arrays 63997 dispatches and
-// clears (AnimationFileManagerSingleton.h's unk68 and unk88)
+// the animation manager's queued work: the ready entries 63997 dispatches
+// and clears (AnimationFileManagerSingleton.h's unk88, the array at +0x88
+// with its size at +0x98) and the array beside it (unk68)
 std::uint32_t AnimationQueued()
 {
   auto* manager = RE::AnimationFileManagerSingleton::GetSingleton();
@@ -1492,10 +1493,13 @@ std::string ApplyImpl(RE::TESObjectREFR* refr, std::string_view bodyHex,
   e.finishPass(p.game, 0);
   laid = true;
   // the animation-set requests LoadGame and FinishLoadGame queued for this
-  // actor dispatched now, while its process data stands, as the engine's own
-  // loads end with this flush (40438) on the main thread. Left queued, a far
-  // move before the next flush (a door, a jail's release) frees the process
-  // data first, and its own flush then spins on the freed process's lock
+  // actor dispatched now, while its process data stands: the finish pass
+  // runs this flush itself after its FinishLoadGame loop, but only as a full
+  // load's (its second argument set, 35567's two calls of 63974), and ours
+  // is the bare pass. Left queued, a far move before the frame's own
+  // dispatch (a door, a jail's release) frees the process data first, and
+  // the move's closing flush (40438) then spins on the freed process's lock
+  // (63997 takes each ready entry's lock before it dispatches any)
   const std::uint32_t queuedBefore = AnimationQueued();
   bool flushed = false;
   if (p.actor && refr->Get3D2() && p.onMainThread) {

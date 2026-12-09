@@ -16,6 +16,38 @@ namespace SayCut {
 constexpr int kCallbackIdle = -1;
 constexpr int kLipLineStarted = 3;
 
+// the voice timer at rest (Actor::voiceTimer, Actor.h:656): the engine's
+// own pair (PuppetHooks.cpp DriveVoice) leaves it at -1 when a line ends
+constexpr float kTimerStopped = -1.f;
+
+// a speaker's voice as a say finds it: whether both done bits are set
+// (Actor's kSoundFileDone and kVoiceFileDone, Actor.h:166-167), the sound
+// callback's state byte and the voice timer
+struct Voice
+{
+  bool doneBits;
+  int state;
+  float timer;
+};
+
+// the engine's busy test (37266, the static read): a say starts nothing
+// while the two done bits are not both set or the voice timer runs
+inline bool Busy(const Voice& voice)
+{
+  return !voice.doneBits || voice.timer > 0.f;
+}
+
+// a line cut in flight leaves its speaker's voice as the engine's END
+// leaves an ended one: the done bits set, the state byte idle and the timer
+// stopped, so the next say passes the busy test however long the cut line
+// had left on its timer
+inline void Cut(Voice& voice)
+{
+  voice.doneBits = true;
+  voice.state = kCallbackIdle;
+  voice.timer = kTimerStopped;
+}
+
 // repeat: the say is a relayed repeat of the item in progress (left to the
 // puppet's continuation, PuppetHooks.cpp DriveVoice); hasHigh: the speaker
 // has a high process; timerBefore: its voice timer before the say

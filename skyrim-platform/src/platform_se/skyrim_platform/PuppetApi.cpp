@@ -15,6 +15,7 @@
 #include "ScriptNatives.h"
 #include "ScriptShapes.h"
 #include "ScriptState.h"
+#include "ServerRefs.h"
 #include "TrapFamily.h"
 #include "game/Offsets.h"
 #include <RE/A/ActivateHandler.h>
@@ -774,6 +775,21 @@ Napi::Value PuppetApi::GetDetectionLevels(const Napi::CallbackInfo& info)
     }
   }
   return out;
+}
+
+// ADR-063: the runtime references this game holds for the server's forms
+// (ServerRefs.h), fed by skymp5-client's views at every change of a view's
+// local reference (serverRefs.ts); the JS thread alone, no game call. False
+// for an id below 0xff000000, which the gate's rule never reads
+Napi::Value PuppetApi::SetServerReference(const Napi::CallbackInfo& info)
+{
+  const auto localFormId = NapiHelper::ExtractUInt32(info[0], "localFormId");
+  const auto known = NapiHelper::ExtractBoolean(info[1], "known");
+  if (localFormId < 0xff000000) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  ServerRefs::Set(localFormId, known);
+  return Napi::Boolean::New(info.Env(), true);
 }
 
 // ADR-050: the hosted set the action hook

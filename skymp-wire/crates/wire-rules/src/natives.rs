@@ -859,6 +859,14 @@ pub fn relays_graph_event(cls: &str, func: &str) -> bool {
 /// `Relay::Never` (ADR-073).
 pub const MAX_RELAYED_ARGS: usize = 11;
 
+/// The most parameters a row may declare: a plugin's native takes
+/// twenty-one (a ride-control script's data setter), past the dump's
+/// longest, twelve. The platform's row holds this many parameter cells
+/// (wire-client-ffi's SKYMP_NATIVE_MAX_PARAMS), and natives_rules refuses a
+/// native that declares more, so no table is generated that the platform
+/// could not hold.
+pub const MAX_PARAMS: usize = 24;
+
 /// Argument indices for a relay of every argument, at most
 /// [`MAX_RELAYED_ARGS`].
 const EVERY_ARG: [u8; MAX_RELAYED_ARGS] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -3560,13 +3568,14 @@ mod tests {
         assert_eq!(code(&s.judge(start, &[], &hosted(PILLAR), 0)), Some(Code::Row));
     }
 
-    // step 4's S5: every native of FunctionsDump.txt has a row, the derived
-    // ones staged after the live, each found in O(1) by its pair without case
-    // and refused by its row until its batch unstages
+    // step 4's S5: every native of FunctionsDump.txt has a row, and every one
+    // PexNatives.txt adds after it, the derived ones staged after the live,
+    // each found in O(1) by its pair without case and refused by its row until
+    // its batch unstages
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
-        assert_eq!(TABLE.len(), 1411);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1341);
+        assert_eq!(TABLE.len(), 1686);
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1616);
         assert_eq!(TABLE.iter().position(|r| r.staged), Some(70));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());

@@ -24,6 +24,7 @@
 #include "SkyrimPlatform.h"
 #include "StringHolder.h"
 #include "TrapFamily.h"
+#include "TriggerTouch.h"
 
 #include <RE/A/AIProcess.h>
 #include <RE/A/ActiveEffect.h>
@@ -337,6 +338,32 @@ uint64_t NowMs();
 namespace {
 // the rule's switch (Frida::SetTriggerPresserRule), off by default
 std::atomic<bool> g_triggerPresserRule{ false };
+
+// ADR-063's toucher over the presser rule's triggers (TriggerTouch.h): its
+// switch (Frida::SetTriggerToucher), off by default, and the table, under its
+// own lock (the gate's events and the client's words come on any thread)
+std::atomic<bool> g_triggerToucher{ false };
+std::mutex g_triggerTouchLock;
+TriggerTouch::Table g_triggerTouch;
+
+// the gate's word to the client on a toucher trigger, on the next tick
+// (triggerEntry): an owned presser's entry (as the presser rule tells it), a
+// claim to send (PropClaim touch 4) or the trigger emptied (touch 5)
+void TellToucher(uint32_t refrId, uint32_t presserId, bool enter, bool claim,
+                 bool emptied)
+{
+  SkyrimPlatform::GetSingleton()->AddTickTask(
+    [refrId, presserId, enter, claim, emptied](Napi::Env env) {
+      auto obj = Napi::Object::New(env);
+      AddObjProperty(&obj, "refrId", refrId);
+      AddObjProperty(&obj, "presserId", presserId);
+      AddObjProperty(&obj, "enter", enter);
+      AddObjProperty(&obj, "family", true);
+      AddObjProperty(&obj, "claim", claim);
+      AddObjProperty(&obj, "emptied", emptied);
+      EventsApi::SendEvent("triggerEntry", { obj });
+    });
+}
 
 // the actionRef member's place in the engine's trigger argument (above)
 constexpr std::ptrdiff_t kTriggerArgumentActionRef = 0x08;
@@ -783,6 +810,55 @@ RE::TESObjectREFR* ReferenceOf(uint32_t formId)
 bool Frida::TriggerPresserRuleOn()
 {
   return g_triggerPresserRule.load(std::memory_order_relaxed);
+}
+
+void Frida::SetTriggerToucher(bool on)
+{
+  g_triggerToucher.store(on, std::memory_order_relaxed);
+  logger::info("[verb:traps] setTriggerToucher({}): {}", on,
+               on ? "a presser rule trigger is the game's whose player's "
+                    "body entered it first, until its last body leaves "
+                    "(ADR-063's toucher)"
+                  : "a presser rule trigger runs on each presser's own game");
+}
+
+std::string Frida::TriggerWord(RE::TESObjectREFR* trigger, int word)
+{
+  nlohmann::json j;
+  j["formId"] = trigger ? trigger->formID : 0;
+  if (!trigger || word < 0 || word > 2) {
+    j["applied"] = false;
+    j["reason"] = !trigger ? "no reference" : "a word other than 0, 1 or 2";
+    return j.dump();
+  }
+  TriggerTouch::WordResult res;
+  {
+    std::lock_guard<std::mutex> lock(g_triggerTouchLock);
+    res = g_triggerTouch.OnWord(trigger->formID,
+                                static_cast<TriggerTouch::Word>(word));
+  }
+  // the grant's held enters, replayed through SendTriggerEvent's body under
+  // the platform's mark (the gate's platform pass runs them, counted by the
+  // table already); an own presser's replay opens the firing window and is
+  // told as the presser rule tells an owned entry
+  uint32_t replayed = 0;
+  for (const uint32_t presserId : res.replay) {
+    auto* presser = RE::TESForm::LookupByID<RE::TESObjectREFR>(presserId);
+    if (!presser) {
+      continue;
+    }
+    ScriptState::SendTrigger(trigger, "OnTriggerEnter", presser);
+    ++replayed;
+    if (OwnerOf(presser) == CauseOwner::kThisSeat) {
+      TrapFamily::Firing::Note(trigger->formID, NowMs());
+      TellToucher(trigger->formID, presserId, true, false, false);
+    }
+  }
+  j["applied"] = true;
+  j["replayed"] = replayed;
+  j["emptied"] = res.emptied;
+  j["reclaim"] = res.reclaim;
+  return j.dump();
 }
 
 void Frida::SetTriggerPresserRule(bool on)
@@ -1859,7 +1935,52 @@ void OnSendEventEnter(GumInvocationContext* ic)
       RE::TESObjectREFR* presser =
         ReadPresser(gum_invocation_context_get_nth_argument(ic, 3), how);
       const CauseOwner owner = presser ? OwnerOf(presser) : CauseOwner::kOther;
-      if (!presser) {
+      // ADR-063's toucher (TriggerTouch.h): a trap family trigger is the
+      // game's whose player's body entered it first, until its last body
+      // leaves; an exempt class keeps the family rule
+      const bool toucher = presser &&
+        g_triggerToucher.load(std::memory_order_relaxed) && isFamily() &&
+        TrapFamily::IsTrigger(handle) && !TrapFamily::Exempt::Is(handle);
+      if (toucher) {
+        const bool own = owner == CauseOwner::kThisSeat;
+        bool emptied = false;
+        TriggerTouch::Verdict verdict;
+        {
+          std::lock_guard<std::mutex> lock(g_triggerTouchLock);
+          verdict = g_triggerTouch.OnEvent(selfId, presser->formID, entry == 1,
+                                           own, emptied);
+        }
+        if (verdict != TriggerTouch::Verdict::kPass) {
+          // held for the claim's word, or another game's: never run here
+          if (verdict == TriggerTouch::Verdict::kHoldAndClaim) {
+            TellToucher(selfId, presser->formID, true, true, false);
+          }
+          if (TriggerLineDue(TriggerLine::kIgnored, selfId)) {
+            logger::info("[verb:traps] {} to {:x} by {:x}: {}", eventNameStr,
+                         selfId, presser->formID,
+                         verdict == TriggerTouch::Verdict::kHoldAndClaim
+                           ? "held, its claim sent (the toucher rule)"
+                           : verdict == TriggerTouch::Verdict::kHold
+                           ? "held with a claim in flight or waiting (the "
+                             "toucher rule)"
+                           : "not this game's trigger, ignored (the toucher "
+                             "rule)");
+          }
+          static const auto fsEmptyToucher = new FixedString("");
+          gum_invocation_context_replace_nth_argument(ic, 2, fsEmptyToucher);
+          return;
+        }
+        // this game's trigger: every body's event runs here, counted; an own
+        // presser's opens the firing window and is told, and the last leave
+        // asks the release
+        if (own) {
+          TrapFamily::Firing::Note(selfId, NowMs());
+          TellToucher(selfId, presser->formID, entry == 1, false, false);
+        }
+        if (emptied) {
+          TellToucher(selfId, presser->formID, false, false, true);
+        }
+      } else if (!presser) {
         static std::atomic<uint64_t> s_presserUnread{ 0 };
         static std::atomic<uint64_t> s_presserUnreadLineMs{ 0 };
         const auto n = ++s_presserUnread;

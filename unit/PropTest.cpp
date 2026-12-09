@@ -307,6 +307,8 @@ void Leave(PartOne& p)
 // both
 constexpr uint32_t kEmbershard = 0xb6be6;
 constexpr uint32_t kRock = 0xb6d45;
+// Embershard Mine's tripwire, a trigger the presser rule covers
+constexpr uint32_t kWire = 0xb6d3f;
 constexpr uint32_t kSiblingRock = 0xb6d48;
 const NiPoint3 kByTheRocks{ 2860.f, 3520.f, 8840.f };
 
@@ -2774,4 +2776,77 @@ TEST_CASE("A player's shout throws another player's body: the shouter's "
   DoDisconnect(p, 1);
   p.DestroyActor(kC1);
   p.DestroyActor(kC2);
+}
+
+TEST_CASE("A trigger its player entered is that player's until its game "
+          "counts it empty: another player's entry meanwhile is refused "
+          "E_PROP_HELD and answered, a non-holder's emptied word changes "
+          "nothing, the holder's release returns it to the host with the "
+          "word, and a held trigger takes no sample",
+          "[Prop][Traps][espm]")
+{
+  auto& p = GetPartOne();
+  Player(p, 0, kC1, kByTheRocks, kEmbershard);
+  Player(p, 1, kC2, kByTheRocks + NiPoint3{ 20.f, 0.f, 0.f }, kEmbershard);
+  CellLoaded(p, 0, kEmbershard);
+  REQUIRE(p.GetCellHost(kEmbershard).player == kC1);
+  auto& wire = p.worldState.GetFormAt<MpObjectReference>(kWire);
+  REQUIRE(wire.GetBaseType() == "ACTI");
+  REQUIRE(wire.GetActorListeners().size() >= 2);
+  const NiPoint3 strung = wire.GetPos();
+  p.Messages().clear();
+
+  // c2 walks in: granted, and both seats hear the word
+  Claim(p, 1, kWire, 4);
+  REQUIRE(p.PropOwnerOf(wire) == kC2);
+  const auto epoch = p.PropEpochOf(wire);
+  REQUIRE(epoch >= 1);
+  REQUIRE(SentTo<PropOwnerMessage>(p, 0).size() == 1);
+  REQUIRE(SentTo<PropOwnerMessage>(p, 1).size() == 1);
+
+  // c1 walks in beside it: refused whatever the clock, and answered
+  p.Messages().clear();
+  {
+    LogCapture log;
+    Claim(p, 0, kWire, 4);
+    REQUIRE(log.Count("[verb:prop-physics] E_PROP_HELD: ff000d01 claims prop "
+                      "b6d3f by touch 4; another player holds it (its grab, "
+                      "or a trigger its body stands in)") == 1);
+  }
+  REQUIRE(p.PropOwnerOf(wire) == kC2);
+  const auto answered = SentTo<PropOwnerMessage>(p, 0);
+  REQUIRE(answered.size() == 1);
+  REQUIRE(answered[0].player == kC2);
+
+  // c1's word that it emptied is no holder's: nothing changes
+  Claim(p, 0, kWire, 5);
+  REQUIRE(p.PropOwnerOf(wire) == kC2);
+  REQUIRE(p.PropEpochOf(wire) == epoch);
+
+  // c2's game counts its last body out: the host's again, both seats told
+  // with player 0
+  p.Messages().clear();
+  {
+    LogCapture log;
+    Claim(p, 1, kWire, 5);
+    REQUIRE(log.Count("[verb:prop-physics] ff000d02 releases trigger b6d3f: "
+                      "emptied on its game, the host's again at epoch " +
+                      std::to_string(epoch + 1)) == 1);
+  }
+  REQUIRE(p.PropEpochOf(wire) == epoch + 1);
+  REQUIRE(p.PropOwnerOf(wire) == kC1);
+  const auto toC1 = SentTo<PropOwnerMessage>(p, 0);
+  REQUIRE(toC1.size() == 1);
+  REQUIRE(toC1[0].player == 0);
+  REQUIRE(toC1[0].epoch == epoch + 1);
+
+  // the next entry claims it again, and the holder's own sample of a held
+  // trigger moves nothing
+  Claim(p, 0, kWire, 4);
+  REQUIRE(p.PropOwnerOf(wire) == kC1);
+  REQUIRE(p.PropEpochOf(wire) == epoch + 2);
+  Sample(p, 0, kWire, strung + NiPoint3{ 0.f, 0.f, -50.f }, false);
+  REQUIRE(wire.GetPos() == strung);
+  Claim(p, 0, kWire, 5);
+  REQUIRE(p.PropEpochOf(wire) == epoch + 3);
 }

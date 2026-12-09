@@ -483,40 +483,6 @@ export class FormView {
             model.movement?.rot[1] || 0,
             model.movement?.rot[2] || 0
           );
-        } else {
-          const race = Actor.from(refr)?.getRace()?.getFormID();
-          const draugrRace = 0xd53;
-          const falmerRace = 0x131f4;
-          const chaurusRace = 0x131eb;
-          const frostbiteSpiderRaceGiant = 0x4e507;
-          const frostbiteSpiderRaceLarge = 0x53477;
-          const dwarvenCenturionRace = 0x131f1;
-          const dwarvenSphereRace = 0x131f2;
-          const dwarvenSpiderRace = 0x131f3;
-          const sprigganRace = 0x2013b77;
-          const sprigganRace2 = 0xf3903;
-          const sprigganRace3 = 0x13204;
-          const sprigganRace4 = 0x401b644;
-          const sprigganRace5 = 0x9aa44;
-          const wolfRace = 0x1320a;
-
-          // potential masterambushscript
-          if (race === draugrRace
-            || race === falmerRace
-            || race === chaurusRace
-            || race === frostbiteSpiderRaceGiant
-            || race === frostbiteSpiderRaceLarge
-            || race === dwarvenCenturionRace
-            || race === dwarvenSphereRace
-            || race === dwarvenSpiderRace
-            || race === sprigganRace
-            || race === sprigganRace2
-            || race === sprigganRace3
-            || race === sprigganRace4
-            || race === sprigganRace5
-            || race === wolfRace) {
-            Actor.from(refr)?.setActorValue("Aggression", 2);
-          }
         }
 
         if (refr !== null) {

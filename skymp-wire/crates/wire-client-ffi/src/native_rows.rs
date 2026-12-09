@@ -23,17 +23,22 @@ use crate::{guard, log};
 /// plugin whose table holds another count binds no row there. The compiler
 /// checks it against the table; after natives-gen changes the count, set it
 /// here and run `just wire-header`.
-pub const SKYMP_NATIVE_ROWS: usize = 1411;
+pub const SKYMP_NATIVE_ROWS: usize = 1686;
 const _: () = assert!(
     SKYMP_NATIVE_ROWS == TABLE.len(),
     "SKYMP_NATIVE_ROWS is wire-rules' TABLE.len()"
 );
 
-/// A row's parameters: at most twelve, the dump's longest list (the
-/// platform's own TESModPlatform.Add and AddItemEx). A game native takes at
-/// most eleven (CommonLibSSE-NG src/RE/N/NativeFunctionBase.cpp:15, "native
-/// supports max 11"), which the platform reads of a frame.
-pub const SKYMP_NATIVE_MAX_PARAMS: usize = 12;
+/// A row's parameters: at most twenty-four, wire-rules' MAX_PARAMS (a
+/// plugin's native declares twenty-one; the dump's longest list is twelve,
+/// the platform's own TESModPlatform.Add and AddItemEx). A game native takes
+/// at most eleven (CommonLibSSE-NG src/RE/N/NativeFunctionBase.cpp:15,
+/// "native supports max 11"), which the platform reads of a frame.
+pub const SKYMP_NATIVE_MAX_PARAMS: usize = 24;
+const _: () = assert!(
+    SKYMP_NATIVE_MAX_PARAMS == wire_rules::natives::MAX_PARAMS,
+    "SKYMP_NATIVE_MAX_PARAMS is wire-rules' MAX_PARAMS"
+);
 
 /// Kind: the call itself is the message, relayed.
 pub const SKYMP_NATIVE_KIND_ACTION: u8 = 0;
@@ -361,7 +366,8 @@ unsafe impl Sync for Rows {}
 static ROWS: OnceLock<Option<Rows>> = OnceLock::new();
 
 /// The table's rows; none when a name holds a NUL or a row has more than
-/// [`SKYMP_NATIVE_MAX_PARAMS`] parameters, which natives-gen never writes.
+/// [`SKYMP_NATIVE_MAX_PARAMS`] parameters, which natives-gen refuses to write
+/// (natives_rules' TooManyParams).
 fn build() -> Option<Rows> {
     let mut strings = Vec::new();
     let mut text = |s: String| -> Option<*const c_char> {

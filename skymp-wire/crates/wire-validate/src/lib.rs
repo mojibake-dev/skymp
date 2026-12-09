@@ -1434,11 +1434,12 @@ fn check_actor_claim(m: &skymp::ActorClaim) -> Result<(), Reject> {
 /// A seat's prop claim (v2, ADR-071
 /// decision 6): one to sixteen references (the cap at decode), none 0, each
 /// once, and a touch the contract names (0 contact, 1 grab, 2 drop, 3
-/// impulse). Whether the claimant was sent each prop and whether another
+/// impulse, 4 a trigger entered, 5 that trigger emptied; 4 and 5 name one
+/// reference, the trigger). Whether the claimant was sent each prop and whether another
 /// seat holds or streams it is the server's rule (wire-rules props, A2 and
 /// A3), one reference at a time.
 fn check_prop_claim(m: &skymp::PropClaim) -> Result<(), Reject> {
-    if m.refrs.is_empty() || m.touch > 3 {
+    if m.refrs.is_empty() || m.touch > 5 || (m.touch >= 4 && m.refrs.len() != 1) {
         return Err(Reject::Range);
     }
     for (n, refr) in m.refrs.iter().enumerate() {
@@ -4505,7 +4506,11 @@ mod tests {
         assert_eq!(validate_server(&claim(0x54a44, 0)), Ok(()));
         assert_eq!(validate_server(&claim(0xff00_0004, 3)), Ok(()));
         assert_eq!(validate_server(&claim(0, 0)), Err(Reject::Range));
-        assert_eq!(validate_server(&claim(0x54a44, 4)), Err(Reject::Range));
+        // a trigger its player entered (4) and that trigger emptied (5):
+        // Dustman's Cairn's dart plate
+        assert_eq!(validate_server(&claim(0x2a2b6, 4)), Ok(()));
+        assert_eq!(validate_server(&claim(0x2a2b6, 5)), Ok(()));
+        assert_eq!(validate_server(&claim(0x54a44, 6)), Err(Reject::Range));
         let mut guard = ClientGuard::default();
         for _ in 0..8 {
             assert_eq!(validate(&claim(0x54a44, 0), &mut guard, 1_000), Ok(()));
@@ -4528,6 +4533,9 @@ mod tests {
         assert_eq!(validate_server(&claim(&[], 3)), Err(Reject::Range));
         assert_eq!(validate_server(&claim(&[0x1c0c6, 0], 3)), Err(Reject::Range));
         assert_eq!(validate_server(&claim(&[0x1c0c6, 0x1c0c7, 0x1c0c6], 3)), Err(Reject::Range));
+        // a trigger touch names the one trigger its body entered or left
+        assert_eq!(validate_server(&claim(&[0x2a2b6, 0x2a2b7], 4)), Err(Reject::Range));
+        assert_eq!(validate_server(&claim(&[0x2a2b6, 0x2a2b7], 5)), Err(Reject::Range));
         // the claim budget charges a message, whatever it names: eight of
         // sixteen at once, then two a second
         let mut guard = ClientGuard::default();

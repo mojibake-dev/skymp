@@ -468,6 +468,10 @@ export interface TriggerEntryEvent {
   presserId: number;
   enter: boolean;
   family: boolean;
+  // ADR-063's toucher (setTriggerToucher(true)): this game's player entered a family trigger it does not hold, its enter held for the claim to send (PropClaim touch 4)
+  claim?: boolean;
+  // ADR-063's toucher: the last body left a family trigger this game holds, the release to send (PropClaim touch 5)
+  emptied?: boolean;
 }
 // an OnAnimationEvent the Papyrus event gate blanked on a world object whose cell this game does not host, raised by this game's own player's graph for a registration that object's script made on the player: the object and the event's name. The game that runs the object's script hears it through the server. No game call in its handler
 export interface HeardAnimationEvent {
@@ -2017,6 +2021,8 @@ export declare function getShapeTable(): { shape: string; properties: string[]; 
 export declare function getActivateParents(formId: number): { parentOnly: boolean; parents: number[] } | null;
 // ADR-068 (the presser rule): the Papyrus event gate's rule over a world object's OnTriggerEnter and OnTriggerLeave on or off, off by default (every seat's engine then counts every presser); on, an entry whose presser this seat does not own is blanked, and an owned one on a trap family trigger, or on a scripted trigger in a cell this seat does not host, raises triggerEntry; the client setting triggerPresser's mirror; stored with no game call; true when stored
 export declare function setTriggerPresserRule(on: boolean): boolean;
+// ADR-063's toucher over the presser rule's triggers: on, a trap family trigger is the game's whose player's body entered it first, until its last body leaves; this game's entry on a trigger it does not hold is blanked and held for its claim (triggerEntry with claim), the server's word (TESModPlatform.TriggerWord) replays it at the grant, every body's entry and leave runs on the holder's game, and its last leave raises triggerEntry with emptied. Off by default; skymp5-client's setting triggerToucher (default true) turns it on. No game call
+export declare function setTriggerToucher(on: boolean): boolean;
 // the animation hook's rule over a furniture's own graph event on or off, off by default (every graph event goes to the sendAnimationEvent handlers); on, an event the engine sends to a plain reference whose base is a FURN never reaches the handlers and raises furnitureAnimation; the client setting furnitureAnimation's mirror; stored with no game call; true when stored
 export declare function setFurnitureAnimation(on: boolean): boolean;
 // ADR-068 (the trigger's own calls from its firing seat): the look's switch, off by default, acting only with setTriggerPresserRule(true): on, a trap family trigger's own call on itself within 10 s of an entry this seat's presser made is batched in scriptCalls as kind "look" and still runs here; the client setting triggerLook's mirror; stored with no game call; true when stored

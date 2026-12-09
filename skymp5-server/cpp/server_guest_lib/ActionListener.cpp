@@ -5044,6 +5044,18 @@ void ActionListener::OnPropClaim(const RawMessageData& rawMsgData,
                     "neither an item, a world body nor an NPC's or a "
                     "player's body");
     }
+    // a trigger the presser rule covers, its player's entry (touch 4) and
+    // its game's word that it emptied (touch 5): a world object, ADR-063's
+    // toucher, never an item or a body
+    constexpr uint32_t kTouchTrigger = 4;
+    constexpr uint32_t kTouchTriggerEmpty = 5;
+    const bool triggerTouch =
+      msg.touch == kTouchTrigger || msg.touch == kTouchTriggerEmpty;
+    if (triggerTouch && kind != PropKind::WorldBody) {
+      return refuse("E_PROP_KIND",
+                    "a trigger touch names a world object, never an item or "
+                    "a body");
+    }
     const auto* propActor = prop->AsActor();
     const bool self = prop == myActor;
     // A player's body is its own game's, except in another player's grip or
@@ -5067,7 +5079,7 @@ void ActionListener::OnPropClaim(const RawMessageData& rawMsgData,
       return refuse("E_PROP_KIND",
                     "a player's body, which its own game simulates (ADR-063)");
     }
-    if (msg.touch > 3) {
+    if (msg.touch > kTouchTriggerEmpty) {
       return refuse("E_PROP_RANGE", "a touch the contract does not name");
     }
     // a game the server never sent the prop, or told it is gone, has no copy
@@ -5106,7 +5118,10 @@ void ActionListener::OnPropClaim(const RawMessageData& rawMsgData,
         break;
       }
       case PartOne::PropClaimVerdict::Held:
-        refuse("E_PROP_HELD", "another player holds it grabbed");
+        refuse("E_PROP_HELD",
+               triggerTouch ? "another player holds it (its grab, or a "
+                              "trigger its body stands in)"
+                            : "another player holds it grabbed");
         // the claimant hears who (A5: a refused claim is an owner conflict,
         // answered; the loser of a double grab lets go)
         partOne.AnswerPropWord(rawMsgData.userId, *prop);
@@ -5140,6 +5155,18 @@ void ActionListener::OnPropClaim(const RawMessageData& rawMsgData,
                "reached it since");
         partOne.AnswerPropWord(rawMsgData.userId, *prop);
         break;
+      case PartOne::PropClaimVerdict::Released: {
+        // the holder's game counted the last body out of its trigger: the
+        // host's again, every listener told with player 0 (A4's word)
+        const auto epoch = partOne.PropEpochOf(*prop);
+        const size_t told =
+          partOne.SendPropOwnerWord(prop->GetFormId(), 0, epoch);
+        spdlog::info("[verb:prop-physics] {:x} releases trigger {:x}: "
+                     "emptied on its game, the host's again at epoch {}; {} "
+                     "listener(s) told",
+                     myActor->GetFormId(), prop->GetFormId(), epoch, told);
+        break;
+      }
     }
   };
   for (const uint32_t refr : msg.refrs) {

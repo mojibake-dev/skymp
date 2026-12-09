@@ -1460,10 +1460,9 @@ std::vector<FactionCall> FactionCalls(PartOne& p)
     if (m.userId == 0 && m.j.is_object() && m.j.contains("t") &&
         m.j["t"] == MsgType::SpSnippet && m.j["class"] == "Faction") {
       const auto& args = m.j["arguments"];
-      calls.push_back(FactionCall{ m.j["function"].get<std::string>(),
-                                   m.j["selfId"].get<uint32_t>(),
-                                   args.size() == 1 ? args[0]
-                                                    : nlohmann::json() });
+      calls.push_back(FactionCall{
+        m.j["function"].get<std::string>(), m.j["selfId"].get<uint32_t>(),
+        args.size() == 1 ? args[0] : nlohmann::json() });
     }
   }
   return calls;

@@ -403,8 +403,28 @@ use bounded::{String, Vec};
 /// launch's origin is in, so the server measures that origin only against a
 /// recorded place in the same frame (ADR-079). An 88 peer would misread every
 /// PlayerBowShot.
+/// 90: Activate's optional `merchant`, a barter's hold of its merchant's
+/// container; ScriptCall's `landed` also on an ObjectReference.Reset of a
+/// container the sender holds, its contents after the engine's reset; and
+/// CreateActorProps' optional `vendor_reset_day`, a merchant's container's
+/// recorded restock day (ADR-063). An 89 peer would misread every Activate.
+/// Within 90 (none of it shipped before): Activate's optional `contents`, the
+/// opener's engine's contents of a container on its first activation, which
+/// the server records when it holds no record of the container, since it
+/// never rolls a container's contents (ADR-063); Activate's byte cap grows
+/// from 64 to 3 KiB for them.
+/// 91: QuestStage's optional `cell`, the place of a seat's world-caused stage
+/// report, the cell its root ran in, so the server relays a stage that names
+/// no acting player with no acting player to the games that have that cell
+/// loaded when the reporter hosts it (ADR-063). A 90 peer would misread every
+/// QuestStage.
+/// 92: ActorSpeech's optional `speaker`, the reference that speaks a line when
+/// it is no actor (a marker a scene's alias forces), with `idx` u32::MAX, so
+/// the host of the reference's cell relays the line its engine voiced to
+/// every other game that has the cell loaded (ADR-063). A 91 peer would
+/// misread every ActorSpeech.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 89;
+pub const SCHEMA_VERSION: u16 = 92;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1073,7 +1093,11 @@ const TABLE: [Row; 99] = [
     row("UpdateAnimation", 3, 256, Both),
     row("UpdateAppearance", 4, 64 * KIB, Both),
     row("UpdateEquipment", 5, 256 * KIB, Both),
-    row("Activate", 6, 64, C2S),
+    // two ten-byte varints, the flag, an entry, a merchant, and since
+    // SCHEMA_VERSION 90 a container's contents at SCRIPT_CALL_LANDED's 255
+    // entries of ten bytes (2,588 bytes at the longest, pinned by
+    // an_entry_rides_inside_its_messages_byte_caps)
+    row("Activate", 6, 3 * KIB, C2S),
     row("UpdateProperty", 7, 65 * KIB, S2C),
     // the stack's id, count and target, its extras with the name at its
     // cap, and since SCHEMA_VERSION 61 three created forms at their caps
@@ -1745,6 +1769,8 @@ mod tests {
             // the cap
             cause: Some(u8::MAX),
             root: Some(core::iter::repeat_n('_', cap::QUEST_ROOT).collect::<alloc::string::String>().as_str().try_into().unwrap_or_default()),
+            // SCHEMA_VERSION 91: a world-caused stage's place
+            cell: Some(u32::MAX),
             ..Default::default()
         });
         if let Message::QuestStage(q) = &stage {
@@ -1931,7 +1957,7 @@ mod tests {
                 effects: (0..cap::MAGIC_EFFECTS).map(|_| u32::MAX).collect::<alloc::vec::Vec<_>>().try_into().ok(),
                 ..Default::default()
             }),
-            Message::ActorSpeech(skymp::ActorSpeech { idx: u32::MAX, topic: u32::MAX, info: u32::MAX, ..Default::default() }),
+            Message::ActorSpeech(skymp::ActorSpeech { idx: u32::MAX, topic: u32::MAX, info: u32::MAX, speaker: Some(u32::MAX), ..Default::default() }),
             // a prop's sample, claim and owner word at their longest: every id
             // a five-byte varint, every float carried (ADR-058)
             Message::PropTransform(prop_sample_at_its_longest()),
@@ -2067,7 +2093,7 @@ mod tests {
             Message::ScriptVariables(script_variables_at_their_caps()),
             // the fullest own head parts report
             Message::OwnHeadParts(own_head_parts_at_their_caps()),
-            Message::QuestStage(skymp::QuestStage { quest: u32::MAX, stage: u16::MAX, word: Some(u8::MAX), acting: Some(u32::MAX), served: Some(true), word_stages: Some(core::iter::repeat_n(u16::MAX, cap::WORD_STAGES).collect::<alloc::vec::Vec<u16>>().try_into().unwrap_or_default()), cause: Some(u8::MAX), root: Some("QF_dunEmbershardQST_000B6FEF.Fragment_16".try_into().unwrap_or_default()), ..Default::default() }),
+            Message::QuestStage(skymp::QuestStage { quest: u32::MAX, stage: u16::MAX, word: Some(u8::MAX), acting: Some(u32::MAX), served: Some(true), word_stages: Some(core::iter::repeat_n(u16::MAX, cap::WORD_STAGES).collect::<alloc::vec::Vec<u16>>().try_into().unwrap_or_default()), cause: Some(u8::MAX), root: Some("QF_dunEmbershardQST_000B6FEF.Fragment_16".try_into().unwrap_or_default()), cell: Some(u32::MAX), ..Default::default() }),
             // and its relay, the sequence carried (ADR-068)
             Message::SpSnippet(skymp::SpSnippet {
                 class: "ObjectReference".try_into().unwrap_or_default(),
@@ -2502,8 +2528,10 @@ mod tests {
         // and since SCHEMA_VERSION 60 the absent inventory's presence
         // byte, and since SCHEMA_VERSION 69 the absent script event's five
         // presence bytes, and since SCHEMA_VERSION 79 its absent name's; the
-        // report's two ten-byte varints, the flag and the same two. The
-        // relay's cap is SetInventory's, for the presser's inventory
+        // report's two ten-byte varints, the flag and the same two, and
+        // since SCHEMA_VERSION 90 the absent merchant's and the absent
+        // contents' presence bytes. The relay's cap is SetInventory's, for
+        // the presser's inventory
         let relay = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, entry: Some(skymp::ENTRY_LEAVE), ..Default::default() });
         assert_eq!(postcard::to_allocvec(&relay).map(|b| b.len()), Ok(20));
         assert_eq!(Message::max_len(relay.wire_id()), Some(2 * MIB));
@@ -2511,8 +2539,34 @@ mod tests {
             data: skymp::ActivateData { caster: u64::MAX, target: u64::MAX, entry: Some(skymp::ENTRY_ENTER), ..Default::default() },
             ..Default::default()
         });
-        assert_eq!(postcard::to_allocvec(&report).map(|b| b.len()), Ok(24));
-        assert_eq!(Message::max_len(report.wire_id()), Some(64));
+        assert_eq!(postcard::to_allocvec(&report).map(|b| b.len()), Ok(26));
+        assert_eq!(Message::max_len(report.wire_id()), Some(3 * KIB));
+        // a barter's hold at its widest: the merchant's ten-byte varint and
+        // its presence byte in place of the entry's, and the absent
+        // contents' presence byte
+        let hold = Message::Activate(skymp::Activate {
+            data: skymp::ActivateData { caster: u64::MAX, target: u64::MAX, merchant: Some(u64::MAX), ..Default::default() },
+            ..Default::default()
+        });
+        assert_eq!(postcard::to_allocvec(&hold).map(|b| b.len()), Ok(35));
+        // since SCHEMA_VERSION 90 a container's contents at their cap: a
+        // presence byte, a two-byte length and 255 entries of a five-byte
+        // item and a five-byte count, beside every other field at its widest
+        let full = Message::Activate(skymp::Activate {
+            data: skymp::ActivateData {
+                caster: u64::MAX,
+                target: u64::MAX,
+                is_second_activation: true,
+                entry: Some(u8::MAX),
+                merchant: Some(u64::MAX),
+                contents: (0..cap::SCRIPT_CALL_LANDED).map(|_| ItemDelta { item: FormId(u32::MAX), count: i32::MIN }).collect::<alloc::vec::Vec<_>>().try_into().ok(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert!(matches!(&full, Message::Activate(a) if a.data.contents.as_ref().map(|c| c.len()) == Some(cap::SCRIPT_CALL_LANDED)));
+        assert_eq!(postcard::to_allocvec(&full).map(|b| b.len()), Ok(2588));
+        assert!(2588 <= Message::max_len(full.wire_id()).unwrap_or(0));
         // an absent entry, an absent inventory and an absent script event
         // with its absent name cost their presence bytes alone
         let plain = Message::RelayedActivation(skymp::RelayedActivation { target: u32::MAX, caster: u32::MAX, ..Default::default() });

@@ -172,6 +172,27 @@ public:
   // a saved record a later load attaches. A reference it holds nothing of has
   // nothing a reset returns (ADR-095 decision 1), and is never loaded for one
   bool HoldsRecord(uint32_t formId) const;
+  // ADR-063 (a container's opener owns it): a merchant container's restock
+  // day as the server records it (MpChangeFormREFR's vendorResetDay), read
+  // without loading the reference: the loaded reference's, else the saved
+  // record a later load applies (a game-file reference's after a restart,
+  // before anything loads it); none for a form the server holds no record
+  // of, no reference or a container never restocked
+  std::optional<uint32_t> RecordedVendorResetDay(uint32_t formId) const;
+  // ADR-063 (a container's opener owns it): a merchant's container, the
+  // reference a vendor faction's VENC names (FACT, a form id of its own
+  // file, resolved here), 0 for a faction that names none or no FACT; read
+  // once per faction
+  uint32_t MerchantContainerOf(uint32_t faction);
+  // whether a vendor faction of the load order names `container` its
+  // merchant container (every FACT's VENC, read once)
+  bool IsMerchantContainer(uint32_t container);
+  // the merchants each container travels with: noted as a merchant actor
+  // meets a game (MpObjectReference::Subscribe), so the container's own
+  // grid pass finds the games that see one of its merchants
+  void NoteMerchantContainers(uint32_t merchant,
+                              const std::vector<uint32_t>& containers);
+  std::vector<uint32_t> MerchantsOfContainer(uint32_t container) const;
 
   void SendPapyrusEvent(MpForm* form, const char* eventName,
                         const VarValue* arguments, size_t argumentsCount);

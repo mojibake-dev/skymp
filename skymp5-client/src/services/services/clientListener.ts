@@ -400,9 +400,11 @@ declare module "skyrimPlatform" {
     function setFigurePerks(actorFormId: number, perks: number[], fresh?: boolean): boolean;
     // the relayed scope (Definitions.txt): a
     // relay's stage (0 to 65535), start (-1) or stop (-2) whose acting player
-    // is this seat's own or unnamed, scoped at the relay with no swap; false,
-    // nothing stored, for a quest 0, a stage outside -2 to 65535 or a ttl
-    // outside 1 to 60000; an older platform has none, and its use is guarded
+    // is this seat's own or unnamed, scoped at the relay with no swap; -5 a
+    // relayed spoken line, questId its topic info, armed at once (ADR-063);
+    // false, nothing stored, for a quest 0, a stage outside -2 to 65535 but
+    // -5, or a ttl outside 1 to 60000; an older platform has none, and its
+    // use is guarded
     function setRelayedScope(questId: number, stage: number, ttlMs: number): boolean;
     function getActingPlayer(questId: number, stage: number): number;
     // ADR-068 rung 5, the quest cause (the platform's QuestCause.h): a cause this

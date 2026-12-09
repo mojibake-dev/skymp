@@ -1,0 +1,10 @@
+{
+  "cause": 1,
+  "cell": 78792,
+  "mode": 0,
+  "quest": 235077,
+  "root": "defaultSetStageTrigScript.OnTriggerEnter",
+  "shared": [],
+  "stage": 10,
+  "t": 57
+}

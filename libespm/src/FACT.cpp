@@ -43,6 +43,8 @@ FACT::Data FACT::GetData(
       } else if (!std::memcmp(type, "FNAM", 4)) {
         result.ranks.back().femaleTitle =
           *reinterpret_cast<const uint32_t*>(data);
+      } else if (!std::memcmp(type, "VENC", 4) && dataSize >= 4) {
+        result.merchantContainer = *reinterpret_cast<const uint32_t*>(data);
       } else if (!std::memcmp(type, "CTDA", 4)) {
         result.conditions.push_back(*reinterpret_cast<const CTDA*>(data));
       }

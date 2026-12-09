@@ -816,6 +816,13 @@ void ActionListener::OnUpdateAction(const RawMessageData& rawMsgData,
   }
 }
 
+namespace {
+// defined with the record placements below (ADR-063): a line a reference
+// that is no actor speaks, taken from the host of the reference's cell
+void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
+                          const ActorSpeechMessage& msg);
+}
+
 // the voice slice, ADR-050: a spoken line
 // begins on an actor the sender hosts. The sender's own actor is refused (a
 // player's lines are its own game's), the gate is ActorUpdatableBy's (the
@@ -823,12 +830,17 @@ void ActionListener::OnUpdateAction(const RawMessageData& rawMsgData,
 // lost line is a lost line, TES3MP's shape), to every listener with a user
 // but the host, whose puppet says the same info through the engine's own
 // say. Nothing is recorded; one info line a minute per actor with the count.
+// A line a reference that is no actor speaks (`speaker`, ADR-063) is
+// RelayReferenceSpeech's.
 void ActionListener::OnActorSpeech(const RawMessageData& rawMsgData,
                                    const ActorSpeechMessage& msg)
 {
   MpActor* myActor = partOne.serverState.ActorByUser(rawMsgData.userId);
   if (!myActor) {
     return;
+  }
+  if (msg.speaker) {
+    return RelayReferenceSpeech(partOne, *myActor, msg);
   }
   const auto now = std::chrono::steady_clock::now();
   if (msg.idx == myActor->GetIdx()) {
@@ -2929,29 +2941,114 @@ skymp::rules::TriggerFiringFacts GatherFiringFacts(PartOne& partOne,
 // opens alone, so a player who walked off with the menu open, or a forged
 // message, could otherwise move items across the cell (R1). A refusal
 // resyncs the mover's and the container's inventories, as a refused move
-// does, since the engine moved the item locally already.
+// does, since the engine moved the item locally already. ADR-063: a move by
+// a barter's holder (MpObjectReference::TakeBarterHold) is the barter's
+// trade, made where the barterer stands with its merchant, so while that
+// hold stands the cell and the reach are the merchant's, the container in
+// a cell of its own or under the shop's floor alike
 bool ContainerMoveWithinReach(MpActor& actor, MpObjectReference& container,
                               const char* what)
 {
-  if (actor.GetCellOrWorld() != container.GetCellOrWorld()) {
+  MpObjectReference* anchor = &container;
+  std::string by;
+  if (const auto merchantId = container.GetBarterMerchant(actor)) {
+    const auto& merchant =
+      container.GetParent()->LookupFormByIdNoLoad(*merchantId);
+    if (merchant && merchant->AsObjectReference()) {
+      anchor = merchant->AsObjectReference();
+      by = fmt::format(" (its barter's merchant {:x})", *merchantId);
+    }
+  }
+  if (actor.GetCellOrWorld() != anchor->GetCellOrWorld()) {
     spdlog::warn("[verb:containers] E_CONTAINER_CELL: {:x} {}s {:x} from "
-                 "another cell or world; refused",
-                 actor.GetFormId(), what, container.GetFormId());
+                 "another cell or world than {:x}{}; refused",
+                 actor.GetFormId(), what, container.GetFormId(),
+                 anchor->GetFormId(), by);
     container.ResyncAfterRefusedMove(actor);
     return false;
   }
-  const float distance = (actor.GetPos() - container.GetPos()).Length();
+  const float distance = (actor.GetPos() - anchor->GetPos()).Length();
   const auto verdict = skymp::rules::activation_within_reach(
-    distance, ActivationTargetSize(container));
+    distance, ActivationTargetSize(*anchor));
   if (!verdict.allowed) {
     spdlog::warn("[verb:containers] E_CONTAINER_REACH: {:x} {}s {:x} from "
-                 "{:.0f} units, reach {:.0f}; refused",
+                 "{:.0f} units of {:x}{}, reach {:.0f}; refused",
                  actor.GetFormId(), what, container.GetFormId(), distance,
-                 verdict.bound);
+                 anchor->GetFormId(), by, verdict.bound);
     container.ResyncAfterRefusedMove(actor);
     return false;
   }
   return true;
+}
+
+// whether one of `merchant`'s factions names `container` its merchant
+// container (FACT VENC; MpActor::GetMerchantContainers: the record's
+// factions once a standing row wrote them, a script's AddToFaction among
+// them, else its base's through its template chain)
+bool MerchantNamesContainer(MpActor& merchant, uint32_t container)
+{
+  const auto containers = merchant.GetMerchantContainers();
+  return std::find(containers.begin(), containers.end(), container) !=
+    containers.end();
+}
+
+// ADR-063 (a container's opener owns it): a barter's hold of its merchant's
+// container. A barter fills its menu from the container the merchant's
+// vendor faction names (FACT VENC), which the barterer's engine restocks at
+// the barter's open; the barterer's game holds that container for the
+// barter's length, one holder at a time as an open holds a container
+// (ADR-067 decision 6), so one engine's restock is the record (RecordReset).
+// The judgement is wire-rules barter's hold: the target a container the
+// server holds, the merchant a game-file actor one of whose factions names
+// it, the barterer within the merchant's activation reach (the container may
+// stand under the shop's floor or in a cell of its own), and no other holder
+// after the prune. Taken, the hold opens no container menu, since the
+// barter's own menu is open: no isOpen, no contents, no OpenContainer. Its
+// close is the container's second activation (ProcessActivateSecond)
+void OnBarterHold(PartOne& partOne, MpActor& barterer,
+                  const ActivateMessage& msg)
+{
+  const auto targetId = static_cast<uint32_t>(msg.data.target);
+  const uint32_t merchantId = msg.data.merchant.value_or(0);
+  auto container = std::dynamic_pointer_cast<MpObjectReference>(
+    partOne.worldState.LookupFormById(targetId));
+  const auto& merchantForm = partOne.worldState.LookupFormById(merchantId);
+  MpActor* merchant = merchantForm ? merchantForm->AsActor() : nullptr;
+
+  skymp::rules::BarterHoldFacts facts{};
+  facts.barterer = barterer.GetFormId();
+  facts.container = container && container->GetBaseType() == "CONT";
+  facts.merchant = merchant && merchant->GetFormId() < 0xff000000 &&
+    !merchant->IsCreatedAsPlayer();
+  facts.names_container = facts.container && facts.merchant &&
+    MerchantNamesContainer(*merchant, targetId);
+  facts.same_space =
+    merchant && barterer.GetCellOrWorld() == merchant->GetCellOrWorld();
+  if (facts.same_space) {
+    facts.distance = (barterer.GetPos() - merchant->GetPos()).Length();
+    facts.merchant_size = ActivationTargetSize(*merchant);
+  }
+  if (facts.container && facts.names_container) {
+    container->PruneContainerHolds();
+    MpActor* holder = container->GetContainerHolder();
+    facts.holder = holder && !container->IsContainerOccupant(&barterer)
+      ? holder->GetFormId()
+      : 0;
+  }
+  const auto verdict = skymp::rules::barter_hold(facts);
+  if (!verdict.held) {
+    spdlog::info("[verb:barter] {}: {:x} barters with {:x} for {:x}: {}; "
+                 "refused",
+                 std::string(verdict.name), barterer.GetFormId(), merchantId,
+                 targetId, std::string(verdict.why));
+    return;
+  }
+  container->TakeBarterHold(barterer, merchantId);
+  spdlog::info("[verb:barter] {:x} holds {:x} for its barter with {:x} "
+               "({:.0f} units from the merchant, its reach {:.0f}); no "
+               "container menu opened",
+               barterer.GetFormId(), targetId, merchantId, facts.distance,
+               verdict.bound);
 }
 }
 
@@ -2970,6 +3067,24 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
   // below (the edge checked its shape, wire-validate check_activate)
   if (msg.data.entry) {
     OnTriggerEntry(*ac, msg);
+    return;
+  }
+
+  // SCHEMA_VERSION 90: an Activate carrying `merchant` is a barter's hold of
+  // the merchant's container, never an activation of it (the edge checked
+  // its shape, wire-validate check_barter_hold: the sender's own player, no
+  // entry, no second activation); its own path, before every branch below
+  if (msg.data.merchant) {
+    if (msg.data.caster != 0x14 || msg.data.isSecondActivation) {
+      spdlog::warn("[verb:barter] {:x} sends a barter's hold of {:x} from "
+                   "caster {:x}, second activation {}: no barter's shape; "
+                   "dropped",
+                   ac->GetFormId(), static_cast<uint32_t>(msg.data.target),
+                   static_cast<uint32_t>(msg.data.caster),
+                   msg.data.isSecondActivation);
+      return;
+    }
+    OnBarterHold(partOne, *ac, msg);
     return;
   }
 
@@ -3114,6 +3229,18 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
   if (!targetPtr)
     return;
 
+  // ADR-063: a barter's close, the plain second activation of the merchant's
+  // container its barter holds, releases the hold wherever the container
+  // stands (in a cell of its own too, which Activate's world check refuses);
+  // the container never opened, so nothing else of a close runs
+  if (msg.data.isSecondActivation && msg.data.caster == 0x14 &&
+      targetPtr->IsBarterHolder(*ac)) {
+    targetPtr->RemoveContainerOccupant(*ac);
+    spdlog::info("[verb:barter] {:x} closes its barter: {:x} released",
+                 ac->GetFormId(), targetPtr->GetFormId());
+    return;
+  }
+
   MpObjectReference& caster = msg.data.caster == 0x14
     ? *ac
     : partOne.worldState.GetFormAt<MpObjectReference>(
@@ -3179,9 +3306,28 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
     }
   }
 
+  // SCHEMA_VERSION 90 (ADR-063, the opener owns the container): a first
+  // activation by the sender's own player carries its engine's contents of
+  // a container, the record of one the server holds none of (the CONT
+  // branch of MpObjectReference::ProcessActivateNormal); wire-validate
+  // checked each base once, its count above zero
+  std::optional<Inventory> openerContents;
+  if (msg.data.contents && msg.data.caster == 0x14 &&
+      !msg.data.isSecondActivation) {
+    Inventory rows;
+    for (const auto& content : *msg.data.contents) {
+      if (content.count > 0) {
+        rows.AddItems({ Inventory::Entry(
+          content.item, static_cast<uint32_t>(content.count)) });
+      }
+    }
+    openerContents = std::move(rows);
+  }
+
   constexpr bool kDefaultProcessingOnlyFalse = false;
   targetPtr->Activate(caster, kDefaultProcessingOnlyFalse,
-                      msg.data.isSecondActivation, reportedByHost);
+                      msg.data.isSecondActivation, reportedByHost,
+                      openerContents ? &*openerContents : nullptr);
   // an actor's activation ends its
   // concealment (TESObjectREFR::ActivateRef 19796 calls DispelAlteredStates
   // for an actor activator, with no exception; pick-up goes the same way;
@@ -4473,7 +4619,11 @@ std::vector<MpChangeFormREFR::QuestRun> QuestRunsOf(
 // crosses whatever its cause. Under
 // questPlayerAliasCause "seat", the default, a world cause rooted at a
 // player alias's OnLocationChange is judged the seat's own, its line naming
-// the re-judgment.
+// the re-judgment. SCHEMA_VERSION 91 (ADR-063): a world-caused stage that
+// names no acting player, from the host of the cell it names as its place, is
+// relayed with no acting player to the games that have that cell loaded and
+// stamped with the reporter to the others; a place the reporter does not host
+// is ignored (E_QUEST_PLACE).
 void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
                                   const QuestStageMessage& msg)
 {
@@ -4584,16 +4734,25 @@ void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
     }
   }
 
-  const auto relayToOthers = [&](const QuestStageMessage& relay) {
-    size_t relayed = 0;
+  // `relay` to every other connected player; a player whose actor `bare`
+  // names gets it with no acting player. How many got it, and how many of
+  // them bare
+  const auto relayToOthers = [&](const QuestStageMessage& relay,
+                                 const std::vector<uint32_t>& bare) {
+    QuestStageMessage unstamped = relay;
+    unstamped.acting.reset();
+    std::pair<size_t, size_t> relayed{ 0, 0 };
     for (size_t i = 0, n = partOne.serverState.maxConnectedId; i <= n; ++i) {
       const auto userId = static_cast<Networking::UserId>(i);
-      if (userId == rawMsgData.userId ||
-          !partOne.serverState.ActorByUser(userId)) {
+      MpActor* other = partOne.serverState.ActorByUser(userId);
+      if (userId == rawMsgData.userId || !other) {
         continue;
       }
-      partOne.GetSendTarget().Send(userId, relay, true);
-      ++relayed;
+      const bool inPlace =
+        std::find(bare.begin(), bare.end(), other->GetFormId()) != bare.end();
+      partOne.GetSendTarget().Send(userId, inPlace ? unstamped : relay, true);
+      ++relayed.first;
+      relayed.second += inPlace ? 1 : 0;
     }
     return relayed;
   };
@@ -4761,7 +4920,7 @@ void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
     relay.word = what;
     relay.acting = acting;
     StampWordStages(partOne, relay);
-    const size_t relayed = relayToOthers(relay);
+    const size_t relayed = relayToOthers(relay, {}).first;
     spdlog::info("[verb:quest-stage] {:x} {} {}: recorded, relayed to {}{}{}",
                  actor->GetFormId(), what == 1 ? "starts" : "stops",
                  quest.ToString(), relayed,
@@ -4830,11 +4989,48 @@ void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
   if (partOne.IsServedStage(quest, msg.stage)) {
     relay.served = true;
   }
-  const size_t relayed = relayToOthers(relay);
+  // ADR-063, ADR-073: a world-caused stage that names no acting player is no
+  // player's act. Its place, the cell its root ran in, is taken from that
+  // cell's host alone (R1): the games that have the cell loaded get the relay
+  // with no acting player, so the fragment's rows on the acting seat alone
+  // (a screen effect, a rumble) run there as each player's own under the
+  // relayed scope, and every other game gets the reporter's stamp and skips
+  // them. A place the reporter does not host is ignored, one line a minute
+  // per seat (E_QUEST_PLACE). A served stage runs no fragment where it lands
+  // and keeps the stamp; a seat cause, a cause re-judged the seat's own and a
+  // named acting player never read the place
+  std::vector<uint32_t> inPlace;
+  std::optional<uint32_t> place;
+  if (cause == 1 && !msg.acting && msg.cell && !relay.served.value_or(false)) {
+    const auto host = partOne.GetCellHost(*msg.cell);
+    if (host.hosted && host.player == actor->GetFormId()) {
+      place = *msg.cell;
+      inPlace = partOne.GetCellLoaders(*msg.cell);
+    } else {
+      uint32_t since = 0;
+      if (QuestLineDue(questLines, actor->GetFormId(), "E_QUEST_PLACE",
+                       since)) {
+        spdlog::info(
+          "E_QUEST_PLACE: user {} actor {:x} reported stage {} of {} in cell "
+          "{:x}, {}: its place ignored, stamped as the reporter; {} such "
+          "report(s) since the last line",
+          rawMsgData.userId, actor->GetFormId(), msg.stage, quest.ToString(),
+          *msg.cell,
+          host.hosted ? fmt::format("a cell {:x} hosts", host.player)
+                      : std::string("a cell nobody hosts"),
+          since);
+      }
+    }
+  }
+  const auto [relayed, bare] = relayToOthers(relay, inPlace);
   spdlog::info("[verb:quest-stage] {:x} set {} stage {}: recorded, relayed "
-               "to {}{}",
+               "to {}{}{}",
                actor->GetFormId(), quest.ToString(), msg.stage, relayed,
-               causeText);
+               causeText,
+               place ? fmt::format("; its place, cell {:x}: {} with no acting "
+                                   "player",
+                                   *place, bare)
+                     : std::string());
 }
 
 namespace {
@@ -5332,6 +5528,101 @@ std::optional<RecordPlacement> PlacementOfRecord(WorldState& worldState,
   out.worldOrCell = worldOrCell;
   out.pos = LocationalDataUtils::GetPos(data.loc);
   return out;
+}
+
+// ADR-063, the owner of what speaks says it: a line a reference that is no
+// actor speaks (a marker a scene's alias forces, which the engine of the
+// game hosting the reference's cell voices through its say for a non-actor
+// speaker, raising the line's begin naming the reference) is taken from that
+// cell's host alone (R1), and relayed as the server's own ActorSpeech naming
+// the reference to every other game that has the cell loaded (the cell host
+// table's loaders), each of which says it on its own copy of the reference.
+// Reliably: a scene's line is spoken once, where an actor's ambient lines
+// take the unreliable channel. Nothing is recorded. The reference is placed
+// by the server's own reference when it holds one, else by its REFR record
+// (PlacementOfRecord); an actor speaks by its idx. The line is noted for
+// the script calls' fold: its fragment ran on the host's engine, so a state
+// call that fragment forwards from another game is folded (FOLD_LINE). A
+// refusal is one line a minute per reporter and code: E_SPEECH_SPEAKER, an
+// actor or a reference the server can place nowhere; E_SPEECH_HOST, a cell
+// another game or nobody hosts
+void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
+                          const ActorSpeechMessage& msg)
+{
+  const uint32_t speaker = *msg.speaker;
+  const auto refuse = [&](const std::string& code, const std::string& why) {
+    static std::map<std::pair<uint32_t, std::string>,
+                    std::chrono::steady_clock::time_point>
+      said;
+    const auto now = std::chrono::steady_clock::now();
+    auto& last = said[{ reporter.GetFormId(), code }];
+    if (last == std::chrono::steady_clock::time_point() ||
+        now - last >= std::chrono::minutes(1)) {
+      spdlog::warn("[verb:npc-stream] {}: {:x} sent a line spoken by "
+                   "reference {:x}{}: dropped",
+                   code, reporter.GetFormId(), speaker, why);
+      last = now;
+    }
+  };
+  std::optional<std::pair<uint32_t, NiPoint3>> place;
+  const auto& form = partOne.worldState.LookupFormByIdNoLoad(speaker);
+  MpObjectReference* held = form ? form->AsObjectReference() : nullptr;
+  if (held && held->AsActor()) {
+    return refuse("E_SPEECH_SPEAKER", ", an actor, which speaks by its idx");
+  }
+  if (held) {
+    place.emplace(
+      held->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
+      held->GetPos());
+  } else if (const auto record =
+               PlacementOfRecord(partOne.worldState, speaker)) {
+    place.emplace(record->worldOrCell, record->pos);
+  }
+  const std::optional<uint32_t> cell = place
+    ? partOne.worldState.CellOf(place->first, place->second)
+    : std::nullopt;
+  if (!cell) {
+    return refuse("E_SPEECH_SPEAKER",
+                  ", which the server neither holds nor reads a placement "
+                  "for");
+  }
+  const auto host = partOne.GetCellHost(*cell);
+  if (!host.hosted || host.player != reporter.GetFormId()) {
+    return refuse("E_SPEECH_HOST",
+                  fmt::format(" in cell {:x}, which {}", *cell,
+                              host.hosted
+                                ? fmt::format("{:x} hosts", host.player)
+                                : std::string("nobody hosts")));
+  }
+  // the line's fragment ran on this host's engine: the forwards it causes
+  // on the games that say the line are folded (wire-rules natives FOLD_LINE)
+  partOne.GetScriptCalls().note_line(msg.info, reporter.GetFormId(),
+                                     MonotonicMs());
+  ActorSpeechMessage relay;
+  relay.idx = std::numeric_limits<uint32_t>::max();
+  relay.topic = msg.topic;
+  relay.info = msg.info;
+  relay.speaker = speaker;
+  size_t sent = 0;
+  for (const uint32_t loader : partOne.GetCellLoaders(*cell)) {
+    if (loader == reporter.GetFormId()) {
+      continue;
+    }
+    const auto& loaderForm = partOne.worldState.LookupFormByIdNoLoad(loader);
+    MpActor* player = loaderForm ? loaderForm->AsActor() : nullptr;
+    const auto user = player ? partOne.serverState.UserByActor(player)
+                             : Networking::InvalidUserId;
+    if (user == Networking::InvalidUserId) {
+      continue;
+    }
+    partOne.GetSendTarget().Send(user, relay, true);
+    ++sent;
+  }
+  spdlog::info("[verb:npc-stream] speech by reference {:x} in cell {:x} "
+               "from {:x}: topic {:x} info {:x} to {} game(s) with the cell "
+               "loaded",
+               speaker, *cell, reporter.GetFormId(), msg.topic, msg.info,
+               sent);
 }
 }
 
@@ -5999,15 +6290,18 @@ void RecordDestructionWrite(PartOne& partOne, MpActor& reporter,
 
 // ADR-095 decisions 1 and 4: an owner's reset of its reference (record kind
 // 9), the cell's host's ObjectReference.Reset on it, a script's or its
-// engine's reset pass's. One clock, the host's engine's: what the server
-// records of the reference returns to what its cell's reset makes of it, once
-// per grant (wire-rules reset's `judge`): a container whose base respawns
-// (CONT DATA's kRespawn, the flag the engine's reset pass asks, fn 19804)
-// rolled again from its base's lists (R0) and heard by every game that
-// watches it, a dead NPC stood at its placement rolled anew, a harvested
-// flora or a taken item back, its script record dropped. A container a
-// player holds open keeps its contents (ADR-067 decision 6: no contents
-// change under an open menu)
+// engine's reset pass's, or a held container's holder's (ADR-063, the owner
+// step). One clock, the reporting engine's: what the server records of the
+// reference returns to what its cell's reset makes of it, by wire-rules
+// reset's `judge`: a dead NPC stood at its placement rolled anew, a harvested
+// flora or a taken item back, its script record dropped, once per grant. A
+// container's contents are never rolled here: the report's own (ScriptCall's
+// `landed`, each base once, its count above zero by the wire's check; R2, the
+// reporting engine's roll) are the record, set exactly and heard by every
+// game that watches the container, once per grant for an ordinary container
+// and once a day by the shared clock for a merchant's (a vendor faction's
+// VENC names it), whose restock day is stamped and sent with them; a report
+// without them leaves the record as it stands, and says so
 void RecordReset(PartOne& partOne, MpActor& reporter,
                  const ScriptCallMessage& msg,
                  const skymp::rules::ScriptCallVerdict& verdict,
@@ -6025,14 +6319,14 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
                  msg.handler);
     return;
   }
-  auto& browser = partOne.GetEspm().GetBrowser();
-  auto& cache = partOne.worldState.GetEspmCache();
   skymp::rules::ResetHeld held{};
   if (subject->GetBaseType() == "CONT") {
-    const auto* base =
-      espm::Convert<espm::CONT>(browser.LookupById(subject->GetBaseId()).rec);
-    held.respawning_container =
-      base && (base->GetData(cache).flags & espm::CONT::kRespawn) != 0;
+    held.container = true;
+    held.merchant = partOne.worldState.IsMerchantContainer(id);
+    if (const auto day = subject->GetVendorResetDay()) {
+      held.restocked = true;
+      held.restocked_on = *day;
+    }
   }
   MpActor* actor = subject->AsActor();
   if (actor && actor->IsDead()) {
@@ -6048,36 +6342,60 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   }
   held.harvested = subject->IsHarvested();
   held.scripted = subject->GetScriptState().has_value();
-  const auto judged =
-    skymp::rules::reference_reset(held, partOne.GetResetEpoch(id), msg.epoch);
-  if (judged.verdict == 2) {
-    spdlog::debug("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
-                  "at epoch {}: nothing it holds is its cell's reset's; its "
-                  "record stands",
-                  reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
-                  msg.handler, msg.epoch);
-    return;
-  }
-  if (judged.verdict == 1) {
-    spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
-                 "at epoch {}: reset at this grant already; its record "
-                 "stands",
-                 reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
-                 msg.handler, msg.epoch);
-    return;
-  }
-  partOne.SetResetEpoch(id, msg.epoch);
+  skymp::rules::ResetReport report{};
+  report.landed = msg.landed.has_value();
+  report.reset_at = partOne.GetResetEpoch(id);
+  report.epoch = msg.epoch;
+  report.days_passed = partOne.worldState.gameTime
+    ? partOne.worldState.gameTime().daysPassed
+    : 0.f;
+  const auto judged = skymp::rules::reference_reset(held, report);
+
   std::vector<std::string> done;
-  if (judged.roll) {
-    if (subject->IsOpen()) {
-      done.push_back("a player holds it open, its contents stand");
-    } else {
-      subject->ResetContents();
-      done.push_back(fmt::format("rolled again from its base's lists, {} "
-                                 "entries, sent to {} game(s)",
-                                 subject->GetInventory().entries.size(),
-                                 subject->GetActorListeners().size()));
+  // the contents: 0 no container, 1 none reported, 2 recorded, 3 recorded at
+  // this grant already, 4 a merchant's restocked on this day already
+  switch (judged.contents) {
+    case 1:
+      done.push_back("no contents reported: its contents' record stands, "
+                     "the server rolls none");
+      break;
+    case 2: {
+      Inventory contents;
+      for (const auto& landing : *msg.landed) {
+        if (landing.count > 0) {
+          contents.AddItems({ Inventory::Entry(
+            landing.item, static_cast<uint32_t>(landing.count)) });
+        }
+      }
+      if (judged.stamp_day) {
+        subject->RecordRestock(contents, judged.day);
+        done.push_back(fmt::format(
+          "its reported contents recorded, {} entries, its restock day {} "
+          "stamped, sent to {} game(s)",
+          contents.entries.size(), judged.day,
+          subject->GetActorListeners().size()));
+      } else {
+        subject->RecordContents(contents);
+        done.push_back(fmt::format(
+          "its reported contents recorded, {} entries, sent to {} game(s)",
+          contents.entries.size(), subject->GetActorListeners().size()));
+      }
+      break;
     }
+    case 3:
+      done.push_back("its contents reported at this grant already; their "
+                     "record stands");
+      break;
+    case 4:
+      done.push_back(fmt::format("a merchant's container restocked on day {} "
+                                 "already; its record stands",
+                                 judged.day));
+      break;
+    default:
+      break;
+  }
+  if (judged.stamp_epoch) {
+    partOne.SetResetEpoch(id, msg.epoch);
   }
   if (judged.stand && actor) {
     actor->RespawnFated();
@@ -6090,6 +6408,17 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   if (judged.forget) {
     subject->SetScriptState(std::nullopt);
     done.push_back("its script record dropped");
+  }
+  if (judged.grant_done && judged.contents != 3) {
+    done.push_back("reset at this grant already; its record stands");
+  }
+  if (done.empty()) {
+    spdlog::debug("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) "
+                  "at epoch {}: nothing it holds is its cell's reset's; its "
+                  "record stands",
+                  reporter.GetFormId(), msg.cls, msg.fn, id, msg.caller,
+                  msg.handler, msg.epoch);
+    return;
   }
   spdlog::info("[verb:cell-reset] {:x} reports {}.{} on {:x} (from {}.{}) at "
                "epoch {}: {}",
@@ -8184,6 +8513,18 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
           subject->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
           subject->GetPos());
       }
+      // ADR-063 (a container's opener owns it): a container a player holds,
+      // by an open or a barter, is its holder's to reset; a holder gone
+      // (out of reach, disabled, to another cell) leaves first, so a stale
+      // hold never keeps the reset from the cell's host
+      if (at.record == 9 && subject->GetBaseType() == "CONT") {
+        subject->PruneContainerHolds();
+        if (MpActor* holder = subject->GetContainerHolder(); holder &&
+            partOne.serverState.UserByActor(holder) !=
+              Networking::InvalidUserId) {
+          facts.holder = holder->GetFormId();
+        }
+      }
     } else {
       facts.subject_kind = 1;
       place.emplace(
@@ -8309,7 +8650,18 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   if (verdict.code == skymp::rules::ScriptCallCode::Skipped) {
     // a door's open is isOpen's (Activate's path), not an animation; so is a
     // container's lid (OnObjectAnimation's rule). A
-    // forward folded by its cause says why, one line a minute
+    // forward folded by its cause says why, one line a minute; a named fold
+    // (ADR-063: a line the server relayed from the owner, FOLD_LINE) each
+    // time
+    if (!std::string(verdict.name).empty()) {
+      spdlog::info("[verb:scripts] {}: {:x} forwards {}.{} on {:x} (from "
+                   "{}.{}, cause {} {:x}): {}; folded, not delivered",
+                   std::string(verdict.name), reporter->GetFormId(), msg.cls,
+                   msg.fn, msg.selfId, msg.caller, msg.handler,
+                   msg.cause ? msg.cause->kind : 0u,
+                   msg.cause ? msg.cause->form : 0u, std::string(verdict.why));
+      return;
+    }
     if (!std::string(verdict.why).empty()) {
       refused(verdict, "folded, not delivered");
     }

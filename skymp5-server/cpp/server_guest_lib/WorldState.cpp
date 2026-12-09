@@ -11,6 +11,7 @@
 #include "libespm/CELL.h"
 #include "libespm/Convert.h"
 #include "libespm/ECZN.h"
+#include "libespm/FACT.h"
 #include "libespm/GMST.h"
 #include "libespm/GroupUtils.h"
 #include "libespm/REFR.h"
@@ -63,6 +64,12 @@ struct WorldState::Impl
   uint32_t nextId = 0xff000000;
   std::shared_ptr<IPapyrusCompatibilityPolicy> policy;
   std::unordered_map<uint32_t, MpChangeForm> changeFormsForDeferredLoad;
+  // a vendor faction's merchant container (VENC, global), 0 for none
+  std::unordered_map<uint32_t, uint32_t> merchantContainerOfFaction;
+  // the merchants noted for each merchant container
+  std::unordered_map<uint32_t, std::set<uint32_t>> merchantsOfContainer;
+  // every merchant container a vendor faction of the load order names
+  std::optional<std::set<uint32_t>> merchantContainers;
   bool chunkLoadingInProgress = false;
   bool formLoadingInProgress = false;
   std::vector<RelootTimeForTypesEntry> relootTimeForTypes;
@@ -996,6 +1003,90 @@ bool WorldState::HoldsRecord(uint32_t formId) const
 {
   return forms.find(formId) != forms.end() ||
     pImpl->changeFormsForDeferredLoad.count(formId) != 0;
+}
+
+std::optional<uint32_t> WorldState::RecordedVendorResetDay(
+  uint32_t formId) const
+{
+  const auto it = forms.find(formId);
+  if (it != forms.end()) {
+    const MpObjectReference* refr =
+      it->second ? it->second->AsObjectReference() : nullptr;
+    return refr ? refr->GetVendorResetDay() : std::nullopt;
+  }
+  const auto deferred = pImpl->changeFormsForDeferredLoad.find(formId);
+  if (deferred != pImpl->changeFormsForDeferredLoad.end()) {
+    return deferred->second.vendorResetDay;
+  }
+  return std::nullopt;
+}
+
+uint32_t WorldState::MerchantContainerOf(uint32_t faction)
+{
+  const auto known = pImpl->merchantContainerOfFaction.find(faction);
+  if (known != pImpl->merchantContainerOfFaction.end()) {
+    return known->second;
+  }
+  uint32_t container = 0;
+  if (HasEspm()) {
+    const auto lookup = GetEspm().GetBrowser().LookupById(faction);
+    if (const auto* fact = espm::Convert<espm::FACT>(lookup.rec)) {
+      const uint32_t venc = fact->GetData(GetEspmCache()).merchantContainer;
+      container = venc != 0 ? lookup.ToGlobalId(venc) : 0;
+    }
+  }
+  pImpl->merchantContainerOfFaction[faction] = container;
+  return container;
+}
+
+bool WorldState::IsMerchantContainer(uint32_t container)
+{
+  if (!HasEspm()) {
+    return false;
+  }
+  if (!pImpl->merchantContainers) {
+    auto& containers = pImpl->merchantContainers.emplace();
+    auto& browser = GetEspm().GetBrowser();
+    const auto byFile = browser.GetRecordsByType("FACT");
+    for (size_t i = 0; i < byFile.size(); ++i) {
+      const auto* mapping = browser.GetCombMapping(i);
+      if (!mapping || !byFile[i]) {
+        continue;
+      }
+      for (const auto* rec : *byFile[i]) {
+        const auto* fact = espm::Convert<espm::FACT>(rec);
+        if (!fact) {
+          continue;
+        }
+        const uint32_t venc = fact->GetData(GetEspmCache()).merchantContainer;
+        if (venc != 0) {
+          containers.insert(espm::utils::GetMappedId(venc, *mapping));
+        }
+      }
+    }
+    spdlog::info("[verb:barter] {} merchant container(s) read from the load "
+                 "order's FACT records",
+                 containers.size());
+  }
+  return pImpl->merchantContainers->count(container) != 0;
+}
+
+void WorldState::NoteMerchantContainers(
+  uint32_t merchant, const std::vector<uint32_t>& containers)
+{
+  for (uint32_t container : containers) {
+    pImpl->merchantsOfContainer[container].insert(merchant);
+  }
+}
+
+std::vector<uint32_t> WorldState::MerchantsOfContainer(
+  uint32_t container) const
+{
+  const auto it = pImpl->merchantsOfContainer.find(container);
+  if (it == pImpl->merchantsOfContainer.end()) {
+    return {};
+  }
+  return std::vector<uint32_t>(it->second.begin(), it->second.end());
 }
 
 bool WorldState::AttachForRecord(uint32_t formId)

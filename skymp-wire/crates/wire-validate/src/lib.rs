@@ -1253,9 +1253,13 @@ fn check_player_globals(m: &skymp::PlayerGlobals) -> Result<(), Reject> {
 /// cap. Since SCHEMA_VERSION 42: a run word may name the stages
 /// whose fragments the engine runs with it (`wordStages`), on a word alone,
 /// never empty when present, each stage once; a client names none
-/// ([`validate`]: the record's flags are the server's to read). The mode's
-/// membership, the class and the records are the server's rules
-/// (wire-rules `quest_stages`, `quest_scope` and `quest_runs`).
+/// ([`validate`]: the record's flags are the server's to read). Since
+/// SCHEMA_VERSION 91 (ADR-063): a world-caused stage's place, `cell`, is a
+/// form of the load order (never 0 nor 0xff000000 and up), on a stage beside
+/// a world cause alone, never on a run word. The mode's
+/// membership, the class, the records and whether the reporter hosts the
+/// place are the server's rules (wire-rules `quest_stages`, `quest_scope` and
+/// `quest_runs`; the cell host table).
 fn check_quest_stage(m: &skymp::QuestStage) -> Result<(), Reject> {
     if m.mode > 1 {
         return Err(Reject::Range);
@@ -1306,6 +1310,14 @@ fn check_quest_stage(m: &skymp::QuestStage) -> Result<(), Reject> {
     }
     if let Some(root) = &m.root {
         if m.cause.is_none() || root.is_empty() || !root.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.') {
+            return Err(Reject::Range);
+        }
+    }
+    // SCHEMA_VERSION 91 (ADR-063): a world-caused stage's place is a cell of
+    // the load order, on a stage beside a world cause alone. Whether the
+    // reporter hosts it is the server's rule (R1)
+    if let Some(cell) = m.cell {
+        if cell == 0 || cell >= PLAYER_FORMS || m.cause != Some(skymp::QUEST_CAUSE_WORLD) || m.word.is_some() {
             return Err(Reject::Range);
         }
     }
@@ -1562,11 +1574,57 @@ fn is_entry_event(entry: u8) -> bool {
 /// the presser within reach is the server's rule (wire-rules
 /// trigger_entry); the budget is [`ClientGuard::entry_budget`].
 fn check_activate(m: &skymp::Activate) -> Result<(), Reject> {
+    if let Some(merchant) = m.data.merchant {
+        check_barter_hold(m, merchant)?;
+    }
+    if let Some(contents) = &m.data.contents {
+        check_opened_contents(m, contents)?;
+    }
     let Some(entry) = m.data.entry else {
         return Ok(());
     };
     if !is_entry_event(entry) || m.data.is_second_activation || m.data.caster == 0 || m.data.target == 0 || m.data.target >= u64::from(PLAYER_FORMS) || m.data.caster > u64::from(u32::MAX) {
         return Err(Reject::Range);
+    }
+    Ok(())
+}
+
+/// Since SCHEMA_VERSION 90, a barter's hold: an Activate with `merchant` is
+/// the sender's own player's (`caster` 0x14), no entry and no second
+/// activation, and names a merchant and a container of the shared load order
+/// (neither 0 nor 0xff000000 and up). Whether the merchant's faction names
+/// the container, the merchant within reach and the container free is the
+/// server's rule.
+fn check_barter_hold(m: &skymp::Activate, merchant: u64) -> Result<(), Reject> {
+    let in_load_order = |id: u64| id != 0 && id < u64::from(PLAYER_FORMS);
+    if m.data.entry.is_some() || m.data.is_second_activation || m.data.caster != u64::from(OWN_PLAYER) || !in_load_order(merchant) || !in_load_order(m.data.target) {
+        return Err(Reject::Range);
+    }
+    Ok(())
+}
+
+/// Since SCHEMA_VERSION 90, a container's contents on its first activation,
+/// the opener's engine's: never beside an entry, a merchant or a second
+/// activation, on a target of the shared load order (neither 0 nor
+/// 0xff000000 and up), each an item of the shared load order, its count
+/// above zero (0 is `E_VAL_ZERO_DELTA`, the ItemDelta rule; a negative one
+/// `E_VAL_RANGE`), each base once; at most `cap::SCRIPT_CALL_LANDED`, which
+/// holds at decode. Whether the target is a container, and whether the
+/// server takes them, is the server's rule.
+fn check_opened_contents(m: &skymp::Activate, contents: &[ItemDelta]) -> Result<(), Reject> {
+    if m.data.entry.is_some() || m.data.merchant.is_some() || m.data.is_second_activation || m.data.target == 0 || m.data.target >= u64::from(PLAYER_FORMS) {
+        return Err(Reject::Range);
+    }
+    for (i, item) in contents.iter().enumerate() {
+        if item.item.0 == 0 || item.item.0 >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
+        if item.count == 0 {
+            return Err(Reject::ZeroDelta);
+        }
+        if item.count < 0 || contents.iter().take(i).any(|earlier| earlier.item == item.item) {
+            return Err(Reject::Range);
+        }
     }
     Ok(())
 }
@@ -1899,10 +1957,20 @@ fn check_hosted_state(m: &skymp::HostedActorState) -> Result<(), Reject> {
 }
 
 /// A host's spoken line (the voice slice): an actor
-/// index below u32::MAX, a topic and an info that are forms. Whether the
-/// sender hosts the actor is the server's rule.
+/// index below u32::MAX, a topic and an info that are forms. Since
+/// SCHEMA_VERSION 92 (ADR-063) a line a reference that is no actor speaks
+/// names that reference (`speaker`), a form of the load order (never 0 nor
+/// 0xff000000 and up), and no actor (`idx` u32::MAX). Whether the sender
+/// hosts the actor, or the reference's cell, is the server's rule.
 fn check_actor_speech(m: &skymp::ActorSpeech) -> Result<(), Reject> {
-    if m.idx == u32::MAX || m.topic == 0 || m.info == 0 {
+    if m.topic == 0 || m.info == 0 {
+        return Err(Reject::Range);
+    }
+    let shaped = match m.speaker {
+        None => m.idx != u32::MAX,
+        Some(speaker) => m.idx == u32::MAX && speaker != 0 && speaker < PLAYER_FORMS,
+    };
+    if !shaped {
         return Err(Reject::Range);
     }
     Ok(())
@@ -2273,6 +2341,8 @@ fn check_placed(m: &skymp::ScriptCall, placed: u32) -> Result<(), Reject> {
 /// A reported call's landings (SCHEMA_VERSION
 /// 44), structural only: they ride an ObjectReference.AddItem (names without
 /// case, as the server's table reads them) on the sender's own player, 0x14,
+/// or since SCHEMA_VERSION 90 an ObjectReference.Reset on a reference of the
+/// shared load order (a held container's contents after the engine's reset),
 /// and no other call (`E_VAL_RANGE`); each names an item of the load order
 /// both ends share (not 0, below 0xff000000, the server's forms), a count
 /// above zero (0 is `E_VAL_ZERO_DELTA`, the ItemDelta rule; a negative one
@@ -2282,8 +2352,13 @@ fn check_placed(m: &skymp::ScriptCall, placed: u32) -> Result<(), Reject> {
 /// list can roll is the server's rule (wire-rules player_own,
 /// `E_SCRIPTCALL_ROLL`).
 fn check_landed(m: &skymp::ScriptCall, landed: &[ItemDelta]) -> Result<(), Reject> {
-    let add_item = m.cls.as_str().eq_ignore_ascii_case("ObjectReference") && m.func.as_str().eq_ignore_ascii_case("AddItem");
-    if !add_item || m.self_id != OWN_PLAYER {
+    let refr_call = |name: &str| m.cls.as_str().eq_ignore_ascii_case("ObjectReference") && m.func.as_str().eq_ignore_ascii_case(name);
+    // since SCHEMA_VERSION 90 a container's reset by its holder's engine:
+    // the container's whole contents, the subject a reference of the
+    // shared load order
+    let own_roll = refr_call("AddItem") && m.self_id == OWN_PLAYER;
+    let held_reset = refr_call("Reset") && m.self_id != 0 && m.self_id != OWN_PLAYER && m.self_id < PLAYER_FORMS;
+    if !own_roll && !held_reset {
         return Err(Reject::Range);
     }
     for (i, landing) in landed.iter().enumerate() {
@@ -4279,6 +4354,21 @@ mod tests {
         assert_eq!(validate(&speech(7, 0x2_0000, 0x2_0001), &mut guard, 1_200), Ok(()));
     }
 
+    // SCHEMA_VERSION 92 (ADR-063): a line a reference that is no actor
+    // speaks names the reference and no actor; XMarker 0xb649e speaks INFO
+    // 0xb646a of topic 0xb6469 (Skyrim.esm)
+    #[test]
+    fn a_spoken_line_names_a_reference_that_is_no_actor_and_no_actor() {
+        let by = |idx: u32, speaker: Option<u32>| Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic: 0xb6469, info: 0xb646a, speaker, ..Default::default() });
+        assert_eq!(validate_server(&by(u32::MAX, Some(0xb649e))), Ok(()));
+        assert_eq!(validate_server(&by(u32::MAX, Some(0xfeff_ffff))), Ok(()));
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(validate_server(&by(u32::MAX, Some(bad))), Err(Reject::Range), "{bad:x}");
+        }
+        assert_eq!(validate_server(&by(7, Some(0xb649e))), Err(Reject::Range));
+        assert_eq!(validate(&by(u32::MAX, Some(0xb649e)), &mut ClientGuard::default(), 0), Ok(()));
+    }
+
     // ADR-049: the server's fates name
     // game-file placements; a base of 0 is a roll of none; a worn id is a form
     fn fates(entries: &[(u32, u32, u16, &[u32])]) -> Message {
@@ -5312,6 +5402,70 @@ mod tests {
     }
 
     #[test]
+    fn a_barter_hold_is_the_own_players_and_names_a_merchant_and_a_container_of_the_load_order() {
+        // SCHEMA_VERSION 90: Belethor 0x1a672 and his merchant chest 0x9caf9
+        use wire_schema::skymp::{Activate, ActivateData};
+        let hold = |caster: u64, target: u64, second: bool, entry: Option<u8>, merchant: u64| {
+            Message::Activate(Activate { data: ActivateData { caster, target, is_second_activation: second, entry, merchant: Some(merchant), ..Default::default() }, ..Default::default() })
+        };
+        assert_eq!(validate_server(&hold(0x14, 0x9caf9, false, None, 0x1a672)), Ok(()));
+        assert_eq!(validate_server(&hold(0x14, 0x9caf9, true, None, 0x1a672)), Err(Reject::Range), "the close is the plain second activation");
+        assert_eq!(validate_server(&hold(0x14, 0x9caf9, false, Some(1), 0x1a672)), Err(Reject::Range), "no entry beside it");
+        assert_eq!(validate_server(&hold(0x380b3, 0x9caf9, false, None, 0x1a672)), Err(Reject::Range), "an NPC the sender simulates barters with nobody");
+        for (target, merchant) in [(0x9caf9, 0), (0, 0x1a672), (0x9caf9, 0xff00_0001), (0xff00_0002, 0x1a672), (0x9caf9, u64::MAX)] {
+            assert_eq!(validate_server(&hold(0x14, target, false, None, merchant)), Err(Reject::Range), "{target:x} {merchant:x}");
+        }
+    }
+
+    #[test]
+    fn a_first_open_carries_the_openers_contents_of_a_container_of_the_load_order() {
+        // SCHEMA_VERSION 90: the bandit chest 0x371e9 as the opener's engine
+        // holds it, Gold001 0xf x30 and IronArrow 0x1397d x5
+        use wire_schema::skymp::{Activate, ActivateData};
+        let open = |target: u64, contents: &[(u32, i32)]| ActivateData {
+            caster: 0x14,
+            target,
+            contents: contents.iter().map(|&(item, count)| ItemDelta { item: wire_schema::FormId(item), count }).collect::<Vec<_>>().try_into().ok(),
+            ..Default::default()
+        };
+        let m = |data: ActivateData| Message::Activate(Activate { data, ..Default::default() });
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, 30), (0x1397d, 5)]))), Ok(()));
+        assert_eq!(validate_server(&m(open(0x371e9, &[]))), Ok(()), "an empty container");
+        assert_eq!(validate_server(&m(ActivateData { is_second_activation: true, ..open(0x371e9, &[(0xf, 30)]) })), Err(Reject::Range), "never on the close");
+        assert_eq!(validate_server(&m(ActivateData { entry: Some(1), ..open(0x371e9, &[(0xf, 30)]) })), Err(Reject::Range), "never on an entry");
+        assert_eq!(validate_server(&m(ActivateData { merchant: Some(0x1a672), ..open(0x9caf9, &[(0xf, 30)]) })), Err(Reject::Range), "never on a barter's hold");
+        for target in [0, 0xff00_0001, u64::MAX] {
+            assert_eq!(validate_server(&m(open(target, &[(0xf, 30)]))), Err(Reject::Range), "{target:x}");
+        }
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0, 1)]))), Err(Reject::Range), "no item 0");
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xff00_0003, 1)]))), Err(Reject::Range), "an item of the load order alone");
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, 0)]))), Err(Reject::ZeroDelta));
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, -2)]))), Err(Reject::Range));
+        assert_eq!(validate_server(&m(open(0x371e9, &[(0xf, 1), (0xf, 2)]))), Err(Reject::Range), "each base once");
+    }
+
+    #[test]
+    fn a_held_containers_reset_carries_its_whole_contents_on_a_reference_of_the_load_order() {
+        // SCHEMA_VERSION 90: Belethor's chest 0x9caf9 after the engine's
+        // restock: arrows 0x1397d x20, Gold001 0xf x750
+        let reset = |self_id: u32, func: &str, landed: &[(u32, i32)]| {
+            let mut m = skymp::ScriptCall { self_id, ..Default::default() };
+            m.cls = "ObjectReference".try_into().unwrap_or_default();
+            m.func = func.try_into().unwrap_or_default();
+            m.landed = landed.iter().map(|&(item, count)| ItemDelta { item: wire_schema::FormId(item), count }).collect::<Vec<_>>().try_into().ok();
+            Message::ScriptCall(m)
+        };
+        assert_eq!(validate_server(&reset(0x9caf9, "Reset", &[(0x1397d, 20), (0xf, 750)])), Ok(()));
+        assert_eq!(validate_server(&reset(0x9caf9, "reset", &[])), Ok(()), "an emptied container, names without case");
+        assert_eq!(validate_server(&reset(0x14, "Reset", &[(0xf, 1)])), Err(Reject::Range), "the own player is no container");
+        assert_eq!(validate_server(&reset(0, "Reset", &[(0xf, 1)])), Err(Reject::Range));
+        assert_eq!(validate_server(&reset(0xff00_0003, "Reset", &[(0xf, 1)])), Err(Reject::Range), "a reference of the load order alone");
+        assert_eq!(validate_server(&reset(0x9caf9, "Reset", &[(0xf, 1), (0xf, 2)])), Err(Reject::Range), "each base once");
+        assert_eq!(validate_server(&reset(0x9caf9, "Reset", &[(0xf, 0)])), Err(Reject::ZeroDelta));
+        assert_eq!(validate_server(&reset(0x9caf9, "Disable", &[(0xf, 1)])), Err(Reject::Range), "no other call");
+    }
+
+    #[test]
     fn trigger_entries_name_an_event_a_presser_and_a_trigger_and_are_rate_limited() {
         // SCHEMA_VERSION 40: c2's own player entering
         // and leaving Bleak Falls Temple's web 0x37281, an NPC it simulates
@@ -5581,12 +5735,24 @@ mod tests {
             let _ = validate(&m, &mut g, now);
         }
 
+        // and since SCHEMA_VERSION 92 its speaker, a load-order reference
+        // or not, judged by its shape both ways
         #[test]
-        fn speech_never_panics(idx in any::<u32>(), topic in any::<u32>(), info in any::<u32>(), now in any::<u64>()) {
-            let m = Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic, info, ..Default::default() });
+        fn speech_never_panics(
+            idx in prop_oneof![Just(u32::MAX), any::<u32>()],
+            topic in any::<u32>(),
+            info in any::<u32>(),
+            speaker in proptest::option::of(prop_oneof![Just(0u32), Just(0xb649eu32), Just(0xfeff_ffffu32), Just(0xff00_0000u32), any::<u32>()]),
+            now in any::<u64>(),
+        ) {
+            let m = Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic, info, speaker, ..Default::default() });
+            let shaped = topic != 0 && info != 0 && match speaker {
+                None => idx != u32::MAX,
+                Some(s) => idx == u32::MAX && s != 0 && s < 0xff00_0000,
+            };
+            prop_assert_eq!(validate_server(&m).is_ok(), shaped);
             let mut g = ClientGuard::default();
             let _ = validate(&m, &mut g, now);
-            let _ = validate_server(&m);
         }
 
         #[test]
@@ -7418,7 +7584,8 @@ mod quest_word_and_script_variable_tests {
     }
 
     // ADR-068 rung 5: a quest stage's word, acting, served and the
-    // word's engine stages as the generator drew them
+    // word's engine stages as the generator drew them, and since
+    // SCHEMA_VERSION 91 its cause's place (ADR-063)
     proptest! {
         // any word, stage, quest, acting player, replay flag and word stages:
         // a verdict, never a panic, and the verdict the rules give both ways
@@ -7434,6 +7601,8 @@ mod quest_word_and_script_variable_tests {
             // a script's name, empty, or with a character no name takes
             cause in proptest::option::of(prop_oneof![1u8..3, any::<u8>()]),
             root in proptest::option::of(prop_oneof![Just("QF_dunEmbershardQST_000B6FEF.Fragment_16".to_owned()), Just(String::new()), "[A-Za-z0-9_. :-]{1,24}"]),
+            // SCHEMA_VERSION 91: a place a load-order cell or not
+            cell in proptest::option::of(prop_oneof![Just(0u32), Just(0x133c8u32), Just(0xfeff_ffffu32), Just(0xff00_0000u32), any::<u32>()]),
             now in any::<u64>(),
         ) {
             let mut m = quest_word(quest, stage, word, acting, served);
@@ -7441,6 +7610,7 @@ mod quest_word_and_script_variable_tests {
                 q.word_stages = stages.clone().map(|s| s.try_into().unwrap_or_default());
                 q.cause = cause;
                 q.root = root.as_deref().map(|r| r.try_into().unwrap_or_default());
+                q.cell = cell;
             }
             let word_ok = word.is_none_or(|w| (w == 1 || w == 2) && stage == 0 && quest != 0);
             let acting_ok = acting.is_none_or(|a| a >= 0xff00_0000 && quest != 0);
@@ -7449,7 +7619,8 @@ mod quest_word_and_script_variable_tests {
             let stages_ok = stages.as_ref().is_none_or(|s| word.is_some() && !s.is_empty() && s.iter().enumerate().all(|(i, x)| !s.iter().take(i).any(|y| y == x)));
             let cause_ok = cause.is_none_or(|c| (c == 1 || c == 2) && quest != 0);
             let root_ok = root.as_ref().is_none_or(|r| cause.is_some() && !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.'));
-            let shape = if word_ok && acting_ok && list_ok && stages_ok && cause_ok && root_ok { Ok(()) } else { Err(Reject::Range) };
+            let cell_ok = cell.is_none_or(|c| c != 0 && c < 0xff00_0000 && cause == Some(1) && word.is_none());
+            let shape = if word_ok && acting_ok && list_ok && stages_ok && cause_ok && root_ok && cell_ok { Ok(()) } else { Err(Reject::Range) };
             prop_assert_eq!(validate_server(&m), shape);
             let mut g = ClientGuard::default();
             let client = if shape.is_ok() && served != Some(true) && stages.is_none() { Ok(()) } else { Err(Reject::Range) };

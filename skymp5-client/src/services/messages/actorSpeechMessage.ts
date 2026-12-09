@@ -5,10 +5,16 @@ import { MsgType } from "../../messages";
 // topic's form id and the topic info's (the line). Client to server,
 // unreliable (a lost line is a lost line, TES3MP's shape); the server gates
 // the host and relays it to the actor's other listeners, whose puppets say
-// the same info through the engine's own say (VoiceService).
+// the same info through the engine's own say (VoiceService). Since
+// SCHEMA_VERSION 92 (ADR-063) a line a reference that is no actor speaks
+// names that reference (`speaker`, a load-order form id) and no actor (`idx`
+// 0xffffffff); the server relays it from the host of the reference's cell to
+// every other game that has the cell loaded, which says it on its own copy of
+// the reference (sync/spokenLine).
 export interface ActorSpeechMessage {
     t: MsgType.ActorSpeech;
     idx: number;
     topic: number;
     info: number;
+    speaker?: number;
 }

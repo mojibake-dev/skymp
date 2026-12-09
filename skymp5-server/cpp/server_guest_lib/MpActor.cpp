@@ -919,6 +919,51 @@ void MpActor::SetFactionRank(const FormDesc& factionForm, int8_t rank)
   });
 }
 
+std::vector<uint32_t> MpActor::GetMerchantContainers() const
+{
+  auto* worldState = GetParent();
+  if (!worldState || !worldState->HasEspm() || IsCreatedAsPlayer()) {
+    return {};
+  }
+  std::vector<uint32_t> factions;
+  if (const auto& recorded = ChangeForm().factions) {
+    for (const auto& faction : *recorded) {
+      try {
+        factions.push_back(faction.formDesc.ToFormId(worldState->espmFiles));
+      } catch (const std::exception&) {
+        // a faction of a plugin the running order lacks names nothing
+      }
+    }
+  } else {
+    if (!baseFactionIds) {
+      std::string error;
+      baseFactionIds =
+        EvaluateTemplateNoThrow<espm::NPC_::UseFactions>(
+          worldState, GetBaseId(), GetTemplateChain(),
+          [](const auto& npcLookup, const auto& npcData) {
+            std::vector<uint32_t> ids;
+            for (const auto& faction : npcData.factions) {
+              ids.push_back(npcLookup.ToGlobalId(faction.formId));
+            }
+            return ids;
+          },
+          &error)
+          .value_or(std::vector<uint32_t>());
+    }
+    factions = *baseFactionIds;
+  }
+  std::vector<uint32_t> containers;
+  for (uint32_t faction : factions) {
+    const uint32_t container = worldState->MerchantContainerOf(faction);
+    if (container != 0 &&
+        std::find(containers.begin(), containers.end(), container) ==
+          containers.end()) {
+      containers.push_back(container);
+    }
+  }
+  return containers;
+}
+
 void MpActor::RemoveFromAllFactions()
 {
   if (!factionsLoaded) {

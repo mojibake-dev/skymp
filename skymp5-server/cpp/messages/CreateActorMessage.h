@@ -122,7 +122,8 @@ struct CreateActorMessageAdditionalProps
       .Serialize("overlay", overlay)
       .Serialize("looks", looks)
       .Serialize("ownLocal", ownLocal)
-      .Serialize("summonEffect", summonEffect);
+      .Serialize("summonEffect", summonEffect)
+      .Serialize("vendorResetDay", vendorResetDay);
   }
 
   std::optional<bool> isOpen;
@@ -192,6 +193,12 @@ struct CreateActorMessageAdditionalProps
   // hit-effect art; absent for the caster, a later loader and every other
   // form
   std::optional<uint32_t> summonEffect;
+
+  // SCHEMA_VERSION 90: a merchant's container's restock day as the server
+  // recorded it, the shared clock's days passed at the last reset its
+  // holder's engine made (ADR-063), which a game lays as the vendor's last
+  // reset day; absent while unrecorded
+  std::optional<uint32_t> vendorResetDay;
 };
 
 struct CreateActorMessageMainProps

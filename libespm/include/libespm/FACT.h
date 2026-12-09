@@ -80,7 +80,11 @@ public:
     uint32_t jailOutfit = 0;
     CrimeGold crimeGold;
     std::vector<Rank> ranks;
-    // vendor items skipped
+    // VENC, the vendor's merchant container: the REFR whose contents a
+    // barter with a member fills its menu from (UESP, "Skyrim Mod:Mod File
+    // Format/FACT", VENC); 0 for none. A form id of the FACT's own file
+    uint32_t merchantContainer = 0;
+    // the other vendor items (VEND, VENV, PLVD) skipped
     std::vector<CTDA> conditions;
   };
 

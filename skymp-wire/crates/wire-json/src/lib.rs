@@ -230,13 +230,17 @@ mod tests {
                 target: 0xff00_0001,
                 is_second_activation: false,
                 entry: None,
+                merchant: None,
+                contents: None,
             },
         });
         let v = render_value(&m).unwrap_or(Value::Null);
         assert_eq!(v["t"], 6);
         assert_eq!(v["data"]["t"], 6);
-        // an absent entry is no key
+        // an absent entry, an absent merchant and absent contents are no key
         assert!(v["data"].get("entry").is_none());
+        assert!(v["data"].get("merchant").is_none());
+        assert!(v["data"].get("contents").is_none());
         let d = Message::DeathStateContainer(skymp::DeathStateContainer {
             t: skymp::MsgT,
             t_teleport: Some(skymp::Teleport::default()),
@@ -733,6 +737,100 @@ mod tests {
             let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
             assert!(!text.contains("\"cause\"") && !text.contains("\"root\""), "{name}: an absent cause and root are no keys");
         }
+    }
+
+    /// ADR-063: a world-caused stage report names its place, the cell its
+    /// root ran in, which the server takes from that cell's host alone.
+    /// 57-QuestStage-10 is a host's report of MS13 0x39645's stage 10 from a
+    /// trigger's OnTriggerEnter in RiverwoodAlvorsHouse, CELL 0x133c8
+    /// (Skyrim.esm; the pairing illustrative). A place is a load-order form,
+    /// 1 to 0xfeffffff, on a world-caused stage alone; the other QuestStage
+    /// fixtures carry none and render none.
+    #[test]
+    fn a_world_caused_stages_place_validates_and_renders_only_when_present() {
+        use wire_validate::{validate, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let fixture = read("57-QuestStage-10.json");
+        let m = recognize(&fixture).unwrap_or_else(|e| panic!("57-QuestStage-10.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("cell"), Some(&Value::from(0x133c8u32)));
+        for n in 0..=9 {
+            let name = format!("57-QuestStage-{n}.json");
+            let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+            assert!(!text.contains("\"cell\""), "{name}: an absent place is no key");
+        }
+        // the fixture's report with its keys edited: Some sets a key, None
+        // removes it
+        let edited = |keys: &[(&str, Option<Value>)]| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(&fixture).unwrap_or_default();
+            for (key, value) in keys {
+                match value {
+                    Some(value) => o.insert((*key).to_owned(), value.clone()),
+                    None => o.remove(*key),
+                };
+            }
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate(&m, &mut ClientGuard::default(), 0)
+        };
+        // the last load-order form is a place
+        assert_eq!(edited(&[("cell", Some(Value::from(0xfeff_ffffu32)))]), Ok(()));
+        // no cell, a server-made form
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(edited(&[("cell", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
+        }
+        // a place beside the seat's own cause, beside no cause, on a run word
+        assert_eq!(edited(&[("cause", Some(Value::from(2u8)))]), Err(Reject::Range));
+        assert_eq!(edited(&[("cause", None), ("root", None)]), Err(Reject::Range));
+        assert_eq!(edited(&[("stage", Some(Value::from(0u16))), ("word", Some(Value::from(2u8)))]), Err(Reject::Range));
+    }
+
+    /// ADR-063: a line a reference speaks, the reference by its form id and
+    /// no actor named. 54-ActorSpeech-2 is a host's line spoken by XMarker
+    /// 0xb649e, INFO 0xb646a of topic 0xb6469 (Skyrim.esm): its idx is
+    /// u32::MAX and its speaker a load-order form, 1 to 0xfeffffff; an
+    /// actor's line names its idx and no speaker. The actor lines 54-0 and
+    /// 54-1 carry none and render none.
+    #[test]
+    fn a_reference_speakers_line_validates_and_renders_only_when_present() {
+        use wire_validate::{validate, validate_server, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let fixture = read("54-ActorSpeech-2.json");
+        let m = recognize(&fixture).unwrap_or_else(|e| panic!("54-ActorSpeech-2.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        assert_eq!(validate_server(&m), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("speaker"), Some(&Value::from(0xb649eu32)));
+        for n in 0..=1 {
+            let name = format!("54-ActorSpeech-{n}.json");
+            let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+            assert!(!text.contains("\"speaker\""), "{name}: an actor's line names no speaker");
+        }
+        // the fixture's line with its keys edited: Some sets a key, None
+        // removes it
+        let edited = |keys: &[(&str, Option<Value>)]| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(&fixture).unwrap_or_default();
+            for (key, value) in keys {
+                match value {
+                    Some(value) => o.insert((*key).to_owned(), value.clone()),
+                    None => o.remove(*key),
+                };
+            }
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate(&m, &mut ClientGuard::default(), 0)
+        };
+        // the last load-order form speaks
+        assert_eq!(edited(&[("speaker", Some(Value::from(0xfeff_ffffu32)))]), Ok(()));
+        // no reference, a server-made form
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(edited(&[("speaker", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
+        }
+        // a reference speaker beside an actor's idx, and no actor with no
+        // speaker
+        assert_eq!(edited(&[("idx", Some(Value::from(7u32)))]), Err(Reject::Range));
+        assert_eq!(edited(&[("speaker", None)]), Err(Reject::Range));
     }
 
     /// ADR-073 step 3 (decision 12): an owner's engine write.

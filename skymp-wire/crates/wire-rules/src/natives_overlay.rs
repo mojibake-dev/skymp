@@ -62,6 +62,10 @@ const HEAD_PART: &str = "ADR-068 rung 5: the player's own head part, its own sea
 const SINK: &str = "the singleton sink evidence: a native that writes the player singleton's own state takes the acting seat's skip by its sink, never by its name";
 /// Its deleting condition.
 const SINK_DELETES: &str = "when a trace reads the native's sink and the rule keys on it";
+/// The screen's stopgap (ADR-063: a scene runs on one game, so what its own
+/// fragment renders on that game's player's screen is put on the screen of
+/// every player in its place): its replacing rule.
+const SCREEN_SINK: &str = "the singleton sink evidence: a native whose sink is its game's own player's screen (the image space, the camera, the controller's rumble, the HUD's message boxes and notifications, the player's controls) takes the acting seat's skip and the place channel by its sink, never by its name";
 /// Cited by Sound.StopInstance and Sound.SetInstanceVolume.
 const SOUND_INSTANCE: &str = "ADR-086's act (Audience::Acting): a sound instance is the int Sound.Play returned on the seat whose script played it, every other seat playing its own, so its stop and its volume run where that script runs and are never sent to the acting player's game";
 
@@ -768,41 +772,127 @@ pub const OVERLAY: &[Entry] = &[
     },
     Entry {
         native: "ImageSpaceModifier.Apply",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
     },
     Entry {
         native: "ImageSpaceModifier.ApplyCrossFade",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
     },
     Entry {
         native: "ImageSpaceModifier.PopTo",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
     },
     // a message a script shows is drawn on the screen of the game that runs
     // the call, so inside another player's acting scope it is the acting
     // player's screen that shows it, as an image space modifier's is
     Entry {
         native: "Message.Show",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
     },
     Entry {
         native: "Message.ShowAsHelpMessage",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
+    },
+    // what a scene's own fragment renders on its game's player's screen
+    // alone, beside the image space's and the messages' above: a rumble, the
+    // image space's cross fade's end and its removal, a fade, the player's
+    // controls and its AI drive, the camera's two, a message box and a
+    // notification. The scene runs on one game, so its call names its place
+    // and every other game with that place loaded runs it on its own player
+    // (ADR-063); derived rows' cells, so no live row's place moves
+    Entry {
+        native: "Game.shakeController",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.FadeOutGame",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.DisablePlayerControls",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.EnablePlayerControls",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.SetPlayerAIDriven",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.ForceFirstPerson",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.ForceThirdPerson",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "ImageSpaceModifier.RemoveCrossFade",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    // the removal of an image space a scene applied on every screen in its
+    // place, so no game keeps one its owner took away
+    Entry {
+        native: "ImageSpaceModifier.Remove",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Debug.MessageBox",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Debug.Notification",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
     },
     // the spec's New 3: ADR-062's weather row ("the host's
     // forced weather is a weather report") is step 3's to build; until then the

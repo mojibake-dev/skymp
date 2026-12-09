@@ -14,6 +14,7 @@
 #include "MpClientPluginApi.h"
 #include "OwnRow.h"
 #include "OwnedObject.h"
+#include "PlaceRoute.h"
 #include "PlatformCall.h"
 #include "PlayerContext.h"
 #include "Puppets.h"
@@ -411,6 +412,11 @@ struct RowInfo
   // SetMotionType, ApplyHavokImpulse, a look-only row), and a look-only row
   bool look = false;
   bool lookOnly = false;
+  // a render on its game's own player's screen alone (its look column the
+  // place: a rumble, an image space, a fade, a message, the player's
+  // controls and camera), which a scene's own fragment's call crosses with
+  // its place to the games that have it loaded
+  bool placeLook = false;
   // the Undead FX build: an actor's look row (its columns, ReadRow)
   bool actorLook = false;
   // the acting-look hook (Actor.HasLOS): a look another player's own game
@@ -633,6 +639,7 @@ enum StagedPlain : std::size_t
   kStagedActingGlobal,
   kStagedActForwarded,
   kStagedActSkipped,
+  kStagedPlace,
   kStagedPlains
 };
 
@@ -646,7 +653,8 @@ constexpr const char* kStagedPlainName[kStagedPlains] = {
   "staged answered (a figure's combat this game's groups hold)",
   "staged answered (a global its acting player's figure carries)",
   "staged forwarded (an act its acting player's own game runs)",
-  "staged skipped (an act its acting player's own game made)"
+  "staged skipped (an act its acting player's own game made)",
+  "staged crossed (a scene's render every game in its place runs)"
 };
 
 }
@@ -1143,6 +1151,10 @@ struct QueuedCall
   // a read only another player's own game can make (OnActingLook), raised as
   // kind "question" for the server to ask that game
   bool question = false;
+  // a scene's own fragment's call of a row that renders on this seat's
+  // player's screen alone (OnPlace, ADR-063), run here and raised as kind
+  // "place" with its cause, for the client to send with its place
+  bool place = false;
   // the player who acted, by its server id (the acting scope's), raised as
   // `acting`; 0 for none (this seat's own player)
   std::uint32_t acting = 0;
@@ -1242,6 +1254,7 @@ Napi::Object CallToJs(Napi::Env env, const QueuedCall& call)
                    : call.created  ? "created"
                    : call.question ? "question"
                    : call.forward  ? "forward"
+                   : call.place    ? "place"
                                    : KindName(native.kind));
   AddObjProperty(&obj, "self", call.self);
   auto args = Napi::Array::New(env, call.argCount);
@@ -1411,6 +1424,9 @@ std::array<LineSlots, kRowCount> g_effectLines{};
 std::array<LineSlots, kRowCount> g_helperLines{};
 // the spell channel's first calls a window logs, by row and self
 std::array<LineSlots, kRowCount> g_createdLines{};
+// the place channel's first scenes a window logs, by row and scene
+// (OnPlace)
+std::array<LineSlots, kRowCount> g_placeLines{};
 // the skipped scene starts' lines, by the scene's form
 // id, on the same slots and bound
 LineSlots g_sceneLines{};
@@ -3413,7 +3429,9 @@ Marks OnCreatedCall(std::size_t row, const RowInfo& info,
 // branch's swap, the everyone rows' hooks, OnFamilyCall's look queue, the
 // helper rule, the owner branch, QueueTouch or QueueFromFrame, and raises no
 // mark (the body runs with the platform's level as it stands). Cheapest
-// first: a Local row is counted before anything else, the
+// first: a Local row is counted before anything else (but a row whose look
+// column is the place, whose call a scene's own fragment makes crosses with
+// its place after the frame's check: OnPlace), the
 // platform's latent calls of one among them (a read is a read whoever makes
 // it); then the platform's own, then the frame, then the verdict by
 // the row's kind, its subject's owner (OwnedHere, read only) and the stack's
@@ -3747,6 +3765,55 @@ void OnActingListen(std::size_t row, const RowInfo& info,
   }
 }
 
+// ADR-063 (PlaceRoute.h): a scene runs on this game alone (a relayed stage's
+// Scene.Start is skipped on every other game), so its own fragment's call of
+// a row that renders on this game's player's screen (its look column the
+// place) runs here and is queued as kind "place" with its cause, the scene,
+// for the client to send with its place, the cell this game's player stands
+// in, and the server to serve to every other game with that cell loaded,
+// each running it on its own player. Its self names the player (0x14) for a
+// static and the form for a method on one (an image space modifier, a
+// message), read with no lookup (SubjectOfFrame); the cause is read through
+// the handle policy (CauseOf), never the form table, and the arguments as
+// an act's are (CallFromFrame). False, the call left to its staged count,
+// for any other cause, inside a relayed scope, for an array parameter, or
+// when the frame's arguments cannot be read
+bool OnPlace(std::size_t row, const RowInfo& info,
+             const RE::BSScript::Stack* stack,
+             const RE::BSScript::StackFrame* top,
+             const std::optional<ActingScope::Scope>& scope)
+{
+  if (!info.relayable) {
+    return false;
+  }
+  auto* vm = VM::GetSingleton();
+  const std::optional<QueuedCall::Cause> cause =
+    CauseOf(stack, scope, vm ? vm->GetObjectHandlePolicy() : nullptr);
+  const bool relayed = scope && scope->root == ActingScope::RootKind::kRelayed;
+  if (!cause || !PlaceRoute::Crosses(info.placeLook, cause->kind, relayed)) {
+    return false;
+  }
+  const NativeRow& native = g_natives[row];
+  std::optional<QueuedCall> call =
+    CallFromFrame(row, info, stack, top, kNoPage,
+                  ActRoute::SelfOf(native.subject == NativeSubject::None,
+                                   SubjectOfFrame(top), 0));
+  if (!call) {
+    return false;
+  }
+  call->place = true;
+  call->cause = cause;
+  QueueCall(std::move(*call));
+  CountStagedPlain(row, kStagedPlace);
+  if (SelfLineDue(g_placeLines[row], cause->form)) {
+    logger::info("[verb:scripts] {}.{} from scene {:x}: run here and crossed "
+                 "with its place, for every other game there to run on its "
+                 "own player",
+                 native.cls, native.fn, cause->form);
+  }
+  return true;
+}
+
 Marks OnStaged(std::size_t row, const RowInfo& info,
                const RE::BSScript::IFunction* fn,
                const RE::BSScript::Stack* stack,
@@ -3781,7 +3848,10 @@ Marks OnStaged(std::size_t row, const RowInfo& info,
       OnActingGlobal(row, info, fn, stack, *scope, marks)) {
     return marks;
   }
-  if (native.kind == NativeKind::Local && !actingSeatAlone) {
+  // a Local row is counted and run here, but for one whose look column is
+  // the place, which a scene's own fragment's call crosses (OnPlace, below)
+  if (native.kind == NativeKind::Local && !actingSeatAlone &&
+      !info.placeLook) {
     CountStagedPlain(row, kStagedLocal);
     return marks;
   }
@@ -3800,6 +3870,20 @@ Marks OnStaged(std::size_t row, const RowInfo& info,
   if (!top || top->owningFunction.get() != fn) {
     CountStagedPlain(row, kStagedFrame);
     return marks;
+  }
+  // ADR-063: a scene's own fragment's render on this game's player's screen
+  // runs here and crosses with its place (OnPlace); any other call of such a
+  // row runs as before, a Local row's counted here. A game that received the
+  // crossing runs it as the platform's own call, counted above, so it never
+  // crosses again
+  if (info.placeLook && !actingSeatAlone) {
+    if (OnPlace(row, info, stack, top, scope)) {
+      return marks;
+    }
+    if (native.kind == NativeKind::Local) {
+      CountStagedPlain(row, kStagedLocal);
+      return marks;
+    }
   }
   // The push-figure hook: where VoicePushEffectScript's
   // Caster.PushActorAway(Target, PushForce) and any other script's push runs
@@ -4985,10 +5069,15 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
   // the look rows: every row whose look
   // column is Also or Only (the action rows, the two trap motion rows and
   // the look-only rows), a look-only row an action row whose look is Only
-  // (Sound.Play, CreateDetectionEvent)
-  info.look = columns.look != SKYMP_NATIVE_LOOK_NEVER;
+  // (Sound.Play, CreateDetectionEvent); a row whose look is the place is
+  // never a firing's look
+  info.look = columns.look == SKYMP_NATIVE_LOOK_ALSO ||
+    columns.look == SKYMP_NATIVE_LOOK_ONLY;
   info.lookOnly = columns.look == SKYMP_NATIVE_LOOK_ONLY &&
     columns.kind == SKYMP_NATIVE_KIND_ACTION;
+  // a render on its game's own player's screen alone (its look column the
+  // place), which a scene's own fragment's call crosses with its place
+  info.placeLook = columns.look == SKYMP_NATIVE_LOOK_PLACE;
   // ADR-073 step 4's S5: a derived row, counted and run as before (OnStaged)
   info.staged = columns.staged != 0;
   // the Undead FX build: an actor's look row, an action row an effect form's
@@ -5044,7 +5133,7 @@ bool LoadRows()
         wire.subject > SKYMP_NATIVE_SUBJECT_ARG0_METHOD ||
         wire.keep > SKYMP_NATIVE_KEEP_LOOK ||
         (coded ? wire.record < 1 || wire.record > 9 : wire.record != 0) ||
-        wire.look > SKYMP_NATIVE_LOOK_ONLY ||
+        wire.look > SKYMP_NATIVE_LOOK_PLACE ||
         wire.hook > SKYMP_NATIVE_HOOK_LAST ||
         wire.scoped > SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER) {
       logger::error("[verb:scripts] no table: MpClientPlugin's row {} holds "
@@ -5347,6 +5436,7 @@ void FlushCensus(uint64_t now)
         total += created;
       }
       FreeLineSlots(g_createdLines[row]);
+      FreeLineSlots(g_placeLines[row]);
       continue;
     }
     const std::string name =
@@ -5384,6 +5474,7 @@ void FlushCensus(uint64_t now)
     FreeLineSlots(g_effectLines[row]);
     FreeLineSlots(g_helperLines[row]);
     FreeLineSlots(g_createdLines[row]);
+    FreeLineSlots(g_placeLines[row]);
   }
   // the skipped scene starts, logged again in the next window
   FreeLineSlots(g_sceneLines);

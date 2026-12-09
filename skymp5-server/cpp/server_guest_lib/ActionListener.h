@@ -153,30 +153,11 @@ public:
   virtual void OnPerkPick(const RawMessageData& rawMsgData,
                           const PerkPickMessage& msg);
 
-  // the player's disconnect (PartOne): its walk-ins at fired walls end with
-  // the connection
-  void ForgetWallOverrides(uint32_t actorId);
-  // a word wall teaches each player once: at a fired wall (its trigger's own
-  // switch-off in the record), a player who lacks a word of it has each
-  // script of the wall's record put back on the owner's copy by the shapes
-  // table (PartOne::GetScriptShapes), then its walk-out raised there, so the
-  // scripts' own leave turns back on what an earlier learner's walk-up turned
-  // off; `once`: once a walk-in (a guest's
-  // entry, which the trap path relays itself); `raise`: its walk-up raised
-  // there too while it stands inside the trigger (the owner's own player at
-  // its record after the switch-off, a new owner at its grant); `why` names
-  // the moment in the log line; true when it put the wall back
-  bool OverrideFiredWall(MpActor& player, MpObjectReference& trigger,
-                         bool once, bool raise, const char* why);
-  // a player's walk-in at a fired wall ends when it is out of the wall's
-  // trigger; its next walk-in puts the wall back again
-  void CheckWallOverrides(MpActor& actor);
-  // a cell's grant to a new host (PartOne's host decisions, after the grant's
-  // word): each player inside a fired wall's trigger there who lacks a word
-  // of it, and the new host's own player at each fired wall its game sees
-  // there, has the wall put back on the new host's copy and its walk-up
-  // raised there from inside
-  void OnCellGranted(uint32_t cell);
+  // ADR-097 decision 2's rung: a player's act on a world object the server
+  // relayed to the object's owner (a trigger entry, a press, a script
+  // event), noted for the owner's record naming that player
+  // (OnScriptState's made-for check, wire-rules script_state::made_for)
+  void NoteActRelayed(uint32_t reference, uint32_t player, uint32_t owner);
 
   // ADR-059 decision 3: a world object's
   // animation event its owner reports (a game-file reference that is no
@@ -803,10 +784,12 @@ private:
   // sends it with the target the hit names, a new cast in the hand
   // replaces it, its stream's end drops it unsent
   std::map<std::pair<uint32_t, uint8_t>, SpellCastData> pendingCastRelays;
-  // the word walls whose player-decided state each player has had
-  // put back on the owner's copy (OverrideFiredWall), by actor and trigger
-  // form id, once a player and wall; ended at the disconnect
-  std::set<std::pair<uint32_t, uint32_t>> wallOverridesSent;
+  // ADR-097 decision 2's rung: the acts the server relayed to an object's
+  // owner, by the object and the player (reference << 32 | player), to the
+  // owner and when (MonotonicMs). Runtime only, bounded (kActsHeld, the
+  // oldest dropped): a restart forgets them, and an owner's record naming a
+  // guest whose act came before it is the world's, the disagreement logged
+  std::unordered_map<uint64_t, std::pair<uint32_t, uint64_t>> actsRelayed;
 
   // TODO: inverse dependency
   std::shared_ptr<CraftService> craftService;

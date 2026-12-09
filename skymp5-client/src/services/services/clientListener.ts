@@ -246,10 +246,14 @@ declare module "skyrimPlatform" {
     // player's acting scope, a read only that player's own game can make:
     // self 0x14, args [{ formId }] the target, acting that player's server
     // id, sent for the server to ask that game
+    // Kind "place" (ADR-063) is a scene's own fragment's call of a row that
+    // renders on this game's player's screen alone (the table's look column
+    // Place), run here and crossing with its place: self 0x14 for a static,
+    // the form for a method on one; cause the scene ({ kind 3, form, 0 })
     interface ScriptCall {
         cls: string;
         fn: string;
-        kind: "action" | "state" | "everyone" | "touch" | "look" | "created" | "forward" | "question";
+        kind: "action" | "state" | "everyone" | "touch" | "look" | "created" | "forward" | "question" | "place";
         self: number;
         callerSelf?: number;
         args: (boolean | number | string | { formId: number } | null)[];
@@ -658,21 +662,33 @@ declare module "skyrimPlatform" {
     // Optional here as in Definitions.txt, so the two merge
     // rootSelf (the platform's QuestCause::Verdict): the
     // root frame's self's form id, a scene fragment's scene, 0 for none
+    // rootSceneLine (ADR-063): true when that self is a scene's line, a
+    // topic info whose topic is a scene's (the platform's read of the
+    // topic's type); absent otherwise
     interface QuestStartStopEvent {
         cause?: 'world' | 'seat';
         root?: string;
         rootSelf?: number;
+        rootSceneLine?: boolean;
     }
     interface QuestStageEvent {
         cause?: 'world' | 'seat';
         root?: string;
         rootSelf?: number;
+        rootSceneLine?: boolean;
     }
     // ADR-068 amendment A (rung 3, the script record): a reference whose
     // served record carries a view, so the gate holds its OnLoad and OnCellLoad
     // (and notes which it held) until ApplyScriptState clears the mark; a plain
     // table write, safe from a message handler (the platform's PuppetApi idiom)
     function setScriptRecordPending(formId: number, pending: boolean): boolean;
+    // ADR-097 decision 2: a trigger whose own player's walk-up and walk-out
+    // the gate holds, in a cell this game hosts, for the apply of that
+    // player's image (true) or no longer (false), sent again through
+    // TESModPlatform.SendTriggerEvent once the apply lands; a plain table
+    // write, safe from a message handler. An older platform has none, and its
+    // use is guarded
+    function setOneTimeHold(formId: number, marked: boolean): boolean;
     // the mark lowered without an apply (a record given up), answering the
     // load events the gate held for the reference as a JSON array of names
     // ("[]" for none), so the client re-sends them; and the scriptRecord switch

@@ -2848,6 +2848,24 @@ Napi::Value PuppetApi::SetScriptRecordPending(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), true);
 }
 
+// ADR-097 decision 2: the triggers the gate holds this game's own player's
+// events at for the client's apply (Frida::SetOneTimeHold); setHosted's
+// shape. The count is logged for the lab
+Napi::Value PuppetApi::SetOneTimeHold(const Napi::CallbackInfo& info)
+{
+  const auto formId = NapiHelper::ExtractUInt32(info[0], "formId");
+  const auto marked = NapiHelper::ExtractBoolean(info[1], "marked");
+  if (formId == 0x14) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  const bool stored = Frida::SetOneTimeHold(formId, marked);
+  logger::info("[verb:one-time] setOneTimeHold({:x}, {}): {}, {} trigger(s) "
+               "marked",
+               formId, marked, stored ? "stored" : "not stored",
+               Frida::OneTimeHolds());
+  return Napi::Boolean::New(info.Env(), stored);
+}
+
 // ADR-068 rung 3 (the review's FIX FIRST 2): the mark lowered with the
 // names the gate blanked while it was up handed back (ScriptState.h's
 // Pending::Release, under the set's own lock), where setScriptRecordPending's

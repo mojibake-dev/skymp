@@ -828,6 +828,27 @@ void ExecuteMpRacemenu(PartOne& partOne, MpActor& caller)
         false);
 }
 
+// `mp clearcrime`: the caller's own crime state put back to clean, on the
+// record and on its own game (PartOne::ClearCrime): every bounty and the
+// term on the record, every recorded hold's and every crime faction's
+// bounty and enemy mark on the game, and the game's prison state by its
+// engine's own clear. An admin's cheat for a player whose game holds a
+// bounty, an enemy mark or a prisoner's state the record does not
+void ExecuteMpClearCrime(PartOne& partOne, MpActor& caller)
+{
+  const auto cleared = partOne.ClearCrime(caller);
+  Reply(caller,
+        fmt::format("your crime is cleared: {} recorded bounty(ies) zeroed, "
+                    "{} faction(s) told no bounty and no enemy, {}",
+                    cleared.bounties, cleared.factionsTold,
+                    cleared.term
+                      ? fmt::format("the term by {:x} ended (its belongings "
+                                    "left in its hold's chest)",
+                                    *cleared.term)
+                      : std::string("no term stood")),
+        false);
+}
+
 // SkyMP's own `mp`, with TES3MP's player commands (TES3MP CoreScripts
 // commandHandler.lua
 // /teleport and /teleportto, logicHandler.lua TeleportToPlayer): `mp list`
@@ -836,7 +857,8 @@ void ExecuteMpRacemenu(PartOne& partOne, MpActor& caller)
 // each teleport, wherever the two are: no figure in the caller's game is
 // needed, as the console's own MoveTo needs one. `mp host` says who hosts the
 // caller's cell (ExecuteMpHost); `mp racemenu` opens the caller's own race
-// menu (ExecuteMpRacemenu).
+// menu (ExecuteMpRacemenu); `mp clearcrime` clears the caller's own crime
+// state (ExecuteMpClearCrime).
 void ExecuteMp(PartOne& partOne, MpActor& caller,
                const std::vector<ConsoleCommands::Argument>& args)
 {
@@ -849,6 +871,9 @@ void ExecuteMp(PartOne& partOne, MpActor& caller,
   }
   if (!Utils::stricmp(sub.data(), "racemenu")) {
     return ExecuteMpRacemenu(partOne, caller);
+  }
+  if (!Utils::stricmp(sub.data(), "clearcrime")) {
+    return ExecuteMpClearCrime(partOne, caller);
   }
   if (!Utils::stricmp(sub.data(), "list")) {
     for (size_t i = 0, n = partOne.serverState.maxConnectedId; i <= n; ++i) {
@@ -883,7 +908,8 @@ void ExecuteMp(PartOne& partOne, MpActor& caller,
     return;
   }
   throw std::runtime_error(
-    "mp knows list, host, tp <n>, tpto <n> and disable");
+    "mp knows list, host, racemenu, clearcrime, tp <n>, tpto <n> and "
+    "disable");
 }
 }
 

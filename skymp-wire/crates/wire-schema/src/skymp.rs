@@ -3130,6 +3130,23 @@ wire_struct! {
     /// player_own codes (`E_SCRIPTCALL_LEVELED` for a leveled AddItem that
     /// carries no `landed`, `E_SCRIPTCALL_ROLL` for a landing its list cannot
     /// roll).
+    ///
+    /// Since SCHEMA_VERSION 93 (ADR-063) a call a scene's own fragment made
+    /// of a row that renders on its game's own player's screen alone (the
+    /// table's look column Place: a rumble, an image space, a fade, a
+    /// message, the player's controls and camera) names its place, `cell`,
+    /// the cell that game's player stands in. A scene runs on its owner's
+    /// game alone, so from that cell's host at the epoch the server serves
+    /// the call to every other game that has the cell loaded as SpSnippet 30
+    /// with that game's own player acting, each running it on its own
+    /// player; no sequence, nothing kept. Reason codes besides: `E_VAL_RANGE`
+    /// (a cell of 0 or of 0xff000000 and up, a cell beside no cause, on a
+    /// reference the sender's game created, or beside a forward, an acting
+    /// player, an answer, a frame, a landing or a creation); the server's
+    /// rule logs `E_SCRIPTCALL_ROW` (a row that renders on no one player's
+    /// screen) and `E_SCRIPTCALL_OWNER` (a place the sender does not host at
+    /// the epoch, a cause that is no scene's own fragment). Delivered once on
+    /// the reliable channel; a duplicate would play twice.
     pub struct ScriptCall {
         /// `"t": 75`.
         #[serde(default)]
@@ -3241,6 +3258,17 @@ wire_struct! {
         /// copy. Absent on every other call, and never beside `forward`,
         /// `cause`, `acting`, `answer`, a landing or a creation's result.
         pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
+        /// Since SCHEMA_VERSION 93 (ADR-063): on a call a scene's own
+        /// fragment made of a row whose look is the place, beside its
+        /// `cause` (a scene's, kind 3), its place: the cell the sender's own
+        /// player stands in, a load-order form (1 to 0xfeffffff); the call's
+        /// subject the sender's own player (0x14) for a static, a load-order
+        /// form for a method on one (an image space modifier, a message).
+        /// Never beside `forward`, `acting`, `answer`, `graph`, a landing or
+        /// a creation. The server takes it from that cell's host at the epoch
+        /// alone (R1) and serves the call to every other game with the cell
+        /// loaded.
+        pub cell: Option<u32>,
     }
 }
 
@@ -3399,6 +3427,19 @@ wire_struct! {
     /// `E_VAL_RANGE` (hex of odd length or not lowercase, a frame whose size
     /// value is not the engine's width code or does not match the bytes, an
     /// empty data).
+    ///
+    /// One-time work (ADR-097 decision 2, since SCHEMA_VERSION 94): a
+    /// record read at the end of a player's visit, when a stack of that visit
+    /// taught that player something it keeps (Game.TeachWord, Actor.AddSpell
+    /// or Actor.AddShout on that player), names the player in `made_for` and
+    /// carries in `pre` the values the fields the visit changed held when its
+    /// walk-up arrived. R2 with a consistency check: the server takes
+    /// `made_for` when it names the owner's own player, or a player whose act
+    /// on the object it relayed to the owner within the joined scope's
+    /// window, and records the record as the world's otherwise. Reason codes
+    /// beside the record's: `E_VAL_RANGE` (`made_for` without `pre` or the
+    /// other way round, `made_for` below 0xff000000, an image's shape as
+    /// [`ScriptImage`] holds it).
     pub struct ScriptState {
         /// `"t": 76`.
         #[serde(default)]
@@ -3417,6 +3458,15 @@ wire_struct! {
         /// The reference's animation graph state as the owner's engine saved
         /// it, lowercase hex of the engine's frame; absent when it gave none.
         pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
+        /// The player whose visit this record closes, when a stack of that
+        /// visit taught that player something it keeps (ADR-097 decision 2):
+        /// the player's server id, 0xff000000 and up; absent for a record
+        /// that is the world's. Present exactly when `pre` is.
+        pub made_for: Option<u32>,
+        /// The visit's pre-image: the values the fields the visit changed
+        /// held when its walk-up arrived, as the owner's own visit record
+        /// read them; present exactly when `made_for` is.
+        pub pre: Option<ScriptImage>,
     }
 }
 
@@ -3481,6 +3531,16 @@ wire_struct! {
     /// it only as the grant's new owner. Absent when none is kept. Reason
     /// codes beside the record's: ScriptState's `graph` shape
     /// (`E_VAL_RANGE`).
+    ///
+    /// One-time work (ADR-097 decision 2, since SCHEMA_VERSION 94): `pre`,
+    /// `made` and `done_for`, the object's one-time record as the server
+    /// keeps it from its owners' marked records, so a new owner applies a
+    /// player's image before that player's stack runs: the pre-image for a
+    /// player outside `done_for`, the made image for one in it. Absent when
+    /// none is kept. Reason codes beside the record's: `E_VAL_RANGE` (the
+    /// three not all present or all absent, a player in `done_for` below
+    /// 0xff000000 or named twice, an image's shape as [`ScriptImage`] holds
+    /// it).
     pub struct ScriptStateApply {
         /// `"t": 77`.
         #[serde(default)]
@@ -3502,6 +3562,61 @@ wire_struct! {
         /// from its owner's records, lowercase hex of the engine's frame;
         /// absent when none is kept.
         pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
+        /// The per-player fields' values before the first visit that marked
+        /// them (ADR-097 decision 2), the image a player outside `done_for`
+        /// gets; present exactly when `made` and `done_for` are.
+        pub pre: Option<ScriptImage>,
+        /// The same fields' values as the latest marked record left them,
+        /// the image a player in `done_for` gets.
+        pub made: Option<ScriptImage>,
+        /// The players whose visits marked the object, each once, each a
+        /// player's server id (0xff000000 and up).
+        pub done_for: Option<Vec<u32, { cap::DONE_FOR }>>,
+    }
+}
+
+wire_struct! {
+    /// One variable of a per-player image (ADR-097 decision 2): its place in
+    /// its script's record (positional and parent-first, as
+    /// [`ScriptObjectState`]'s `vars`) and its value in the image, a record's
+    /// variable's shape.
+    pub struct ScriptImageVar {
+        /// The variable's index in the script's record; below SCRIPT_VARS.
+        pub at: u16,
+        /// The value.
+        pub v: ScriptVar,
+    }
+}
+
+wire_struct! {
+    /// One attached script's fields in a per-player image: its type (the
+    /// record's exact name), its state when the image sets one, and the
+    /// variables it sets, each index once.
+    pub struct ScriptImageScript {
+        /// The script type; never empty, no NUL.
+        #[serde(rename = "type")]
+        pub cls: String<{ cap::PAPYRUS_NAME }>,
+        /// The state; "" for the empty state; absent when the image leaves
+        /// the state alone; no NUL.
+        pub state: Option<String<{ cap::PAPYRUS_NAME }>>,
+        /// The variables the image sets.
+        pub vars: Vec<ScriptImageVar, { cap::SCRIPT_VARS }>,
+    }
+}
+
+wire_struct! {
+    /// A per-player image of a world object (ADR-097 decision 2): the fields
+    /// a teaching visit changed, the scripts' states and variables, and the
+    /// object's own on and off when the visit changed it. ScriptState's `pre`
+    /// and ScriptStateApply's `pre` and `made` carry it. Each script type
+    /// once (the scripts' count holds at decode); the byte caps of the two
+    /// messages bound the whole.
+    pub struct ScriptImage {
+        /// The scripts the image sets fields of.
+        pub scripts: Vec<ScriptImageScript, { cap::SCRIPT_OBJECTS }>,
+        /// The object's own disabled flag in the image; absent when the
+        /// visit left it alone.
+        pub disabled: Option<bool>,
     }
 }
 
@@ -3943,21 +4058,31 @@ wire_struct! {
     /// term stands, and once when the shared clock passes the end. The game
     /// keeps the newest; its jail bed's answer reads the time left from it,
     /// and a served term starts the release on that game once it is in the
-    /// world. No message ends a term: the game's own release or escape does,
-    /// and the server records the move out. Safe to receive twice: the game
-    /// keeps the newest, and a served term releases once. Reason codes: `E_VAL_RANGE` (a
-    /// faction of 0, an end below 0), `E_VAL_NONFINITE`.
+    /// world. A term ends by the game's own release or escape, which the
+    /// server records, or by the server's clear (`cleared`, the console's
+    /// `mp clearcrime`): the record's term and bounties gone, the game drops
+    /// the term it keeps and runs its engine's own clear of the prison
+    /// state. Safe to receive twice: the game keeps the newest, a served
+    /// term releases once, and a second clear clears nothing more. Reason
+    /// codes: `E_VAL_RANGE` (a standing term's faction of 0, an end below 0,
+    /// a cleared term marked served), `E_VAL_NONFINITE`.
     pub struct JailTerm {
         /// `"t": 88`.
         #[serde(default)]
         pub t: MsgT<88>,
-        /// The crime faction that jailed the player; never 0.
+        /// The crime faction that jailed the player; never 0 for a standing
+        /// term. A cleared one names the term that stood, or 0 for none.
         pub faction: u32,
         /// The shared clock's days passed (GameDaysPassed) at which the
         /// sentence ends; finite, at least 0.
         pub release_at: f32,
         /// Whether the shared clock has passed the end.
         pub served: bool,
+        /// Whether the server cleared the term (never served too): the game
+        /// keeps no term and clears its engine's prison state. Absent in an
+        /// older sender's JSON, read as false.
+        #[serde(default)]
+        pub cleared: bool,
     }
 }
 
@@ -3979,69 +4104,6 @@ wire_struct! {
         /// The crime faction the engine held as the player's prison faction
         /// before the escape cleared it; never 0.
         pub faction: u32,
-    }
-}
-
-wire_struct! {
-    /// One variable a script override sets (the word wall's rule:
-    /// a script variable the player's own record decides): named as the type's chain declares it (an auto property's
-    /// backing variable, `::wordLearned_var`), matched without case as the VM
-    /// finds a variable by name, `k` rung 3's folded kinds an override sets
-    /// (3 an int, 4 a float, 5 a bool) and that kind's one field.
-    pub struct ScriptOverrideVar {
-        /// The variable; never empty, no NUL.
-        pub name: String<{ cap::PAPYRUS_NAME }>,
-        /// The kind, 3 to 5.
-        pub k: u8,
-        /// An int's value (k 3).
-        pub i: Option<i32>,
-        /// A float's value (k 4); finite.
-        pub f: Option<f32>,
-        /// A bool's value (k 5).
-        pub b: Option<bool>,
-    }
-}
-
-wire_struct! {
-    /// One attached script an override names: its type, the state it goes
-    /// back to ("" the empty state) and the variables it sets.
-    pub struct ScriptOverrideScript {
-        /// The script type; never empty, no NUL.
-        #[serde(rename = "type")]
-        pub cls: String<{ cap::PAPYRUS_NAME }>,
-        /// The state to set; "" for the empty state; no NUL.
-        pub state: String<{ cap::PAPYRUS_NAME }>,
-        /// The variables to set, each name once.
-        pub vars: Vec<ScriptOverrideVar, { cap::SCRIPT_OVERRIDE_VARS }>,
-    }
-}
-
-wire_struct! {
-    /// MsgType 89: the state of a world object's scripts that a player's own
-    /// record decides, put back on the copy the object's owner runs (a word
-    /// wall teaches each player once). Server to the owner's
-    /// game alone, reliable, R0: the server decides it from the player's
-    /// record (a word wall's learned flag and its scripts' states, for a
-    /// player who lacks the wall's word at a wall that has fired), and the
-    /// owner's game writes it by name over its copy (the platform's script
-    /// state read and apply), before the relayed entry that follows it on the
-    /// same channel runs the scripts for that player. A script the copy does
-    /// not carry, or a variable or state its chain does not declare, is left
-    /// as it is. Safe to receive twice: it sets values, it adds nothing.
-    /// Reason codes: `E_VAL_RANGE` (a reference of 0 or 0xff000000 and up, no
-    /// script, a type empty or carrying a NUL, a state carrying a NUL, a
-    /// variable empty or carrying a NUL, a type twice, a variable twice in a
-    /// script, a kind outside 3 to 5 or a payload not exactly its kind's),
-    /// `E_VAL_NONFINITE`.
-    pub struct ScriptStateOverride {
-        /// `"t": 89`.
-        #[serde(default)]
-        pub t: MsgT<89>,
-        /// The world object whose scripts are set, a reference of the load
-        /// order both ends share; never 0 nor 0xff000000 and up.
-        pub refr_id: u32,
-        /// The scripts, each type once; at least one.
-        pub scripts: Vec<ScriptOverrideScript, { cap::SCRIPT_OBJECTS }>,
     }
 }
 

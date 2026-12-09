@@ -1,0 +1,118 @@
+{
+  "doneFor": [
+    4278194043
+  ],
+  "fnv1a": 2779096485,
+  "formId": 461266,
+  "made": {
+    "disabled": true,
+    "scripts": [
+      {
+        "state": "done",
+        "type": "WordWallTriggerScript",
+        "vars": [
+          {
+            "at": 0,
+            "v": {
+              "b": true,
+              "k": 5
+            }
+          },
+          {
+            "at": 1,
+            "v": {
+              "i": 1,
+              "k": 3
+            }
+          }
+        ]
+      },
+      {
+        "state": "done",
+        "type": "WordWallTriggerBleakFallsScript",
+        "vars": []
+      }
+    ]
+  },
+  "pre": {
+    "disabled": false,
+    "scripts": [
+      {
+        "state": "",
+        "type": "WordWallTriggerScript",
+        "vars": [
+          {
+            "at": 0,
+            "v": {
+              "b": false,
+              "k": 5
+            }
+          },
+          {
+            "at": 1,
+            "v": {
+              "i": 0,
+              "k": 3
+            }
+          }
+        ]
+      },
+      {
+        "state": "listening",
+        "type": "WordWallTriggerBleakFallsScript",
+        "vars": []
+      }
+    ]
+  },
+  "scripts": [
+    {
+      "flags": 11,
+      "state": "done",
+      "type": "WordWallTriggerScript",
+      "vars": [
+        {
+          "b": true,
+          "k": 5
+        },
+        {
+          "i": 1,
+          "k": 3
+        },
+        {
+          "b": false,
+          "k": 5
+        },
+        {
+          "b": false,
+          "k": 5
+        },
+        {
+          "b": false,
+          "k": 5
+        },
+        {
+          "b": false,
+          "k": 5
+        }
+      ]
+    },
+    {
+      "flags": 11,
+      "state": "done",
+      "type": "WordWallTriggerBleakFallsScript",
+      "vars": [
+        {
+          "k": 1,
+          "o": {
+            "form": 461266,
+            "kind": 0,
+            "mid": 65535,
+            "type": "WordWallTriggerScript"
+          }
+        }
+      ]
+    }
+  ],
+  "seq": 4,
+  "t": 77
+}

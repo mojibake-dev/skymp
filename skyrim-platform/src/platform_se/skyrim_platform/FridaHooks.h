@@ -45,6 +45,14 @@ void SetCellHosted(uint32_t cellFormId, bool hosted);
 // outside this file (ScriptNatives.cpp)
 bool IsCellHosted(uint32_t cellFormId);
 
+// ADR-097 decision 2 (OneTimeHold.h): a trigger whose own player's walk-up
+// and walk-out the gate holds for the client's apply of that player's image
+// (marked) or no longer; skymp5-client's setOneTimeHold. False, nothing
+// stored, for a form id of 0 or past the set's bound. Threadsafe; one
+// atomic read on the gate's path while nothing is marked
+bool SetOneTimeHold(uint32_t triggerFormId, bool marked);
+size_t OneTimeHolds();
+
 // ADR-068, the presser rule: the Papyrus event gate's
 // rule over a world object's OnTriggerEnter and OnTriggerLeave on or off
 // (OnSendEventEnter). On, an entry whose presser this seat does not own is

@@ -288,6 +288,9 @@ struct PartOne::Impl
   // each crime faction's prisoner-belongings chest (FACT's PLCN), the chest
   // to its faction
   std::optional<std::unordered_map<uint32_t, uint32_t>> belongingsChests;
+  // every crime faction of the load order (FACT's Track Crime flag), read
+  // once at the first ask (CrimeFactions)
+  std::optional<std::vector<uint32_t>> crimeFactions;
 
   // every player actor's ground speed budget (the rule is Rust's, ADR-020)
   rust::Box<skymp::rules::MovementBudgets> movementBudgets =
@@ -373,11 +376,6 @@ struct PartOne::Impl
   // `playerGlobals`
   rust::Box<skymp::rules::PlayerGlobalsList> playerGlobals =
     skymp::rules::new_player_globals("[]");
-
-  // the script shapes a world object is known by, with their put-backs:
-  // server-settings.json's `scriptShapes`
-  rust::Box<skymp::rules::ScriptShapesTable> scriptShapes =
-    skymp::rules::new_script_shapes("[]");
 
   // the quests whose stages are the world's (ADR-056): server-settings.json's
   // `sharedQuests`
@@ -1282,11 +1280,6 @@ void PartOne::HandlePacket(void* partOneInstance, Networking::UserId userId,
           this_->ForgetHeldSightings(actor->GetFormId());
           this_->pImpl->lastSquareByPlayer.erase(actor->GetFormId());
           this_->pImpl->fatedSquares.erase(actor->GetFormId());
-          // and its walk-ins at fired word walls
-          if (this_->pImpl->actionListener) {
-            this_->pImpl->actionListener->ForgetWallOverrides(
-              actor->GetFormId());
-          }
           // ADR-068 rung 5: its quest words' churn counters go, and
           // its race overlay ends with the connection (a relaunch
           // mid-form logs in as its own race)
@@ -3450,9 +3443,6 @@ void ApplyHostDecisions(PartOne& partOne,
                                      grant, true);
         FlipHostedFlags(partOne, *host, d.cell, host);
         partOne.ReplayHeldSightings(d.cell, *host);
-        // a fired word wall in the cell, put back for a player inside who
-        // lacks its word, is put back on the new host's copy too
-        partOne.GetActionListener().OnCellGranted(d.cell);
         // the C-entry: the trigger enters held while nobody hosted
         // the cell, judged again now, after the grant's word on the same
         // ordered channel; the host's client plays a relayed entry only once
@@ -5763,17 +5753,6 @@ bool PartOne::BreakBondsOf(uint32_t actorFormId)
                broken.caster, casterTo.pos.x, casterTo.pos.y, casterTo.pos.z,
                broken.target, targetTo.pos.x, targetTo.pos.y, targetTo.pos.z);
   return true;
-}
-
-void PartOne::SetScriptShapesSettings(const std::string& scriptShapesJson)
-{
-  pImpl->scriptShapes = skymp::rules::new_script_shapes(scriptShapesJson);
-  spdlog::info("PartOne::SetScriptShapesSettings - {}", scriptShapesJson);
-}
-
-const skymp::rules::ScriptShapesTable& PartOne::GetScriptShapes() const
-{
-  return *pImpl->scriptShapes;
 }
 
 void PartOne::SetPlayerGlobalsSettings(const std::string& playerGlobalsJson)
@@ -10250,81 +10229,6 @@ bool PartOne::PerksEnabled() const
 }
 
 namespace {
-// each attached script of a reference's record, its base's VMAD first, then
-// its own; a removed script (status 3) is no script
-template <class F>
-void ForEachRecordScript(WorldState& worldState, const MpObjectReference& ref,
-                         F&& f)
-{
-  if (!worldState.HasEspm()) {
-    return;
-  }
-  auto& browser = worldState.GetEspm().GetBrowser();
-  auto& cache = worldState.GetEspmCache();
-  const auto read = [&](const espm::LookupResult& lookup) {
-    if (!lookup.rec) {
-      return;
-    }
-    espm::ScriptData scriptData;
-    lookup.rec->GetScriptData(&scriptData, cache);
-    for (const auto& script : scriptData.scripts) {
-      if (script.status != 3) {
-        f(lookup, script);
-      }
-    }
-  };
-  read(browser.LookupById(ref.GetBaseId()));
-  if (ref.IsEspmForm()) {
-    read(browser.LookupById(ref.GetFormId()));
-  }
-}
-}
-
-std::vector<uint32_t> PartOne::WordsOfWall(const MpObjectReference& ref)
-{
-  std::vector<uint32_t> words;
-  ForEachRecordScript(
-    worldState, ref,
-    [&](const espm::LookupResult& lookup, const espm::Script& script) {
-      for (const auto& property : script.properties) {
-        if (property.type != espm::Property::Type::Object ||
-            !property.value.formId) {
-          continue;
-        }
-        const uint32_t form = lookup.ToGlobalId(property.value.formId);
-        const auto value = worldState.GetEspm().GetBrowser().LookupById(form);
-        if (value.rec && value.rec->GetType() == "WOOP" &&
-            std::find(words.begin(), words.end(), form) == words.end()) {
-          words.push_back(form);
-        }
-      }
-    });
-  return words;
-}
-
-std::vector<std::string> PartOne::ScriptPropertyNames(
-  const MpObjectReference& ref, const std::string& type)
-{
-  std::vector<std::string> names;
-  ForEachRecordScript(
-    worldState, ref,
-    [&](const espm::LookupResult&, const espm::Script& script) {
-      if (Utils::stricmp(script.scriptName.data(), type.data()) != 0) {
-        return;
-      }
-      for (const auto& property : script.properties) {
-        const std::string name = property.name.data();
-        if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
-              return Utils::stricmp(n.data(), name.data()) == 0;
-            })) {
-          names.push_back(name);
-        }
-      }
-    });
-  return names;
-}
-
-namespace {
 // every word of power a SHOU's variations name (its SNAM,
 // libespm SHOU::GetData), with that shout, both as global ids, read once per
 // set of game files (ScriptAttachmentIndexOf's shape: built whole before it
@@ -10398,16 +10302,12 @@ const std::unordered_map<uint32_t, uint32_t>& ShoutOfWordIndexOf(
 
 bool PartOne::DisabledFor(const MpObjectReference& ref, const MpActor& player)
 {
-  if (!ref.IsDisabled() || ref.IsDeleted() || ref.AsActor()) {
+  if (ref.IsDeleted() || ref.AsActor()) {
     return ref.IsDisabled();
   }
-  const auto words = WordsOfWall(ref);
-  if (words.empty()) {
-    return true;
-  }
-  return std::all_of(words.begin(), words.end(), [&](uint32_t word) {
-    return player.HasShoutEntry(MpActor::ShoutEntry::WordKnown, word);
-  });
+  const auto& record = ref.GetScriptState();
+  return OneTime::DisabledFor(record ? record->oneTime : std::nullopt,
+                              ref.IsDisabled(), player.GetFormId());
 }
 
 std::optional<uint32_t> PartOne::ShoutOfWord(uint32_t word)
@@ -11086,6 +10986,96 @@ bool PartOne::OnJailEscape(MpActor& prisoner, uint32_t faction)
     prisoner.GetFormId(), faction, now, record.jail->releaseAt,
     jail ? jail->belongingsChest : 0);
   return true;
+}
+
+const std::vector<uint32_t>& PartOne::CrimeFactions()
+{
+  static const std::vector<uint32_t> kNone;
+  if (!HasEspm()) {
+    return kNone;
+  }
+  if (!pImpl->crimeFactions) {
+    auto& factions = pImpl->crimeFactions.emplace();
+    auto& browser = GetEspm().GetBrowser();
+    auto& cache = worldState.GetEspmCache();
+    constexpr auto kTrackCrime =
+      static_cast<uint32_t>(espm::FACT::Flags::TrackCrime);
+    // each faction as its winning record has it (a later file's override
+    // may set the flag or clear it)
+    for (const auto& lookup : browser.GetDistinctRecordsByType("FACT")) {
+      const auto* fact = espm::Convert<espm::FACT>(lookup.rec);
+      if (fact &&
+          (static_cast<uint32_t>(fact->GetData(cache).flags) & kTrackCrime)) {
+        factions.push_back(lookup.ToGlobalId(lookup.rec->GetId()));
+      }
+    }
+    spdlog::info("[verb:jail] {} crime faction(s) read from the load order's "
+                 "FACT records (their Track Crime flag)",
+                 factions.size());
+  }
+  return *pImpl->crimeFactions;
+}
+
+PartOne::CrimeCleared PartOne::ClearCrime(MpActor& player)
+{
+  CrimeCleared cleared;
+  const auto record = player.GetCrimeRecord();
+  const auto& files = worldState.espmFiles;
+
+  // each faction told its zero bounty once, both kinds (TellCrimeGold): the
+  // record's holds first, each cleared on the record after its tell, then
+  // every crime faction, a bounty on the record or none, since the game can
+  // hold one the record does not
+  std::vector<uint32_t> told;
+  std::unordered_set<uint32_t> seen;
+  const auto tell = [&](uint32_t faction) {
+    if (faction != 0 && seen.insert(faction).second) {
+      TellCrimeGold(player, faction, 0, 0);
+      told.push_back(faction);
+    }
+  };
+  for (const auto& gold : record.crimeGold) {
+    tell(gold.faction.ToFormId(files));
+    player.SetCrimeGold(gold.faction, 0, 0);
+    ++cleared.bounties;
+  }
+  for (uint32_t faction : CrimeFactions()) {
+    tell(faction);
+  }
+  // and no faction told holds the player as its enemy
+  using Arg = std::optional<
+    std::variant<bool, double, std::string, SpSnippetObjectArgument>>;
+  const std::vector<Arg> notEnemy{ false };
+  for (uint32_t faction : told) {
+    SpSnippet("Faction", "SetPlayerEnemy", notEnemy, faction)
+      .Execute(&player, SpSnippetMode::kNoReturnResult);
+  }
+  cleared.factionsTold = told.size();
+
+  // the term ends on the record as an escape ends it (OnJailEscape), its
+  // belongings left in the hold's chest, and the game is told it cleared,
+  // where its engine's own clear runs; told with no term too, since the
+  // game can hold a prisoner's state the record does not
+  if (record.jail) {
+    cleared.term = record.jail->faction.ToFormId(files);
+    player.SetJailTerm(std::nullopt);
+  }
+  pImpl->jailServedTold.erase(player.GetFormId());
+  JailTermMessage word;
+  word.faction = cleared.term.value_or(0);
+  word.cleared = true;
+  player.SendToUser(word, true);
+
+  spdlog::info("[verb:jail] {:x}'s crime state cleared: {} recorded "
+               "bounty(ies) cleared, {} faction(s) told a zero bounty and no "
+               "enemy, {}; its game told its term cleared",
+               player.GetFormId(), cleared.bounties, cleared.factionsTold,
+               cleared.term ? fmt::format("the term by {:x} ended, its "
+                                          "belongings left in its hold's "
+                                          "chest",
+                                          *cleared.term)
+                            : std::string("no term stood"));
+  return cleared;
 }
 
 bool PartOne::TellJailTerm(MpActor& prisoner)

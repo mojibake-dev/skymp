@@ -9,7 +9,8 @@ import { remoteIdToLocalId } from "../../view/worldViewMisc";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { RemoteServer } from "./remoteServer";
 import { SettingsService } from "./settingsService";
-import { questActing, relayScope, reportPlace, RootSelfRead } from "../../sync/questActing";
+import { questActing, relayScope, reportPlace } from "../../sync/questActing";
+import { playerCellRead, rootSelfRead } from "../../sync/placeReads";
 
 const TAG = "verb:quest-stage";
 
@@ -160,8 +161,9 @@ const CAUSE_SAY_MS = 60000;
 // a quest event's cause as the platform named it: world true or false, or
 // undefined from a platform that names none; its stack's root, "" for none;
 // the root frame's self's form id, 0 for
-// none or from an older platform
-type Cause = { world: boolean | undefined; root: string; rootSelf: number };
+// none or from an older platform; whether the platform named that self a
+// scene's line (rootSceneLine)
+type Cause = { world: boolean | undefined; root: string; rootSelf: number; sceneLine: boolean };
 
 // one of the server's quest words or stages waiting for the update pass
 type QuestItem = {
@@ -1573,8 +1575,9 @@ export class QuestStageService extends ClientListener {
         if (this.nameCause(message, cause) && stage === 0) {
             this.causeSent++;
         }
-        // a world cause's place (sync/questActing reportPlace, ADR-063)
-        const cell = reportPlace(message.cause === CAUSE_WORLD, () => this.rootSelfOf(cause.rootSelf), () => this.cellOfPlayer());
+        // a world cause's place (sync/questActing reportPlace over
+        // sync/placeReads, ADR-063)
+        const cell = reportPlace(message.cause === CAUSE_WORLD, () => rootSelfRead(this.sp, cause.rootSelf, cause.sceneLine), () => playerCellRead(this.sp));
         if (cell !== undefined) {
             message.cell = cell;
         }
@@ -1902,41 +1905,10 @@ export class QuestStageService extends ClientListener {
 
     // an event's cause as the platform named it (the class comment);
     // world undefined from a platform that names none
-    private causeOf(e: { cause?: unknown; root?: unknown; rootSelf?: unknown }): Cause {
+    private causeOf(e: { cause?: unknown; root?: unknown; rootSelf?: unknown; rootSceneLine?: unknown }): Cause {
         const world = e.cause === "world" ? true : e.cause === "seat" ? false : undefined;
         const rootSelf = typeof e.rootSelf === "number" && Number.isInteger(e.rootSelf) ? e.rootSelf >>> 0 : 0;
-        return { world, root: typeof e.root === "string" ? e.root : "", rootSelf };
-    }
-
-    // a root frame's self as this game holds it (sync/questActing
-    // RootSelfRead): whether it is a placed reference and its parent cell's
-    // form id, and its form type; none for no self, a form this game does not
-    // hold or a failed read
-    private rootSelfOf(formId: number): RootSelfRead | undefined {
-        if (formId === 0) {
-            return undefined;
-        }
-        try {
-            const form = this.sp.Game.getFormEx(formId);
-            if (!form) {
-                return undefined;
-            }
-            const ref = this.sp.ObjectReference.from(form);
-            const cell = ref ? ref.getParentCell() : null;
-            return { placed: ref !== null, cell: cell ? cell.getFormID() >>> 0 : 0, formType: form.getType() };
-        } catch (err) {
-            return undefined;
-        }
-    }
-
-    // the cell this game's own player stands in; 0 for none or a failed read
-    private cellOfPlayer(): number {
-        try {
-            const cell = this.sp.Game.getPlayer()?.getParentCell();
-            return cell ? cell.getFormID() >>> 0 : 0;
-        } catch (err) {
-            return 0;
-        }
+        return { world, root: typeof e.root === "string" ? e.root : "", rootSelf, sceneLine: e.rootSceneLine === true };
     }
 
     // the per-event trace, every event; the claimed words first, under

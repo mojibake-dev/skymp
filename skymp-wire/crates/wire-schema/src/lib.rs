@@ -423,8 +423,27 @@ use bounded::{String, Vec};
 /// the host of the reference's cell relays the line its engine voiced to
 /// every other game that has the cell loaded (ADR-063). A 91 peer would
 /// misread every ActorSpeech.
+/// 93: ScriptCall's optional `cell`, the place of a call a scene's own
+/// fragment made of a row that renders on its game's own player's screen
+/// alone, the cell that player stands in, so the server serves the call to
+/// every other game that has that cell loaded when the reporter hosts it at
+/// the epoch, each running it on its own player (ADR-063). A 92 peer would
+/// misread every ScriptCall.
+/// 94: ScriptState's optional `madeFor` and `pre` and ScriptStateApply's
+/// optional `pre`, `made` and `doneFor` (ADR-097 decision 2): a world
+/// object's one-time work is the player's whose visit taught that player
+/// something it keeps; the owner's record at the visit's end names the player
+/// and the fields' values before the visit, and the server's serve carries
+/// the two images and the players done. A 93 peer would misread every
+/// ScriptState and ScriptStateApply. ScriptStateOverride (MsgType 89)
+/// retires with them: wire id 97 is the dead row ReservedScriptStateOverride,
+/// MsgType 89 names nothing, and the server sends none.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 92;
+/// 95: JailTerm's `cleared`, the server's own end of a player's jail term
+/// (a crime state put back to clean): the player's game drops the term it
+/// keeps and runs the engine's own clear. A 94 peer would misread every
+/// JailTerm.
+pub const SCHEMA_VERSION: u16 = 95;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -584,16 +603,17 @@ pub mod cap {
     /// (GetTotalNumVariables): the largest the save read met,
     /// TrapSwingingWall over MovingTrap over TrapBase, has 52.
     pub const SCRIPT_VARS: usize = 512;
-    /// Variables one script override sets in one script
-    /// (ScriptStateOverride): a word wall's learned flag is one. UNMEASURED
-    /// beyond it.
-    pub const SCRIPT_OVERRIDE_VARS: usize = 16;
     /// A string variable's value in a script record. UNMEASURED: a save
     /// read's string histogram (rung 3's script-save-trace.js v2.1) sets it.
     pub const SCRIPT_STRING: usize = 1024;
     /// Elements of one array variable: the VM's own bound (CommonLibSSE-NG
     /// include/RE/A/Array.h:69, MAX_SIZE 128).
     pub const SCRIPT_ARRAY: usize = 128;
+    /// Players one world object's one-time record names (ADR-097 decision
+    /// 2, ScriptStateApply's `done_for`): the players whose visits marked
+    /// it, each once. UNMEASURED: the transport's default holds 128 players
+    /// at once; the server stops adding past it and says so.
+    pub const DONE_FOR: usize = 256;
     /// Behavior graph variables one ScriptStateApply serves for its
     /// reference: the server keeps at most this
     /// many per reference, a new name past them replacing the oldest; the
@@ -988,10 +1008,9 @@ pub enum Message {
     PerkPick(skymp::PerkPick),
     /// 76, MsgType 68. See [`skymp::PerkState`].
     PerkState(skymp::PerkState),
-    /// 77: the word wall report MsgType 69 was, retired (a wall is known by
-    /// its scripts' word-of-power properties and put back from the trap
-    /// path's entry, wire-rules script_shapes); kept dead so the ids stay
-    /// (ADR-012), never sent.
+    /// 77: the word wall report MsgType 69 was, retired at SCHEMA_VERSION 87
+    /// (a wall's word is the wall script's own TeachWord); kept dead so the
+    /// ids stay (ADR-012), never sent.
     ReservedWordWall {
         /// The wall trigger's reference id it named.
         wall: u32,
@@ -1037,8 +1056,14 @@ pub enum Message {
     CrimeGold(skymp::CrimeGold),
     /// 96, MsgType 88. See [`skymp::JailTerm`].
     JailTerm(skymp::JailTerm),
-    /// 97, MsgType 89. See [`skymp::ScriptStateOverride`].
-    ScriptStateOverride(skymp::ScriptStateOverride),
+    /// 97: the script override MsgType 89 was, retired at SCHEMA_VERSION 94
+    /// (a world object's one-time work is the player's whose visit taught it,
+    /// ADR-097 decision 2, in place of a put-back by name); kept dead so the
+    /// ids stay (ADR-012), never sent.
+    ReservedScriptStateOverride {
+        /// The world object's reference id it named.
+        refr_id: u32,
+    },
     /// 98, MsgType 90. See [`skymp::JailEscape`].
     JailEscape(skymp::JailEscape),
 }
@@ -1205,9 +1230,11 @@ const TABLE: [Row; 99] = [
     // a reference's script record (ADR-068 rung 3): under the 256 KiB
     // the transport takes from a client, with room over the 160 KiB answer
     // the owner's native refuses past (its JSON, which postcard spells
-    // shorter); the apply adds the sequence and the view
-    row("ScriptState", 76, 192 * KIB, C2S),
-    row("ScriptStateApply", 77, 256 * KIB, S2C),
+    // shorter); since SCHEMA_VERSION 94 a visit's pre-image beside it, which
+    // the owner sends only within 48 KiB of JSON (ADR-097 decision 2); the
+    // apply adds the sequence, the view and the two images
+    row("ScriptState", 76, 248 * KIB, C2S),
+    row("ScriptStateApply", 77, 384 * KIB, S2C),
     // a reference, a stage byte, two flags, the ref state's two words and
     // the object's sequence (ADR-068 rung 4; 16 bytes at the
     // longest, pinned by wire_id_matches_postcard_variant_index)
@@ -1243,11 +1270,9 @@ const TABLE: [Row; 99] = [
     row("Arrest", 86, 512, C2S),
     // a faction, two sums and the paid gold at five-byte varints
     row("CrimeGold", 87, 32, C2S),
-    // a faction at a five-byte varint, the end's four bytes and the flag
+    // a faction at a five-byte varint, the end's four bytes and the two flags
     row("JailTerm", 88, 16, S2C),
-    // 16 scripts, each with two names and 16 variables at PAPYRUS_NAME and
-    // every payload field carried: 41,047 bytes at the caps
-    row("ScriptStateOverride", 89, 48 * KIB, S2C),
+    row("ReservedScriptStateOverride", 0, 8, S2C),
     // a faction at a five-byte varint
     row("JailEscape", 90, 16, C2S),
 ];
@@ -1379,7 +1404,7 @@ impl Message {
             Message::Arrest(_) => 94,
             Message::CrimeGold(_) => 95,
             Message::JailTerm(_) => 96,
-            Message::ScriptStateOverride(_) => 97,
+            Message::ReservedScriptStateOverride { .. } => 97,
             Message::JailEscape(_) => 98,
         }
     }
@@ -1436,7 +1461,7 @@ mod tests {
         assert_eq!(Message::Arrest(skymp::Arrest::default()).name(), "Arrest");
         assert_eq!(Message::CrimeGold(skymp::CrimeGold::default()).name(), "CrimeGold");
         assert_eq!(Message::JailTerm(skymp::JailTerm::default()).name(), "JailTerm");
-        assert_eq!(Message::ScriptStateOverride(skymp::ScriptStateOverride::default()).name(), "ScriptStateOverride");
+        assert_eq!(Message::ReservedScriptStateOverride { refr_id: 1 }.name(), "ReservedScriptStateOverride");
         assert_eq!(Message::JailEscape(skymp::JailEscape::default()).name(), "JailEscape");
         assert_eq!(
             Message::CreateActor(skymp::CreateActor::default()).name(),
@@ -1526,9 +1551,8 @@ mod tests {
         assert_eq!(name_of_msg_type(87), Some("CrimeGold"));
         // JailTerm, after 87: wire id 96, the server's word to one player
         assert_eq!(name_of_msg_type(88), Some("JailTerm"));
-        // ScriptStateOverride, after 88: wire id 97, the server's word to an
-        // object's owner
-        assert_eq!(name_of_msg_type(89), Some("ScriptStateOverride"));
+        // ScriptStateOverride's 89, retired at 94: wire id 97 is a dead row
+        assert_eq!(name_of_msg_type(89), None);
         // JailEscape, after 89: wire id 98, the prisoner's own game's escape
         assert_eq!(name_of_msg_type(90), Some("JailEscape"));
         assert_eq!(name_of_msg_type(91), None);
@@ -1547,9 +1571,8 @@ mod tests {
         assert_eq!(Message::JailTerm(skymp::JailTerm::default()).wire_id(), 96);
         assert_eq!(Message::JailTerm(skymp::JailTerm::default()).msg_type(), Some(88));
         assert_eq!(Message::JailTerm(skymp::JailTerm::default()).direction(), Direction::ServerToClient);
-        assert_eq!(Message::ScriptStateOverride(skymp::ScriptStateOverride::default()).wire_id(), 97);
-        assert_eq!(Message::ScriptStateOverride(skymp::ScriptStateOverride::default()).msg_type(), Some(89));
-        assert_eq!(Message::ScriptStateOverride(skymp::ScriptStateOverride::default()).direction(), Direction::ServerToClient);
+        assert_eq!(Message::ReservedScriptStateOverride { refr_id: 1 }.wire_id(), 97);
+        assert_eq!(Message::ReservedScriptStateOverride { refr_id: 1 }.msg_type(), None);
         assert_eq!(Message::JailEscape(skymp::JailEscape::default()).wire_id(), 98);
         assert_eq!(Message::JailEscape(skymp::JailEscape::default()).msg_type(), Some(90));
         assert_eq!(Message::JailEscape(skymp::JailEscape::default()).direction(), Direction::ClientToServer);
@@ -1695,6 +1718,58 @@ mod tests {
         });
         let served = postcard::to_allocvec(&apply).unwrap_or_default();
         assert!(served.len() > bytes.len() && served.len() <= 256 * KIB, "{}", served.len());
+        // since SCHEMA_VERSION 94 a visit's record with its pre-image at the
+        // owner's 48 KiB of JSON, and the serve with both images at it
+        let pre = image_at_the_owners_budget();
+        assert_eq!(pre.scripts.len(), cap::SCRIPT_OBJECTS);
+        let marked = Message::ScriptState(skymp::ScriptState {
+            epoch: u32::MAX,
+            form_id: 0xfeff_ffff,
+            fnv1a: u32::MAX,
+            scripts: script_record_at_its_answer_cap(),
+            graph: graph_state_at_its_cap(),
+            made_for: Some(u32::MAX),
+            pre: Some(pre.clone()),
+            ..Default::default()
+        });
+        let marked_bytes = postcard::to_allocvec(&marked).unwrap_or_default();
+        assert!(marked_bytes.len() > bytes.len() + 48 * KIB && marked_bytes.len() <= 248 * KIB, "{}", marked_bytes.len());
+        let done_for = (0..cap::DONE_FOR).map(|_| u32::MAX).collect::<alloc::vec::Vec<_>>().try_into().ok();
+        let served_marked = Message::ScriptStateApply(skymp::ScriptStateApply {
+            form_id: 0xfeff_ffff,
+            fnv1a: u32::MAX,
+            seq: u32::MAX,
+            event: Some("x".repeat(cap::ANIM_EVENT).try_into().unwrap_or_default()),
+            scripts: script_record_at_its_answer_cap(),
+            graph_vars: graph_vars_at_their_cap(),
+            graph: graph_state_at_its_cap(),
+            pre: Some(pre.clone()),
+            made: Some(pre),
+            done_for,
+            ..Default::default()
+        });
+        let served_marked_bytes = postcard::to_allocvec(&served_marked).unwrap_or_default();
+        assert!(served_marked_bytes.len() > served.len() + 96 * KIB && served_marked_bytes.len() <= 384 * KIB, "{}", served_marked_bytes.len());
+    }
+
+    /// A per-player image at the owner's budget (48 KiB of JSON, ADR-097
+    /// decision 2): sixteen scripts, each named at its cap and holding three
+    /// string variables at SCRIPT_STRING, each placed at a two-byte varint.
+    fn image_at_the_owners_budget() -> skymp::ScriptImage {
+        let name = || -> String<{ cap::PAPYRUS_NAME }> { "x".repeat(cap::PAPYRUS_NAME).try_into().unwrap_or_default() };
+        let var = |at: u16| skymp::ScriptImageVar {
+            at,
+            v: skymp::ScriptVar { k: 2, s: Some("x".repeat(cap::SCRIPT_STRING).try_into().unwrap_or_default()), ..Default::default() },
+        };
+        let script = || skymp::ScriptImageScript {
+            cls: name(),
+            state: Some(name()),
+            vars: (509..512).map(var).collect::<alloc::vec::Vec<_>>().try_into().unwrap_or_default(),
+        };
+        skymp::ScriptImage {
+            scripts: (0..cap::SCRIPT_OBJECTS).map(|_| script()).collect::<alloc::vec::Vec<_>>().try_into().unwrap_or_default(),
+            disabled: Some(true),
+        }
     }
 
     /// A ScriptVariables at its caps (ADR-068 rung 5): 256 watched
@@ -1710,36 +1785,6 @@ mod tests {
             served: true,
             ..Default::default()
         }
-    }
-
-    /// A ScriptStateOverride at its caps: 16 scripts, each
-    /// with both names and 16 variables at PAPYRUS_NAME and every payload
-    /// field carried.
-    fn script_state_override_at_its_caps() -> skymp::ScriptStateOverride {
-        let name = || -> String<{ cap::PAPYRUS_NAME }> { "x".repeat(cap::PAPYRUS_NAME).try_into().unwrap_or_default() };
-        let var = || skymp::ScriptOverrideVar { name: name(), k: u8::MAX, i: Some(i32::MIN), f: Some(f32::MAX), b: Some(true) };
-        let script = || skymp::ScriptOverrideScript {
-            cls: name(),
-            state: name(),
-            vars: (0..cap::SCRIPT_OVERRIDE_VARS).map(|_| var()).collect::<alloc::vec::Vec<_>>().try_into().unwrap_or_default(),
-        };
-        skymp::ScriptStateOverride {
-            refr_id: u32::MAX,
-            scripts: (0..cap::SCRIPT_OBJECTS).map(|_| script()).collect::<alloc::vec::Vec<_>>().try_into().unwrap_or_default(),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn a_script_state_override_at_its_caps_fits_its_byte_cap() {
-        let full = script_state_override_at_its_caps();
-        // the sample is whole, not a default left by a refused conversion
-        assert_eq!(full.scripts.len(), cap::SCRIPT_OBJECTS);
-        assert!(full.scripts.iter().all(|s| s.vars.len() == cap::SCRIPT_OVERRIDE_VARS));
-        let m = Message::ScriptStateOverride(full);
-        let bytes = postcard::to_allocvec(&m).unwrap_or_default();
-        assert_eq!(bytes.len(), 41_047);
-        assert!(bytes.len() <= Message::max_len(m.wire_id()).unwrap_or(0));
     }
 
     #[test]
@@ -1788,7 +1833,8 @@ mod tests {
     /// 255 landings, each an item and a count at five varint bytes
     /// apiece, since SCHEMA_VERSION 55 (the spell channel) a creation's
     /// result and every argument marked as a created reference, and since
-    /// SCHEMA_VERSION 68 a forward's mark.
+    /// SCHEMA_VERSION 68 a forward's mark, and since SCHEMA_VERSION 93 a
+    /// place.
     fn script_call_at_its_caps() -> skymp::ScriptCall {
         let name = || -> String<{ cap::PAPYRUS_NAME }> { "x".repeat(cap::PAPYRUS_NAME).try_into().unwrap_or_default() };
         skymp::ScriptCall {
@@ -1812,6 +1858,7 @@ mod tests {
             acting: Some(u32::MAX),
             answer: Some(skymp::SnippetArg::String("x".repeat(cap::SNIPPET_STRING).try_into().unwrap_or_default())),
             graph: graph_state_at_its_cap(),
+            cell: Some(u32::MAX),
             ..Default::default()
         }
     }
@@ -1831,12 +1878,13 @@ mod tests {
         // presence byte and eleven), `acting` (one and five) and `answer` (a
         // presence byte, the string's tag and length, and SNIPPET_STRING),
         // and since SCHEMA_VERSION 80 `graph` (a presence byte, a three-byte
-        // length and GRAPH_STATE_HEX)
-        assert_eq!(bytes.len(), 216_172);
+        // length and GRAPH_STATE_HEX), and since SCHEMA_VERSION 93 `cell` (a
+        // presence byte and five)
+        assert_eq!(bytes.len(), 216_178);
         assert!(bytes.len() <= Message::max_len(m.wire_id()).unwrap_or(0));
         // an absent landing costs its presence byte alone
         let plain = Message::ScriptCall(skymp::ScriptCall { landed: None, ..script_call_at_its_caps() });
-        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(213_620));
+        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(213_626));
         // a 256th landing fails at the bound, before any check
         let over: Result<bounded::Vec<ItemDelta, { cap::SCRIPT_CALL_LANDED }>, _> = (0..=cap::SCRIPT_CALL_LANDED).map(|_| ItemDelta { item: FormId(0xf), count: 1 }).collect::<alloc::vec::Vec<_>>().try_into();
         assert!(over.is_err());
@@ -1993,11 +2041,10 @@ mod tests {
             // an arrest and a bounty at their longest
             Message::Arrest(skymp::Arrest { faction: u32::MAX, days: u32::MAX, ..Default::default() }),
             Message::CrimeGold(skymp::CrimeGold { faction: u32::MAX, violent: u32::MAX, non_violent: u32::MAX, paid_gold: Some(u32::MAX), ..Default::default() }),
-            Message::JailTerm(skymp::JailTerm { faction: u32::MAX, release_at: f32::MAX, served: true, ..Default::default() }),
+            Message::JailTerm(skymp::JailTerm { faction: u32::MAX, release_at: f32::MAX, served: true, cleared: true, ..Default::default() }),
             Message::JailEscape(skymp::JailEscape { faction: u32::MAX, ..Default::default() }),
-            // the scripts of a world object a player's record decides, at
-            // their caps
-            Message::ScriptStateOverride(script_state_override_at_its_caps()),
+            // the retired script override's dead row
+            Message::ReservedScriptStateOverride { refr_id: u32::MAX },
             // a linked activation relayed, and
             // since SCHEMA_VERSION 40 an activation and its relay with the
             // entry byte at their longest (24 and 13 bytes)

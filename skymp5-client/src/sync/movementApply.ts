@@ -315,12 +315,14 @@ const applyBlocking = (ac: Actor, m: AnimationVariables) => {
 // callers, reads the actor's ActorState1 sneaking bit (CommonLibSSE-NG
 // include/RE/A/ActorState.h:109, IsSneaking :184), never the graph, so a
 // figure told SneakStart alone counts as standing there. The figure takes
-// the bit through the platform's setFigureSneaking wherever its graph is
-// told, the resend included: a figure made anew under its old id has a
-// fresh graph and its bit off, and is told both again. Whether its graph
-// took the crouch is read from the graph alone, since its isSneaking() may
-// read that bit back (assumed: Papyrus IsSneaking's body unread). This
-// seat's clone and a puppet keep their engine's own bit.
+// its player's crouch through the platform's setFigureSneaking, its
+// forceSneak (:126), which the engine's actor update turns into the sneak
+// action and so into that bit, wherever its graph is told, the resend
+// included: a figure made anew under its old id has a fresh graph and its
+// bits off, and is told both again. Whether its graph took the crouch is
+// read from the graph alone, since its isSneaking() may read that bit back
+// (assumed: Papyrus IsSneaking's body unread). This seat's clone and a
+// puppet keep their engine's own bit.
 const sneakSent = new Map<number, { isSneaking: boolean; at: number }>();
 const sneakResendMs = 1000;
 let figureSneakingMissingSaid = false;

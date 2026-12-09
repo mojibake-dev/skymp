@@ -1,7 +1,8 @@
 // Another player's figure crouches with its player on this game through applyMovement itself
 // (src/sync/movementApply.ts, ADR-094). The graph takes SneakStart and SneakStop as before; the engine's own sneaking
-// test reads the actor's ActorState1 sneaking bit, never the graph, so the figure's bit is set from the report through
-// the platform's setFigureSneaking. This seat's clone and an NPC puppet keep the engine's own bit. The platform module
+// test reads the actor's ActorState1 sneaking bit, never the graph, so the figure is given the report's crouch through
+// the platform's setFigureSneaking (its forceSneak, which the engine's actor update turns into that bit; the stand-in
+// below writes the bit at once). This seat's clone and an NPC puppet keep the engine's own bit. The platform module
 // is a stand-in loaded under its name; the actors, their graphs and their bits are this file's.
 import { test, mock } from "node:test";
 import * as assert from "node:assert/strict";

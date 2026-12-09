@@ -76,10 +76,12 @@ Napi::Value IsHosted(const Napi::CallbackInfo& info);
 // applied again. False for 0 and for the player's own id
 Napi::Value SetFigurePerks(const Napi::CallbackInfo& info);
 // ADR-094: setFigureSneaking(actorFormId, sneaking), another player's
-// figure's crouch, its player's: on the game thread the figure's own
-// ActorState1 sneaking bit (CommonLibSSE-NG include/RE/A/ActorState.h:109)
-// set or cleared, the bit the engine's sneaking test reads where the
-// graph's SneakStart and SneakStop never reach. False, nothing queued, for
+// figure's crouch, its player's: on the game thread the figure's ActorState2
+// forceSneak bit (CommonLibSSE-NG include/RE/A/ActorState.h:126) set or
+// cleared, which the engine's actor update turns into the sneak action and
+// so into the ActorState1 sneaking bit (:109) the engine's sneaking test
+// reads, where the graph's SneakStart and SneakStop never reach. False,
+// nothing queued, for
 // an id below 0xff000000 (0, the player's own 0x14, a load-order form); a
 // form that is not an Actor is left alone on the game thread
 Napi::Value SetFigureSneaking(const Napi::CallbackInfo& info);

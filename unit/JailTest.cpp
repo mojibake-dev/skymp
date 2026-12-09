@@ -990,6 +990,39 @@ TEST_CASE(
   Leave(p);
 }
 
+TEST_CASE(
+  "A prisoner arrested again in the jail outfit an earlier term gave keeps "
+  "the outfit its engine puts on again: the strip's put of the old one into "
+  "the belongings chest leaves the record one of each the JOUT gives",
+  "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 40.f);
+  auto& prisoner = Arrive(p);
+  // the outfit an earlier term put on, worn out of that jail
+  prisoner.AddItem(kRobes, 1);
+  prisoner.AddItem(kBoots, 1);
+  auto& belongings = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  const uint32_t robesIn = belongings.GetInventory().GetItemCount(kRobes);
+  const uint32_t bootsIn = belongings.GetInventory().GetItemCount(kBoots);
+
+  // the game's report counts no outfit: the strip took the old pieces and
+  // the engine's outfit put the same bases back, so its gains net to none
+  Arrest(p, kFalkreath, 1);
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+  Put(p, kRobes, 1, kBelongings);
+  Put(p, kBoots, 1, kBelongings);
+  REQUIRE(belongings.GetInventory().GetItemCount(kRobes) == robesIn + 1);
+  REQUIRE(belongings.GetInventory().GetItemCount(kBoots) == bootsIn + 1);
+  REQUIRE(prisoner.GetCrimeRecord().jail->belongings.GetItemCount(kRobes) ==
+          1);
+  // the pieces its engine dressed it in again are on the record, so its
+  // equipment report wearing them is taken
+  REQUIRE(prisoner.GetInventory().GetItemCount(kRobes) == 1);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kBoots) == 1);
+  Leave(p);
+}
+
 TEST_CASE("A fine's confiscation: an owned stack's put into a hold's evidence "
           "chest is taken from the street, marked on the record or not, and "
           "an unowned one is any put",

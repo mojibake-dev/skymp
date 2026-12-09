@@ -233,6 +233,11 @@ pub enum Audience {
     /// [`Scoped::OnActingPlayer`] rows called on the player:
     /// ObjectReference.AddItem, Actor.PlayIdle).
     Acting,
+    /// The games that have the call's place loaded, but the reporter's: a
+    /// call a scene's own fragment made of a row whose look is
+    /// [`Look::Place`] on the game that runs the scene, run on each of them
+    /// on its own player (ADR-063).
+    Place,
 }
 
 /// What a receiver runs for an accepted call.
@@ -497,6 +502,13 @@ pub enum Look {
     Also,
     /// The look channel alone (SetMotionType, ApplyHavokImpulse, Sound.Play).
     Only,
+    /// Never a firing's look: the call renders on its game's own player's
+    /// screen alone (a rumble, an image space, a fade, a message, the
+    /// player's controls and camera), so a scene's own fragment's call of
+    /// it, which runs on the scene's game alone, crosses with its place to
+    /// every other game that has the place loaded, each running it on its
+    /// own player ([`Audience::Place`], ADR-063).
+    Place,
 }
 
 /// What the platform's seam or the client does with a row's call beyond its
@@ -796,7 +808,8 @@ pub struct Row {
     pub relay: Relay,
     /// What the server keeps of one.
     pub keep: Keep,
-    /// Whether a call of it may cross as a firing's look.
+    /// Whether a call of it may cross as a firing's look, or with its place
+    /// as a render on one player's screen.
     pub look: Look,
     /// What a call of it does inside another player's acting scope.
     pub scoped: Scoped,

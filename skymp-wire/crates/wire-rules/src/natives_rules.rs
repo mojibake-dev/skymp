@@ -1374,7 +1374,8 @@ pub fn ts_source(generated: &Generated) -> String {
         seen
     };
     let relays = names(&|r| {
-        (r.look != Look::Never).then(|| {
+        // a firing's look: a row whose look is the place is never one
+        matches!(r.look, Look::Also | Look::Only).then(|| {
             let (cls, func) = relay_or_self(r);
             format!("{cls}.{func}").to_ascii_lowercase()
         })

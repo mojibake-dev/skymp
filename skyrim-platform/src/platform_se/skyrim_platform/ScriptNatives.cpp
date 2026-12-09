@@ -409,6 +409,11 @@ struct RowInfo
   // SetMotionType, ApplyHavokImpulse, a look-only row), and a look-only row
   bool look = false;
   bool lookOnly = false;
+  // a render on its game's own player's screen alone (its look column the
+  // place: a rumble, an image space, a fade, a message, the player's
+  // controls and camera), which a scene's own fragment's call crosses with
+  // its place to the games that have it loaded
+  bool placeLook = false;
   // the Undead FX build: an actor's look row (its columns, ReadRow)
   bool actorLook = false;
   // the acting-look hook (Actor.HasLOS): a look another player's own game
@@ -4951,10 +4956,15 @@ void ReadRow(std::size_t row, const RE::BSScript::IFunction* function)
   // the look rows: every row whose look
   // column is Also or Only (the action rows, the two trap motion rows and
   // the look-only rows), a look-only row an action row whose look is Only
-  // (Sound.Play, CreateDetectionEvent)
-  info.look = columns.look != SKYMP_NATIVE_LOOK_NEVER;
+  // (Sound.Play, CreateDetectionEvent); a row whose look is the place is
+  // never a firing's look
+  info.look = columns.look == SKYMP_NATIVE_LOOK_ALSO ||
+    columns.look == SKYMP_NATIVE_LOOK_ONLY;
   info.lookOnly = columns.look == SKYMP_NATIVE_LOOK_ONLY &&
     columns.kind == SKYMP_NATIVE_KIND_ACTION;
+  // a render on its game's own player's screen alone (its look column the
+  // place), which a scene's own fragment's call crosses with its place
+  info.placeLook = columns.look == SKYMP_NATIVE_LOOK_PLACE;
   // ADR-073 step 4's S5: a derived row, counted and run as before (OnStaged)
   info.staged = columns.staged != 0;
   // the Undead FX build: an actor's look row, an action row an effect form's
@@ -5010,7 +5020,7 @@ bool LoadRows()
         wire.subject > SKYMP_NATIVE_SUBJECT_ARG0_METHOD ||
         wire.keep > SKYMP_NATIVE_KEEP_LOOK ||
         (coded ? wire.record < 1 || wire.record > 9 : wire.record != 0) ||
-        wire.look > SKYMP_NATIVE_LOOK_ONLY ||
+        wire.look > SKYMP_NATIVE_LOOK_PLACE ||
         wire.hook > SKYMP_NATIVE_HOOK_LAST ||
         wire.scoped > SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER) {
       logger::error("[verb:scripts] no table: MpClientPlugin's row {} holds "

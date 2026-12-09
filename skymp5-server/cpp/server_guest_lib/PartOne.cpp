@@ -10987,26 +10987,15 @@ const std::vector<uint32_t>& PartOne::CrimeFactions()
     auto& factions = pImpl->crimeFactions.emplace();
     auto& browser = GetEspm().GetBrowser();
     auto& cache = worldState.GetEspmCache();
-    // every faction a file names, each then judged by its winning record (a
-    // later file's override may set the flag or clear it)
-    std::set<uint32_t> named;
-    const auto byFile = browser.GetRecordsByType("FACT");
-    for (size_t i = 0; i < byFile.size(); ++i) {
-      const auto* mapping = browser.GetCombMapping(i);
-      if (!mapping || !byFile[i]) {
-        continue;
-      }
-      for (const auto* rec : *byFile[i]) {
-        named.insert(espm::utils::GetMappedId(rec->GetId(), *mapping));
-      }
-    }
     constexpr auto kTrackCrime =
       static_cast<uint32_t>(espm::FACT::Flags::TrackCrime);
-    for (uint32_t id : named) {
-      const auto* fact = espm::Convert<espm::FACT>(browser.LookupById(id).rec);
+    // each faction as its winning record has it (a later file's override
+    // may set the flag or clear it)
+    for (const auto& lookup : browser.GetDistinctRecordsByType("FACT")) {
+      const auto* fact = espm::Convert<espm::FACT>(lookup.rec);
       if (fact &&
           (static_cast<uint32_t>(fact->GetData(cache).flags) & kTrackCrime)) {
-        factions.push_back(id);
+        factions.push_back(lookup.ToGlobalId(lookup.rec->GetId()));
       }
     }
     spdlog::info("[verb:jail] {} crime faction(s) read from the load order's "

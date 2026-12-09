@@ -3170,9 +3170,21 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
   }
   // the activation goes to the object's owner: a player's own, and an
   // actor's the reporter simulates (its report, checked above)
+  // An activator or a movable static runs its engine's own activation on the
+  // game that hosts its cell (the client's activation block, lifted there
+  // alone: objectReferenceEx.ts liftsInHostedCell), so the host's engine
+  // activates the references whose activation parents name it and reports
+  // each (OnLinkedActivation, the record of each) for the host's own press
+  // and for a press relayed to it; the server's own activation of them would
+  // move each a second time (ADR-063)
+  const auto& targetType = targetPtr->GetBaseType();
+  const bool hostRunsKind = targetType == "ACTI" || targetType == "MSTT";
+  bool childrenReported = false;
   if (!msg.data.isSecondActivation) {
     if (msg.data.caster == 0x14) {
-      RelayActivationToHost(*ac, *targetPtr);
+      const bool toHost = RelayActivationToHost(*ac, *targetPtr);
+      childrenReported = hostRunsKind &&
+        (toHost || partOne.worldState.HostOf(*targetPtr) == ac);
     } else if (MpActor* casterActor = caster.AsActor()) {
       constexpr bool kActorOfTheReporter = false;
       RelayActivationToHost(*casterActor, *targetPtr, kActorOfTheReporter);
@@ -3181,7 +3193,8 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
 
   constexpr bool kDefaultProcessingOnlyFalse = false;
   targetPtr->Activate(caster, kDefaultProcessingOnlyFalse,
-                      msg.data.isSecondActivation, reportedByHost);
+                      msg.data.isSecondActivation, reportedByHost,
+                      childrenReported);
   // an actor's activation ends its
   // concealment (TESObjectREFR::ActivateRef 19796 calls DispelAlteredStates
   // for an actor activator, with no exception; pick-up goes the same way;
@@ -9361,7 +9374,7 @@ void ActionListener::SweepHeldTriggerEntries(uint64_t nowMs)
   }
 }
 
-void ActionListener::RelayActivationToHost(MpActor& caster,
+bool ActionListener::RelayActivationToHost(MpActor& caster,
                                            MpObjectReference& target,
                                            bool player)
 {
@@ -9381,20 +9394,20 @@ void ActionListener::RelayActivationToHost(MpActor& caster,
       event.presserInventory = caster.GetInventory();
       SendScriptEventToOwner(caster, target, event, "OnActivate");
     }
-    return;
+    return false;
   }
   if (!IsScriptedWorldObject(target)) {
-    return;
+    return false;
   }
   const auto cell = partOne.worldState.CellOf(
     target.GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
     target.GetPos());
   if (!cell) {
-    return;
+    return false;
   }
   const auto host = partOne.GetCellHost(*cell);
   if (!host.hosted) {
-    return;
+    return false;
   }
   // the press goes to the object's owner, the cell's host whose engine runs
   // the object's script, wherever the host's player stands in the cell, and
@@ -9447,6 +9460,7 @@ void ActionListener::RelayActivationToHost(MpActor& caster,
     toHost ? fmt::format(", the presser's record ({} stack(s)) to its host",
                          hostRelay.presserInventory->entries.size())
            : std::string());
+  return toHost;
 }
 
 // M4: a game reports its engine's linked

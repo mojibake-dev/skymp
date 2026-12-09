@@ -333,8 +333,9 @@ public:
   // script runs it (a puzzle pillar's turn, its lever's pull). A player's
   // own goes to the object's other listeners too, while the layer admits
   // the scripts everywhere; an actor's the reporter simulates (`player`
-  // false) goes to the owner alone
-  void RelayActivationToHost(MpActor& caster, MpObjectReference& target,
+  // false) goes to the owner alone. True when the press went to the host's
+  // engine
+  bool RelayActivationToHost(MpActor& caster, MpObjectReference& target,
                              bool player = true);
   bool IsScriptedWorldObject(const MpObjectReference& target);
 

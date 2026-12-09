@@ -680,8 +680,8 @@ constexpr uint32_t kHallWall = 0xa5ada;
 const NiPoint3 kByTheHallLever{ -1480.f, 1340.f, -28.f };
 
 // both players by the lever and the wall shut, the host's game hosting the
-// hall
-MpObjectReference& EnterHall(PartOne& p)
+// hall, or no game when `hosted` is false
+MpObjectReference& EnterHall(PartOne& p, bool hosted = true)
 {
   DoConnect(p, 0);
   p.CreateActor(kHostActor, kByTheHallLever, 0, kHall);
@@ -694,7 +694,11 @@ MpObjectReference& EnterHall(PartOne& p)
   wall.SetOpen(false);
   Place(p, kHostActor, kByTheHallLever);
   Place(p, kGuestActor, kByTheHallLever);
-  Host(p, 0, kHall);
+  if (hosted) {
+    Host(p, 0, kHall);
+  } else {
+    p.TickCellHosts(NowMs() + skymp::rules::host_grace_ms() + 2'000);
+  }
   p.Messages().clear();
   return wall;
 }
@@ -730,6 +734,21 @@ TEST_CASE("The host's own pull of a lever moves the door its activation "
   p.worldState.Tick();
   REQUIRE_FALSE(wall.IsOpen());
   REQUIRE_NOTHROW(Activation(p, 0, kHallLever, kHallWall));
+  p.worldState.Tick();
+  REQUIRE(wall.IsOpen());
+  Leave(p);
+}
+
+TEST_CASE("With no game hosting the hall, a player's pull of a lever moves "
+          "the door its activation parents name through the server's own "
+          "activation of the lever's linked references",
+          "[Traps][espm]")
+{
+  PartOne& p = GetPartOne();
+  constexpr bool kHosted = false;
+  auto& wall = EnterHall(p, kHosted);
+  REQUIRE_FALSE(p.GetCellHost(kHall).hosted);
+  REQUIRE_NOTHROW(Activation(p, 1, 0x14, kHallLever));
   p.worldState.Tick();
   REQUIRE(wall.IsOpen());
   Leave(p);

@@ -163,7 +163,13 @@ public:
   virtual void Activate(MpObjectReference& activationSource,
                         bool defaultProcessingOnly = false,
                         bool isSecondActivation = false,
-                        bool reportedByHost = false);
+                        bool reportedByHost = false,
+                        bool childrenReported = false);
+  // `childrenReported`: the cell's host's engine runs this activation and
+  // activates the references whose activation parents name this one itself,
+  // reporting each (ActionListener::OnLinkedActivation, the record of each),
+  // so ActivateChilds is not run here: it would move each a second time (a
+  // door's isOpen toggled back by the report; ADR-063)
   // A load door's far side as the game files place it (its XTEL): the
   // destination door's cell or worldspace and the landing, its rotation in
   // degrees. None for a reference whose base is no DOOR or that has no

@@ -308,6 +308,21 @@ test("A held stack whose reference is gone, whose read is refused, or at an unma
   assert.deepEqual(released, ["refused", "busy", "gone"]);
 });
 
+test("A held stack waiting for its cell's grant pass gives up after the hold's bound, letting it through", () => {
+  const s = seat({});
+  s.state.passes.set(SANCTUM, { since: Date.now(), open: () => {}, after: [], applied: 0, taken: new Set(), failed: [] });
+  const released: string[] = [];
+  s.state.beforeStack(TRIGGER, GUEST, "walk-up", () => released.push("up"));
+  s.state.runApplies(Date.now());
+  assert.equal(released.length, 0);
+  const held = s.state.applies.get(TRIGGER)[0];
+  held.nextTryAt = 0;
+  held.receivedAt = Date.now() - 200_000;
+  s.state.runApplies(Date.now());
+  assert.deepEqual(released, ["up"]);
+  assert.equal(s.state.applies.size, 0);
+});
+
 test("At a marked object a busy read holds the stack, and the hold gives up after its bound, letting it through", () => {
   const s = seat({ read: () => BUSY });
   s.handlers["scriptStateApplyMessage"]({ message: SERVE });

@@ -3358,6 +3358,20 @@ MpActor* PlayerActor(PartOne& partOne, uint32_t formId)
     : nullptr;
 }
 
+// the word naming `actor`'s simulator, as the cell table answers it, to every
+// game that hears the actor, the record ahead of it to the game the word
+// names, the host's or another's, so that game's promote places its copy at
+// the record (a host swap's Release runs after the grant has named the new
+// host, so its flip names the new host too and carries the keyframe)
+void SendSimulatorWord(PartOne& partOne, MpActor& actor)
+{
+  const uint32_t simulator = partOne.SimulatorOf(actor);
+  if (MpActor* sim = PlayerActor(partOne, simulator)) {
+    partOne.SendActorKeyframe(actor, *sim);
+  }
+  actor.UpdateHoster(simulator);
+}
+
 // the actors of `cell` that `viewer`'s game sees flip their hosted flag:
 // the host's own from now, hosted by other on every other screen (and on
 // every screen while `host` is nobody)
@@ -3379,15 +3393,7 @@ void FlipHostedFlags(PartOne& partOne, MpActor& viewer, uint32_t cell,
     // with no row (a grant into the cell ends the follow and margin rows into
     // it and passes over a claim, ADR-073 decision 6, so a claimed
     // actor's word names its holder)
-    const uint32_t simulator = partOne.SimulatorOf(*actor);
-    // the record ahead of EVERY word to the game the word names, the host's
-    // or another's (so a grant does not bounce;
-    // and 060106; a host swap's Release runs after the grant has named the
-    // new host, so its flip names the new host too and carries the keyframe)
-    if (MpActor* sim = PlayerActor(partOne, simulator)) {
-      partOne.SendActorKeyframe(*actor, *sim);
-    }
-    actor->UpdateHoster(simulator);
+    SendSimulatorWord(partOne, *actor);
   }
 }
 
@@ -4250,6 +4256,7 @@ void PartOne::OnActorSighting(MpActor& reporter, uint32_t refrId,
                "{:.0f}) in {:x}, cell {:x}; the record stood in {:x}",
                reporter.GetFormId(), refrId, pos.x, pos.y, pos.z, worldOrCell,
                *cell, standing.value_or(0));
+  const uint32_t before = SimulatorOf(*actor);
   // the three sets of MpActor::Teleport without its message (the actor has
   // no game of its own): the new grid, then the position subscribes it and
   // CreateActor carries the word to every game in reach
@@ -4257,6 +4264,18 @@ void PartOne::OnActorSighting(MpActor& reporter, uint32_t refrId,
     FormDesc::FromFormId(worldOrCell, worldState.espmFiles));
   actor->SetPos(pos);
   actor->SetAngle(rot);
+  // a game that heard the actor before the move keeps the word its old cell
+  // gave it, and no grant's flip may reach the actor again: a held sighting's
+  // replay runs right after its grant's flip, which walked past the actor
+  // while its record stood in another cell, and a later grant of that cell
+  // walks past it standing here. So the move that changes the simulator
+  // sends its word itself, as a flip does (ADR-047, ADR-063): otherwise the
+  // reporter's game keeps the copy its engine runs as an AI-off puppet
+  // settled at the old record's place. A move under the same simulator
+  // sends nothing: every game that hears the actor holds its word already
+  if (SimulatorOf(*actor) != before) {
+    SendSimulatorWord(*this, *actor);
+  }
 }
 
 void PartOne::HoldSighting(uint32_t reporter, uint32_t cell, uint32_t refrId,

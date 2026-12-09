@@ -5,6 +5,7 @@
 #include "game/Offsets.h"
 
 #include <RE/A/AIProcess.h>
+#include <RE/A/AnimationFileManagerSingleton.h>
 #include <RE/A/Actor.h>
 #include <RE/A/ActorState.h>
 #include <RE/B/BGSNumericIDIndex.h>
@@ -221,7 +222,16 @@ using ChangesWriteFn = void (*)(RE::BGSSaveLoadChangesMap*, RE::FormID,
                                 const ChangeValue*);
 using ApplyLoadedFn = std::uint8_t (*)(RE::BGSSaveLoadGame*, RE::TESForm*);
 using FinishPassFn = void (*)(RE::BGSSaveLoadGame*, std::uint8_t fromFullLoad);
+using AnimationFlushFn = void (*)();
 using SetNumericIdFn = void (*)(RE::BGSNumericIDIndex*, RE::FormID);
+
+// the animation manager's queued work: the two arrays 63997 dispatches and
+// clears (AnimationFileManagerSingleton.h's unk68 and unk88)
+std::uint32_t AnimationQueued()
+{
+  auto* manager = RE::AnimationFileManagerSingleton::GetSingleton();
+  return manager ? manager->unk68.size() + manager->unk88.size() : 0;
+}
 
 struct Engine
 {
@@ -248,6 +258,9 @@ struct Engine
   };
   REL::Relocation<FinishPassFn> finishPass{
     ::Offsets::ChangeForm::FinishPass
+  };
+  REL::Relocation<AnimationFlushFn> animationFlush{
+    ::Offsets::ChangeForm::AnimationFlush
   };
   // the vtable premises' addresses
   REL::Relocation<std::uintptr_t> refrCheckSaveGame{
@@ -893,6 +906,7 @@ constexpr Proof kProof[] = {
   { "35509 changes write", 35509, "89542410" },
   { "35568 apply wrapper", 35568, "40574881" },
   { "35567 finish pass", 35567, "488bc455" },
+  { "63974 animation manager flush", 63974, "4c8bdc55" },
   { "35928 BGSNumericIDIndex::SetNumericID", 35928, "40534883" },
   { "19527 TESObjectREFR::CheckSaveGame", 19527, "48895c24" },
   { "37649 Actor::SaveGame", 37649, "40555356" },
@@ -1477,6 +1491,21 @@ std::string ApplyImpl(RE::TESObjectREFR* refr, std::string_view bodyHex,
   }
   e.finishPass(p.game, 0);
   laid = true;
+  // the animation-set requests LoadGame and FinishLoadGame queued for this
+  // actor dispatched now, while its process data stands, as the engine's own
+  // loads end with this flush (40438) on the main thread. Left queued, a far
+  // move before the next flush (a door, a jail's release) frees the process
+  // data first, and its own flush then spins on the freed process's lock
+  const std::uint32_t queuedBefore = AnimationQueued();
+  bool flushed = false;
+  if (p.actor && refr->Get3D2() && p.onMainThread) {
+    e.animationFlush();
+    flushed = true;
+  }
+  const std::uint32_t queuedAfter = AnimationQueued();
+  result["animationQueue"] = { { "before", queuedBefore },
+                               { "after", queuedAfter },
+                               { "flushed", flushed } };
   ChangeValue afterFinish;
   const bool foundFinish = e.changesRead(p.map, formId, &afterFinish);
   result["entryAfterFinish"] = { { "found", foundFinish },
@@ -1492,13 +1521,14 @@ std::string ApplyImpl(RE::TESObjectREFR* refr, std::string_view bodyHex,
   result["applied"] = true;
   logger::info(
     "[verb:change-form] ApplyChangeForm {:#x}: applied (35568 {}, "
-    "pending {} then {}, root {} then {}, lifeState {} then {}) "
-    "thread {} main {}",
+    "pending {} then {}, root {} then {}, lifeState {} then {}, animation "
+    "queue {} then {}{}) thread {} main {}",
     formId, applyReturn, result["pendingAfterApply"].get<std::uint32_t>(),
     result["pendingAfterFinish"].get<std::uint32_t>(),
     result["rootAfterApply"].get<bool>(),
     result["rootAfterFinish"].get<bool>(), p.lifeState,
-    result["lifeStateAfter"].get<std::uint32_t>(), p.thread, p.mainThread);
+    result["lifeStateAfter"].get<std::uint32_t>(), queuedBefore, queuedAfter,
+    flushed ? ", flushed" : "", p.thread, p.mainThread);
   return finish();
 }
 

@@ -1,4 +1,4 @@
-import { Ui, Actor, ActorBase, Cell, createText, Debug, destroyText, Form, FormType, Game, Keyword, NetImmerse, ObjectReference, once, printConsole, setTextPos, setTextSize, setTextString, settings, storage, TESModPlatform, Utility, WorldSpace, worldPointToScreenPoint } from "skyrimPlatform";
+import { Ui, Actor, ActorBase, Cell, createText, Debug, destroyText, Form, FormType, Game, NetImmerse, ObjectReference, once, printConsole, setTextPos, setTextSize, setTextString, settings, storage, TESModPlatform, Utility, WorldSpace, worldPointToScreenPoint } from "skyrimPlatform";
 import { setDefaultAnimsDisabled, applyAnimation, allowAnimationOnce } from "../sync/animation";
 import { isHandCastEvent } from "../services/services/actionSyncService";
 // @ts-expect-error (TODO: Remove in 2.10.0)
@@ -1657,7 +1657,6 @@ export class FormView {
       const isVisibleByPlayer = !model.movement?.isSneaking
         && playerActor.getDistance(refr) <= maxNicknameDrawDistance
         && playerActor.hasLOS(refr)
-        && !this.isSweetHidePerson(refr)
         && !(refrActor ? this.invisibleRead(refrActor, now) : FormView.isInvisible(refr));
       if (isVisibleByPlayer) {
         const headScreenPos = worldPointToScreenPoint([
@@ -1706,15 +1705,6 @@ export class FormView {
   private static isInvisible(refr: ObjectReference): boolean {
     const actor = Actor.from(refr);
     return !!actor && actor.getActorValue("Invisibility") > 0;
-  }
-
-  private isSweetHidePerson(refr: ObjectReference): boolean {
-    const actor = Actor.from(refr)
-    if (!actor) {
-      return false;
-    }
-    const keyword = Keyword.getKeyword('SweetHidePerson');
-    return actor.wornHasKeyword(keyword);
   }
 
   private removeNickname() {

@@ -10,7 +10,6 @@ import { sameCreated, toWireEntry, toWireInventory } from "../../sync/createdFor
 
 import { PutItemMessage } from "../messages/putItemMessage";
 import { TakeItemMessage } from "../messages/takeItemMessage";
-import { SweetTaffySweetCantDropService } from "./sweetTaffySweetCantDropService";
 import { localIdToRemoteId, snippetIdToLocalId } from "../../view/worldViewMisc";
 import { eventMove, grantPickup, holdBook, PICKUP_HOLD_MS, pickupTake } from "../../sync/bookHold";
 import { logLab } from "../../logging";
@@ -99,8 +98,6 @@ export class ContainersService extends ClientListener {
     }
 
     private onContainerChanged(e: ContainerChangedEvent) {
-        const sweetCantDropService = this.controller.lookupListener(SweetTaffySweetCantDropService);
-
         if (e.oldContainer && e.newContainer) {
             if (
                 e.oldContainer.getFormID() === 0x14 ||
@@ -138,12 +135,6 @@ export class ContainersService extends ClientListener {
 
                     printConsole(`containerChanged: ${JSON.stringify(diff.entries[0])} ${put ? "into" : "out of"} ${(put ? e.newContainer : e.oldContainer).getFormID().toString(16)}`);
                     const msgs = diff.entries
-                        .filter((entry) =>
-                            // TODO: review this condition, seems to be incorrect
-                            entry.count > 0
-                                ? sweetCantDropService.canDropOrPutItem(entry.baseId)
-                                : true,
-                        )
                         .filter((entry) => entry.count !== 0)
                         .map((entry) => {
                             const entryCopy = JSON.parse(JSON.stringify(entry)) as typeof entry;

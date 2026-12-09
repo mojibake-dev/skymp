@@ -2138,8 +2138,12 @@ wire_struct! {
 
 wire_struct! {
     /// One placement's fate (ADR-046 decision 1,
-    /// ADR-049): the server's roll for a game-file actor, for every engine to
-    /// take instead of its own.
+    /// ADR-049): the server's roll for a game-file actor, or for a placed
+    /// leveled item (a REFR whose placement names a leveled item list, XLIB,
+    /// every roll of which gives one item), for every engine to take instead
+    /// of its own. A game tells the two apart by the reference (an Actor or
+    /// not) and the base's form type; an item's entry carries no worn items
+    /// and no inventory rows.
     pub struct ActorFateEntry {
         /// The placement's form id: a game-file placement under 0xff000000,
         /// or a server-made NPC's id from 0xff000000 up (ADR-050 decision 3,
@@ -2147,27 +2151,33 @@ wire_struct! {
         pub refr_id: u32,
         /// The NPC_ the roll chose: the template chain's leaf for a leveled
         /// template, the placed base when nothing is leveled, 0 when the roll
-        /// chose none (the placement stays empty).
+        /// chose none (the placement stays empty). For a placed leveled
+        /// item, the item the server's roll of its list chose.
         pub base_id: u32,
-        /// The level the roll used (0: rolled before ADR-049's rule).
+        /// The level the roll used (0: rolled before ADR-049's rule); for a
+        /// placed leveled item the loader's level, which its encounter zone
+        /// turned into the roll's.
         pub level: u16,
-        /// The worn items the server's outfit roll chose, by form id.
+        /// The worn items the server's outfit roll chose, by form id; empty
+        /// for a placed leveled item.
         pub worn: Vec<u32, { cap::FATE_WORN }>,
         /// The record's inventory rows apart from the worn items (the
         /// server's own container roll), at most
-        /// [`cap::FATE_INV`].
+        /// [`cap::FATE_INV`]; empty for a placed leveled item.
         pub inv: Vec<FateInvRow, { cap::FATE_INV }>,
     }
 }
 
 wire_struct! {
     /// MsgType 51 (ADR-049): server to
-    /// client, reliable, R0. The fates of the game-file actors in the cells a
-    /// player's engine is about to attach (the ring around its square, two
-    /// squares out), sent once per square per player ahead of the engine's
-    /// own roll at the reference's load, and again at a respawn. The client
-    /// pins the engine's roll from it; a fate arriving after the engine rolled
-    /// goes through the engine's own re-roll. Reason codes: `E_VAL_RANGE` (a
+    /// client, reliable, R0. The fates of the game-file actors and the placed
+    /// leveled items in the cells a player's engine is about to attach (the
+    /// ring around its square, two squares out), sent once per square per
+    /// player ahead of the engine's own roll at the reference's load, and
+    /// again at a respawn or, for a placed leveled item, at its cell's reset.
+    /// The client pins the engine's roll from it; a fate arriving after the
+    /// engine rolled goes through the engine's own re-roll, or for an item
+    /// the swap of the reference's base to the named item. Reason codes: `E_VAL_RANGE` (a
     /// placement id of 0 or at or above 0xff000000, a worn id of 0, an
     /// inventory row with a base id or count of 0).
     pub struct ActorFate {
@@ -3120,6 +3130,23 @@ wire_struct! {
     /// player_own codes (`E_SCRIPTCALL_LEVELED` for a leveled AddItem that
     /// carries no `landed`, `E_SCRIPTCALL_ROLL` for a landing its list cannot
     /// roll).
+    ///
+    /// Since SCHEMA_VERSION 93 (ADR-063) a call a scene's own fragment made
+    /// of a row that renders on its game's own player's screen alone (the
+    /// table's look column Place: a rumble, an image space, a fade, a
+    /// message, the player's controls and camera) names its place, `cell`,
+    /// the cell that game's player stands in. A scene runs on its owner's
+    /// game alone, so from that cell's host at the epoch the server serves
+    /// the call to every other game that has the cell loaded as SpSnippet 30
+    /// with that game's own player acting, each running it on its own
+    /// player; no sequence, nothing kept. Reason codes besides: `E_VAL_RANGE`
+    /// (a cell of 0 or of 0xff000000 and up, a cell beside no cause, on a
+    /// reference the sender's game created, or beside a forward, an acting
+    /// player, an answer, a frame, a landing or a creation); the server's
+    /// rule logs `E_SCRIPTCALL_ROW` (a row that renders on no one player's
+    /// screen) and `E_SCRIPTCALL_OWNER` (a place the sender does not host at
+    /// the epoch, a cause that is no scene's own fragment). Delivered once on
+    /// the reliable channel; a duplicate would play twice.
     pub struct ScriptCall {
         /// `"t": 75`.
         #[serde(default)]
@@ -3231,6 +3258,17 @@ wire_struct! {
         /// copy. Absent on every other call, and never beside `forward`,
         /// `cause`, `acting`, `answer`, a landing or a creation's result.
         pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
+        /// Since SCHEMA_VERSION 93 (ADR-063): on a call a scene's own
+        /// fragment made of a row whose look is the place, beside its
+        /// `cause` (a scene's, kind 3), its place: the cell the sender's own
+        /// player stands in, a load-order form (1 to 0xfeffffff); the call's
+        /// subject the sender's own player (0x14) for a static, a load-order
+        /// form for a method on one (an image space modifier, a message).
+        /// Never beside `forward`, `acting`, `answer`, `graph`, a landing or
+        /// a creation. The server takes it from that cell's host at the epoch
+        /// alone (R1) and serves the call to every other game with the cell
+        /// loaded.
+        pub cell: Option<u32>,
     }
 }
 
@@ -3390,7 +3428,7 @@ wire_struct! {
     /// value is not the engine's width code or does not match the bytes, an
     /// empty data).
     ///
-    /// One-time work (ADR-097 decision 2, since SCHEMA_VERSION 93): a
+    /// One-time work (ADR-097 decision 2, since SCHEMA_VERSION 94): a
     /// record read at the end of a player's visit, when a stack of that visit
     /// taught that player something it keeps (Game.TeachWord, Actor.AddSpell
     /// or Actor.AddShout on that player), names the player in `made_for` and
@@ -3494,7 +3532,7 @@ wire_struct! {
     /// codes beside the record's: ScriptState's `graph` shape
     /// (`E_VAL_RANGE`).
     ///
-    /// One-time work (ADR-097 decision 2, since SCHEMA_VERSION 93): `pre`,
+    /// One-time work (ADR-097 decision 2, since SCHEMA_VERSION 94): `pre`,
     /// `made` and `done_for`, the object's one-time record as the server
     /// keeps it from its owners' marked records, so a new owner applies a
     /// player's image before that player's stack runs: the pre-image for a

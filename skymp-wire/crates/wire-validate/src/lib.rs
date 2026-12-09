@@ -2203,7 +2203,8 @@ fn check_change_form_ack(m: &skymp::ChangeFormAck) -> Result<(), Reject> {
 /// epoch and the sender within its budget is the server's rule (wire-rules
 /// natives); a value is never judged. Since SCHEMA_VERSION 44 a call may
 /// carry `landed`, its leveled roll's landings ([`check_landed`]), and since
-/// SCHEMA_VERSION 68 `forward` ([`check_forward`]).
+/// SCHEMA_VERSION 68 `forward` ([`check_forward`]), and since SCHEMA_VERSION
+/// 93 `cell`, its place (ADR-063).
 fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
     if !all_finite(m) {
         return Err(Reject::NonFinite);
@@ -2251,6 +2252,18 @@ fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
             return Err(Reject::Range);
         }
         check_graph_state(m.graph.as_deref())?;
+    }
+    // since SCHEMA_VERSION 93 (ADR-063): a call's place is a cell of the
+    // load order, beside the call's cause, on a call of the sender's own
+    // player or of a load-order form, and beside nothing else of the
+    // channel's. Whether the row takes a place, the cause is a scene's and
+    // the sender hosts the cell are the server's rule (wire-rules natives'
+    // place)
+    if let Some(cell) = m.cell {
+        let beside = m.forward.is_some() || m.acting.is_some() || m.answer.is_some() || m.graph.is_some() || m.landed.is_some() || m.placed.is_some() || m.local_args.is_some();
+        if cell == 0 || cell >= PLAYER_FORMS || m.cause.is_none() || beside || m.self_id == 0 || m.self_id >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
     }
     Ok(())
 }
@@ -2483,7 +2496,7 @@ fn check_script_image(image: &skymp::ScriptImage) -> Result<(), Reject> {
 
 /// An owner's script record (ADR-068 rung 3): every float finite, then
 /// the shape [`check_script_objects`] holds, and its graph state's frame
-/// ([`check_graph_state`]); since SCHEMA_VERSION 93 a marked record's
+/// ([`check_graph_state`]); since SCHEMA_VERSION 94 a marked record's
 /// player, a player's server id, with its pre-image, both or neither
 /// ([`check_script_image`]).
 fn check_script_state(m: &skymp::ScriptState) -> Result<(), Reject> {
@@ -2502,7 +2515,7 @@ fn check_script_state(m: &skymp::ScriptState) -> Result<(), Reject> {
 /// The server's serve of a script record (ADR-068 rung 3): the
 /// record's shape, since SCHEMA_VERSION 40 its graph variables'
 /// ([`check_graph_vars`]) and its graph state's frame
-/// ([`check_graph_state`]), since SCHEMA_VERSION 93 its one-time record,
+/// ([`check_graph_state`]), since SCHEMA_VERSION 94 its one-time record,
 /// the two images and the players done all present or all absent, each
 /// player a server id named once; the transport refuses it from a client by
 /// direction.
@@ -5591,6 +5604,18 @@ mod tests {
         assert_eq!(validate_server(&with_inv(&[])), Ok(()));
         assert_eq!(validate_server(&with_inv(&[(0, 1)])), Err(Reject::Range));
         assert_eq!(validate_server(&with_inv(&[(0x3b562, 0)])), Err(Reject::Range));
+    }
+
+    #[test]
+    fn a_placed_leveled_items_fate_is_an_entry_with_no_worn_and_no_inventory_rows() {
+        // Dustman's Cairn's helmet 0x5b27d (XLIB LItemArmorHelmetAny) rolled
+        // a HideHelmet 0x13913 at the loader's level 1: the actor's entry in
+        // shape, nothing widened
+        assert_eq!(validate_server(&fates(&[(0x5b27d, 0x13913, 1, &[])])), Ok(()));
+        // beside an actor's in one batch
+        assert_eq!(validate_server(&fates(&[(0x5b27d, 0x13913, 1, &[]), (0x85547, 0xff00_1234, 25, &[0x1397f])])), Ok(()));
+        // a placement of 0 is no placement, whatever it names
+        assert_eq!(validate_server(&fates(&[(0, 0x13913, 1, &[])])), Err(Reject::Range));
     }
 
     #[test]

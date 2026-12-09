@@ -54,9 +54,10 @@ public:
   bool IsSpellLearned(uint32_t spellId) const; // including from base
   bool IsSpellLearnedFromBase(uint32_t spellId) const;
   // the record's own spell set as global ids: the base's SPLO list, the
-  // template the chain names for spells (NPC_'s UseSpelllist) and the race's
-  // list. The abilities a creature bears from its birth (its cloak) are
-  // among them, which no cast event ever names
+  // template the chain names for spells (NPC_'s UseSpelllist) and the list of
+  // the race it wears (its appearance's, else its base's). The abilities a
+  // creature bears from its birth (its cloak) are among them, which no cast
+  // event ever names
   std::vector<uint32_t> KnownBaseSpells() const;
   std::vector<uint32_t> GetSpellList() const;
 
@@ -782,10 +783,8 @@ public:
   void ResetBlockCount() noexcept;
   uint32_t GetBlockCount() const noexcept;
   void ApplyMagicEffect(espm::Effects::Effect& effect,
-                        bool hasSweetpie = false,
                         bool durationOverriden = false);
   void ApplyMagicEffects(std::vector<espm::Effects::Effect>& effects,
-                         bool hasSweetpie = false,
                          bool durationOverriden = false);
   void RemoveMagicEffect(const espm::ActorValue actorValue);
   void RemoveAllMagicEffects();

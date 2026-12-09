@@ -8,6 +8,7 @@
 #include "BOOK.h"
 #include "CELL.h"
 #include "CLAS.h"
+#include "CLMT.h"
 #include "COBJ.h"
 #include "CONT.h"
 #include "DIAL.h"

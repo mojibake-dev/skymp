@@ -17,6 +17,8 @@ import { ScriptStateService } from "./scriptStateService";
 import { TrapResultService } from "./trapResultService";
 import { noteSpellAddedSinceLogin } from "../../sync/spell";
 import { callMessage } from "../../sync/scriptChannel";
+import { reportPlace } from "../../sync/questActing";
+import { playerCellRead, rootSelfRead } from "../../sync/placeReads";
 import { foldContents, isContainerReset } from "../../sync/barter";
 import { getInventory } from "../../sync/inventory";
 import { aiVariableSlot } from "../../sync/aiVariables";
@@ -252,8 +254,10 @@ export class ScriptCallService extends ClientListener {
             }
             // a state call this seat's engine skipped on another seat's
             // subject, sent on for that owner to run; a look only another
-            // player's own game can make, sent for the server to ask that game
-            if (call.kind === "forward" || call.kind === "question") {
+            // player's own game can make, sent for the server to ask that
+            // game; a scene's own fragment's render on this game's player's
+            // screen, sent with its place for the games there (ADR-063)
+            if (call.kind === "forward" || call.kind === "question" || call.kind === "place") {
                 this.queue({ call, record: false, key: undefined, dropped: false });
             }
         }
@@ -586,12 +590,21 @@ export class ScriptCallService extends ClientListener {
         // (a look row whose self is the Sound)
         const subject = ScriptCallService.subjectOf(call);
         const refr = this.sp.ObjectReference.from(this.sp.Game.getFormEx(subject));
+        // a scene's own fragment's call of a row that renders on this game's
+        // player's screen (ADR-063): its place by the rule a world-caused
+        // stage report names its place by (sync/questActing reportPlace over
+        // sync/placeReads: the scene's fragment, this game's player's cell),
+        // at the epoch this game hosts that cell at, 0 for none (the server
+        // takes the place from its host at the epoch alone, R1)
+        const place = call.kind === "place" ? reportPlace(true, () => rootSelfRead(this.sp, call.cause?.form ?? 0, false), () => playerCellRead(this.sp)) : undefined;
+        const epoch = call.kind === "place" ? (place !== undefined ? host.hostedCells().get(place) ?? 0 : 0) : refr ? host.epochForActor(refr) : 0;
         // a leveled AddItem's roll as the
         // platform read it landing on this seat's own player goes with it,
         // each base by its id (a load-order form: the same on every seat and
         // the server); a forward names its cause and acting player, a question
-        // its acting player (scriptChannel.ts)
-        const message = callMessage(call, selfId, refr ? host.epochForActor(refr) : 0, args);
+        // its acting player, a place call its cause and its place
+        // (scriptChannel.ts)
+        const message = callMessage(call, selfId, epoch, args, place);
         if (message === undefined) {
             this.unsent++;
             return false;
@@ -618,6 +631,10 @@ export class ScriptCallService extends ClientListener {
         if (call.kind === "question") {
             const target = args[0] !== null && typeof args[0] === "object" ? args[0].formId.toString(16) : "none";
             logLab("verb:scripts", `asked ${(message.acting ?? 0).toString(16)} ${call.cls}.${call.fn} at ${target}: only that player's game can read it`);
+            return true;
+        }
+        if (call.kind === "place") {
+            logLab("verb:scripts", `played ${call.cls}.${call.fn} with its place ${(message.cell ?? 0).toString(16)}: a scene's own fragment's call, for every other game there to run on its own player`);
             return true;
         }
         if (call.kind === "look") {

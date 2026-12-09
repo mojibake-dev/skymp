@@ -89,6 +89,10 @@ pub const SKYMP_NATIVE_AUDIENCE_ASKERS: u8 = 5;
 /// script another seat runs for that player makes); a route the server's
 /// rule gives, never a row's column.
 pub const SKYMP_NATIVE_AUDIENCE_ACTING: u8 = 6;
+/// Audience: the games that have the call's place loaded, each on its own
+/// player (a scene's own fragment's call of a row whose look is the place);
+/// a route the server's rule gives, never a row's column.
+pub const SKYMP_NATIVE_AUDIENCE_PLACE: u8 = 7;
 
 /// Keep: nothing.
 pub const SKYMP_NATIVE_KEEP_NOTHING: u8 = 0;
@@ -112,6 +116,9 @@ pub const SKYMP_NATIVE_LOOK_NEVER: u8 = 0;
 pub const SKYMP_NATIVE_LOOK_ALSO: u8 = 1;
 /// Look: the look channel alone.
 pub const SKYMP_NATIVE_LOOK_ONLY: u8 = 2;
+/// Look: never a firing's look; a render on its game's own player's screen
+/// alone, which a scene's own fragment's call crosses with its place.
+pub const SKYMP_NATIVE_LOOK_PLACE: u8 = 3;
 
 /// Scoped: inside another player's acting scope the call runs as the scope
 /// has it.
@@ -234,7 +241,8 @@ pub struct SkympNativeRow {
     /// Stop, 3 a visual effect's Play, 4 its Stop, 5 an eye texture); 0 for
     /// any other keep.
     pub record: u8,
-    /// Whether a call may cross as a firing's look (`SKYMP_NATIVE_LOOK_*`).
+    /// Whether a call may cross as a firing's look, or with its place as a
+    /// render on one player's screen (`SKYMP_NATIVE_LOOK_*`).
     pub look: u8,
     /// How many of `params` are its parameters.
     pub param_count: u8,
@@ -293,6 +301,7 @@ fn audience_code(audience: Audience) -> u8 {
         Audience::Player => SKYMP_NATIVE_AUDIENCE_PLAYER,
         Audience::Askers => SKYMP_NATIVE_AUDIENCE_ASKERS,
         Audience::Acting => SKYMP_NATIVE_AUDIENCE_ACTING,
+        Audience::Place => SKYMP_NATIVE_AUDIENCE_PLACE,
     }
 }
 
@@ -312,6 +321,7 @@ fn look_code(look: Look) -> u8 {
         Look::Never => SKYMP_NATIVE_LOOK_NEVER,
         Look::Also => SKYMP_NATIVE_LOOK_ALSO,
         Look::Only => SKYMP_NATIVE_LOOK_ONLY,
+        Look::Place => SKYMP_NATIVE_LOOK_PLACE,
     }
 }
 
@@ -578,5 +588,32 @@ mod tests {
         assert_eq!(scoped("Message", "Show"), Some(SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE));
         assert_eq!(scoped("ObjectReference", "PushActorAway"), Some(SKYMP_NATIVE_SCOPED_RUNS));
         assert_eq!(rows.iter().filter(|r| r.scoped == SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER).count(), 216);
+    }
+
+    // ADR-063: a row that renders on one player's screen reaches the
+    // platform by the look column's place code, which LoadRows bounds; the
+    // audiences a verdict alone names (never a row's) keep their codes, the
+    // place's among them, as the server's bridge numbers them
+    #[test]
+    fn a_screen_row_reaches_the_platform_by_the_place_code() {
+        let mut n = 0usize;
+        // SAFETY: `n` is a writable usize for the call.
+        let rows = unsafe { SkympNativeRows(&mut n) };
+        assert!(!rows.is_null());
+        // SAFETY: SkympNativeRows returned `n` rows valid for the process.
+        let rows = unsafe { std::slice::from_raw_parts(rows, n) };
+        let look = |cls: &str, func: &str| {
+            rows.iter()
+                .find(|r| text(r.cls).eq_ignore_ascii_case(cls) && text(r.func).eq_ignore_ascii_case(func))
+                .map(|r| r.look)
+        };
+        assert_eq!(look("Game", "shakeController"), Some(SKYMP_NATIVE_LOOK_PLACE));
+        assert_eq!(look("ImageSpaceModifier", "Apply"), Some(SKYMP_NATIVE_LOOK_PLACE));
+        assert_eq!(look("Game", "AddAchievement"), Some(SKYMP_NATIVE_LOOK_NEVER));
+        assert_eq!(rows.iter().filter(|r| r.look == SKYMP_NATIVE_LOOK_PLACE).count(), 16);
+        assert_eq!(
+            [Audience::Player, Audience::Askers, Audience::Acting, Audience::Place].map(audience_code),
+            [SKYMP_NATIVE_AUDIENCE_PLAYER, SKYMP_NATIVE_AUDIENCE_ASKERS, SKYMP_NATIVE_AUDIENCE_ACTING, SKYMP_NATIVE_AUDIENCE_PLACE]
+        );
     }
 }

@@ -516,6 +516,10 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
   if (changeForm.fateLevel.has_value()) {
     res["fateLevel"] = *changeForm.fateLevel;
   }
+  // a FormDesc already, written as "<hex>:<plugin>" whatever `files` says
+  if (changeForm.leveledPick.has_value()) {
+    res["leveledPick"] = changeForm.leveledPick->ToString();
+  }
   if (changeForm.fateDiedAt.has_value()) {
     res["fateDiedAt"] = *changeForm.fateDiedAt;
   }
@@ -979,6 +983,7 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
   static const JsonPointer effects("effects");
   static const JsonPointer templateChain("templateChain");
   static const JsonPointer fateLevel("fateLevel");
+  static const JsonPointer leveledPick("leveledPick");
   static const JsonPointer fateDiedAt("fateDiedAt");
   static const JsonPointer vendorResetDay("vendorResetDay");
   static const JsonPointer lastAnimation("lastAnimation");
@@ -1240,6 +1245,13 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
     uint64_t level = 0;
     ReadEx(element, fateLevel, &level);
     res.fateLevel = static_cast<uint16_t>(std::min<uint64_t>(level, 65535));
+  }
+
+  if (element.at_pointer(leveledPick.GetData()).error() ==
+      simdjson::error_code::SUCCESS) {
+    const char* pickTmp = "";
+    ReadEx(element, leveledPick, &pickTmp);
+    res.leveledPick = FormDesc::FromString(pickTmp);
   }
 
   if (element.at_pointer(fateDiedAt.GetData()).error() ==

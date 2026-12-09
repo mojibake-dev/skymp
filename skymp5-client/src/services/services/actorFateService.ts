@@ -1,5 +1,6 @@
 import { logLab, logTrace } from "../../logging";
 import { ActorFateMessage, flatInvRows } from "../messages/actorFateMessage";
+import { lateFateRoute } from "../../sync/fateRoute";
 import { ConnectionMessage } from "../events/connectionMessage";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 
@@ -22,6 +23,11 @@ import { ClientListener, CombinedController, Sp } from "./clientListener";
 // T3 (both seats show
 // the server's species, each pinned at the roll); off, the fates are kept
 // and the detours pass every roll through (the bisect switch).
+// A placed leveled item's fate (ADR-049: a reference that is no actor, the
+// item the server rolled for its leveled item list) rides the same table: the
+// leveled detour pins the engine's roll of the item at its load, and the late
+// path sets the reference's base to the item (applyLeveledItemFate) as soon
+// as the engine holds it, with no wait for its 3D.
 export class ActorFateService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
@@ -95,7 +101,16 @@ export class ActorFateService extends ClientListener {
         // roll): its own re-roll goes through the detour
         const refr = this.sp.Game.getFormEx(refrId);
         const actor = refr ? this.sp.Actor.from(refr) : null;
-        if (!actor) {
+        const route = lateFateRoute({ inEngine: !!refr, isActor: !!actor });
+        if (route === "item") {
+            // a placed leveled item: its base set on the game thread, nothing
+            // when the detour pinned it at its load already
+            this.pending.delete(refrId);
+            const queued = this.sp.applyLeveledItemFate(refrId);
+            logLab("verb:npc-fate", `late fate for placed leveled item ${refrId.toString(16)}: its base set ${queued ? "queued" : "refused"}`);
+            return;
+        }
+        if (route === "wait" || !actor) {
             // (an early path's copy held items no detoured call passed, two
             // HuntingBows): a fate
             // for a reference the engine does not hold yet (an interior's actors

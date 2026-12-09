@@ -56,6 +56,18 @@ public:
   static uint32_t MostOf(const espm::CombineBrowser& br,
                          const espm::LookupResult& lookupRes, uint32_t baseId);
 
+  // ADR-049: whether every roll of the leveled list at a level of 1 or more
+  // gives exactly one item, a count of one (a placed leveled item the server
+  // rolls, whose fate names one base): no chance of none and no chance-none
+  // global, no UseAll, every entry's count 1 and its form a record, and at
+  // every level a roll can reach a list at, an entry at or under it (the
+  // list's own lowest entry at level 1 or under; a nested list's at or
+  // under the level of the entry that names it), each nested list walked the
+  // same, to kReachDepth levels below the list; a list already on the walk's
+  // path, a cycle, gives false. False for a form that is no leveled list
+  static bool RollsOneItem(const espm::CombineBrowser& br,
+                           const espm::LookupResult& lookupRes);
+
 private:
   static const espm::NPC_* ConvertToNpc(
     const espm::LookupResult& lookupResult);

@@ -423,17 +423,23 @@ use bounded::{String, Vec};
 /// the host of the reference's cell relays the line its engine voiced to
 /// every other game that has the cell loaded (ADR-063). A 91 peer would
 /// misread every ActorSpeech.
-/// 93: ScriptState's optional `madeFor` and `pre` and ScriptStateApply's
+/// 93: ScriptCall's optional `cell`, the place of a call a scene's own
+/// fragment made of a row that renders on its game's own player's screen
+/// alone, the cell that player stands in, so the server serves the call to
+/// every other game that has that cell loaded when the reporter hosts it at
+/// the epoch, each running it on its own player (ADR-063). A 92 peer would
+/// misread every ScriptCall.
+/// 94: ScriptState's optional `madeFor` and `pre` and ScriptStateApply's
 /// optional `pre`, `made` and `doneFor` (ADR-097 decision 2): a world
 /// object's one-time work is the player's whose visit taught that player
 /// something it keeps; the owner's record at the visit's end names the player
 /// and the fields' values before the visit, and the server's serve carries
-/// the two images and the players done. A 92 peer would misread every
+/// the two images and the players done. A 93 peer would misread every
 /// ScriptState and ScriptStateApply. ScriptStateOverride (MsgType 89)
 /// retires with them: wire id 97 is the dead row ReservedScriptStateOverride,
 /// MsgType 89 names nothing, and the server sends none.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 93;
+pub const SCHEMA_VERSION: u16 = 94;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1046,7 +1052,7 @@ pub enum Message {
     CrimeGold(skymp::CrimeGold),
     /// 96, MsgType 88. See [`skymp::JailTerm`].
     JailTerm(skymp::JailTerm),
-    /// 97: the script override MsgType 89 was, retired at SCHEMA_VERSION 93
+    /// 97: the script override MsgType 89 was, retired at SCHEMA_VERSION 94
     /// (a world object's one-time work is the player's whose visit taught it,
     /// ADR-097 decision 2, in place of a put-back by name); kept dead so the
     /// ids stay (ADR-012), never sent.
@@ -1220,7 +1226,7 @@ const TABLE: [Row; 99] = [
     // a reference's script record (ADR-068 rung 3): under the 256 KiB
     // the transport takes from a client, with room over the 160 KiB answer
     // the owner's native refuses past (its JSON, which postcard spells
-    // shorter); since SCHEMA_VERSION 93 a visit's pre-image beside it, which
+    // shorter); since SCHEMA_VERSION 94 a visit's pre-image beside it, which
     // the owner sends only within 48 KiB of JSON (ADR-097 decision 2); the
     // apply adds the sequence, the view and the two images
     row("ScriptState", 76, 248 * KIB, C2S),
@@ -1541,7 +1547,7 @@ mod tests {
         assert_eq!(name_of_msg_type(87), Some("CrimeGold"));
         // JailTerm, after 87: wire id 96, the server's word to one player
         assert_eq!(name_of_msg_type(88), Some("JailTerm"));
-        // ScriptStateOverride's 89, retired at 93: wire id 97 is a dead row
+        // ScriptStateOverride's 89, retired at 94: wire id 97 is a dead row
         assert_eq!(name_of_msg_type(89), None);
         // JailEscape, after 89: wire id 98, the prisoner's own game's escape
         assert_eq!(name_of_msg_type(90), Some("JailEscape"));
@@ -1708,7 +1714,7 @@ mod tests {
         });
         let served = postcard::to_allocvec(&apply).unwrap_or_default();
         assert!(served.len() > bytes.len() && served.len() <= 256 * KIB, "{}", served.len());
-        // since SCHEMA_VERSION 93 a visit's record with its pre-image at the
+        // since SCHEMA_VERSION 94 a visit's record with its pre-image at the
         // owner's 48 KiB of JSON, and the serve with both images at it
         let pre = image_at_the_owners_budget();
         assert_eq!(pre.scripts.len(), cap::SCRIPT_OBJECTS);
@@ -1823,7 +1829,8 @@ mod tests {
     /// 255 landings, each an item and a count at five varint bytes
     /// apiece, since SCHEMA_VERSION 55 (the spell channel) a creation's
     /// result and every argument marked as a created reference, and since
-    /// SCHEMA_VERSION 68 a forward's mark.
+    /// SCHEMA_VERSION 68 a forward's mark, and since SCHEMA_VERSION 93 a
+    /// place.
     fn script_call_at_its_caps() -> skymp::ScriptCall {
         let name = || -> String<{ cap::PAPYRUS_NAME }> { "x".repeat(cap::PAPYRUS_NAME).try_into().unwrap_or_default() };
         skymp::ScriptCall {
@@ -1847,6 +1854,7 @@ mod tests {
             acting: Some(u32::MAX),
             answer: Some(skymp::SnippetArg::String("x".repeat(cap::SNIPPET_STRING).try_into().unwrap_or_default())),
             graph: graph_state_at_its_cap(),
+            cell: Some(u32::MAX),
             ..Default::default()
         }
     }
@@ -1866,12 +1874,13 @@ mod tests {
         // presence byte and eleven), `acting` (one and five) and `answer` (a
         // presence byte, the string's tag and length, and SNIPPET_STRING),
         // and since SCHEMA_VERSION 80 `graph` (a presence byte, a three-byte
-        // length and GRAPH_STATE_HEX)
-        assert_eq!(bytes.len(), 216_172);
+        // length and GRAPH_STATE_HEX), and since SCHEMA_VERSION 93 `cell` (a
+        // presence byte and five)
+        assert_eq!(bytes.len(), 216_178);
         assert!(bytes.len() <= Message::max_len(m.wire_id()).unwrap_or(0));
         // an absent landing costs its presence byte alone
         let plain = Message::ScriptCall(skymp::ScriptCall { landed: None, ..script_call_at_its_caps() });
-        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(213_620));
+        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(213_626));
         // a 256th landing fails at the bound, before any check
         let over: Result<bounded::Vec<ItemDelta, { cap::SCRIPT_CALL_LANDED }>, _> = (0..=cap::SCRIPT_CALL_LANDED).map(|_| ItemDelta { item: FormId(0xf), count: 1 }).collect::<alloc::vec::Vec<_>>().try_into();
         assert!(over.is_err());

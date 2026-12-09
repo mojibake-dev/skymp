@@ -58,7 +58,7 @@ struct ScriptStateApplyMessage : public MessageBase<ScriptStateApplyMessage>
   // graph state as the server keeps it from its owner's records (lowercase
   // hex of the engine's frame); absent when none is kept
   std::optional<std::string> graph;
-  // since wire schema 93 (ADR-097 decision 2): the object's one-time
+  // since wire schema 94 (ADR-097 decision 2): the object's one-time
   // record, the per-player fields' values before the first marked visit
   // (the image a player outside doneFor gets), as the latest marked record
   // left them (the image a player in doneFor gets), and the players done,

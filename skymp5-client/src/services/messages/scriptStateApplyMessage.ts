@@ -47,7 +47,7 @@ export interface ScriptStateApplyMessage {
     // TESModPlatform.ApplyGraphState in place of the view's replay; absent or
     // null for none
     graph?: string | null;
-    // SCHEMA_VERSION 93 (ADR-097 decision 2): the object's one-time record,
+    // SCHEMA_VERSION 94 (ADR-097 decision 2): the object's one-time record,
     // the per-player fields' values before the first marked visit (a player
     // outside doneFor gets them), as the latest marked record left them (a
     // player in doneFor gets them), and the players done; all three or none

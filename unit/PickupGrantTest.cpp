@@ -1,15 +1,21 @@
 #include "ActionListener.h"
 #include "ActivateMessage.h"
+#include "ActorFateMessage.h"
+#include "ActorValueRecord.h"
+#include "LeveledListUtils.h"
 #include "SetInventoryMessage.h"
 #include "SpSnippetMessage.h"
 #include "TakeItemMessage.h"
 #include "TestUtils.hpp"
+#include <algorithm>
 #include <catch2/catch_all.hpp>
+#include <chrono>
 #include <optional>
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <variant>
 #include <vector>
 
@@ -527,4 +533,87 @@ TEST_CASE("A leveled bundle with no XCNT takes as many as one roll of its "
 
   DoDisconnect(p, 0);
   p.DestroyActor(kTaker);
+}
+
+// ADR-049: a placed leveled item's roll is the server's (its record's), sent
+// to each game ahead of its engine's own roll; the pickup that game's engine
+// reports names that roll, and any other base the item's list can roll is
+// refused. Dustman's Cairn 0x1528c (Skyrim.esm): REFR 0x5b27d, base
+// DummyHelmet 0x6a0af, XLIB LItemArmorHelmetAny 0x16743
+TEST_CASE("A placed leveled helmet's pickup is the base the server rolled "
+          "and sent; another base its list can roll is refused",
+          "[PickupGrant][LeveledPlacementFate][espm]")
+{
+  constexpr uint32_t kCairn = 0x1528c;
+  constexpr uint32_t kHelmet = 0x5b27d;
+  constexpr uint32_t kDummyHelmet = 0x6a0af;
+  constexpr uint32_t kHelmetList = 0x16743;
+  auto& p = GetPartOne();
+  const auto& form = p.worldState.LookupFormById(kHelmet);
+  REQUIRE(form);
+  auto* helmet = form->AsObjectReference();
+  REQUIRE(helmet);
+  REQUIRE(helmet->GetBaseId() == kDummyHelmet);
+  const NiPoint3 by = helmet->GetPos() + NiPoint3{ 60.f, 0.f, 0.f };
+
+  // two games beside it, at levels 1 and 30; their passes send its roll
+  for (const auto& [user, id, level] :
+       { std::tuple<Networking::UserId, uint32_t, uint16_t>{ 0, kTaker, 1 },
+         std::tuple<Networking::UserId, uint32_t, uint16_t>{ 1, kOther,
+                                                             30 } }) {
+    DoConnect(p, user);
+    p.CreateActor(id, by, 0, kCairn);
+    auto& actor = p.worldState.GetFormAt<MpActor>(id);
+    actor.RemoveAllItems();
+    ActorValueRecord record;
+    record.level = level;
+    actor.SetActorValueRecord(record);
+    p.SetUserActor(user, id);
+  }
+  p.TickCellHosts(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count()));
+  std::vector<uint32_t> sent;
+  for (const auto& msg : SentTo<ActorFateMessage>(p, 1)) {
+    for (const auto& f : msg.fates) {
+      if (f.refrId == kHelmet) {
+        sent.push_back(f.baseId);
+      }
+    }
+  }
+  REQUIRE(sent.size() == 1);
+  const uint32_t pick = sent[0];
+  auto& br = p.worldState.GetEspm().GetBrowser();
+  const auto reach = LeveledListUtils::Reach(br, br.LookupById(kHelmetList));
+  REQUIRE(std::find(reach.begin(), reach.end(), pick) != reach.end());
+  const auto another = std::find_if(reach.begin(), reach.end(),
+                                    [&](uint32_t b) { return b != pick; });
+  REQUIRE(another != reach.end());
+
+  auto& other = p.worldState.GetFormAt<MpActor>(kOther);
+  PickUp(p, 1, kHelmet);
+  REQUIRE(helmet->GetPickupGrantee() == kOther);
+
+  // a base its list can roll that is not the roll: refused, the grant
+  // standing
+  {
+    LogCapture log;
+    Take(p, 1, kHelmet, *another, 1, std::nullopt);
+    REQUIRE(log.Count(fmt::format(
+              "[verb:pickup] E_PICKUP_BASE: ff000e02 reports its pickup of "
+              "5b27d (1 of {:x}); the reference stands for its recorded "
+              "roll {:x}; refused, the taker resynced",
+              *another, pick)) == 1);
+  }
+  REQUIRE(other.GetInventory().GetItemCount(*another) == 0);
+  REQUIRE_FALSE(helmet->IsHarvested());
+  REQUIRE(helmet->GetPickupGrantee() == kOther);
+
+  // the roll, one of it: recorded
+  Take(p, 1, kHelmet, pick, 1, std::nullopt);
+  REQUIRE(other.GetInventory().GetItemCount(pick) == 1);
+  REQUIRE(helmet->IsHarvested());
+
+  Leave(p);
 }

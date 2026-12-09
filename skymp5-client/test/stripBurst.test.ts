@@ -60,8 +60,7 @@ const service = (record: Inventory) => {
         }
       },
     },
-    lookupListener: (cls: { name: string }) => (cls.name === "LastInvService" ? lastInv
-      : cls.name === "SweetTaffySweetCantDropService" ? { canDropOrPutItem: () => true } : anything),
+    lookupListener: (cls: { name: string }) => (cls.name === "LastInvService" ? lastInv : anything),
   };
   new ContainersService(sp, controller);
   const ref = (id: number) => ({ getFormID: () => id });

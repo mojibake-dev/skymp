@@ -649,6 +649,39 @@ TEST_CASE("Rung 4's records survive a save and a load of the change form, "
   REQUIRE(!olderLoaded.factions);
 }
 
+// ADR-049: a placed leveled item's roll (leveledPick, a FormDesc written as
+// "<hex>:<plugin>" with or without the running order) and its loader's level
+// survive a save and a load of the change form; a record written before the
+// field reads as not rolled yet (the migration: an optional key, formVersion
+// kept). Dustman's Cairn's helmet 0x5b27d, rolled a HideHelmet 0x13913
+TEST_CASE("A placed leveled item's roll survives a save and a load of the "
+          "change form, and an older record without one reads as not rolled",
+          "[ChangeForm][LeveledPlacementFate]")
+{
+  MpChangeForm changeForm;
+  changeForm.recType = MpChangeForm::REFR;
+  changeForm.formDesc = FormDesc(0x5b27d, "Skyrim.esm");
+  changeForm.baseDesc = FormDesc(0x6a0af, "Skyrim.esm");
+  changeForm.leveledPick = FormDesc(0x13913, "Skyrim.esm");
+  changeForm.fateLevel = 1;
+
+  simdjson::dom::parser parser;
+  const nlohmann::json saved = MpChangeForm::ToJson(changeForm);
+  REQUIRE(saved["leveledPick"] == "13913:Skyrim.esm");
+  REQUIRE(saved["fateLevel"] == 1);
+  const std::string dump = saved.dump();
+  auto element = parser.parse(dump).value();
+  const auto loaded = MpChangeForm::JsonToChangeForm(element);
+  REQUIRE(loaded.leveledPick == changeForm.leveledPick);
+  REQUIRE(loaded.fateLevel == changeForm.fateLevel);
+
+  nlohmann::json older = MpChangeForm::ToJson(MpChangeForm());
+  REQUIRE(!older.contains("leveledPick"));
+  const std::string olderDump = older.dump();
+  auto olderElement = parser.parse(olderDump).value();
+  REQUIRE(!MpChangeForm::JsonToChangeForm(olderElement).leveledPick);
+}
+
 // ADR-068 rung 3 (the script record): a reference's script record (the
 // scripts its owner read at a quiescent point, with the object's sequence
 // and the view the server stamped then) survives a save and a load of the

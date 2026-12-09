@@ -1,5 +1,6 @@
 #include "ActorFateBinding.h"
 #include "MpActor.h"
+#include "MpObjectReference.h"
 #include "WorldState.h"
 #include "libespm/NPC_.h"
 
@@ -10,7 +11,20 @@ Napi::Value ActorFateBinding::Get(Napi::Env env, ScampServer& scampServer,
   const auto& form = worldState.LookupFormByIdNoLoad(formId);
   MpActor* actor = form ? form->AsActor() : nullptr;
   if (!actor) {
-    return env.Null();
+    // ADR-049: a placed leveled item's roll, its fate entry's base and level
+    auto* ref = form ? form->AsObjectReference() : nullptr;
+    const auto pick = ref ? ref->GetLeveledPick() : std::nullopt;
+    if (!pick) {
+      return env.Null();
+    }
+    auto res = Napi::Object::New(env);
+    res.Set("baseId", Napi::Number::New(env, *pick));
+    res.Set("level",
+            Napi::Number::New(
+              env, ref->GetChangeForm().fateLevel.value_or(uint16_t{ 0 })));
+    res.Set("raceId", Napi::Number::New(env, 0));
+    res.Set("worn", Napi::Array::New(env));
+    return res;
   }
   auto res = Napi::Object::New(env);
   const uint32_t baseId = actor->GetFateBaseId();

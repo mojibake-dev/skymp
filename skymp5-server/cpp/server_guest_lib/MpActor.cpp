@@ -2725,7 +2725,17 @@ std::vector<uint32_t> MpActor::KnownBaseSpells() const
   const auto npcData = espm::GetData<espm::NPC_>(GetBaseId(), GetParent());
   const auto npc = GetParent()->GetEspm().GetBrowser().LookupById(GetBaseId());
 
-  const uint32_t raceId = npc.ToGlobalId(npcData.race);
+  // the race the actor wears: the one its appearance records (a player's
+  // race menu choice, the vampire race a turn records in its place) where
+  // the load order holds that race, else its base record's
+  uint32_t raceId = npc.ToGlobalId(npcData.race);
+  if (const auto appearance = GetAppearance()) {
+    const auto worn =
+      GetParent()->GetEspm().GetBrowser().LookupById(appearance->raceId);
+    if (espm::Convert<espm::RACE>(worn.rec)) {
+      raceId = appearance->raceId;
+    }
+  }
 
   const auto raceData = espm::GetData<espm::RACE>(raceId, GetParent());
   const auto race = GetParent()->GetEspm().GetBrowser().LookupById(raceId);
@@ -3102,14 +3112,13 @@ void MpActor::EnsureTemplateChainEvaluated(espm::Loader& loader,
   const std::optional<uint16_t> fateLevel = worldState->fateLoaderLevel;
   // a game-file placement rolls at its encounter zone's level for that
   // level, as the engine's GetCalcLevel (20205) does through the zone
-  // (fn 18198)
-  const auto zone = fateLevel && GetFormId() < 0xff000000
-    ? worldState->EncounterZoneOf(
-        GetFormId(), GetCellOrWorld().ToFormId(worldState->espmFiles),
-        GetPos())
-    : std::nullopt;
-  const uint32_t kPcLevel =
-    fateLevel ? (zone ? ZoneRollLevel(*fateLevel, *zone) : *fateLevel) : 0;
+  // (fn 18198; WorldState::RollLevelAt)
+  const uint32_t kPcLevel = !fateLevel ? 0
+    : GetFormId() < 0xff000000
+    ? worldState->RollLevelAt(GetFormId(),
+                              GetCellOrWorld().ToFormId(worldState->espmFiles),
+                              GetPos(), *fateLevel)
+    : *fateLevel;
 
   auto baseId = GetBaseId();
   if (baseId == 0x7 || baseId == 0) {
@@ -5144,7 +5153,7 @@ void MpActor::SetActorValues(const ActorValues& actorValues)
     [&](MpChangeForm& changeForm) { changeForm.actorValues = actorValues; });
 }
 
-void MpActor::ApplyMagicEffect(espm::Effects::Effect& effect, bool hasSweetpie,
+void MpActor::ApplyMagicEffect(espm::Effects::Effect& effect,
                                bool durationOverriden)
 {
   WorldState* worldState = GetParent();
@@ -5178,15 +5187,7 @@ void MpActor::ApplyMagicEffect(espm::Effects::Effect& effect, bool hasSweetpie,
     av == espm::ActorValue::MagickaRateMult_or_CombatHealthRegenMultPowerMod;
 
   if (isValue) { // other types are unsupported
-    if (hasSweetpie) {
-      // this coefficient (workaround) has been added for sake of game
-      // balance and because of disability to restrict players use potions
-      // often on client side
-      constexpr float kMagnitudeCoeff = 100.f;
-      RestoreActorValuePatched(this, av, effect.magnitude * kMagnitudeCoeff);
-    } else {
-      RestoreActorValuePatched(this, av, effect.magnitude);
-    }
+    RestoreActorValuePatched(this, av, effect.magnitude);
   }
 
   if (isRate || isMult) {
@@ -5262,10 +5263,10 @@ void MpActor::ApplyMagicEffect(espm::Effects::Effect& effect, bool hasSweetpie,
 }
 
 void MpActor::ApplyMagicEffects(std::vector<espm::Effects::Effect>& effects,
-                                bool hasSweetpie, bool durationOverriden)
+                                bool durationOverriden)
 {
   for (auto& effect : effects) {
-    ApplyMagicEffect(effect, hasSweetpie, durationOverriden);
+    ApplyMagicEffect(effect, durationOverriden);
   }
 }
 
@@ -6397,8 +6398,7 @@ std::array<std::optional<Inventory::Entry>, 2> MpActor::GetEquippedWeapon()
 {
   std::array<std::optional<Inventory::Entry>, 2> wornEntries;
   // 0 -> left hand, 1 -> right hand; a two-hander the right's (WornHand),
-  // once, so a sum over both hands (AnimationSystem::HandleAttackAnim's
-  // stamina) counts it once
+  // once, so a sum over both hands counts it once
   auto& espmBrowser = GetParent()->GetEspm().GetBrowser();
   for (const auto& entry : GetEquipment().inv.entries) {
     const auto hand = WornHand(*GetParent(), entry);

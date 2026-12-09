@@ -63,6 +63,7 @@ Napi::Value SetPuppetFurniture(const Napi::CallbackInfo& info);
 // reads (Hosted.h); the JS thread alone, no game call. False for 0 and for
 // the player's own id (its actions are reported regardless).
 Napi::Value SetHosted(const Napi::CallbackInfo& info);
+Napi::Value SetServerReference(const Napi::CallbackInfo& info);
 // isHosted(actorFormId): whether the set holds the actor
 Napi::Value IsHosted(const Napi::CallbackInfo& info);
 // ADR-094: setFigurePerks(actorFormId, perks, fresh), another player's
@@ -522,6 +523,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "setHosted",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetHosted)));
+  exports.Set("setServerReference",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetServerReference)));
   exports.Set(
     "isHosted",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(IsHosted)));

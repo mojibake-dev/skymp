@@ -1,17 +1,18 @@
-import { Ui, Actor, ActorBase, Cell, createText, Debug, destroyText, Form, FormType, Game, Keyword, NetImmerse, ObjectReference, once, printConsole, setTextPos, setTextSize, setTextString, settings, storage, TESModPlatform, Utility, WorldSpace, worldPointToScreenPoint } from "skyrimPlatform";
+import { Ui, Actor, ActorBase, Cell, createText, Debug, destroyText, Form, FormType, Game, NetImmerse, ObjectReference, once, printConsole, setTextPos, setTextSize, setTextString, settings, storage, TESModPlatform, Utility, WorldSpace, worldPointToScreenPoint } from "skyrimPlatform";
 import { setDefaultAnimsDisabled, applyAnimation, allowAnimationOnce } from "../sync/animation";
 import { isHandCastEvent } from "../services/services/actionSyncService";
 // @ts-expect-error (TODO: Remove in 2.10.0)
 import { applyAnimationVariablesToActor, armActorFate, castReady, performAction, performActionResult, setActivateTextHidden, setActorAimHeading, setActorAimPitch } from "skyrimPlatform";
 import { figureAimOffset } from "../sync/figureAim";
+import { serverRefChanges } from "../sync/serverRefs";
 import { Appearance, applyAppearance } from "../sync/appearance";
 import { applyRaceOverlay, parseRaceOverlay } from "../sync/raceOverlay";
 import { RaceOverlay } from "../services/messages/raceOverlay";
-import { isBadMenuShown, applyEquipment, isFigureBase, keepOnlyServerSpells, applyWorn, cannotDress, Equipment } from "../sync/equipment";
+import { isBadMenuShown, applyEquipment, dressBeforeEnable, isFigureBase, keepOnlyServerSpells, applyWorn, cannotDress, Equipment } from "../sync/equipment";
 import { RespawnNeededError } from "../lib/errors";
 import { applyBodyInventory } from "../sync/inventory";
 import { itemReferenceLook } from "../sync/itemReference";
-import { distanceBetween, LastWritten, movementApplyDue, PASS_LONG_MS, PASS_SAY_MS, passClockMs, PassTimes, Timed } from "../sync/frameCost";
+import { appliedClock, distanceBetween, LastWritten, movementApplyDue, PASS_LONG_MS, PASS_SAY_MS, passClockMs, PassTimes, Timed } from "../sync/frameCost";
 import { farMovementMs, nearUnits } from "../sync/movementSettings";
 import * as sp from "skyrimPlatform";
 import { logLab, logTrace } from "../logging";
@@ -315,7 +316,7 @@ export class FormView {
     if (refId) {
       if (this.refrId !== refId) {
         this.destroy();
-        this.refrId = model.refrId as number;
+        this.setLocalRefr(model.refrId as number);
         this.ready = true;
         const refr = ObjectReference.from(Game.getFormEx(this.refrId));
         if (refr) {
@@ -417,13 +418,14 @@ export class FormView {
             ) as ObjectReference;
           },
 
-          triggerSpawnProcess(spawningRefr: ObjectReference, spawnPosition: [number, number, number], appearance: Appearance | null, isCurrent: () => boolean, callback: () => void) {
+          triggerSpawnProcess(spawningRefr: ObjectReference, spawnPosition: [number, number, number], appearance: Appearance | null, isCurrent: () => boolean, callback: () => void, dress: ((ac: Actor) => boolean) | null) {
             new SpawnProcess(
               appearance,
               spawnPosition,
               spawningRefr.getFormID(),
               callback,
-              isCurrent
+              isCurrent,
+              dress
             );
           }
         };
@@ -435,8 +437,9 @@ export class FormView {
             return ref;
           },
 
-          // the stub's chain is not this file's: its callback alone is guarded
-          triggerSpawnProcess(spawningRefr: ObjectReference, spawnPosition: [number, number, number], appearance: Appearance | null, _isCurrent: () => boolean, callback: () => void) {
+          // the stub's chain is not this file's: its callback alone is guarded,
+          // and it lays no dress
+          triggerSpawnProcess(spawningRefr: ObjectReference, spawnPosition: [number, number, number], appearance: Appearance | null, _isCurrent: () => boolean, callback: () => void, _dress: ((ac: Actor) => boolean) | null) {
             const f = storage["formViewFunc2"] as Function;
             f(spawningRefr, spawnPosition, appearance, callback);
           }
@@ -519,6 +522,10 @@ export class FormView {
           const spawnedId = refr.getFormID();
           const generation = this.spawnGeneration;
           const isCurrent = () => this.spawnGeneration === generation;
+          // a player's figure is dressed by its spawn before it is shown
+          // (sync/equipment.ts dressBeforeEnable); the view's first dress of
+          // the same equipment then lays only what that dress left out
+          const firstDress = !FormView.isNpcModel(model) && model.equipment ? model.equipment : null;
           spawnMethod.triggerSpawnProcess(refr, spawnPos, model.appearance || null, isCurrent, () => {
             if (!isCurrent()) {
               const now = this.refrId === spawnedId ? "let it go" : `moved to ${this.refrId.toString(16)}`;
@@ -527,7 +534,7 @@ export class FormView {
             }
             this.ready = true;
             this.spawnMoment = Date.now();
-          });
+          }, firstDress ? (ac: Actor) => dressBeforeEnable(ac, firstDress) : null);
         } else {
           printConsole("Unable to triggerSpawnProcess for null refr");
         }
@@ -536,7 +543,7 @@ export class FormView {
           refr?.setDisplayName("" + model.appearance.name, true);
         }
       }
-      this.refrId = (refr as ObjectReference).getFormID();
+      this.setLocalRefr((refr as ObjectReference).getFormID());
       if (model.summonEffect && !this.arrivalArmed) {
         this.arrivalArmed = true;
         this.arrival = { effect: model.summonEffect, until: Date.now() + FormView.arrivalWaitMs };
@@ -577,6 +584,9 @@ export class FormView {
     // every spawn still running for the reference let go here is superseded
     this.spawnGeneration++;
     const refrId = this.refrId;
+    // the reference let go is no longer a server's reference here, whatever
+    // this view takes next (serverRefs.ts)
+    FormView.markServerRefs(refrId, 0);
     // whether the reference this
     // view lets go is a bound summon, the engine's own, which the destroy
     // releases the protection of but never deletes or disables (the summon
@@ -1331,17 +1341,23 @@ export class FormView {
     // an actor's live body whose hold just ended stays where the hold left it
     // until its record changes: the record it carries from before the hold
     // (its own game or host sent none while held) would pull it back to where
-    // the hold took it (sync/bodyPlace.ts recordAfterHand)
+    // the hold took it (sync/bodyPlace.ts recordAfterHand). An actor this game
+    // hosts is placed here the same way, by this game's own engine, and the
+    // record this game holds for it is the one from before the hosting (a host
+    // never hears its own reports), so a hosting's end keeps the record off it
+    // the same way, until the next game's report or the server's word changes it
+    const placedHere = placedNow || alreadyHosted;
     const afterHand = isActor
-      ? recordAfterHand({ placedBefore: this.movState.placedByHold, placedNow, heldAt: this.movState.handChanges, changes: +(model.numMovementChanges as number) })
+      ? recordAfterHand({ placedBefore: this.movState.placedHere, placedNow: placedHere, heldAt: this.movState.handChanges, changes: +(model.numMovementChanges as number) })
       : { holds: false, heldAt: undefined };
     if (afterHand.holds && this.movState.handChanges === undefined) {
-      logLab("verb:movement", `figure ${this.refrId.toString(16)}: its hold ended; its record from before the hold is kept off it until the record changes`);
+      logLab("verb:movement", `figure ${this.refrId.toString(16)}: its ${this.movState.placedHere && !this.movState.placedByHold ? "hosting here" : "hold"} ended; its record from before is kept off it until the record changes`);
     }
     if (!afterHand.holds && this.movState.handChanges !== undefined) {
-      logLab("verb:movement", `figure ${this.refrId.toString(16)}: its record changed after the hold; it moves by its record again`);
+      logLab("verb:movement", `figure ${this.refrId.toString(16)}: its record changed after its hold or hosting here; it moves by its record again`);
     }
     this.movState.placedByHold = placedNow;
+    this.movState.placedHere = placedHere;
     this.movState.handChanges = afterHand.heldAt;
     const propPlaced = placedNow || afterHand.holds;
     // a copy placed from a dead record takes no movement: the
@@ -1368,7 +1384,9 @@ export class FormView {
         // standing figure or puppet (movementApply's deadband; the stagger
         // push left under eight units)
         const settle = +(model.numMovementChanges as number) === this.movState.lastNumChanges;
-        this.movState.lastApply = Date.now();
+        // the first apply's clock is offset by the view's id, so views made in
+        // one frame fall due spread over the far rate (sync/frameCost.ts)
+        this.movState.lastApply = appliedClock(Date.now(), this.movState.lastApply === 0, this.refrId, farMovementMs());
         if (!settle) {
           this.movState.quietSince = Date.now();
           this.movState.quietCleared = false;
@@ -1653,7 +1671,6 @@ export class FormView {
       const isVisibleByPlayer = !model.movement?.isSneaking
         && playerActor.getDistance(refr) <= maxNicknameDrawDistance
         && playerActor.hasLOS(refr)
-        && !this.isSweetHidePerson(refr)
         && !(refrActor ? this.invisibleRead(refrActor, now) : FormView.isInvisible(refr));
       if (isVisibleByPlayer) {
         const headScreenPos = worldPointToScreenPoint([
@@ -1702,15 +1719,6 @@ export class FormView {
   private static isInvisible(refr: ObjectReference): boolean {
     const actor = Actor.from(refr);
     return !!actor && actor.getActorValue("Invisibility") > 0;
-  }
-
-  private isSweetHidePerson(refr: ObjectReference): boolean {
-    const actor = Actor.from(refr)
-    if (!actor) {
-      return false;
-    }
-    const keyword = Keyword.getKeyword('SweetHidePerson');
-    return actor.wornHasKeyword(keyword);
   }
 
   private removeNickname() {
@@ -1848,6 +1856,24 @@ export class FormView {
   private getDefaultAnimState() {
     return { lastNumChanges: 0, useAnimOverrides: true };
   };
+
+  // the view's local reference, its change mirrored to the native SendEvent
+  // gate's server references (serverRefs.ts): a reference this view spawned
+  // for the server's form is the server's, the one it let go no longer. Its
+  // destroy clears the mark first, so a view that lets its reference go to 0
+  // marks nothing; one that binds this engine's own summon (ownLocal), which
+  // the server made this game's, leaves it unmarked, so the summon's scripts
+  // run here, its owner's (ADR-073 decision 6)
+  private setLocalRefr(next: number): void {
+    FormView.markServerRefs(this.refrId, next);
+    this.refrId = next;
+  }
+
+  private static markServerRefs(prev: number, next: number): void {
+    for (const [id, known] of serverRefChanges(prev, next)) {
+      sp.setServerReference(id, known);
+    }
+  }
 
   getLocalRefrId(): number {
     return this.refrId;
@@ -2152,9 +2178,11 @@ export class FormView {
     lastApply: 0,
     lastRehost: 0,
     everApplied: false,
-    // recordAfterHand's state: whether a hold placed the body last frame, and
-    // the record count its end is kept off at
+    // recordAfterHand's state: whether a hold placed the body last frame,
+    // whether a hold or this game's hosting did, and the record count the
+    // end of either is kept off at
     placedByHold: false,
+    placedHere: false,
     handChanges: undefined as number | undefined,
   };
   private appearanceState = this.getDefaultAppearanceState();

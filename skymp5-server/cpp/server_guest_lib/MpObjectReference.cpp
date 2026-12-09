@@ -47,7 +47,6 @@
 #include "OpenContainerMessage.h"
 #include "SetInventoryMessage.h"
 #include "SpSnippet.h"
-#include "TeleportMessage.h"
 
 #include "script_classes/PapyrusObjectReference.h" // kOriginalNameExpression
 
@@ -3056,8 +3055,101 @@ espm::LookupResult MpObjectReference::LeveledPlacementList() const
   return br.LookupById(listId);
 }
 
+std::optional<uint32_t> MpObjectReference::GetLeveledPick() const
+{
+  const auto& pick = ChangeForm().leveledPick;
+  auto* worldState = GetParent();
+  if (!pick || !worldState) {
+    return std::nullopt;
+  }
+  try {
+    if (const uint32_t pickId = pick->ToFormId(worldState->espmFiles)) {
+      return pickId;
+    }
+  } catch (const std::exception& e) {
+    spdlog::warn("[verb:npc-fate] {:x}'s recorded roll {} is no form of the "
+                 "running load order: {}",
+                 GetFormId(), pick->ToString(), e.what());
+  }
+  return std::nullopt;
+}
+
+bool MpObjectReference::IsRollablePlacement() const
+{
+  if (rollablePlacement) {
+    return *rollablePlacement;
+  }
+  bool rollable = false;
+  auto* worldState = GetParent();
+  if (worldState && worldState->HasEspm() && GetFormId() < 0xff000000 &&
+      !AsActor() && GetBaseId() != 0) {
+    auto& br = worldState->GetEspm().GetBrowser();
+    const auto base = br.LookupById(GetBaseId());
+    if (base.rec && espm::utils::IsItem(base.rec->GetType())) {
+      const auto list = LeveledPlacementList();
+      rollable = list.rec && list.rec->GetType() == espm::LVLI::kType &&
+        LeveledListUtils::RollsOneItem(br, list);
+    }
+  }
+  rollablePlacement = rollable;
+  return rollable;
+}
+
+bool MpObjectReference::RecordLeveledPick(uint16_t loaderLevel,
+                                          const char* why)
+{
+  auto* worldState = GetParent();
+  if (!worldState) {
+    return false;
+  }
+  const uint16_t level = worldState->RollLevelAt(
+    GetFormId(), GetCellOrWorld().ToFormId(worldState->espmFiles), GetPos(),
+    loaderLevel);
+  const auto list = LeveledPlacementList();
+  const auto picks = LeveledListUtils::EvaluateListRecurse(
+    worldState->GetEspm().GetBrowser(), list, 1, level);
+  if (picks.size() != 1 || picks.begin()->second != 1 ||
+      picks.begin()->first == 0) {
+    spdlog::warn("[verb:npc-fate] {:x}'s leveled list {:x} gave {} item(s) "
+                 "at level {}: nothing recorded, the engine's roll stands",
+                 GetFormId(), list.ToGlobalId(list.rec->GetId()), picks.size(),
+                 level);
+    return false;
+  }
+  const uint32_t pick = picks.begin()->first;
+  EditChangeForm([&](MpChangeFormREFR& changeForm) {
+    changeForm.leveledPick = FormDesc::FromFormId(pick, worldState->espmFiles);
+    changeForm.fateLevel = loaderLevel;
+  });
+  spdlog::info("[verb:npc-fate] {:x} (base {:x}) {}: {:x} at level {} (the "
+               "loader's {})",
+               GetFormId(), GetBaseId(), why, pick, level, loaderLevel);
+  return true;
+}
+
+bool MpObjectReference::RollLeveledPickIfUnrolled(uint16_t loaderLevel)
+{
+  if (!IsRollablePlacement() || GetLeveledPick()) {
+    return false;
+  }
+  return RecordLeveledPick(loaderLevel, "rolled at its first pass");
+}
+
+bool MpObjectReference::RerollLeveledPick()
+{
+  if (!IsRollablePlacement()) {
+    return false;
+  }
+  return RecordLeveledPick(ChangeForm().fateLevel.value_or(1), "rolled again");
+}
+
 bool MpObjectReference::StandsForItem(uint32_t itemBaseId) const
 {
+  // ADR-049: a placed leveled item the server rolled stands for its
+  // recorded roll alone, the base every engine was sent
+  if (const auto pick = GetLeveledPick()) {
+    return itemBaseId == *pick;
+  }
   if (itemBaseId != 0 && itemBaseId == GetBaseId()) {
     return true;
   }
@@ -3073,7 +3165,9 @@ bool MpObjectReference::StandsForItem(uint32_t itemBaseId) const
 uint32_t MpObjectReference::PickupMost(uint32_t itemBaseId) const
 {
   const uint32_t held = PickupCount();
-  const auto listLookup = LeveledPlacementList();
+  // ADR-049: a recorded roll is one item a roll, so its count is the held
+  const auto listLookup =
+    GetLeveledPick() ? espm::LookupResult() : LeveledPlacementList();
   if (!listLookup.rec) {
     return held;
   }
@@ -3089,7 +3183,8 @@ uint32_t MpObjectReference::PickupMost(uint32_t itemBaseId) const
 // R1, the taker's engine computes the take and the server validates that it
 // was granted (the item's grant, or a book's open: the Book Menu's Take is
 // that engine's pickup), that the reference is still placed, that the base
-// is the reference's own or one its leveled list can roll, and that the
+// is the reference's own or one its leveled list can roll (the server's
+// recorded roll alone, when it rolled the placement: ADR-049), and that the
 // count is within what it holds. The stack's owner, the engine's stolen
 // mark, is recorded as reported, unvalidated, as a container take's is.
 // A refused report resends the taker its own inventory.
@@ -3112,10 +3207,14 @@ void MpObjectReference::TakeByEngine(MpActor& ac, const Inventory::Entry& e)
                   "no grant of it to this taker stands");
   }
   if (!StandsForItem(e.baseId)) {
+    const auto pick = GetLeveledPick();
     return refuse("E_PICKUP_BASE",
-                  fmt::format("the reference stands for {:x} or a roll of "
-                              "its leveled list",
-                              GetBaseId()));
+                  pick ? fmt::format("the reference stands for its recorded "
+                                     "roll {:x}",
+                                     *pick)
+                       : fmt::format("the reference stands for {:x} or a "
+                                     "roll of its leveled list",
+                                     GetBaseId()));
   }
   const uint32_t most = PickupMost(e.baseId);
   if (e.count == 0 || e.count > most) {
@@ -3397,25 +3496,25 @@ void MpObjectReference::ProcessActivateNormal(
         const uint32_t teleportWorldOrCell = destination->worldOrCell;
         const NiPoint3& pos = destination->pos;
         const NiPoint3& rot = destination->rot;
-        TeleportMessage msg;
-        msg.idx = activationSource.GetIdx();
-        msg.pos = { pos.x, pos.y, pos.z };
-        msg.rot = { rot.x, rot.y, rot.z };
-        msg.worldOrCell = teleportWorldOrCell;
-
-        if (actorActivator) {
-          actorActivator->GetActorToSendTo().SendToUser(msg, true);
-        }
+        const FormDesc landing =
+          FormDesc::FromFormId(teleportWorldOrCell, worldState->espmFiles);
 
         // where the activator stood, for the thralls that go with it
         const uint32_t fromWorldOrCell =
           activationSource.GetCellOrWorld().ToFormId(worldState->espmFiles);
         const NiPoint3 fromPos = activationSource.GetPos();
 
-        activationSource.SetCellOrWorldObsolete(
-          FormDesc::FromFormId(teleportWorldOrCell, worldState->espmFiles));
-        activationSource.SetPos(pos);
-        activationSource.SetAngle(rot);
+        if (actorActivator) {
+          // the server's own teleport (MpActor::Teleport): its game is sent
+          // the landing, the record moves there, and the movement reports
+          // its game sent from the door's side before the load wait for the
+          // arrival instead of taking the record back (ADR-079 decision 7)
+          actorActivator->Teleport(LocationalData{ pos, rot, landing });
+        } else {
+          activationSource.SetCellOrWorldObsolete(landing);
+          activationSource.SetPos(pos);
+          activationSource.SetAngle(rot);
+        }
 
         // ADR-060: a player's door is this teleport, never
         // its engine's own door transit, which keeps a commanded actor with
@@ -4061,45 +4160,6 @@ void MpObjectReference::InitScripts()
                           script.scriptName);
     }
   }
-
-  // A hardcoded hack to remove all scripts except SweetPie scripts from
-  // exterior objects
-  // TODO: make is a server setting with proper conditions or an API
-  if (GetParent() && GetParent()->disableVanillaScriptsInExterior &&
-      GetFormId() < 0x05000000) {
-    auto cellOrWorld = GetCellOrWorld().ToFormId(GetParent()->espmFiles);
-    auto lookupRes =
-      GetParent()->GetEspm().GetBrowser().LookupById(cellOrWorld);
-    if (lookupRes.rec && lookupRes.rec->GetType() == "WRLD") {
-      spdlog::info("Skipping non-Sweet scripts for exterior form {:x}",
-                   cellOrWorld);
-      scriptNames.erase(std::remove_if(scriptNames.begin(), scriptNames.end(),
-                                       [](const std::string& val) {
-                                         auto kPrefix = "Sweet";
-                                         bool startsWith = val.size() >= 5 &&
-                                           !memcmp(kPrefix, val.data(), 5);
-                                         return !startsWith;
-                                       }),
-                        scriptNames.end());
-    }
-  }
-
-  // A hardcoded hack to remove unsupported scripts
-  // TODO: make is a server setting with proper conditions or an API
-  auto isScriptEraseNeeded = [](const std::string& val) {
-    // 1. GetStage in OnTrigger
-    // 2. Unable to determine Actor for 'Game.GetPlayer' in 'OnLoad'
-    const bool isRemoveNeeded =
-      !Utils::stricmp(val.data(), "DA06PreRitualSceneTriggerScript") ||
-      !Utils::stricmp(val.data(), "CritterSpawn");
-
-    spdlog::info("Skipping script {}", val);
-
-    return isRemoveNeeded;
-  };
-  scriptNames.erase(std::remove_if(scriptNames.begin(), scriptNames.end(),
-                                   isScriptEraseNeeded),
-                    scriptNames.end());
 
   if (!scriptNames.empty()) {
     pImpl->scriptState = std::make_unique<ScriptState>();

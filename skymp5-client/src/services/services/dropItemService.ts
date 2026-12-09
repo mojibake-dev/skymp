@@ -2,7 +2,6 @@ import { Actor, ContainerChangedEvent, MenuOpenEvent } from "skyrimPlatform";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 
 import { MsgType } from "../../messages";
-import { SweetTaffySweetCantDropService } from "./sweetTaffySweetCantDropService";
 import { WorldCleanerService } from "./worldCleanerService";
 import { logError, logLab, logTrace } from "../../logging";
 import { dropCharge } from "../../sync/dropCharge";
@@ -71,8 +70,6 @@ export class DropItemService extends ClientListener {
     }
 
     private onContainerChanged(e: ContainerChangedEvent) {
-        const sweetCantDropService = this.controller.lookupListener(SweetTaffySweetCantDropService);
-
         const pl = this.sp.Game.getPlayer() as Actor;
         const isPlayer: boolean =
             pl && e.oldContainer && pl.getFormID() === e.oldContainer.getFormID();
@@ -86,8 +83,7 @@ export class DropItemService extends ClientListener {
         if (
             isPlayer &&
             isReference &&
-            noContainer &&
-            sweetCantDropService.canDropOrPutItem(e.baseObj.getFormID())
+            noContainer
         ) {
             const radius: number = 2000;
             const baseId = e.baseObj.getFormID();

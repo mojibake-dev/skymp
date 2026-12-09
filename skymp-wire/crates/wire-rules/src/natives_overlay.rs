@@ -62,6 +62,10 @@ const HEAD_PART: &str = "ADR-068 rung 5: the player's own head part, its own sea
 const SINK: &str = "the singleton sink evidence: a native that writes the player singleton's own state takes the acting seat's skip by its sink, never by its name";
 /// Its deleting condition.
 const SINK_DELETES: &str = "when a trace reads the native's sink and the rule keys on it";
+/// The screen's stopgap (ADR-063: a scene runs on one game, so what its own
+/// fragment renders on that game's player's screen is put on the screen of
+/// every player in its place): its replacing rule.
+const SCREEN_SINK: &str = "the singleton sink evidence: a native whose sink is its game's own player's screen (the image space, the camera, the controller's rumble, the HUD's message boxes and notifications, the player's controls) takes the acting seat's skip and the place channel by its sink, never by its name";
 /// Cited by Sound.StopInstance and Sound.SetInstanceVolume.
 const SOUND_INSTANCE: &str = "ADR-086's act (Audience::Acting): a sound instance is the int Sound.Play returned on the seat whose script played it, every other seat playing its own, so its stop and its volume run where that script runs and are never sent to the acting player's game";
 
@@ -92,6 +96,48 @@ const ACTING_GLOBAL: &str = "ADR-063 and ADR-086: a player's own global is that 
 const FIGURE_COMBAT: &str = "ADR-063: one engine owns each actor's combat, so whether a player is in combat is computed by the game that runs the actors fighting it (R2), and a script that game runs for the player reads it there";
 /// Cited by Actor.HasLOS.
 const PLAYER_LOOK: &str = "ADR-086's look: a player's look is its own game's camera (R3), so a script another seat runs for that player asks that game through the server and answers from its reply";
+
+/// StorageUtil's reads (PapyrusUtil's StorageUtil.psc): a value keyed on a
+/// form, kept in this game's SKSE co-save and answered from it, which no
+/// channel carries, so the read is this seat's alone. Its replacing rule.
+const STORAGE_UTIL: &str = "a channel that carries StorageUtil's values keyed on a form with that form's own record, as ADR-065 decision 5's hand-off carries an object's script state";
+/// Its deleting condition.
+const STORAGE_UTIL_DELETES: &str = "when a script outside the mods that wrap StorageUtil calls one of its natives, which the census of the deployed scripts' calls refuses until that channel is decided";
+
+/// Cited by NiOverride's and CharGen's writes on a character.
+const RACEMENU_LOOK: &str = "ADR-026: where RaceMenu is present a player's look is the one record of its face and body, taken whole from the preset its client saves at the menu's close, so a RaceMenu script's write is the character's state, its owner asked, never relayed as itself";
+/// Cited by CharGen.SaveCharacterPreset.
+const RACEMENU_PRESET_FILE: &str = "ADR-026 and ADR-073 decision 5 (a): a preset's save writes a file under this game's SKSE plugin folder, the seat's own, from which its client takes the player's look; the call itself is never sent";
+/// Cited by NiOverride.EnableTintTextureCache, NiOverride.ReleaseTintTextureCache.
+const TINT_CACHE: &str = "ADR-073 decision 5 (a)'s declared R3 set: a cache of this game's renderer held across frequent dye edits, the screen's, never sent";
+
+/// powerofthree's reads of a reference's items into a new array
+/// (PO3_SKSEFunctions.psc): a read that changes nothing, by its result,
+/// under the rules' replacing rule for a read. Its deleting condition.
+const ARRAY_READ_DELETES: &str = "when the batched AddChange trace reads no change for the native, so the rules take it as a read by its effects";
+/// AddKeywordToForm (PO3_SKSEFunctions.psc): a keyword added to a form
+/// nobody owns, on this game alone. Its replacing rule.
+const FORM_KEYWORD: &str = "the world forms' record (a script's write to a form nobody owns reported by the game that made it, kept as the world's record and run on every other game, as Faction.SetAlly's), the keyword's form its subject";
+/// Its deleting condition.
+const FORM_KEYWORD_DELETES: &str = "when a script outside the mods that wrap AddKeywordToForm calls it, which the census of the deployed scripts' calls refuses until the world's record takes it";
+/// Cited by PO3_SKSEFunctions.UpdateCrosshairs.
+const CROSSHAIR: &str = "ADR-073 decision 5 (a)'s declared R3 set: this game's crosshair, the screen's, never sent";
+
+/// Cited by ConsoleUtil.SetSelectedReference, DbSKSEFunctions.SetClipBoardText.
+const SEAT_CONSOLE: &str = "ADR-073 decision 5 (a)'s declared R3 set: the console's selected reference and the system clipboard are this seat's own, never sent";
+/// Cited by PapyrusUtilEx.RemoveFromArray, ResizeArray, SliceArrayOnto.
+const SCRIPT_ARRAY: &str = "ADR-065 decision 5: an array property of a script attached to an object is that script's own variable, edited in place on this game and carried with the object's script record as any assignment is, so the call itself is never sent";
+/// A console command (ConsoleUtil.ExecuteCommand,
+/// DbSKSEFunctions.ExecuteConsoleCommand) runs on this game alone and can
+/// change anything. Its replacing rule.
+const CONSOLE_COMMAND: &str = "each command's own row: a command a calling script runs, read from its text and judged as the natives it stands for";
+/// Its deleting condition.
+const CONSOLE_COMMAND_DELETES: &str = "when every console command a deployed script runs is judged by its own row, which the census of the deployed scripts' calls makes due by refusing a caller whose commands are unread";
+
+/// Cited by Intuitive Dragon Ride Control's settings, key mapping and display.
+const RIDE_SETTINGS: &str = "ADR-073 decision 5 (a)'s declared R3 set: Dragon Ride Control's settings, key mapping and display in this game's plugin (its script's MCM interface, initialization and display sections), the player's own configuration as an MCM's settings are, never sent";
+/// Cited by its ride commands that take a destination.
+const RIDE_DESTINATION: &str = "ADR-073 decision 6 (a mount is its rider's for the ride, ending at a dismount): a ride command drives the dragon the calling game's player rides, the rider's own ride run on its own game, and the reference it takes is the ride's destination, not its subject";
 
 /// Every overlay entry: the live table's sixty-one rows in its order (rung
 /// 5's fifty, the two scene starts, AddToMap's quest marker, then the Undead
@@ -726,41 +772,127 @@ pub const OVERLAY: &[Entry] = &[
     },
     Entry {
         native: "ImageSpaceModifier.Apply",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
     },
     Entry {
         native: "ImageSpaceModifier.ApplyCrossFade",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
     },
     Entry {
         native: "ImageSpaceModifier.PopTo",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
     },
     // a message a script shows is drawn on the screen of the game that runs
     // the call, so inside another player's acting scope it is the acting
     // player's screen that shows it, as an image space modifier's is
     Entry {
         native: "Message.Show",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
     },
     Entry {
         native: "Message.ShowAsHelpMessage",
-        class: Class::Stopgap { replaced_by: SINK, deletes: SINK_DELETES },
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
         live: false,
         note: &[],
-        cells: &[Cell::Scoped(Scoped::ActingSeatAlone)],
+        cells: &[Cell::Scoped(Scoped::ActingSeatAlone), Cell::Look(Look::Place)],
+    },
+    // what a scene's own fragment renders on its game's player's screen
+    // alone, beside the image space's and the messages' above: a rumble, the
+    // image space's cross fade's end and its removal, a fade, the player's
+    // controls and its AI drive, the camera's two, a message box and a
+    // notification. The scene runs on one game, so its call names its place
+    // and every other game with that place loaded runs it on its own player
+    // (ADR-063); derived rows' cells, so no live row's place moves
+    Entry {
+        native: "Game.shakeController",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.FadeOutGame",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.DisablePlayerControls",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.EnablePlayerControls",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.SetPlayerAIDriven",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.ForceFirstPerson",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Game.ForceThirdPerson",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "ImageSpaceModifier.RemoveCrossFade",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    // the removal of an image space a scene applied on every screen in its
+    // place, so no game keeps one its owner took away
+    Entry {
+        native: "ImageSpaceModifier.Remove",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Debug.MessageBox",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
+    },
+    Entry {
+        native: "Debug.Notification",
+        class: Class::Stopgap { replaced_by: SCREEN_SINK, deletes: SINK_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Look(Look::Place)],
     },
     // the spec's New 3: ADR-062's weather row ("the host's
     // forced weather is a weather report") is step 3's to build; until then the
@@ -1009,5 +1141,451 @@ pub const OVERLAY: &[Entry] = &[
             "attachments. Appended so no earlier row's place moves",
         ],
         cells: &[Cell::Keep(Keep::Record(RecordKind::PlayerOwn))],
+    },
+    // StorageUtil's reads answer this game's own co-save, which no channel
+    // carries: Local until that channel is decided
+    Entry {
+        native: "StorageUtil.FormListCount",
+        class: Class::Stopgap { replaced_by: STORAGE_UTIL, deletes: STORAGE_UTIL_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "StorageUtil.FormListFilterByTypes",
+        class: Class::Stopgap { replaced_by: STORAGE_UTIL, deletes: STORAGE_UTIL_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "StorageUtil.FormListGet",
+        class: Class::Stopgap { replaced_by: STORAGE_UTIL, deletes: STORAGE_UTIL_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "StorageUtil.FormListHas",
+        class: Class::Stopgap { replaced_by: STORAGE_UTIL, deletes: STORAGE_UTIL_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    // RaceMenu's writes on a character are the player's look, which its
+    // preset carries whole at the menu's close: never relayed as themselves
+    Entry {
+        native: "NiOverride.AddNodeOverrideFloat",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.AddNodeOverrideInt",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.AddNodeOverrideString",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.AddNodeTransformScale",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ApplyNodeOverrides",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ApplyOverrides",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ApplySkinOverrides",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ClearBodyMorph",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.ClearBodyMorphKeys",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.RemoveNodeTransformScale",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.RevertHeadOverlay",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.RevertOverlay",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.SetBodyMorph",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.UpdateModelWeight",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.UpdateNodeTransform",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "CharGen.LoadCharacterEx",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "CharGen.LoadCharacterPresetEx",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "CharGen.LoadExternalCharacterEx",
+        class: Class::Decided { cites: RACEMENU_LOOK },
+        live: false,
+        note: &[],
+        cells: &[Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "CharGen.SaveCharacterPreset",
+        class: Class::Decided { cites: RACEMENU_PRESET_FILE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "NiOverride.EnableTintTextureCache",
+        class: Class::Decided { cites: TINT_CACHE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "NiOverride.ReleaseTintTextureCache",
+        class: Class::Decided { cites: TINT_CACHE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    // powerofthree's array reads change nothing; its keyword write is this
+    // game's alone until the world's record takes it; its crosshair is the
+    // screen's
+    Entry {
+        native: "PO3_SKSEFunctions.AddAllEquippedItemsToArray",
+        class: Class::Stopgap { replaced_by: BY_EFFECTS, deletes: ARRAY_READ_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "PO3_SKSEFunctions.AddAllItemsToArray",
+        class: Class::Stopgap { replaced_by: BY_EFFECTS, deletes: ARRAY_READ_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "PO3_SKSEFunctions.AddKeywordToForm",
+        class: Class::Stopgap { replaced_by: FORM_KEYWORD, deletes: FORM_KEYWORD_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "PO3_SKSEFunctions.UpdateCrosshairs",
+        class: Class::Decided { cites: CROSSHAIR },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    // Dylbill's libraries and ConsoleUtil: the console's selection, the
+    // clipboard and a script's own arrays are this game's; a console
+    // command runs here alone until its commands are read
+    Entry {
+        native: "ConsoleUtil.SetSelectedReference",
+        class: Class::Decided { cites: SEAT_CONSOLE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "DbSKSEFunctions.SetClipBoardText",
+        class: Class::Decided { cites: SEAT_CONSOLE },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "PapyrusUtilEx.RemoveFromArray",
+        class: Class::Decided { cites: SCRIPT_ARRAY },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "PapyrusUtilEx.ResizeArray",
+        class: Class::Decided { cites: SCRIPT_ARRAY },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "PapyrusUtilEx.SliceArrayOnto",
+        class: Class::Decided { cites: SCRIPT_ARRAY },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "ConsoleUtil.ExecuteCommand",
+        class: Class::Stopgap { replaced_by: CONSOLE_COMMAND, deletes: CONSOLE_COMMAND_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "DbSKSEFunctions.ExecuteConsoleCommand",
+        class: Class::Stopgap { replaced_by: CONSOLE_COMMAND, deletes: CONSOLE_COMMAND_DELETES },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    // Intuitive Dragon Ride Control: its settings are the player's own
+    // configuration; a ride command's reference is its destination
+    Entry {
+        native: "_ts_DR_RideControlScript.InitializeData_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetINIVars_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetKeyMapping_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.UpdateDisplay_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetInitialAutoCombatMode_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDisplayFlyingMode_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDragonSpeeds_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetTargetReticleMode_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetReticleLockAnimationStyle_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetTDMLock_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetPrimaryTargetMode_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetMaxTargetDistance_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDistanceMultiplierSmall_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDistanceMultiplierLarge_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDistanceMultiplierExtraLarge_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetMaxTargetScanAngle_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetCameraLockInitiallyEnabled_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetIgnoredCameraPitch_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetBreathShoutList_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetBallShoutList_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.SetDisplayMessages_SKSE",
+        class: Class::Decided { cites: RIDE_SETTINGS },
+        live: false,
+        note: &[],
+        cells: &[Cell::Kind(natives::Kind::Local)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.DragonLandPlayerRiding_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.DragonTakeOffPlayerRiding_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.DragonHoverPlayerRiding_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.TriggerLand_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
+    },
+    Entry {
+        native: "_ts_DR_RideControlScript.StopFastTravel_SKSE",
+        class: Class::Decided { cites: RIDE_DESTINATION },
+        live: false,
+        note: &[],
+        cells: &[Cell::Subject(Subject::Nothing), Cell::Owner(natives::Owner::Player), Cell::Relay(Relay::Never)],
     },
 ];

@@ -172,6 +172,27 @@ public:
   // a saved record a later load attaches. A reference it holds nothing of has
   // nothing a reset returns (ADR-095 decision 1), and is never loaded for one
   bool HoldsRecord(uint32_t formId) const;
+  // ADR-063 (a container's opener owns it): a merchant container's restock
+  // day as the server records it (MpChangeFormREFR's vendorResetDay), read
+  // without loading the reference: the loaded reference's, else the saved
+  // record a later load applies (a game-file reference's after a restart,
+  // before anything loads it); none for a form the server holds no record
+  // of, no reference or a container never restocked
+  std::optional<uint32_t> RecordedVendorResetDay(uint32_t formId) const;
+  // ADR-063 (a container's opener owns it): a merchant's container, the
+  // reference a vendor faction's VENC names (FACT, a form id of its own
+  // file, resolved here), 0 for a faction that names none or no FACT; read
+  // once per faction
+  uint32_t MerchantContainerOf(uint32_t faction);
+  // whether a vendor faction of the load order names `container` its
+  // merchant container (every FACT's VENC, read once)
+  bool IsMerchantContainer(uint32_t container);
+  // the merchants each container travels with: noted as a merchant actor
+  // meets a game (MpObjectReference::Subscribe), so the container's own
+  // grid pass finds the games that see one of its merchants
+  void NoteMerchantContainers(uint32_t merchant,
+                              const std::vector<uint32_t>& containers);
+  std::vector<uint32_t> MerchantsOfContainer(uint32_t container) const;
 
   void SendPapyrusEvent(MpForm* form, const char* eventName,
                         const VarValue* arguments, size_t argumentsCount);
@@ -298,6 +319,14 @@ public:
   // worldspace's; none without one
   std::optional<EncounterZoneLevels> EncounterZoneOf(
     uint32_t refId, uint32_t cellOrWorld, const NiPoint3& pos) const;
+  // ADR-049 decision 1: the level a game-file placement at `pos` in
+  // `cellOrWorld` rolls its leveled list at for the loader's level: its
+  // encounter zone's level for it (ZoneRollLevel, as the engine's
+  // GetCalcLevel 20205 computes it through the zone, fn 18198), the loader's
+  // own without a zone. A leveled actor's template chain and a placed
+  // leveled item roll at it alike
+  uint16_t RollLevelAt(uint32_t refId, uint32_t cellOrWorld,
+                       const NiPoint3& pos, uint16_t loaderLevel) const;
   // The player actor whose game simulates the reference where it stands:
   // its cell's host, or the actor's follower in a cell nobody hosts, or
   // nullptr.
@@ -425,6 +454,10 @@ public:
   // a game-file actor's fate rolled anew (the respawn), installed by PartOne
   // to send the fate again
   std::function<void(MpActor&)> onActorFate;
+  // ADR-049: a placed leveled item's roll made anew (its cell's reset, the
+  // owner's Reset), installed by PartOne to send its fate entry to every
+  // game
+  std::function<void(MpObjectReference&)> onPlacementFate;
   // an actor's death state written (MpActor::SendAndSetDeathState: the
   // death true, the respawn false), installed by PartOne for the cell host
   // table
@@ -560,8 +593,6 @@ public:
   // "Skipping FF item 2 (type is MISC)"); false (server-settings.json
   // propsPersist) restores both. Set by PartOne::SetPropsPersist.
   bool propsPersist = true;
-
-  bool disableVanillaScriptsInExterior = true;
 
   ConditionsEvaluatorSettings conditionsEvaluatorSettings;
   ConditionFunctionMap conditionFunctionMap;

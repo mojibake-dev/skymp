@@ -46,3 +46,27 @@ export interface ScriptObjectState {
     flags: number;
     vars: ScriptVar[];
 }
+
+// ADR-097 decision 2 (a world object's one-time work is the player's whose
+// visit taught it): a per-player image, the fields a teaching visit changed.
+// One variable by its index in its script's record (positional, parent
+// first) and its value; one script by its type (the record's exact name),
+// its state when the image sets one and its variables; the image, its
+// scripts and the object's own disabled flag when the visit changed it. JSON
+// field names as wire-schema's ScriptImage reads them (each type once, each
+// index once and below 512, each value a record variable's shape)
+export interface ScriptImageVar {
+    at: number;
+    v: ScriptVar;
+}
+
+export interface ScriptImageScript {
+    type: string;
+    state?: string | null;
+    vars: ScriptImageVar[];
+}
+
+export interface ScriptImage {
+    scripts: ScriptImageScript[];
+    disabled?: boolean | null;
+}

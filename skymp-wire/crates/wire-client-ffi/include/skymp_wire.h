@@ -15,15 +15,16 @@
  * checks it against the table; after natives-gen changes the count, set it
  * here and run `just wire-header`.
  */
-#define SKYMP_NATIVE_ROWS 1411
+#define SKYMP_NATIVE_ROWS 1686
 
 /**
- * A row's parameters: at most twelve, the dump's longest list (the
- * platform's own TESModPlatform.Add and AddItemEx). A game native takes at
- * most eleven (CommonLibSSE-NG src/RE/N/NativeFunctionBase.cpp:15, "native
- * supports max 11"), which the platform reads of a frame.
+ * A row's parameters: at most twenty-four, wire-rules' MAX_PARAMS (a
+ * plugin's native declares twenty-one; the dump's longest list is twelve,
+ * the platform's own TESModPlatform.Add and AddItemEx). A game native takes
+ * at most eleven (CommonLibSSE-NG src/RE/N/NativeFunctionBase.cpp:15,
+ * "native supports max 11"), which the platform reads of a frame.
  */
-#define SKYMP_NATIVE_MAX_PARAMS 12
+#define SKYMP_NATIVE_MAX_PARAMS 24
 
 /**
  * Kind: the call itself is the message, relayed.
@@ -132,6 +133,13 @@
 #define SKYMP_NATIVE_AUDIENCE_ACTING 6
 
 /**
+ * Audience: the games that have the call's place loaded, each on its own
+ * player (a scene's own fragment's call of a row whose look is the place);
+ * a route the server's rule gives, never a row's column.
+ */
+#define SKYMP_NATIVE_AUDIENCE_PLACE 7
+
+/**
  * Keep: nothing.
  */
 #define SKYMP_NATIVE_KEEP_NOTHING 0
@@ -178,6 +186,12 @@
  * Look: the look channel alone.
  */
 #define SKYMP_NATIVE_LOOK_ONLY 2
+
+/**
+ * Look: never a firing's look; a render on its game's own player's screen
+ * alone, which a scene's own fragment's call crosses with its place.
+ */
+#define SKYMP_NATIVE_LOOK_PLACE 3
 
 /**
  * Scoped: inside another player's acting scope the call runs as the scope
@@ -435,7 +449,8 @@ typedef struct SkympNativeRow {
    */
   uint8_t record;
   /**
-   * Whether a call may cross as a firing's look (`SKYMP_NATIVE_LOOK_*`).
+   * Whether a call may cross as a firing's look, or with its place as a
+   * render on one player's screen (`SKYMP_NATIVE_LOOK_*`).
    */
   uint8_t look;
   /**

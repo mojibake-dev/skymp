@@ -29,8 +29,6 @@ public:
   // bashStart or bashPowerStart event, the name its race's ATKE gives it,
   // in lower case), empty if none: its stagger offset is that attack's
   std::string GetLastAttackStartName(const MpActor& actor) const;
-  void SetWeaponStaminaModifiers(
-    std::unordered_map<std::string, float>&& modifiers);
 
 private:
   using AnimationCallback = std::function<void(MpActor*)>;
@@ -38,27 +36,12 @@ private:
   using AnimationTimePoints =
     std::unordered_map<uint32_t, std::chrono::steady_clock::time_point>;
 
-  void InitAdditionalCallbacks();
-  std::chrono::steady_clock::time_point GetLastAttackReleaseAnimationTime(
-    MpActor* actor) const;
-  void SetLastAttackReleaseAnimationTime(
-    MpActor* actor,
-    std::chrono::steady_clock::time_point timePoint =
-      std::chrono::steady_clock::now());
-  std::vector<uint32_t> GetWeaponKeywordFormIds(uint32_t baseId) const;
-  std::vector<std::string_view> GetWeaponKeywords(uint32_t baseId) const;
-  float ComputeWeaponStaminaModifier(uint32_t baseId) const;
-  void HandleAttackAnim(MpActor* actor, float defaultModifier) const;
   bool IsWorldStateAttached() const noexcept;
 
 private:
-  std::unordered_map<std::string, float> weaponStaminaModifiers;
-
   AnimationCallbacks animationCallbacks;
-  AnimationTimePoints lastAttackReleaseAnimationTimePoints;
   AnimationTimePoints lastPowerAttackStartTimePoints;
   AnimationTimePoints lastBashStartTimePoints;
   std::unordered_map<uint32_t, std::string> lastAttackStartNames;
   WorldState* worldState = nullptr;
-  bool hasSweetpie = false;
 };

@@ -142,6 +142,21 @@
 //! relay; SetAlpha, SetCriticalStage and AttachAshPile, one-shots, are kept
 //! nowhere. R2: the look is the simulator's engine's word, its arguments
 //! never judged.
+//!
+//! The place channel (ADR-063): a scene runs on one game, its owner's (a
+//! relayed stage's Scene.Start is skipped on every other game), so a call its
+//! own fragment makes of a row that renders on that game's player's screen
+//! alone ([`Look::Place`]: a rumble, an image space, a fade, a message box,
+//! the player's controls and camera) names its place, the cell that player
+//! stands in (ScriptCall's `cell`). Its shape step
+//! ([`ScriptCalls::shape_place`]) takes such a row alone, staged or live
+//! (`E_SCRIPTCALL_ROW` for any other: a record's, a menu's or the world's
+//! change stays on the game that ran it); its owner step ([`place`]) takes
+//! the place from its host at the epoch alone (R1) and a cause that is a
+//! scene's own fragment (`E_SCRIPTCALL_OWNER` otherwise). The core serves an
+//! accepted call to every other game that has the place loaded
+//! ([`Audience::Place`]) as the same native, each running it on its own
+//! player; no sequence, nothing kept.
 
 use std::collections::HashMap;
 
@@ -233,6 +248,11 @@ pub enum Audience {
     /// [`Scoped::OnActingPlayer`] rows called on the player:
     /// ObjectReference.AddItem, Actor.PlayIdle).
     Acting,
+    /// The games that have the call's place loaded, but the reporter's: a
+    /// call a scene's own fragment made of a row whose look is
+    /// [`Look::Place`] on the game that runs the scene, run on each of them
+    /// on its own player (ADR-063).
+    Place,
 }
 
 /// What a receiver runs for an accepted call.
@@ -451,11 +471,14 @@ pub enum RecordKind {
     /// ADR-068): the cell's host's ObjectReference.Reset, a script's or the
     /// cell's reset pass's, returns what the server records of the reference
     /// to what its cell's reset makes of it, once per grant (wire-rules
-    /// reset's `judge`): a container whose base respawns rolled again from
-    /// its base's lists (R0), a dead NPC stood at its placement, a harvested
-    /// flora or a taken item back, its script record dropped. Any reference's,
-    /// its cell's host's at the epoch (an actor's simulator's while one
-    /// simulates it); every game that watches it hears the record.
+    /// reset's `judge`): a dead NPC stood at its placement, a harvested flora
+    /// or a taken item back, its script record dropped. A container's
+    /// contents are never rolled by the server: the report's own (`landed`,
+    /// R2) are the record, once per grant for an ordinary container and once
+    /// a day for a merchant's. Any reference's, its cell's host's at the
+    /// epoch (an actor's simulator's while one simulates it); a container a
+    /// player holds is its holder's alone (ADR-063: a container's opener owns
+    /// it, [`Facts::holder`]); every game that watches it hears the record.
     Reset,
 }
 
@@ -494,6 +517,13 @@ pub enum Look {
     Also,
     /// The look channel alone (SetMotionType, ApplyHavokImpulse, Sound.Play).
     Only,
+    /// Never a firing's look: the call renders on its game's own player's
+    /// screen alone (a rumble, an image space, a fade, a message, the
+    /// player's controls and camera), so a scene's own fragment's call of
+    /// it, which runs on the scene's game alone, crosses with its place to
+    /// every other game that has the place loaded, each running it on its
+    /// own player ([`Audience::Place`], ADR-063).
+    Place,
 }
 
 /// What the platform's seam or the client does with a row's call beyond its
@@ -793,7 +823,8 @@ pub struct Row {
     pub relay: Relay,
     /// What the server keeps of one.
     pub keep: Keep,
-    /// Whether a call of it may cross as a firing's look.
+    /// Whether a call of it may cross as a firing's look, or with its place
+    /// as a render on one player's screen.
     pub look: Look,
     /// What a call of it does inside another player's acting scope.
     pub scoped: Scoped,
@@ -858,6 +889,14 @@ pub fn relays_graph_event(cls: &str, func: &str) -> bool {
 /// AddItemEx, twelve) is never relayed: natives_rules' derive gives it
 /// `Relay::Never` (ADR-073).
 pub const MAX_RELAYED_ARGS: usize = 11;
+
+/// The most parameters a row may declare: a plugin's native takes
+/// twenty-one (a ride-control script's data setter), past the dump's
+/// longest, twelve. The platform's row holds this many parameter cells
+/// (wire-client-ffi's SKYMP_NATIVE_MAX_PARAMS), and natives_rules refuses a
+/// native that declares more, so no table is generated that the platform
+/// could not hold.
+pub const MAX_PARAMS: usize = 24;
 
 /// Argument indices for a relay of every argument, at most
 /// [`MAX_RELAYED_ARGS`].
@@ -1242,6 +1281,10 @@ pub struct Facts {
     /// core noted the press it relayed to the subject's owner, milliseconds;
     /// none for no press it still holds. Read for a shown frame alone.
     pub pressed_ago_ms: Option<u64>,
+    /// The player holding the subject, a container a player's open or
+    /// barter holds (ADR-063: a container's opener owns it), 0 for none;
+    /// read for a [`RecordKind::Reset`] row on a door or a container alone.
+    pub holder: u32,
 }
 
 /// What started a script call (ScriptCall's `cause`): its kind (1 a quest
@@ -1261,6 +1304,22 @@ pub struct Origin {
 /// How long one cause's call is folded after its first delivery,
 /// milliseconds: every seat that runs the same root reports within it.
 pub const FOLD_MS: u64 = 10_000;
+
+/// How long a line the server relayed from its owner folds the forwards its
+/// fragment causes on the other games, milliseconds (ADR-063): the line's
+/// begin fragment runs at its say there, its end fragment at its last
+/// response (UNMEASURED; the client's scope over the line is 30 s).
+pub const LINE_FOLD_MS: u64 = 60_000;
+
+/// A cause's kind for a conversation line ([`Origin`]'s kind 2, a topic
+/// info's fragment; its form the INFO).
+pub const ORIGIN_LINE: u8 = 2;
+
+/// The name a line's fold is said by, each time (ADR-063).
+pub const FOLD_LINE: &str = "FOLD_LINE";
+
+/// The relayed lines kept at once; past it the oldest goes.
+pub const LINES_CAP: usize = 256;
 
 /// Why a reported call is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1379,10 +1438,15 @@ pub enum Verdict {
     /// Dropped quietly: a door's or a container's call.
     Skip,
     /// Not delivered, said: a forward whose cause was delivered already, or
-    /// whose cause's quest stage reached the owner, whose own run makes it.
+    /// whose cause's quest stage reached the owner, whose own run makes it,
+    /// or (ADR-063, [`FOLD_LINE`]) whose cause is a line the server relayed
+    /// from the owner, whose own engine ran the call.
     Folded {
         /// Why, for the core's line.
         why: &'static str,
+        /// A fold the core says each time, by this name; empty for the ones
+        /// it counts into one line a minute.
+        name: &'static str,
     },
     /// Refused, logged by the code's name.
     Refuse(Refusal),
@@ -1437,6 +1501,22 @@ enum Channel {
     /// game's own copy held after a relayed animation, sent to the object's
     /// owner.
     Shown,
+    /// A call that names its place ([`ScriptCalls::shape_place`]): a render
+    /// on one player's screen a scene's own fragment made, served to every
+    /// other game with the place loaded.
+    Place,
+}
+
+/// How a reported call asks to leave: by its row's own channel, as a
+/// forward to the subject's owner, or with its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// Its row's own channel ([`channel_of`]).
+    Own,
+    /// A forward ([`forward_channel_of`]).
+    Forward,
+    /// With its place ([`place_channel_of`]).
+    Place,
 }
 
 /// The channel a forwarded call of `row` leaves by ("forward, never
@@ -1540,6 +1620,60 @@ fn channel_of(row: &Row) -> Result<Channel, Refusal> {
         return Err(refusal(Code::Row, format!("an action row for the {:?}: no relay before its rung", row.audience)));
     }
     Ok(Channel::Relay { cls, func })
+}
+
+/// The channel a call that names its place leaves by (ADR-063): a row whose
+/// look is [`Look::Place`], staged or live, which renders on its game's own
+/// player's screen alone. Any other row is refused by its row
+/// (`E_SCRIPTCALL_ROW`): its consequence is a record's, a menu's or the
+/// world's, never one screen's, so it stays on the game that ran it.
+fn place_channel_of(row: &Row) -> Result<Channel, Refusal> {
+    if row.look == Look::Place {
+        return Ok(Channel::Place);
+    }
+    Err(refusal(Code::Row, "a row that renders on no one player's screen alone: its call stays on the game that ran it, never served by its place".to_owned()))
+}
+
+/// What started a call a scene's own fragment made (ScriptCall's cause
+/// kind 3).
+const SCENE_CAUSE: u8 = 3;
+
+/// What a refusal of a place call adds to its words.
+const THE_PLACE: &str = " (the call's place)";
+
+/// The owner step on a place call (ADR-063: a scene runs on one game, its
+/// owner's, so what its own fragment renders on that game's player's screen
+/// is put on the screen of every player in its place): its cause a scene's
+/// own fragment (kind 3), and the reporter the host of the place
+/// (`facts.cell`, the call's `cell`; `facts.owner` and `facts.owner_epoch`
+/// that cell's host and its standing epoch) at the reported epoch (R1,
+/// [`hosts_at_epoch`]). Sent to every other game that has the place loaded
+/// ([`Audience::Place`]) as the same native, on the form for a method on one
+/// (an image space modifier, a message) and as a static otherwise, each game
+/// running it on its own player; every argument, no sequence, nothing kept.
+/// The cause's form is the reporter's word (R2), never read against the game
+/// files.
+fn place(row: Row, subject: u32, facts: &Facts) -> Verdict {
+    if facts.origin.kind != SCENE_CAUSE {
+        return refuse(Code::Owner, format!("its cause is no scene's own fragment (kind {}): only a scene, which runs on one game, puts its render on every screen in its place", facts.origin.kind));
+    }
+    if let Err(refused) = hosts_at_epoch(facts, facts.owner, facts.owner_epoch, THE_PLACE) {
+        return Verdict::Refuse(refused);
+    }
+    Verdict::Accept(Accept {
+        subject,
+        seq: 0,
+        relay_cls: row.cls,
+        relay_fn: row.func,
+        relay_args: EVERY_ARG.get(..row.params.len()).unwrap_or(&[]),
+        relay_self: if row.subject == Subject::SelfRef { subject } else { 0 },
+        audience: Audience::Place,
+        keep: Keep::Nothing,
+        graph_event_arg: None,
+        variable_kind: None,
+        look: false,
+        figure_args: false,
+    })
 }
 
 /// The owner step on the call of a row kept as evidence ([`Keep::Evidence`]):
@@ -1690,6 +1824,16 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
         }
         (RecordKind::Standing | RecordKind::AiVariables, SubjectKind::Actor) => Err(refusal(Code::Owner, format!("nobody simulates {subject:x}"))),
         (RecordKind::RefState | RecordKind::Placement | RecordKind::Reset, SubjectKind::Actor) => hosts_at_epoch(facts, facts.host, facts.host_epoch, UNSIMULATED),
+        // ADR-063 (a container's opener owns it): a container a player holds
+        // is its holder's to reset, the epoch unread, and never its cell's
+        // host's while held
+        (RecordKind::Reset, SubjectKind::DoorOrContainer) if facts.holder != 0 => {
+            if facts.holder == facts.sender {
+                Ok(())
+            } else {
+                Err(refusal(Code::Owner, format!("{:x} holds it, not the reporter", facts.holder)))
+            }
+        }
         (
             RecordKind::RefState | RecordKind::Placement | RecordKind::Destruction | RecordKind::Reset,
             SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer,
@@ -1982,7 +2126,7 @@ fn act(row: Row, subject: u32, facts: &Facts) -> Verdict {
         return refuse(Code::Owner, format!("an act for {:x}: no other connected player acts", facts.acting));
     }
     if facts.origin.kind != 0 && facts.origin_relayed {
-        return Verdict::Folded { why: "its cause's quest stage reached the acting player's own game, whose own run makes the act" };
+        return Verdict::Folded { why: "its cause's quest stage reached the acting player's own game, whose own run makes the act", name: "" };
     }
     let relay_self = match row.subject {
         Subject::SelfRef if subject == OWN_PLAYER => facts.acting,
@@ -2130,6 +2274,9 @@ pub struct ScriptCalls {
     /// arguments' digest, to the seats that asked it and until when
     /// (QUESTION_MS after each ask).
     questions: HashMap<(u32, &'static str, &'static str, u64), HashMap<u32, u64>>,
+    /// Each line the server relayed from its owner (ADR-063), by its INFO
+    /// and that owner, to when (LINE_FOLD_MS, at most LINES_CAP).
+    lines: HashMap<(u32, u32), u64>,
 }
 
 /// How long an asking seat hears a question's answers after its ask,
@@ -2137,6 +2284,25 @@ pub struct ScriptCalls {
 pub const QUESTION_MS: u64 = 10_000;
 
 impl ScriptCalls {
+    /// A line the server relayed from `owner`, the host of its speaker's
+    /// cell, its INFO `info`, at `now_ms` (ADR-063): kept for LINE_FOLD_MS,
+    /// so a forward its fragment causes on another game is folded; the
+    /// lapsed go first, then the oldest past LINES_CAP.
+    pub fn note_line(&mut self, info: u32, owner: u32, now_ms: u64) {
+        self.lines.retain(|_, at| now_ms.saturating_sub(*at) < LINE_FOLD_MS);
+        if self.lines.len() >= LINES_CAP && !self.lines.contains_key(&(info, owner)) {
+            if let Some(oldest) = self.lines.iter().min_by_key(|(_, at)| **at).map(|(key, _)| *key) {
+                self.lines.remove(&oldest);
+            }
+        }
+        self.lines.insert((info, owner), now_ms);
+    }
+
+    /// Whether `owner` relayed the line `info` within LINE_FOLD_MS of `now_ms`.
+    fn line_relayed(&self, info: u32, owner: u32, now_ms: u64) -> bool {
+        self.lines.get(&(info, owner)).is_some_and(|at| now_ms.saturating_sub(*at) < LINE_FOLD_MS)
+    }
+
     /// The shape step on one reported call of `row` (none for a pair the
     /// table lacks) with `args`, from `sender` naming `self_id`, at `now_ms`
     /// on a monotonic clock: the core asks it before it reads anything of
@@ -2147,14 +2313,22 @@ impl ScriptCalls {
     /// arguments and the subject's form. A call refused here costs the core
     /// no lookup.
     pub fn shape(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64) -> Result<Shaped, Refusal> {
-        self.shape_with(row, args, sender, self_id, now_ms, false)
+        self.shape_with(row, args, sender, self_id, now_ms, Way::Own)
     }
 
     /// The shape step on a forwarded call: as
     /// [`ScriptCalls::shape`], from the actions' budget, its row a live,
     /// non-latent state row ([`forward_channel_of`]) whatever the row keeps.
     pub fn shape_forward(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64) -> Result<Shaped, Refusal> {
-        self.shape_with(row, args, sender, self_id, now_ms, true)
+        self.shape_with(row, args, sender, self_id, now_ms, Way::Forward)
+    }
+
+    /// The shape step on a call that names its place (ScriptCall's `cell`,
+    /// ADR-063): as [`ScriptCalls::shape`], from the actions' budget, its row
+    /// one whose look is [`Look::Place`] ([`place_channel_of`]), staged or
+    /// live, a static's subject the reporter's own player.
+    pub fn shape_place(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64) -> Result<Shaped, Refusal> {
+        self.shape_with(row, args, sender, self_id, now_ms, Way::Place)
     }
 
     /// The shape step on a player's game's answer to a question about its
@@ -2168,7 +2342,7 @@ impl ScriptCalls {
         if self_id != OWN_PLAYER {
             return Err(refusal(Code::Args, format!("an answer about {self_id:x}: a player's game answers about its own player alone")));
         }
-        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, true)?;
+        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, Way::Forward)?;
         shaped.channel = Channel::Answer;
         Ok(shaped)
     }
@@ -2184,13 +2358,13 @@ impl ScriptCalls {
         if self_id == OWN_PLAYER {
             return Err(refusal(Code::Args, "a frame of the reporter's own player: a frame is a world object's".to_owned()));
         }
-        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, false)?;
+        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, Way::Own)?;
         shaped.channel = Channel::Shown;
         Ok(shaped)
     }
 
-    fn shape_with(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64, forward: bool) -> Result<Shaped, Refusal> {
-        let record = !forward && row.is_some_and(|r| matches!(r.keep, Keep::Record(_)) && !r.staged);
+    fn shape_with(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64, way: Way) -> Result<Shaped, Refusal> {
+        let record = way == Way::Own && row.is_some_and(|r| matches!(r.keep, Keep::Record(_)) && !r.staged);
         let (budgets, burst, per_second, whose) =
             if record { (&mut self.record_budgets, BURST_RECORD, PER_SECOND_RECORD, " (its record rows' own budget)") } else { (&mut self.budgets, BURST, PER_SECOND, "") };
         if !budgets.entry(sender).or_insert_with(|| Bucket::full(burst, now_ms)).take(burst, per_second, now_ms) {
@@ -2199,7 +2373,11 @@ impl ScriptCalls {
         let Some(row) = row else {
             return Err(refusal(Code::Row, "the pair has no row in the table".to_owned()));
         };
-        let channel = if forward { forward_channel_of(row, self_id == OWN_PLAYER)? } else { channel_of(row)? };
+        let channel = match way {
+            Way::Own => channel_of(row)?,
+            Way::Forward => forward_channel_of(row, self_id == OWN_PLAYER)?,
+            Way::Place => place_channel_of(row)?,
+        };
         if args.len() != row.params.len() {
             return Err(refusal(Code::Args, format!("{} argument(s), the row's {}", args.len(), row.params.len())));
         }
@@ -2211,8 +2389,9 @@ impl ScriptCalls {
         // an act of a static on no object names the player it is about as
         // 0x14 (the acting player, ScriptCall's `acting`), and so does an act
         // of a static on the player (its first argument the reporter's id of
-        // the acting player's figure, which the relay hands on as it came)
-        let subject = if channel == Channel::Act && matches!(row.subject, Subject::Nothing | Subject::Arg0) && self_id == OWN_PLAYER {
+        // the acting player's figure, which the relay hands on as it came);
+        // a place call of a static names the player each game runs it on
+        let subject = if matches!(channel, Channel::Act | Channel::Place) && matches!(row.subject, Subject::Nothing | Subject::Arg0) && self_id == OWN_PLAYER {
             Some(OWN_PLAYER)
         } else {
             subject_of(row, self_id, args)
@@ -2254,6 +2433,7 @@ impl ScriptCalls {
             Channel::Question => return self.question(row, facts, now_ms),
             Channel::Answer => return answer(row, facts),
             Channel::Act => return act(row, subject, facts),
+            Channel::Place => return place(row, subject, facts),
             Channel::Shown => return shown(row, subject, facts, self.seq_of(subject)),
             Channel::Evidence => return keep_evidence(subject, facts),
             Channel::Record(kind) => {
@@ -2390,12 +2570,15 @@ impl ScriptCalls {
         }
         if facts.origin.kind != 0 {
             if facts.origin_relayed {
-                return Verdict::Folded { why: "its cause's quest stage reached the owner, whose own run makes the call" };
+                return Verdict::Folded { why: "its cause's quest stage reached the owner, whose own run makes the call", name: "" };
+            }
+            if facts.origin.kind == ORIGIN_LINE && self.line_relayed(facts.origin.form, facts.owner, now_ms) {
+                return Verdict::Folded { why: "its cause is a line the server relayed from the owner, whose own engine ran the call", name: FOLD_LINE };
             }
             let key = (facts.origin, row.cls, row.func, subject, facts.args_digest);
             self.folds.retain(|_, at| now_ms.saturating_sub(*at) < FOLD_MS);
             if self.folds.contains_key(&key) {
-                return Verdict::Folded { why: "its cause's call was delivered already" };
+                return Verdict::Folded { why: "its cause's call was delivered already", name: "" };
             }
             self.folds.insert(key, now_ms);
         }
@@ -2536,7 +2719,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0 }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -2770,6 +2953,53 @@ mod tests {
         assert!(matches!(forward(&mut s, &Facts { origin: Origin::default(), ..gate }, 700), Verdict::Accept(_)));
     }
 
+    // ADR-063: a line the server relayed from its owner, the host of its
+    // speaker's cell, whose engine ran the line's fragment: a forward whose
+    // cause is that line (kind 2, its INFO) is folded inside LINE_FOLD_MS. A
+    // line no relay named, one relayed from another game than the subject's
+    // owner, and one past the window go to the owner. INFO 0xb646a and
+    // 0x93bc8, the chest 0x371e9 (Skyrim.esm)
+    #[test]
+    fn a_forward_whose_cause_is_a_line_relayed_from_its_owner_is_folded() {
+        const CHEST: u32 = 0x371e9;
+        let lock = row("ObjectReference", "Lock");
+        let args = [Arg::Bool, Arg::Bool];
+        let line = Origin { kind: 2, form: 0xb646a, n: 0 };
+        let other = Origin { form: 0x93bc8, ..line };
+        let chest = Facts { sender: GUEST, kind: SubjectKind::DoorOrContainer, epoch: 0, origin: line, args_digest: 1, ..hosted(CHEST) };
+        let mut s = ScriptCalls::default();
+        let forward = |s: &mut ScriptCalls, facts: &Facts, now: u64| s.shape_forward(lock, &args, facts.sender, facts.self_id, now).map_or_else(Verdict::Refuse, |shaped| s.owner(shaped, facts));
+        s.note_line(line.form, chest.owner, 100);
+        s.note_line(other.form, GUEST, 100);
+        assert!(matches!(forward(&mut s, &chest, 200), Verdict::Folded { .. }));
+        // the same line's call from a third seat, and another call of it
+        assert!(matches!(forward(&mut s, &Facts { sender: 0xff00_0002, args_digest: 2, ..chest }, 300), Verdict::Folded { .. }));
+        // a line relayed from another game than the chest's owner, a line no
+        // relay named, the relayed line past its window
+        assert!(matches!(forward(&mut s, &Facts { origin: other, args_digest: 3, ..chest }, 400), Verdict::Accept(_)));
+        assert!(matches!(forward(&mut s, &Facts { origin: Origin { form: 0x10d4c1, ..line }, args_digest: 4, ..chest }, 500), Verdict::Accept(_)));
+        assert!(matches!(forward(&mut s, &Facts { args_digest: 5, ..chest }, 100 + LINE_FOLD_MS), Verdict::Accept(_)));
+    }
+
+    // the relayed lines are bounded: past LINES_CAP the oldest goes, and a
+    // line noted again keeps its place
+    #[test]
+    fn the_relayed_lines_keep_their_cap_the_oldest_going_first() {
+        let mut s = ScriptCalls::default();
+        let cap = u32::try_from(LINES_CAP).unwrap_or(0);
+        for (info, at) in (1..=cap).zip(0u64..) {
+            s.note_line(info, HOST, at);
+        }
+        assert_eq!(s.lines.len(), LINES_CAP);
+        s.note_line(cap, HOST, 1_000);
+        assert_eq!(s.lines.len(), LINES_CAP);
+        s.note_line(cap + 1, HOST, 1_000);
+        assert_eq!(s.lines.len(), LINES_CAP);
+        assert!(!s.line_relayed(1, HOST, 1_000));
+        assert!(s.line_relayed(2, HOST, 1_000));
+        assert!(s.line_relayed(cap + 1, HOST, 1_000));
+    }
+
     // the wall's count of its shout's words is the walker's own: the write
     // the host's script made for the guest goes to the guest's own game
     #[test]
@@ -2870,6 +3100,123 @@ mod tests {
         let Ok(shaped) = s.shape_forward(show, &[Arg::Number; 9], HOST, 0xe2bc9, 0) else { panic!("the forward was refused") };
         let a = accepted(&s.owner(shaped, &acting));
         assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.seq), (Audience::Acting, 0xe2bc9, "Message", "Show", 0));
+    }
+
+    // what a scene's own fragment puts on one player's screen: a rumble, the
+    // image space's four and its removal, a fade, the player's controls and
+    // its AI drive, the camera's two, the message boxes and the notification
+    const SCREEN: [(&str, &str); 16] = [
+        ("Game", "shakeController"),
+        ("Game", "FadeOutGame"),
+        ("Game", "DisablePlayerControls"),
+        ("Game", "EnablePlayerControls"),
+        ("Game", "SetPlayerAIDriven"),
+        ("Game", "ForceFirstPerson"),
+        ("Game", "ForceThirdPerson"),
+        ("ImageSpaceModifier", "Apply"),
+        ("ImageSpaceModifier", "ApplyCrossFade"),
+        ("ImageSpaceModifier", "RemoveCrossFade"),
+        ("ImageSpaceModifier", "PopTo"),
+        ("ImageSpaceModifier", "Remove"),
+        ("Message", "Show"),
+        ("Message", "ShowAsHelpMessage"),
+        ("Debug", "MessageBox"),
+        ("Debug", "Notification"),
+    ];
+
+    // ADR-063: a scene runs on one game, its owner's, and what its fragment
+    // renders on that game's player's screen is put on the screen of every
+    // player in its place. The table marks those rows by their look column
+    // (Look::Place), and no row that changes a player's record, the world's
+    // or a menu's state carries it: an achievement, a stat, a word, an item,
+    // a perk, a move, a crime's gold, the race menu, chargen, fast travel
+    #[test]
+    fn the_rows_that_render_on_one_players_screen_cross_with_their_place_and_no_record_row_does() {
+        let look = |cls: &str, func: &str| row(cls, func).map(|r| r.look);
+        for (cls, func) in SCREEN {
+            assert_eq!(look(cls, func), Some(Look::Place), "{cls}.{func}");
+        }
+        for (cls, func) in [
+            ("Game", "AddAchievement"),
+            ("Game", "IncrementStat"),
+            ("Game", "TeachWord"),
+            ("ObjectReference", "AddItem"),
+            ("Actor", "AddPerk"),
+            ("ObjectReference", "MoveTo"),
+            ("Faction", "SetCrimeGold"),
+            ("Game", "ShowRaceMenu"),
+            ("Game", "SetInChargen"),
+            ("Game", "EnableFastTravel"),
+        ] {
+            assert!(look(cls, func).is_some_and(|l| l != Look::Place), "{cls}.{func}");
+        }
+        assert_eq!(TABLE.iter().filter(|r| r.look == Look::Place).count(), SCREEN.len());
+        // every one stays staged, counted on its seat; none is a firing's look
+        assert!(TABLE.iter().filter(|r| r.look == Look::Place).all(|r| r.staged));
+    }
+
+    // a call that names its place, shaped and judged as the core does
+    fn placing(s: &mut ScriptCalls, row: Option<&Row>, args: &[Arg], facts: &Facts) -> Verdict {
+        match s.shape_place(row, args, facts.sender, facts.self_id, 0) {
+            Ok(shaped) => s.owner(shaped, facts),
+            Err(r) => Verdict::Refuse(r),
+        }
+    }
+
+    // MQ204's Greybeards' introduction (SCEN 0xb3a40,
+    // MQ204GreybeardsIntroScene) runs on the game of the host of High
+    // Hrothgar (CELL 0x87764), whose Fragment_0 rumbles its player's
+    // controller: the call names the cell as its place and goes to every
+    // other game that has the cell loaded, as the same native on each game's
+    // own player. The wall's fade (IMAD 0x4e77b) is a method on a form, its
+    // relay's self
+    #[test]
+    fn a_scenes_screen_call_goes_to_the_games_in_its_place_from_the_places_host() {
+        const SCENE: u32 = 0xb3a40;
+        const HROTHGAR: u32 = 0x87764;
+        const FADE: u32 = 0x4e77b;
+        let scene = Origin { kind: 3, form: SCENE, n: 0 };
+        let placed = |sender: u32| Facts { sender, kind: SubjectKind::Unknown, cell: HROTHGAR, origin: scene, ..hosted(OWN_PLAYER) };
+        let shake = row("Game", "shakeController");
+        let mut s = ScriptCalls::default();
+        let a = accepted(&placing(&mut s, shake, &[Arg::Number; 3], &placed(HOST)));
+        assert_eq!((a.subject, a.relay_self, a.relay_cls, a.relay_fn, a.relay_args), (OWN_PLAYER, 0, "Game", "shakeController", &[0u8, 1, 2][..]));
+        assert_eq!((a.audience, a.seq, a.keep, a.look, a.figure_args), (Audience::Place, 0, Keep::Nothing, false, false));
+        let a = accepted(&placing(&mut s, row("ImageSpaceModifier", "Apply"), &[Arg::Number], &Facts { self_id: FADE, ..placed(HOST) }));
+        assert_eq!((a.audience, a.subject, a.relay_self, a.relay_fn), (Audience::Place, FADE, FADE, "Apply"));
+        // a message box shows on each game; its nine numbers go with it
+        let a = accepted(&placing(&mut s, row("Message", "Show"), &[Arg::Number; 9], &Facts { self_id: 0xe2bc9, ..placed(HOST) }));
+        assert_eq!((a.audience, a.relay_self, a.relay_args.len()), (Audience::Place, 0xe2bc9, 9));
+        // the place is its host's word at the epoch (R1): another game's,
+        // an older grant's, a cell nobody hosts or the server cannot name
+        let refused = |s: &mut ScriptCalls, facts: &Facts| code(&placing(s, shake, &[Arg::Number; 3], facts));
+        assert_eq!(refused(&mut s, &placed(GUEST)), Some(Code::Owner));
+        assert_eq!(refused(&mut s, &Facts { epoch: 2, ..placed(HOST) }), Some(Code::Owner));
+        assert_eq!(refused(&mut s, &Facts { owner: 0, owner_epoch: 0, ..placed(HOST) }), Some(Code::Owner));
+        assert_eq!(refused(&mut s, &Facts { cell: 0, ..placed(HOST) }), Some(Code::Owner));
+        // a cause that is no scene's own fragment: a topic line's (its
+        // talker's act), a package's, an event's, a stage's, none
+        for origin in [
+            Origin { kind: 2, form: 0xc4368, n: 0 },
+            Origin { kind: 4, form: 0x65c92, n: 0 },
+            Origin { kind: 5, form: 0xb649d, n: 0 },
+            Origin { kind: 1, form: 0x2d515, n: 29 },
+            Origin::default(),
+        ] {
+            assert_eq!(refused(&mut s, &Facts { origin, ..placed(HOST) }), Some(Code::Owner), "{origin:?}");
+        }
+        // a row that changes a record or opens a menu never takes a place:
+        // refused at its shape, before any owner is asked
+        for (cls, func, args) in [
+            ("Game", "AddAchievement", vec![Arg::Number]),
+            ("Game", "IncrementStat", vec![Arg::String, Arg::Number]),
+            ("Game", "ShowRaceMenu", vec![]),
+            ("ObjectReference", "AddItem", vec![Arg::Object(0xf), Arg::Number, Arg::Bool]),
+        ] {
+            assert_eq!(code(&placing(&mut s, row(cls, func), &args, &placed(HOST))), Some(Code::Row), "{cls}.{func}");
+        }
+        // a place carries no sequence of its own subject's
+        assert_eq!(s.seq_of(OWN_PLAYER), 0);
     }
 
     // an act whose cause is a quest stage every seat ran is the acting
@@ -3560,13 +3907,14 @@ mod tests {
         assert_eq!(code(&s.judge(start, &[], &hosted(PILLAR), 0)), Some(Code::Row));
     }
 
-    // step 4's S5: every native of FunctionsDump.txt has a row, the derived
-    // ones staged after the live, each found in O(1) by its pair without case
-    // and refused by its row until its batch unstages
+    // step 4's S5: every native of FunctionsDump.txt has a row, and every one
+    // PexNatives.txt adds after it, the derived ones staged after the live,
+    // each found in O(1) by its pair without case and refused by its row until
+    // its batch unstages
     #[test]
     fn every_native_has_a_row_found_by_the_index_and_a_staged_one_is_refused() {
-        assert_eq!(TABLE.len(), 1411);
-        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1341);
+        assert_eq!(TABLE.len(), 1686);
+        assert_eq!(TABLE.iter().filter(|r| r.staged).count(), 1616);
         assert_eq!(TABLE.iter().position(|r| r.staged), Some(70));
         assert_eq!(INDEX.len().checked_sub(1), Some(INDEX_MASK));
         assert!(INDEX.len() >= TABLE.len().saturating_mul(2) && INDEX.len().is_power_of_two());
@@ -3624,7 +3972,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0 }
     }
 
     #[test]
@@ -3849,7 +4197,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0 }
     }
 
     #[test]
@@ -4362,6 +4710,25 @@ mod tests {
                 assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { sender: GUEST, ..subject }, 0)), Some(Code::Owner));
             }
             assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { host_epoch: 2, ..body }, 0)), Some(Code::Owner));
+        }
+
+        #[test]
+        fn a_held_containers_reset_is_its_holders_and_never_its_cell_hosts() {
+            // ADR-063: Belethor's merchant chest 0x9caf9 in a shop its host
+            // runs at epoch 3, held by the guest's barter
+            let mut s = ScriptCalls::default();
+            let reset = row("ObjectReference", "Reset");
+            let chest = Facts { kind: SubjectKind::DoorOrContainer, holder: GUEST, ..hosted(0x9caf9) };
+            let host = s.judge(reset, &[Arg::Absent], &chest, 0);
+            assert_eq!(code(&host), Some(Code::Owner));
+            assert!(matches!(&host, Verdict::Refuse(r) if r.why == "ff000001 holds it, not the reporter"), "{host:?}");
+            // the holder's, at any epoch it names
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &Facts { sender: GUEST, epoch: 0, ..chest }, 0)).2, RecordKind::Reset);
+            // released, the cell's host's again
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &Facts { holder: 0, ..chest }, 0)).2, RecordKind::Reset);
+            // a holder of an actor is no container's: a body's reset stays its owner's
+            let body = Facts { owner: 0, dead: true, holder: GUEST, ..simulated(0x380b3) };
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &body, 0)).2, RecordKind::Reset);
         }
     }
 

@@ -163,13 +163,30 @@ public:
   // server's roll of this actor used, present once rolled under the first
   // loader's level; absent for a record rolled before the rule (read as the
   // old roll, level 0 on the wire). An optional field, formVersion kept.
+  // A placed leveled item keeps the loader's level of its roll here too.
   std::optional<uint16_t> fateLevel;
+
+  // ADR-049: a placed leveled item's roll (its placement names a leveled
+  // item list, XLIB): the item the server's one roll chose, sent in the
+  // placement's fate entry ahead of every engine's own roll, the one base its
+  // pickup takes. Absent until the first pass that loads it rolls it, and in
+  // older records, read as not rolled yet. A FormDesc, written as
+  // "<hex>:<plugin>"; an optional field, formVersion kept (ADR-043 decision
+  // 2).
+  std::optional<FormDesc> leveledPick;
 
   // the deaths: the game day a game-file
   // actor's body fell, from the server's clock; the body lies until its
   // cell's reset (ADR-095 decision 1). Absent while alive. An optional
   // field, formVersion kept.
   std::optional<float> fateDiedAt;
+
+  // ADR-063 (a container's opener owns it): a merchant's container's restock
+  // day, the shared clock's whole days passed at the last reset its holder's
+  // engine reported with the container's contents (ActionListener's
+  // RecordRestock), one a day. Absent while never restocked. An optional
+  // field, formVersion kept.
+  std::optional<uint32_t> vendorResetDay;
 
   // Used for PlayAnimation (object reference)
   std::optional<std::string> lastAnimation;
@@ -603,14 +620,14 @@ public:
       equipment.ToJson(), actorValues.ToTuple(), healthRespawnPercentage,
       magickaRespawnPercentage, staminaRespawnPercentage, spawnPoint,
       dynamicFields, spawnDelay, learnedSpells, readBooks, templateChain,
-      fateLevel, fateDiedAt, lastAnimation, graphVariables, setNodeTextureSet,
-      setNodeScale, displayName, mapMarkers, ingredientEffects, favorites,
-      raceMenuPreset, actorValueRecord, staffRank, runningEffects, shoutRecord,
-      playerGlobals, knownEnchantments, questStages, placedBySpell, lock,
-      destruction, changeFormRecord, scriptState, refStateSeq, crimeFaction,
-      relationships, placedByScript, aliasFills, worldGlobals, questRuns,
-      scriptVariables, unresolved, crimeRecord, aiVariables, worldForms,
-      cellLeftHours);
+      fateLevel, leveledPick, fateDiedAt, vendorResetDay, lastAnimation,
+      graphVariables, setNodeTextureSet, setNodeScale, displayName, mapMarkers,
+      ingredientEffects, favorites, raceMenuPreset, actorValueRecord,
+      staffRank, runningEffects, shoutRecord, playerGlobals, knownEnchantments,
+      questStages, placedBySpell, lock, destruction, changeFormRecord,
+      scriptState, refStateSeq, crimeFaction, relationships, placedByScript,
+      aliasFills, worldGlobals, questRuns, scriptVariables, unresolved,
+      crimeRecord, aiVariables, worldForms, cellLeftHours);
   }
 
   // The record boundary (ADR-043; the map

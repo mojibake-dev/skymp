@@ -8,6 +8,7 @@ import { HostService } from "./hostService";
 import { RemoteServer } from "./remoteServer";
 import { localIdToRemoteId, remoteIdToLocalId } from "../../view/worldViewMisc";
 import { logTrace } from "../../logging";
+import { LAST_LOAD_ORDER_FORM, NO_ACTOR, SCOPE_SPOKEN, SpokenLine, sayRelayedLine } from "../../sync/spokenLine";
 
 // the voice slice, ADR-050: the lines the
 // actors this game simulates speak (greetings, idle chatter, scenes: every
@@ -19,7 +20,11 @@ import { logTrace } from "../../logging";
 // sync, the talking idle and the begin event are the engine's, the line's
 // end the puppet detour's). TES3MP's ActorSpeech shape. Under the npcStream
 // switch. Assumed: the puppet's line starts (the native answers
-// 1) and ends (the detour's "line ended" line).
+// 1) and ends (the detour's "line ended" line). ADR-063: a line a reference
+// that is no actor speaks (a marker a scene's alias forces) is its cell's
+// host's; the platform passes its begin from a cell this game hosts, it goes
+// out naming the reference by its form id, and a relayed one is said on this
+// game's own copy of the reference (sync/spokenLine).
 export class VoiceService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
@@ -53,6 +58,10 @@ export class VoiceService extends ClientListener {
         // menu's close, on the grace's edge)
         this.lastSpokeAt.set(e.speakerId, Date.now());
         this.controller.once("update", () => {
+            if (!this.sp.Actor.from(this.sp.Game.getFormEx(e.speakerId))) {
+                this.sendReferenceLine(e);
+                return;
+            }
             const remoteId = localIdToRemoteId(e.speakerId);
             if (!remoteId) {
                 return;
@@ -72,13 +81,34 @@ export class VoiceService extends ClientListener {
         });
     }
 
+    // a line a reference that is no actor speaks in a cell this game hosts
+    // (ADR-063): named by its form id, no actor named, reliably as an actor's
+    // line goes. A reference made in play is this game's own, named nowhere
+    // else, so its line stays here
+    private sendReferenceLine(e: { speakerId: number; topicInfo: number; topic: number }) {
+        const what = `speech by reference ${e.speakerId.toString(16)}: info ${e.topicInfo.toString(16)} topic ${e.topic.toString(16)}`;
+        if (!(e.speakerId > 0 && e.speakerId <= LAST_LOAD_ORDER_FORM)) {
+            logTrace(this, `${what} not sent: a reference made in play here`);
+            return;
+        }
+        const message: ActorSpeechMessage = { t: MsgType.ActorSpeech, idx: NO_ACTOR, topic: e.topic, info: e.topicInfo, speaker: e.speakerId };
+        this.controller.emitter.emit("sendMessage", { message, reliability: "reliable" });
+        logTrace(this, what);
+    }
+
     // a relayed line: the puppet of that actor says it (never an actor this
-    // game hosts, Rule A; never a figure or a dead actor)
+    // game hosts, Rule A; never a figure or a dead actor); a reference's
+    // line is sayReferenceLine's
     private onActorSpeech(event: ConnectionMessage<ActorSpeechMessage>) {
         if (!this.enabled) {
             return;
         }
         const msg = event.message;
+        if (msg.speaker !== undefined) {
+            const line: SpokenLine = { speaker: msg.speaker, topic: msg.topic, info: msg.info };
+            this.controller.once("update", () => this.sayReferenceLine(line));
+            return;
+        }
         this.controller.once("update", () => {
             const world = this.controller.lookupListener(RemoteServer).getWorldModel();
             const form = world.forms.find((f) => f !== undefined && f.idx === msg.idx);
@@ -105,6 +135,22 @@ export class VoiceService extends ClientListener {
             }
             this.ask(localId, msg.info, msg.topic);
         });
+    }
+
+    // a relayed line a reference that is no actor speaks (ADR-063): said on
+    // this game's own copy of the reference through Papyrus Say (akActorToSpeakAs
+    // None, so the reference speaks; the info's own output model), inside the
+    // relayed scope over the line's info (sync/spokenLine); a reference this
+    // game does not hold is skipped, said
+    private sayReferenceLine(line: SpokenLine) {
+        const verdict = sayRelayedLine(line, {
+            reference: (id) => this.sp.ObjectReference.from(this.sp.Game.getFormEx(id)),
+            topic: (id) => this.sp.Topic.from(this.sp.Game.getFormEx(id)),
+            scope: (info) => typeof this.sp.setRelayedScope === "function" && this.sp.setRelayedScope(info, SCOPE_SPOKEN, VoiceService.lineScopeMs) === true,
+            say: (ref, topic) => ref.say(topic, null, false),
+        });
+        const what = `speech by reference ${line.speaker.toString(16)}: info ${line.info.toString(16)} topic ${line.topic.toString(16)}`;
+        logTrace(this, verdict === "said" ? `${what} said here` : verdict === "no reference" ? `${what} skipped: this game holds no such reference` : `${what} not said: ${verdict}`);
     }
 
     // the guest's engine resolved none of the
@@ -183,6 +229,9 @@ export class VoiceService extends ClientListener {
         7: "another info",
     };
     private static readonly answerMs = 2000;
+    // how long the relayed scope over a reference's line lasts, ms: the
+    // info's end fragment runs at the line's last response (UNMEASURED)
+    private static readonly lineScopeMs = 30000;
     private static readonly arrivalMs = 6000;
     private readonly enabled: boolean;
 }

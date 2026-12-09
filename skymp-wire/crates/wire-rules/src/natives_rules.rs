@@ -1,6 +1,9 @@
 //! The native table's rules (ADR-073 step 4;
 //! the step's build spec). Every native skyrim-platform's FunctionsDump.txt declares
-//! (1,408) gets its row's cells from rules over what the dump says of it: its
+//! (1,408), and every native its PexNatives.txt adds after it (the compiled
+//! scripts' own declarations of the natives a load order's scripts call that
+//! the dump does not list: [`parse_dumps`]), gets its row's cells from rules
+//! over what the file says of it: its
 //! class's lineage, its name's words, whether it is static or latent, its
 //! arguments' and its result's types. The overlay ([`OVERLAY`],
 //! natives_overlay.rs) is the only hand data, and each entry is one of
@@ -17,7 +20,8 @@
 //! rules' asked one (decision 6), the hook column holds what the platform's
 //! name lists held, and the two scene starts follow the fifty, their
 //! hook a stopgap until step 5a. Since S5 every other native's row follows
-//! them in the dump's order, derived and staged ([`Generated::staged_rows`]),
+//! them in the dump's order, then PexNatives.txt's natives in its order,
+//! derived and staged ([`Generated::staged_rows`]),
 //! and the table carries its generated O(1) index ([`index_of`]); since S6
 //! AddToMap is a live row after the scene starts, an everyone row kept as a
 //! quest's map marker record. The platform
@@ -30,17 +34,36 @@
 //! 5 class, and `natives-gen` names each rule once with one native and then
 //! counts it (decision 7's merge rule):
 //! - K1, a read: a native with a result whose first word asks (Get, Is, Has,
-//!   Can, Find, Will, Worn, Calculate) is Local. A stopgap: traced
+//!   Can, Find, Will, Worn, Calculate, Scan), or a computation, a member of
+//!   Math, StringUtil or PapyrusUtil (each returns a value made from its
+//!   arguments alone: SKSE's PapyrusMath.cpp and PapyrusStringUtil.cpp,
+//!   PapyrusUtil's array helpers in its PapyrusUtil.psc), is Local. A stopgap: traced
 //!   AddChange evidence replaces it (the spec's G6).
 //! - K2, the VM's own: a registration (RegisterFor, UnregisterFor), a wait
 //!   (Wait, WaitFor), an inventory event filter, a profiling switch, a mod
-//!   event. Local, a declared R3 set (ADR-073 decision 5 (a); "VM registrations and
+//!   event, and a member of ModEvent (SKSE's PapyrusModEvent.cpp: Create
+//!   stores an event, Send queues it to each script this game's VM holds
+//!   registered for its name, as Form.SendModEvent's event reaches them), and
+//!   a member of JsonUtil or MiscUtil, a script's own files on this game's
+//!   disk (PapyrusUtil's JsonUtil.psc: JSON files under the game's SKSE
+//!   plugin folder, saved with this game's save; its MiscUtil.psc: files
+//!   read and written under the game's folder), with MiscUtil's console line
+//!   and free camera, each this seat's alone, and a member of DbSkseEvents
+//!   (Dylbill's global events: a form, an alias or an active effect
+//!   registered to receive them, its DbSkseEvents.psc). Local, a declared R3 set (ADR-073 decision 5 (a); "VM registrations and
 //!   waits", ADR-073's R3 list).
 //! - K3, the screen and the sound: a Show, an Open, a Message or a
 //!   Notification (Debug.MessageBox's box, the spec's 2.2), or a member of a
-//!   Message, an ImageSpaceModifier, a MusicType or a SoundCategory. Local, a
-//!   declared R3 set (the same list's camera, screen, menus and music;
-//!   ADR-062's "the player's own screen"). It no longer
+//!   Message, an ImageSpaceModifier, a MusicType, a SoundCategory or UI
+//!   (SKSE's PapyrusUI.cpp: this game's menus, read and set through their
+//!   movie views, called through the UI manager's queue, a custom menu opened
+//!   and closed by its messages), or of MCM Helper's MCM_ConfigBase or MCM
+//!   (a mod's configuration menu, run on this game by the plugin, whose
+//!   MCM_ConfigBase answers SkyUI's menu events natively, and the settings a
+//!   player changes there, kept in per-mod INI files under this game's
+//!   MCM/Settings folder). Local, a declared R3 set (the same list's
+//!   camera, screen, menus and music; ADR-062's "the player's own screen";
+//!   ADR-073 decision 5 (a)'s "a player's own UI"). It no longer
 //!   takes a name for containing "Player" (the spec's New 1).
 //! - K4, a render: Play, Say, SendAnimationEvent, SetAnimationVariable and
 //!   SetSubGraph..Variable, and a Stop on another form's source, on an
@@ -121,6 +144,11 @@ pub struct Native {
     pub args: Vec<Arg>,
     /// Its result.
     pub ret: Type,
+    /// Read from a compiled script's declaration (PexNatives.txt), not from
+    /// the VM's dump: nothing read says what it does, so its scoped column
+    /// stays [`Scoped::Runs`] (the call runs where it is called, as a call
+    /// with no row did) until an overlay entry decides it.
+    pub declared: bool,
 }
 
 /// FunctionsDump.txt read: every native in the dump's order (its classes
@@ -137,6 +165,12 @@ pub struct Dump {
 pub enum DumpError {
     /// The text is not the dump's JSON.
     Json(String),
+    /// A native both files declare (PexNatives.txt holds only what the dump
+    /// lacks).
+    Twice(String),
+    /// A native declaring more parameters than a row holds
+    /// ([`natives::MAX_PARAMS`]), by its name and its count.
+    TooManyParams(String, usize),
     /// A type no rule knows, by the native that names it.
     UnknownType {
         /// The native, Class.Name.
@@ -150,6 +184,14 @@ impl fmt::Display for DumpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DumpError::Json(e) => write!(f, "FunctionsDump.txt is not the dump's JSON: {e}"),
+            DumpError::Twice(native) => {
+                write!(f, "{native} is in FunctionsDump.txt and PexNatives.txt both")
+            }
+            DumpError::TooManyParams(native, n) => write!(
+                f,
+                "{native} declares {n} parameters, past the {} a row holds",
+                natives::MAX_PARAMS
+            ),
             DumpError::UnknownType { native, raw } => {
                 write!(f, "{native} names the raw type {raw}, which no rule knows")
             }
@@ -216,13 +258,46 @@ const RAW_TYPES: [&str; 10] = [
 /// Read FunctionsDump.txt's text, borrowed for the program's life (the tool
 /// reads the file once; the tests include it).
 pub fn parse_dump(text: &'static str) -> Result<Dump, DumpError> {
-    let file: DumpFile<'static> =
-        serde_json::from_str(text).map_err(|e| DumpError::Json(e.to_string()))?;
+    parse_dumps(text, None)
+}
+
+/// Read FunctionsDump.txt's text and then PexNatives.txt's, in the dump's
+/// shape: the second file's natives follow every one of the dump's, so no
+/// row the dump makes moves, and each is [`Native::declared`]. A class both
+/// files name keeps the dump's parent. A native both declare is refused.
+pub fn parse_dumps(dump: &'static str, pex: Option<&'static str>) -> Result<Dump, DumpError> {
     let mut natives = Vec::new();
     let mut parents = BTreeMap::new();
+    read_types(dump, false, &mut natives, &mut parents)?;
+    if let Some(pex) = pex {
+        let mut seen: std::collections::BTreeSet<(String, bool)> = natives
+            .iter()
+            .map(|n: &Native| (format!("{}.{}", n.cls, n.name).to_ascii_lowercase(), n.is_static))
+            .collect();
+        let first = natives.len();
+        read_types(pex, true, &mut natives, &mut parents)?;
+        for n in natives.get(first..).unwrap_or_default() {
+            if !seen.insert((format!("{}.{}", n.cls, n.name).to_ascii_lowercase(), n.is_static)) {
+                return Err(DumpError::Twice(format!("{}.{}", n.cls, n.name)));
+            }
+        }
+    }
+    Ok(Dump { natives, parents })
+}
+
+fn read_types(
+    text: &'static str,
+    declared: bool,
+    natives: &mut Vec<Native>,
+    parents: &mut BTreeMap<String, String>,
+) -> Result<(), DumpError> {
+    let file: DumpFile<'static> =
+        serde_json::from_str(text).map_err(|e| DumpError::Json(e.to_string()))?;
     for (cls, entry) in file.types {
         if let Some(parent) = entry.parent.filter(|p| !p.is_empty()) {
-            parents.insert(cls.to_ascii_lowercase(), parent.to_ascii_lowercase());
+            parents
+                .entry(cls.to_ascii_lowercase())
+                .or_insert_with(|| parent.to_ascii_lowercase());
         }
         for (is_static, functions) in [(true, entry.statics), (false, entry.members)] {
             for f in functions {
@@ -244,7 +319,14 @@ pub fn parse_dump(text: &'static str) -> Result<Dump, DumpError> {
                         })
                         .collect(),
                     ret: ty(f.ret),
+                    declared,
                 };
+                if native.args.len() > natives::MAX_PARAMS {
+                    return Err(DumpError::TooManyParams(
+                        format!("{cls}.{}", f.name),
+                        native.args.len(),
+                    ));
+                }
                 let known = |raw: &str| RAW_TYPES.contains(&raw);
                 if let Some(bad) = native
                     .args
@@ -262,7 +344,7 @@ pub fn parse_dump(text: &'static str) -> Result<Dump, DumpError> {
             }
         }
     }
-    Ok(Dump { natives, parents })
+    Ok(())
 }
 
 impl Dump {
@@ -317,9 +399,11 @@ impl Dump {
 /// Which rule set a row's kind ([`derive`] tries them in this order).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
-    /// K1: a read, a native with a result whose first word asks.
+    /// K1: a read, a native with a result whose first word asks, or a
+    /// computation.
     Read,
-    /// K2: the VM's own: registrations, waits, filters, profiling, mod events.
+    /// K2: the VM's own: registrations, waits, filters, profiling, mod
+    /// events, a script's files on this game.
     Vm,
     /// K3: the screen and the sound.
     Screen,
@@ -371,9 +455,9 @@ impl Rule {
     #[must_use]
     pub fn line(self) -> &'static str {
         match self {
-            Rule::Read => "a read by its name's question word: a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K1 row's evidence is a trace",
-            Rule::Vm => "VM registrations and waits: a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
-            Rule::Screen => "the screen, menus and music: a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
+            Rule::Read => "a read by its name's question word, or a computation by its class (Math, StringUtil, PapyrusUtil): a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K1 row's evidence is a trace",
+            Rule::Vm => "VM registrations, waits, mod events and a script's files on this game (ModEvent, JsonUtil, MiscUtil, DbSkseEvents by class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
+            Rule::Screen => "the screen, menus and music (UI, MCM_ConfigBase and MCM by class): a declared R3 set (ADR-073 decision 5 (a), its R3 list)",
             Rule::Render => "a render by its name's words: a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K4 row's evidence is a trace",
             Rule::OwnGame => "a static on no object: keyed on the subject, no list (the spec's New 1)",
             Rule::Creates => "a reference's creation by its result, a scene's start by its name: a stopgap (ADR-073 decision 5 (c)), replaced by the batched AddChange trace; deletes when every K6 row's evidence is a trace",
@@ -432,17 +516,27 @@ pub struct Derived {
 
 /// The classes nobody owns (a quest's, an alias's, a global's).
 const NOBODY: [&str; 3] = ["quest", "alias", "globalvariable"];
-/// K3's classes: a message box, an image space, music and a sound category.
-const SCREEN: [&str; 4] = [
+/// K1's classes: the computations, each native a value made from its
+/// arguments alone.
+const COMPUTES: [&str; 3] = ["math", "stringutil", "papyrusutil"];
+/// K2's classes: a mod event built and sent to this game's own VM, and a
+/// script's own files on this game's disk.
+const VM: [&str; 4] = ["modevent", "jsonutil", "miscutil", "dbskseevents"];
+/// K3's classes: a message box, an image space, music, a sound category, the
+/// menus and a mod's configuration menu.
+const SCREEN: [&str; 7] = [
     "message",
     "imagespacemodifier",
     "musictype",
     "soundcategory",
+    "ui",
+    "mcm_configbase",
+    "mcm",
 ];
 /// K3's first words: a menu shown or opened, a message box, a notification.
 const SCREEN_WORDS: [&str; 4] = ["show", "open", "message", "notification"];
 /// K1's question words.
-const READ_WORDS: [&str; 8] = [
+const READ_WORDS: [&str; 9] = [
     "get",
     "is",
     "has",
@@ -451,6 +545,7 @@ const READ_WORDS: [&str; 8] = [
     "will",
     "worn",
     "calculate",
+    "scan",
 ];
 /// The call's leading arguments, by index, for a twin's relay: at most
 /// [`natives::MAX_RELAYED_ARGS`], a row with more never relayed.
@@ -535,7 +630,9 @@ pub fn derive(dump: &Dump, native: &Native) -> Derived {
     let has_result = native.ret.raw != "None";
     let creates_reference =
         native.ret.raw == "Object" && native.ret.object.is_some_and(|o| dump.is_reference(o));
-    let (rule, kind) = if has_result && READ_WORDS.iter().any(|w| begins(name, &[*w])) {
+    let (rule, kind) = if has_result
+        && (READ_WORDS.iter().any(|w| begins(name, &[*w])) || in_lineage(&COMPUTES))
+    {
         (Rule::Read, Kind::Local)
     } else if begins(name, &["register", "for"])
         || begins(name, &["unregister", "for"])
@@ -543,6 +640,7 @@ pub fn derive(dump: &Dump, native: &Native) -> Derived {
         || contains_words(name, &["inventory", "event", "filter"])
         || contains_words(name, &["object", "profiling"])
         || contains_words(name, &["mod", "event"])
+        || in_lineage(&VM)
     {
         (Rule::Vm, Kind::Local)
     } else if SCREEN_WORDS.iter().any(|w| begins(name, &[*w])) || in_lineage(&SCREEN) {
@@ -618,7 +716,11 @@ pub fn derive(dump: &Dump, native: &Native) -> Derived {
     } else {
         Look::Never
     };
-    let scoped = if subject == Subject::Nothing && !native.latent && !has_result {
+    let scoped = if native.declared {
+        // a compiled script's declaration says nothing of what the native
+        // does: no route by a rule's reading of its shape
+        Scoped::Runs
+    } else if subject == Subject::Nothing && !native.latent && !has_result {
         Scoped::ActingSeatAlone
     } else if matches!(kind, Kind::State | Kind::Action)
         && owner == Owner::Asked
@@ -709,6 +811,9 @@ pub enum Class {
 pub enum Cell {
     /// The kind.
     Kind(Kind),
+    /// Where the subject stands, where the rules' reading of a reference
+    /// argument as the subject is wrong (a destination is no subject).
+    Subject(Subject),
     /// The owner.
     Owner(Owner),
     /// The audience.
@@ -730,6 +835,7 @@ impl Cell {
     fn name(self) -> &'static str {
         match self {
             Cell::Kind(_) => "kind",
+            Cell::Subject(_) => "subject",
             Cell::Owner(_) => "owner",
             Cell::Audience(_) => "audience",
             Cell::Relay(_) => "relay",
@@ -744,6 +850,7 @@ impl Cell {
     fn holds(self, cells: &Cells) -> bool {
         match self {
             Cell::Kind(k) => cells.kind == k,
+            Cell::Subject(s) => cells.subject == s,
             Cell::Owner(o) => cells.owner == o,
             Cell::Audience(a) => cells.audience == a,
             Cell::Relay(r) => cells.relay == r,
@@ -757,6 +864,7 @@ impl Cell {
     fn set(self, cells: &mut Cells) {
         match self {
             Cell::Kind(k) => cells.kind = k,
+            Cell::Subject(s) => cells.subject = s,
             Cell::Owner(o) => cells.owner = o,
             Cell::Audience(a) => cells.audience = a,
             Cell::Relay(r) => cells.relay = r,
@@ -1307,7 +1415,8 @@ pub fn ts_source(generated: &Generated) -> String {
         seen
     };
     let relays = names(&|r| {
-        (r.look != Look::Never).then(|| {
+        // a firing's look: a row whose look is the place is never one
+        matches!(r.look, Look::Also | Look::Only).then(|| {
             let (cls, func) = relay_or_self(r);
             format!("{cls}.{func}").to_ascii_lowercase()
         })
@@ -1521,8 +1630,12 @@ mod tests {
         "../../../../skyrim-platform/src/platform_se/codegen/convert-files/FunctionsDump.txt"
     );
 
+    const PEX: &str = include_str!(
+        "../../../../skyrim-platform/src/platform_se/codegen/convert-files/PexNatives.txt"
+    );
+
     fn dump() -> Dump {
-        parse_dump(DUMP).unwrap_or_else(|e| panic!("{e}"))
+        parse_dumps(DUMP, Some(PEX)).unwrap_or_else(|e| panic!("{e}"))
     }
 
     fn generated() -> Generated {
@@ -1556,8 +1669,10 @@ mod tests {
 
     #[test]
     fn the_dump_holds_its_natives_and_never_an_offset() {
-        let d = dump();
+        let d = parse_dump(DUMP).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(d.natives().len(), 1411);
+        // and PexNatives.txt adds the compiled scripts' 275
+        assert_eq!(dump().natives().len(), 1686);
         assert_eq!(d.natives().iter().filter(|n| n.is_static).count(), 302);
         assert_eq!(d.natives().iter().filter(|n| n.latent).count(), 48);
         // the reader keeps no offset: Native has no field for one
@@ -1566,6 +1681,52 @@ mod tests {
             .unwrap_or_else(|| panic!("GetPlayer"));
         assert_eq!((n.cls, n.name), ("Game", "getplayer"));
         assert!(matches!(parse_dump("{}"), Err(DumpError::Json(_))));
+    }
+
+    // PexNatives.txt's natives follow every one of the dump's, so no row the
+    // dump makes moves; each is declared, and its scoped column is Runs
+    // whatever the rules would read from its shape
+    #[test]
+    fn a_compiled_scripts_natives_follow_the_dumps_and_route_nowhere() {
+        let alone = parse_dump(DUMP).unwrap_or_else(|e| panic!("{e}"));
+        let both = dump();
+        let n = alone.natives().len();
+        assert_eq!(both.natives().get(..n), Some(alone.natives()));
+        let declared = both.natives().get(n..).unwrap_or_default();
+        assert!(!declared.is_empty());
+        for native in declared {
+            assert!(native.declared, "{}.{}", native.cls, native.name);
+            assert_eq!(derive(&both, native).cells.scoped, Scoped::Runs, "{}.{}", native.cls, native.name);
+        }
+        // a static with no object and no result, which the rules route to the
+        // acting player's seat when the dump declares it
+        let shaped = r#"{"types": {"Kit": {"globalFunctions": [{"arguments": [], "isLatent": false, "name": "Ping",
+            "returnType": {"rawType": "None"}}], "memberFunctions": []}}}"#;
+        let from_dump = parse_dumps(shaped, None).unwrap_or_else(|e| panic!("{e}"));
+        let from_pex = parse_dumps("{\"types\": {}}", Some(shaped)).unwrap_or_else(|e| panic!("{e}"));
+        let ping = |d: &Dump| derive(d, d.native("Kit", "Ping").unwrap_or_else(|| panic!("Ping"))).cells.scoped;
+        assert_eq!(ping(&from_dump), Scoped::ActingSeatAlone);
+        assert_eq!(ping(&from_pex), Scoped::Runs);
+        // a native both files declare is refused
+        let twice = parse_dumps(shaped, Some(shaped)).err();
+        assert_eq!(twice, Some(DumpError::Twice("Kit.Ping".to_owned())));
+        assert_eq!(
+            twice.map(|e| e.to_string()).unwrap_or_default(),
+            "Kit.Ping is in FunctionsDump.txt and PexNatives.txt both"
+        );
+        // and one with more parameters than a row holds
+        let arg = r#"{"name": "a", "type": {"rawType": "Int"}}"#;
+        let args = vec![arg; natives::MAX_PARAMS + 1].join(", ");
+        let long: &'static str = Box::leak(
+            format!(r#"{{"types": {{"Kit": {{"globalFunctions": [{{"arguments": [{args}], "isLatent": false, "name": "Long", "returnType": {{"rawType": "None"}}}}], "memberFunctions": []}}}}}}"#)
+                .into_boxed_str(),
+        );
+        let too_long = parse_dumps("{\"types\": {}}", Some(long)).err();
+        assert_eq!(too_long, Some(DumpError::TooManyParams("Kit.Long".to_owned(), natives::MAX_PARAMS + 1)));
+        assert_eq!(
+            too_long.map(|e| e.to_string()).unwrap_or_default(),
+            "Kit.Long declares 25 parameters, past the 24 a row holds"
+        );
     }
 
     #[test]
@@ -1661,6 +1822,294 @@ mod tests {
         );
     }
 
+    // SKSE's own scripts change nothing a player owns: Math's and
+    // StringUtil's natives return a value made from their arguments alone
+    // (SKSE's PapyrusMath.cpp, PapyrusStringUtil.cpp), a ModEvent is built
+    // and sent to this game's own VM registrations as Form.SendModEvent's is
+    // (PapyrusModEvent.cpp: Create stores it, Send queues it to each script
+    // registered for its name), UI's natives read and call this game's menus
+    // (PapyrusUI.cpp), and SKSE's report its own version
+    #[test]
+    fn skses_own_scripts_are_local() {
+        let d = dump();
+        let k = |cls: &str, name: &str| {
+            let r = derived(&d, cls, name);
+            (r.rule, r.cells.kind, r.cells.owner)
+        };
+        use natives::Kind as K;
+        use natives::Owner as O;
+        // K1: a computation is a read of its arguments
+        for (cls, name) in [
+            ("math", "sin"),
+            ("math", "LeftShift"),
+            ("stringutil", "Substring"),
+            ("stringutil", "Split"),
+            ("stringutil", "AsOrd"),
+        ] {
+            assert_eq!(k(cls, name), (Rule::Read, K::Local, O::Player), "{cls}.{name}");
+        }
+        // K2: a mod event is the VM's own
+        for name in ["Create", "PushForm", "Send"] {
+            assert_eq!(k("modevent", name), (Rule::Vm, K::Local, O::Player), "modevent.{name}");
+        }
+        // K3: a menu is the screen
+        for name in ["InvokeString", "SetFloat", "CloseCustomMenu"] {
+            assert_eq!(k("UI", name), (Rule::Screen, K::Local, O::Player), "UI.{name}");
+        }
+        // a menu's call with no result, inside another player's acting
+        // scope, runs on the acting player's seat alone, as a message box
+        // does
+        assert_eq!(
+            derived(&d, "UI", "InvokeString").cells.scoped,
+            Scoped::ActingSeatAlone
+        );
+        let skses = ["math", "stringutil", "modevent", "ui", "skse"];
+        let mut seen = 0;
+        for n in d.natives() {
+            if skses.contains(&n.cls.to_ascii_lowercase().as_str()) {
+                seen += 1;
+                assert_eq!(derive(&d, n).cells.kind, K::Local, "{}.{}", n.cls, n.name);
+            }
+        }
+        // Math 15, StringUtil 8, ModEvent 6, UI 21 and SKSE 5
+        assert_eq!(seen, 55);
+    }
+
+    // PapyrusUtil's scripts change nothing another game holds: its array
+    // helpers return a value made from their arguments alone
+    // (PapyrusUtil.psc), JsonUtil and MiscUtil read and write files on this
+    // game's own disk and switch its console and free camera (JsonUtil.psc,
+    // MiscUtil.psc), and MiscUtil's scans read this game's loaded cell.
+    // StorageUtil's reads answer the values this game's own SKSE co-save
+    // keeps on a form (StorageUtil.psc), which no channel carries: Local, a
+    // stopgap naming that channel
+    #[test]
+    fn papyrusutils_scripts_are_local() {
+        let d = dump();
+        let k = |cls: &str, name: &str| {
+            let r = derived(&d, cls, name);
+            (r.rule, r.cells.kind, r.cells.owner)
+        };
+        use natives::Kind as K;
+        use natives::Owner as O;
+        // K1: an array helper is a computation, a scan a read
+        for (cls, name) in [
+            ("PapyrusUtil", "MergeStringArray"),
+            ("PapyrusUtil", "CountForm"),
+            ("PapyrusUtil", "StringSplit"),
+            ("MiscUtil", "ScanCellNPCs"),
+        ] {
+            assert_eq!(k(cls, name), (Rule::Read, K::Local, O::Player), "{cls}.{name}");
+        }
+        // K2: a script's files on this game's disk are the VM's own
+        for (cls, name) in [
+            ("JsonUtil", "SetIntValue"),
+            ("JsonUtil", "Save"),
+            ("JsonUtil", "FormListAdd"),
+            ("MiscUtil", "WriteToFile"),
+            ("MiscUtil", "FilesInFolder"),
+        ] {
+            assert_eq!(k(cls, name), (Rule::Vm, K::Local, O::Player), "{cls}.{name}");
+        }
+        let g = generated();
+        let mut seen = 0;
+        for r in &g.rows {
+            let cls = r.cls.to_ascii_lowercase();
+            if !["papyrusutil", "jsonutil", "miscutil", "storageutil"].contains(&cls.as_str()) {
+                continue;
+            }
+            seen += 1;
+            assert_eq!(r.cells.kind, K::Local, "{}.{}", r.cls, r.func);
+            if cls == "storageutil" {
+                // the rules read a static on no object as the player's own
+                // state; the overlay says what it is, and what replaces it
+                assert_eq!(r.derived.rule, Rule::OwnGame, "{}", r.func);
+                let class = r.entry.map(|e| e.class);
+                assert!(matches!(class, Some(Class::Stopgap { replaced_by, deletes }) if replaced_by.contains("StorageUtil's values keyed on a form") && deletes.contains("census")), "StorageUtil.{}: {class:?}", r.func);
+            } else {
+                assert!(r.entry.is_none(), "{}.{}", r.cls, r.func);
+            }
+        }
+        // JsonUtil 85, PapyrusUtil 7, MiscUtil 6 and StorageUtil 4
+        assert_eq!(seen, 102);
+    }
+
+    // RaceMenu's natives change a character's look (its NiOverride.psc and
+    // CharGen.psc): where RaceMenu is present a player's look is the one
+    // record of its face and body, taken whole from the preset its client
+    // saves at the menu's close (ADR-026), so a write stays the character's
+    // state, its owner asked, and is never relayed as itself; a preset's save
+    // is a file on this game's disk and the tint cache this game's
+    // renderer's, both Local; the reads are K1's
+    #[test]
+    fn racemenus_natives_are_the_players_look() {
+        use natives::Kind as K;
+        let g = generated();
+        let mut seen = 0;
+        for r in &g.rows {
+            let cls = r.cls.to_ascii_lowercase();
+            if cls != "nioverride" && cls != "chargen" {
+                continue;
+            }
+            seen += 1;
+            let func = r.func.to_ascii_lowercase();
+            let class = r.entry.map(|e| e.class);
+            assert_eq!(r.cells.relay, Relay::Never, "{}.{}", r.cls, r.func);
+            if func.starts_with("get") {
+                assert_eq!((r.derived.rule, r.cells.kind, class), (Rule::Read, K::Local, None), "{}.{}", r.cls, r.func);
+            } else if ["savecharacterpreset", "enabletinttexturecache", "releasetinttexturecache"].contains(&func.as_str()) {
+                assert!(r.cells.kind == K::Local && matches!(class, Some(Class::Decided { .. })), "{}.{}: {:?} {class:?}", r.cls, r.func, r.cells.kind);
+            } else {
+                assert_eq!((r.cells.kind, r.cells.subject, r.cells.owner), (K::State, Subject::Arg0, Owner::Asked), "{}.{}", r.cls, r.func);
+                assert!(matches!(class, Some(Class::Decided { cites }) if cites.contains("ADR-026")), "{}.{}: {class:?}", r.cls, r.func);
+            }
+        }
+        // NiOverride 29 and CharGen 4
+        assert_eq!(seen, 33);
+    }
+
+    // MCM Helper runs a mod's configuration menu on this game (its
+    // MCM_ConfigBase answers SkyUI's menu events natively) and keeps each
+    // setting a player changes in a per-mod INI file on this game's disk:
+    // the player's own UI, never another game's or the world's (the rules
+    // read MCM_ConfigBase, a quest, as nobody's and ran it on every seat)
+    #[test]
+    fn mcm_helpers_menus_are_the_screen() {
+        let d = dump();
+        let k = |cls: &str, name: &str| {
+            let r = derived(&d, cls, name);
+            (r.rule, r.cells.kind, r.cells.audience)
+        };
+        use natives::Kind as K;
+        for name in ["SetModSettingInt", "SetModSettingBool", "RefreshMenu", "LoadConfig"] {
+            assert_eq!(k("MCM_ConfigBase", name), (Rule::Screen, K::Local, Audience::Nobody), "MCM_ConfigBase.{name}");
+        }
+        let mut seen = 0;
+        for n in d.natives() {
+            let cls = n.cls.to_ascii_lowercase();
+            if cls == "mcm_configbase" || cls == "mcm" {
+                seen += 1;
+                assert_eq!(derive(&d, n).cells.kind, K::Local, "{}.{}", n.cls, n.name);
+            }
+        }
+        // MCM_ConfigBase 8 and MCM 1
+        assert_eq!(seen, 9);
+    }
+
+    // powerofthree's natives (its PO3_SKSEFunctions.psc and po3_Tweaks):
+    // two return a new array of a reference's items, a read that changes
+    // nothing (a stopgap the AddChange trace replaces); AddKeywordToForm
+    // writes a form nobody owns on this game alone, which the world forms'
+    // record would carry (a stopgap until a script outside the mods that wrap
+    // it calls it); UpdateCrosshairs is this game's screen; the detection
+    // switches stay the rules' state of the actor, run by its simulator
+    // (ADR-063), and the reads K1's
+    #[test]
+    fn powerofthrees_natives_are_read_where_they_change_nothing() {
+        use natives::Kind as K;
+        let g = generated();
+        let row = |func: &str| {
+            g.rows
+                .iter()
+                .find(|r| r.cls == "PO3_SKSEFunctions" && r.func == func)
+                .unwrap_or_else(|| panic!("{func}"))
+        };
+        for func in ["AddAllEquippedItemsToArray", "AddAllItemsToArray", "AddKeywordToForm"] {
+            let r = row(func);
+            assert_eq!((r.cells.kind, r.cells.relay), (K::Local, Relay::Never), "{func}");
+            assert!(matches!(r.entry.map(|e| e.class), Some(Class::Stopgap { .. })), "{func}");
+        }
+        assert!(matches!(row("AddKeywordToForm").entry.map(|e| e.class), Some(Class::Stopgap { replaced_by, .. }) if replaced_by.contains("world's record")));
+        let cross = row("UpdateCrosshairs");
+        assert!(cross.cells.kind == K::Local && matches!(cross.entry.map(|e| e.class), Some(Class::Decided { .. })));
+        for func in ["PreventActorDetecting", "ResetActorDetecting"] {
+            let r = row(func);
+            assert_eq!((r.derived.rule, r.cells.kind, r.cells.owner, r.entry.is_none()), (Rule::Owned, K::State, Owner::Asked, true), "{func}");
+        }
+        for func in ["GetAllFormsInMod", "GetParentLocation"] {
+            assert_eq!((row(func).cells.kind, row(func).derived.rule), (K::Local, Rule::Read), "{func}");
+        }
+        let seen = g.rows.iter().filter(|r| r.cls.eq_ignore_ascii_case("PO3_SKSEFunctions") || r.cls.eq_ignore_ascii_case("po3_Tweaks")).count();
+        // PO3_SKSEFunctions 8 and po3_Tweaks 1
+        assert_eq!(seen, 9);
+    }
+
+    // Dylbill's libraries and ConsoleUtil change nothing another game holds:
+    // DbSkseEvents registers a script for global events (the VM's own, K2);
+    // PapyrusUtilEx edits a script's own array property in place, a variable
+    // its object's script record carries (ADR-065 decision 5); the console's
+    // selected reference and the clipboard are this seat's; and a console
+    // command runs on this game alone, a stopgap until its commands are read
+    #[test]
+    fn dylbills_libraries_are_this_games() {
+        use natives::Kind as K;
+        let g = generated();
+        let mut seen = 0;
+        for r in &g.rows {
+            if !["DbSkseEvents", "DbSKSEFunctions", "ConsoleUtil", "PapyrusUtilEx"].contains(&r.cls) {
+                continue;
+            }
+            seen += 1;
+            let class = r.entry.map(|e| e.class);
+            assert_eq!((r.cells.kind, r.cells.relay), (K::Local, Relay::Never), "{}.{}", r.cls, r.func);
+            if r.cls == "DbSkseEvents" && !r.func.starts_with("Is") {
+                assert_eq!((r.derived.rule, class), (Rule::Vm, None), "{}", r.func);
+            } else if r.func.starts_with("Execute") {
+                assert!(matches!(class, Some(Class::Stopgap { .. })), "{}.{}", r.cls, r.func);
+            } else if ["SetSelectedReference", "SetClipBoardText", "RemoveFromArray", "ResizeArray", "SliceArrayOnto"].contains(&r.func) {
+                assert!(matches!(class, Some(Class::Decided { .. })), "{}.{}", r.cls, r.func);
+            } else {
+                assert_eq!((r.derived.rule, class), (Rule::Read, None), "{}.{}", r.cls, r.func);
+            }
+        }
+        // DbSkseEvents 9, DbSKSEFunctions 10, ConsoleUtil 4 and PapyrusUtilEx 4
+        assert_eq!(seen, 27);
+    }
+
+    // Intuitive Dragon Ride Control's natives (its _ts_DR_RideControlScript
+    // .psc): its settings, key mapping and display (the script's MCM
+    // interface, initialization and display sections) are the player's own
+    // configuration on this game, Local; a ride command drives the dragon its
+    // player rides, the rider's own ride (ADR-073 decision 6: a mount is its
+    // rider's), so the reference a landing, a take-off, a hover or a stopped
+    // fast travel takes is its destination, not its subject; a combat target
+    // cleared is the dragon's own state, its owner asked
+    #[test]
+    fn dragon_ride_controls_are_the_riders() {
+        use natives::Kind as K;
+        let g = generated();
+        let settings = [
+            "InitializeData_SKSE", "SetINIVars_SKSE", "SetKeyMapping_SKSE", "UpdateDisplay_SKSE", "SetInitialAutoCombatMode_SKSE",
+            "SetDisplayFlyingMode_SKSE", "SetDragonSpeeds_SKSE", "SetTargetReticleMode_SKSE", "SetReticleLockAnimationStyle_SKSE",
+            "SetTDMLock_SKSE", "SetPrimaryTargetMode_SKSE", "SetMaxTargetDistance_SKSE", "SetDistanceMultiplierSmall_SKSE",
+            "SetDistanceMultiplierLarge_SKSE", "SetDistanceMultiplierExtraLarge_SKSE", "SetMaxTargetScanAngle_SKSE",
+            "SetCameraLockInitiallyEnabled_SKSE", "SetIgnoredCameraPitch_SKSE", "SetBreathShoutList_SKSE", "SetBallShoutList_SKSE",
+            "SetDisplayMessages_SKSE",
+        ];
+        let destinations = ["DragonLandPlayerRiding_SKSE", "DragonTakeOffPlayerRiding_SKSE", "DragonHoverPlayerRiding_SKSE", "TriggerLand_SKSE", "StopFastTravel_SKSE"];
+        let mut seen = 0;
+        for r in g.rows.iter().filter(|r| r.cls.starts_with("_ts_DR_")) {
+            seen += 1;
+            let class = r.entry.map(|e| e.class);
+            let cells = (r.cells.kind, r.cells.subject, r.cells.owner, r.cells.relay);
+            if settings.contains(&r.func) {
+                assert!(r.cells.kind == K::Local && matches!(class, Some(Class::Decided { .. })), "{}: {cells:?}", r.func);
+            } else if destinations.contains(&r.func) {
+                assert_eq!(cells, (K::State, Subject::Nothing, Owner::Player, Relay::Never), "{}", r.func);
+                assert!(matches!(class, Some(Class::Decided { cites }) if cites.contains("ADR-073 decision 6")), "{}", r.func);
+            } else if r.func == "ClearCombatTargets" {
+                assert_eq!((r.derived.rule, cells.0, cells.1, cells.2, class), (Rule::Owned, K::State, Subject::Arg0, Owner::Asked, None));
+            } else if r.derived.rule == Rule::OwnGame {
+                // the other ride commands: the rider's own ride, as the rules read them
+                assert_eq!((cells, class), ((K::State, Subject::Nothing, Owner::Player, Relay::Never), None), "{}", r.func);
+            } else {
+                assert!(matches!(r.derived.rule, Rule::Read | Rule::Vm) && r.cells.kind == K::Local && class.is_none(), "{}", r.func);
+            }
+        }
+        // _ts_DR_RideControlScript 47 and _ts_DR_PlayerAliasScript 1
+        assert_eq!(seen, 48);
+    }
+
     #[test]
     fn four_twins_and_no_latent_row_relayed_as_itself() {
         let d = dump();
@@ -1716,24 +2165,39 @@ mod tests {
         // AddToMap's quest marker Everyone (S6), CreateDetectionEvent and the
         // Undead FX build's four Actor look rows (SetEyeTexture, SetAlpha,
         // SetCriticalStage, AttachAshPile) actions, and the two placements
-        // state rows
-        assert_eq!(kinds(&|r| r.derived.cells.kind), [800, 345, 239, 22, 5]);
-        assert_eq!(kinds(&|r| r.cells.kind), [801, 339, 241, 27, 3]);
+        // state rows; PexNatives.txt's 275 add 195 Local and 80 State by the
+        // rules, and StorageUtil's four reads, RaceMenu's
+        // preset save and its two tint cache switches, powerofthree's two
+        // array reads, keyword write and crosshair, and Dylbill's console
+        // selection, clipboard, three array edits and two console commands,
+        // and Dragon Ride Control's 21 settings are overlaid Local. SKSE's own scripts are Local (Math's 15, StringUtil's 3 and
+        // ModEvent's 6 of PexNatives.txt's, and UI's 14 of the dump's, that K5
+        // read as State), and so are PapyrusUtil's (its array helpers 6 and
+        // MiscUtil's scan by K1, JsonUtil's 74 and MiscUtil's 5 files by K2),
+        // and so are MCM Helper's 5 writes, K3's, that K7 read as Everyone,
+        // and DbSkseEvents' 6 registrations, K2's
+        assert_eq!(kinds(&|r| r.derived.cells.kind), [1009, 411, 239, 22, 5]);
+        assert_eq!(kinds(&|r| r.cells.kind), [1049, 366, 241, 27, 3]);
         let by_rule: Vec<(&str, usize)> = rule_counts(&g)
             .iter()
             .map(|(r, n, _)| (r.code(), *n))
             .collect();
+        // PexNatives.txt's 275 by rule: K1 97, K2 93, K3 5, K5 50, K8 30;
+        // K1 takes Math's and StringUtil's 18 and PapyrusUtil's 6 from K5 and
+        // MiscUtil's scan from K8, K2 ModEvent's 6 and JsonUtil's and
+        // MiscUtil's 79 and K3 UI's 14, each from K5, and K3 MCM Helper's 5
+        // from K7, and K2 DbSkseEvents' 6 from K5
         assert_eq!(
             by_rule,
             [
-                ("K1", 644),
-                ("K2", 127),
-                ("K3", 29),
+                ("K1", 741),
+                ("K2", 220),
+                ("K3", 48),
                 ("K4", 22),
-                ("K5", 135),
+                ("K5", 171),
                 ("K6", 5),
                 ("K7", 239),
-                ("K8", 210)
+                ("K8", 240)
             ]
         );
     }
@@ -1750,8 +2214,8 @@ mod tests {
         }
         // the sixty-nine live rows first (Reset, an owner's reset of a
         // container, the last), every other native after them staged (S5),
-        // the dump's whole
-        assert_eq!(table.len(), 1411);
+        // the dump's whole and PexNatives.txt's 275 after it
+        assert_eq!(table.len(), 1686);
         assert_eq!(table.iter().position(|r| r.staged), Some(70));
         assert!(table.iter().skip(70).all(|r| r.staged));
         assert_eq!(index_of(&rows), natives::INDEX.to_vec());
@@ -2110,7 +2574,7 @@ mod tests {
         // the weather runs where its script runs until step 3's record
         assert_eq!(row("Weather.ReleaseOverride").cells.scoped, Scoped::Runs);
         let tsv = tsv(&g);
-        assert_eq!(tsv.lines().count(), 1412);
+        assert_eq!(tsv.lines().count(), 1687);
         assert_eq!(tsv.lines().next(), Some(TSV_HEADER));
         assert!(tsv
             .lines()

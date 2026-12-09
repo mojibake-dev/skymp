@@ -74,6 +74,18 @@ inline bool RecordedKind(std::uint8_t a_baseFormType, bool a_carriedLight)
   }
 }
 
+// whether a reset reference's harvested look is put back onto its 3D after
+// the pass: a tree or a flora whose 3D stands, whoever owns it for the
+// record, since the look is this game's own drawing. The visitor clears the
+// harvested flag alone (Address Library 14647, called from 19286) and never
+// puts the flag's look onto 3D that already stands; the engine's own revert
+// (19532) and its 3D load (19727) both do, with 14865. A reference with no 3D
+// gets the look when its 3D loads
+inline bool ReappliesLook(std::uint8_t a_baseFormType, bool a_has3d)
+{
+  return a_has3d && (a_baseFormType == kTree || a_baseFormType == kFlora);
+}
+
 // whether a reset event's reference is queued as its owner's Reset: this
 // game owns it for the record, and it is an actor, a scripted reference or
 // a recorded kind

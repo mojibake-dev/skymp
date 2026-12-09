@@ -55,6 +55,7 @@
 #include "libespm/ARMO.h"
 #include "libespm/AVIF.h"
 #include "libespm/CELL.h"
+#include "libespm/CLMT.h"
 #include "libespm/DIAL.h"
 #include "libespm/ENCH.h"
 #include "libespm/FACT.h"
@@ -184,6 +185,20 @@ ActorFateMessage::Fate FateOf(const WorldState& worldState,
   return fate;
 }
 
+// ADR-049: a placed leveled item's fate as the wire carries it, the actor's
+// entry unchanged in shape: the placement, the item the server's roll chose
+// (its record's leveledPick), the loader's level of that roll, no worn items
+// and no inventory rows. A game tells it from an actor's by the reference
+// (no Actor) and the base's form type
+ActorFateMessage::Fate PlacementFateOf(const MpObjectReference& ref)
+{
+  ActorFateMessage::Fate fate;
+  fate.refrId = ref.GetFormId();
+  fate.baseId = ref.GetLeveledPick().value_or(0);
+  fate.level = ref.GetChangeForm().fateLevel.value_or(0);
+  return fate;
+}
+
 SetGameTimeMessage ToMessage(const skymp::rules::GameTime& t)
 {
   SetGameTimeMessage message;
@@ -308,6 +323,9 @@ struct PartOne::Impl
   bool weatherEnabled = false;
   nlohmann::json weatherPools = nlohmann::json::object();
   bool weatherPoolsApplied = true;
+  // the settings named changeGameMinutes: it holds every worldspace, and no
+  // climate's own slot is set
+  bool weatherMinutesPinned = false;
   std::chrono::steady_clock::time_point lastWeatherTick{};
 
   // the perks' rule (Rust's, wire-rules perks):
@@ -358,11 +376,6 @@ struct PartOne::Impl
   // `playerGlobals`
   rust::Box<skymp::rules::PlayerGlobalsList> playerGlobals =
     skymp::rules::new_player_globals("[]");
-
-  // the script shapes a world object is known by, with their put-backs:
-  // server-settings.json's `scriptShapes`
-  rust::Box<skymp::rules::ScriptShapesTable> scriptShapes =
-    skymp::rules::new_script_shapes("[]");
 
   // the quests whose stages are the world's (ADR-056): server-settings.json's
   // `sharedQuests`
@@ -1267,11 +1280,6 @@ void PartOne::HandlePacket(void* partOneInstance, Networking::UserId userId,
           this_->ForgetHeldSightings(actor->GetFormId());
           this_->pImpl->lastSquareByPlayer.erase(actor->GetFormId());
           this_->pImpl->fatedSquares.erase(actor->GetFormId());
-          // and its walk-ins at fired word walls
-          if (this_->pImpl->actionListener) {
-            this_->pImpl->actionListener->ForgetWallOverrides(
-              actor->GetFormId());
-          }
           // ADR-068 rung 5: its quest words' churn counters go, and
           // its race overlay ends with the connection (a relaunch
           // mid-form logs in as its own race)
@@ -1848,6 +1856,26 @@ void PartOne::Init()
         GetSendTarget().Send(userId, msg, true);
       }
     }
+  };
+  // ADR-049: a placed leveled item rolled anew (its cell's reset) goes to
+  // every user, as an actor's respawned fate does
+  worldState.onPlacementFate = [this](MpObjectReference& ref) {
+    if (!ref.GetLeveledPick()) {
+      return;
+    }
+    ActorFateMessage msg;
+    msg.fates.push_back(PlacementFateOf(ref));
+    size_t told = 0;
+    for (size_t i = 0, n = serverState.maxConnectedId; i <= n; ++i) {
+      const auto userId = static_cast<Networking::UserId>(i);
+      if (serverState.ActorByUser(userId)) {
+        GetSendTarget().Send(userId, msg, true);
+        ++told;
+      }
+    }
+    spdlog::info("PartOne - npc-fate: {:x}'s new roll {:x} sent to {} "
+                 "game(s)",
+                 ref.GetFormId(), msg.fates.front().baseId, told);
   };
   // ADR-050 decision 3: a server-made NPC's roll at its
   // placement, at the level the rule gives the placer (a player's console
@@ -3415,9 +3443,6 @@ void ApplyHostDecisions(PartOne& partOne,
                                      grant, true);
         FlipHostedFlags(partOne, *host, d.cell, host);
         partOne.ReplayHeldSightings(d.cell, *host);
-        // a fired word wall in the cell, put back for a player inside who
-        // lacks its word, is put back on the new host's copy too
-        partOne.GetActionListener().OnCellGranted(d.cell);
         // the C-entry: the trigger enters held while nobody hosted
         // the cell, judged again now, after the grant's word on the same
         // ordered channel; the host's client plays a relayed entry only once
@@ -3790,6 +3815,7 @@ void PartOne::SendFates(MpActor& player, uint32_t cellOrWorld,
   std::set<uint32_t> seen;
   ActorFateMessage msg;
   size_t sent = 0;
+  size_t placed = 0;
   const auto flush = [&] {
     if (!msg.fates.empty()) {
       GetSendTarget().Send(userId, msg, true);
@@ -3802,17 +3828,36 @@ void PartOne::SendFates(MpActor& player, uint32_t cellOrWorld,
     const int32_t y = std::get<2>(square);
     for (MpObjectReference* ref : grid.GetNeighboursByPosition(
            static_cast<int16_t>(x), static_cast<int16_t>(y))) {
-      MpActor* actor = ref ? ref->AsActor() : nullptr;
-      if (!actor || actor->GetFormId() >= 0xff000000 ||
+      if (!ref || ref->GetFormId() >= 0xff000000) {
+        continue;
+      }
+      MpActor* actor = ref->AsActor();
+      if (actor &&
           serverState.UserByActor(actor) != Networking::InvalidUserId) {
         continue;
       }
-      const NiPoint3& at = actor->GetPos();
+      // ADR-049: a placed leveled item the server rolls (XLIB, one item a
+      // roll), rolled here at this pass's level when nothing rolled it yet
+      if (!actor && !ref->IsRollablePlacement()) {
+        continue;
+      }
+      const NiPoint3& at = ref->GetPos();
       if (static_cast<int16_t>(at.x / 4096) != x ||
           static_cast<int16_t>(at.y / 4096) != y) {
         continue; // a neighbour of the square, listed under its own
       }
-      if (!seen.insert(actor->GetFormId()).second) {
+      if (!seen.insert(ref->GetFormId()).second) {
+        continue;
+      }
+      if (!actor) {
+        ref->RollLeveledPickIfUnrolled(level);
+        if (ref->GetLeveledPick()) {
+          msg.fates.push_back(PlacementFateOf(*ref));
+          ++placed;
+          if (msg.fates.size() >= kFatesPerMessage) {
+            flush();
+          }
+        }
         continue;
       }
       // an actor loaded where no game had it in reach (a lookup, another
@@ -3829,9 +3874,10 @@ void PartOne::SendFates(MpActor& player, uint32_t cellOrWorld,
   flush();
   if (sent) {
     spdlog::info("PartOne - npc-fate: {:x} (user {}) sent {} fate(s) for {} "
-                 "new square(s) around ({}, {}) in {:x} at level {}",
+                 "new square(s) around ({}, {}) in {:x} at level {}, {} of "
+                 "them placed leveled items",
                  player.GetFormId(), userId, sent, fresh.size(), sx, sy,
-                 cellOrWorld, level);
+                 cellOrWorld, level, placed);
   }
 }
 
@@ -5707,17 +5753,6 @@ bool PartOne::BreakBondsOf(uint32_t actorFormId)
                broken.caster, casterTo.pos.x, casterTo.pos.y, casterTo.pos.z,
                broken.target, targetTo.pos.x, targetTo.pos.y, targetTo.pos.z);
   return true;
-}
-
-void PartOne::SetScriptShapesSettings(const std::string& scriptShapesJson)
-{
-  pImpl->scriptShapes = skymp::rules::new_script_shapes(scriptShapesJson);
-  spdlog::info("PartOne::SetScriptShapesSettings - {}", scriptShapesJson);
-}
-
-const skymp::rules::ScriptShapesTable& PartOne::GetScriptShapes() const
-{
-  return *pImpl->scriptShapes;
 }
 
 void PartOne::SetPlayerGlobalsSettings(const std::string& playerGlobalsJson)
@@ -9983,6 +10018,7 @@ void PartOne::SetWeatherSettings(const std::string& weatherSettingsJson)
     }
   }
   pImpl->weatherSync = skymp::rules::new_weather_sync(changeGameMinutes, seed);
+  pImpl->weatherMinutesPinned = j.contains("changeGameMinutes");
   pImpl->weatherPools = pools;
   pImpl->weatherPoolsApplied = false;
   const bool applied = ApplySettingsWeatherPools();
@@ -10064,6 +10100,60 @@ void PartOne::LoadWeatherPools()
     "[verb:weather] pools from the game files: {} weather "
     "region(s) over {} worldspace(s); Tamriel's holds {} weather(s)",
     regions, worlds.size(), pImpl->weatherSync->pool_len(0x3c));
+  // each worldspace's slot is its climate's weather time (wire-rules weather
+  // climate_slot_minutes, from the climate's TNAM volatility), unless the
+  // settings name changeGameMinutes, which then holds every worldspace. A
+  // worldspace whose PNAM takes its parent's climate (UseClimateData) uses
+  // its parent's CNAM
+  size_t climates = 0;
+  if (!pImpl->weatherMinutesPinned) {
+    auto& browser = GetEspm().GetBrowser();
+    auto& cache = worldState.GetEspmCache();
+    const auto climateOf = [&](const espm::LookupResult& lookup) -> uint32_t {
+      const auto* wrld = espm::Convert<espm::WRLD>(lookup.rec);
+      if (!wrld) {
+        return 0;
+      }
+      const auto data = wrld->GetData(cache);
+      constexpr uint16_t kUseClimateData = 0x20;
+      if ((static_cast<uint16_t>(data.useFlags) & kUseClimateData) &&
+          data.parentWorldspaceId) {
+        const auto parent =
+          browser.LookupById(lookup.ToGlobalId(data.parentWorldspaceId));
+        const auto* parentWrld = espm::Convert<espm::WRLD>(parent.rec);
+        const auto parentData =
+          parentWrld ? parentWrld->GetData(cache) : espm::WRLD::Data{};
+        return parentData.climateId ? parent.ToGlobalId(parentData.climateId)
+                                    : 0;
+      }
+      return data.climateId ? lookup.ToGlobalId(data.climateId) : 0;
+    };
+    for (const auto& lookup : browser.GetDistinctRecordsByType("WRLD")) {
+      if (!lookup.rec) {
+        continue;
+      }
+      const uint32_t climate = climateOf(lookup);
+      const auto* clmt = climate
+        ? espm::Convert<espm::CLMT>(browser.LookupById(climate).rec)
+        : nullptr;
+      if (!clmt) {
+        continue;
+      }
+      const auto data = clmt->GetData(cache);
+      if (!data.hasTiming) {
+        continue;
+      }
+      pImpl->weatherSync->set_climate_slot(
+        lookup.ToGlobalId(lookup.rec->GetId()), data.volatility);
+      ++climates;
+    }
+  }
+  spdlog::info("[verb:weather] slots from the game files' climates: {} "
+               "worldspace(s); Tamriel's {} game minutes{}",
+               climates, pImpl->weatherSync->slot_minutes(0x3c),
+               pImpl->weatherMinutesPinned
+                 ? " (the settings' changeGameMinutes holds every worldspace)"
+                 : "");
   if (!ApplySettingsWeatherPools()) {
     spdlog::warn("[verb:weather] the settings' pools did not resolve against "
                  "the load order");
@@ -10136,81 +10226,6 @@ void PartOne::SetPerksEnabled(bool on)
 bool PartOne::PerksEnabled() const
 {
   return pImpl->perksEnabled;
-}
-
-namespace {
-// each attached script of a reference's record, its base's VMAD first, then
-// its own; a removed script (status 3) is no script
-template <class F>
-void ForEachRecordScript(WorldState& worldState, const MpObjectReference& ref,
-                         F&& f)
-{
-  if (!worldState.HasEspm()) {
-    return;
-  }
-  auto& browser = worldState.GetEspm().GetBrowser();
-  auto& cache = worldState.GetEspmCache();
-  const auto read = [&](const espm::LookupResult& lookup) {
-    if (!lookup.rec) {
-      return;
-    }
-    espm::ScriptData scriptData;
-    lookup.rec->GetScriptData(&scriptData, cache);
-    for (const auto& script : scriptData.scripts) {
-      if (script.status != 3) {
-        f(lookup, script);
-      }
-    }
-  };
-  read(browser.LookupById(ref.GetBaseId()));
-  if (ref.IsEspmForm()) {
-    read(browser.LookupById(ref.GetFormId()));
-  }
-}
-}
-
-std::vector<uint32_t> PartOne::WordsOfWall(const MpObjectReference& ref)
-{
-  std::vector<uint32_t> words;
-  ForEachRecordScript(
-    worldState, ref,
-    [&](const espm::LookupResult& lookup, const espm::Script& script) {
-      for (const auto& property : script.properties) {
-        if (property.type != espm::Property::Type::Object ||
-            !property.value.formId) {
-          continue;
-        }
-        const uint32_t form = lookup.ToGlobalId(property.value.formId);
-        const auto value = worldState.GetEspm().GetBrowser().LookupById(form);
-        if (value.rec && value.rec->GetType() == "WOOP" &&
-            std::find(words.begin(), words.end(), form) == words.end()) {
-          words.push_back(form);
-        }
-      }
-    });
-  return words;
-}
-
-std::vector<std::string> PartOne::ScriptPropertyNames(
-  const MpObjectReference& ref, const std::string& type)
-{
-  std::vector<std::string> names;
-  ForEachRecordScript(
-    worldState, ref,
-    [&](const espm::LookupResult&, const espm::Script& script) {
-      if (Utils::stricmp(script.scriptName.data(), type.data()) != 0) {
-        return;
-      }
-      for (const auto& property : script.properties) {
-        const std::string name = property.name.data();
-        if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
-              return Utils::stricmp(n.data(), name.data()) == 0;
-            })) {
-          names.push_back(name);
-        }
-      }
-    });
-  return names;
 }
 
 namespace {
@@ -10287,16 +10302,12 @@ const std::unordered_map<uint32_t, uint32_t>& ShoutOfWordIndexOf(
 
 bool PartOne::DisabledFor(const MpObjectReference& ref, const MpActor& player)
 {
-  if (!ref.IsDisabled() || ref.IsDeleted() || ref.AsActor()) {
+  if (ref.IsDeleted() || ref.AsActor()) {
     return ref.IsDisabled();
   }
-  const auto words = WordsOfWall(ref);
-  if (words.empty()) {
-    return true;
-  }
-  return std::all_of(words.begin(), words.end(), [&](uint32_t word) {
-    return player.HasShoutEntry(MpActor::ShoutEntry::WordKnown, word);
-  });
+  const auto& record = ref.GetScriptState();
+  return OneTime::DisabledFor(record ? record->oneTime : std::nullopt,
+                              ref.IsDisabled(), player.GetFormId());
 }
 
 std::optional<uint32_t> PartOne::ShoutOfWord(uint32_t word)

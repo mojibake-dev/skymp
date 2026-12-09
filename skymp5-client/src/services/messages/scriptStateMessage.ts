@@ -1,5 +1,5 @@
 import { MsgType } from "../../messages";
-import { ScriptObjectState } from "./scriptStateTypes";
+import { ScriptImage, ScriptObjectState } from "./scriptStateTypes";
 
 // ADR-068 decision 5 and amendment A (the
 // script record): a world object's Papyrus state as its owner's engine holds
@@ -31,4 +31,10 @@ export interface ScriptStateMessage {
     // lowercase hex, at most 8 KiB); absent when the engine gave none (no 3D,
     // nothing animated), and the server keeps the last one given
     graph?: string;
+    // SCHEMA_VERSION 94 (ADR-097 decision 2): the player whose teaching
+    // visit this read closes, its server id, and the visit's pre-image, the
+    // values the fields the visit changed held at its walk-up; both or
+    // neither (E_VAL_RANGE)
+    madeFor?: number;
+    pre?: ScriptImage;
 }

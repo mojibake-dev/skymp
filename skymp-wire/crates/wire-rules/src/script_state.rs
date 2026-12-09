@@ -172,10 +172,61 @@ impl ScriptStates {
     }
 }
 
+/// How long a player's act on a world object that the server relayed to the
+/// object's owner stands as the owner's ground to name that player in a
+/// visit's record (ADR-097 decision 2's rung): the joined scope's window, the
+/// platform's ActingScope kJoinedMs (a joined stack keeps its scope that long
+/// after it last read it), so a visit's walk-out relayed to the owner covers
+/// the record the owner reads when that walk-out's stack ends.
+pub const MADE_FOR_WINDOW_MS: u64 = 120_000;
+
+/// The server's word on a recorded visit's player (ADR-097 decision 2's
+/// rung: R2 with a consistency check).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MadeFor {
+    /// Taken: the owner names its own player.
+    Owner,
+    /// Taken: the server relayed that player's act on the object to the
+    /// owner within [`MADE_FOR_WINDOW_MS`].
+    Relayed,
+    /// Not taken: the record is the world's, and the disagreement is
+    /// logged (ADR-079's shape).
+    Disagree,
+}
+
+/// The rule on a record's `made_for`: the owner's word, taken when it names
+/// the owner's own player (`sender`) or a player whose act on the object the
+/// server relayed to the owner `relayed_age_ms` ago, within the window; a
+/// record naming any other player is recorded as the world's.
+#[must_use]
+pub fn made_for(sender: u32, made_for: u32, relayed_age_ms: Option<u64>) -> MadeFor {
+    if made_for == sender {
+        return MadeFor::Owner;
+    }
+    match relayed_age_ms {
+        Some(age) if age <= MADE_FOR_WINDOW_MS => MadeFor::Relayed,
+        _ => MadeFor::Disagree,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_visits_player_is_taken_when_it_is_the_owners_own_or_one_whose_act_the_server_relayed_in_the_window() {
+        // the owner's own player learned at its own copy
+        assert_eq!(made_for(HOST, HOST, None), MadeFor::Owner);
+        // a guest whose walk-out the server relayed a second ago, and at the
+        // window's edge
+        assert_eq!(made_for(HOST, GUEST, Some(1_000)), MadeFor::Relayed);
+        assert_eq!(made_for(HOST, GUEST, Some(MADE_FOR_WINDOW_MS)), MadeFor::Relayed);
+        // a guest whose act the server never relayed to this owner, or
+        // relayed past the window: the record is the world's
+        assert_eq!(made_for(HOST, GUEST, None), MadeFor::Disagree);
+        assert_eq!(made_for(HOST, GUEST, Some(MADE_FOR_WINDOW_MS + 1)), MadeFor::Disagree);
+    }
 
     // Bleak Falls Temple 0x371de (its puzzle pillar 0xaa8cb's cell), its
     // host's actor and a guest's

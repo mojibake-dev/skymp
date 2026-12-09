@@ -979,23 +979,18 @@ void TESModPlatform::AddItemEx(
     auto s = RE::ActorEquipManager::GetSingleton();
     if (containerRefr->formType == RE::FormType::ActorCharacter) {
 
-      enum EquipSlot
-      {
-        BothHands = 0x13f45,
-        LeftHand = 0x13f43,
-        RightHand = 0x13f42
-      };
-      static const auto g_bothHandsSlot = RE::TESForm::LookupByID(BothHands);
-
       auto actor = reinterpret_cast<RE::Actor*>(containerRefr);
-      if (s) {
-        auto om = RE::BGSDefaultObjectManager::GetSingleton();
-        auto slot = reinterpret_cast<RE::BGSEquipSlot*>(
-          RE::TESForm::LookupByID(RightHand));
+      auto om = RE::BGSDefaultObjectManager::GetSingleton();
+      if (s && om) {
+        // the engine's own hand slots, its default objects (DEFAULT_OBJECT
+        // overload: the DefaultObjectID one indexes the array wrongly,
+        // src/RE/B/BGSDefaultObjectManager.cpp:34)
+        auto slot = om->GetObject<RE::BGSEquipSlot>(
+          RE::DEFAULT_OBJECTS::kRightHandEquip);
 
         if (g_wornLeft && !needEquipShieldLike) // wornLeft + shield = deadlock
-          slot = reinterpret_cast<RE::BGSEquipSlot*>(
-            RE::TESForm::LookupByID(LeftHand));
+          slot = om->GetObject<RE::BGSEquipSlot>(
+            RE::DEFAULT_OBJECTS::kLeftHandEquip);
 
         if (item->formType == RE::FormType::Ammo) {
           extraList = nullptr;
@@ -1659,6 +1654,31 @@ bool TESModPlatform::ApplyArtObject(IVM* vm, StackID stackId,
   return false;
 }
 
+// The item's sound: CommonLibSSE-NG's Actor::PlayPickUpSound
+// (include/RE/A/Actor.h:361, the virtual src/RE/A/Actor.cpp:1313-1316
+// relocates), the engine choosing the item's sound, use false. True when the
+// play was asked of the engine
+bool TESModPlatform::PlayPickUpSound(IVM* vm, StackID stackId,
+                                     RE::StaticFunctionTag*, RE::Actor* actor,
+                                     RE::TESForm* item, bool pickup)
+{
+  auto bound = item ? item->As<RE::TESBoundObject>() : nullptr;
+  if (!actor || !bound) {
+    return false;
+  }
+  try {
+    actor->PlayPickUpSound(bound, pickup, false);
+    return true;
+  } catch (std::exception& e) {
+    logger::error("[verb:containers] PlayPickUpSound {:x} on {:x} threw: {}",
+                  bound->formID, actor->formID, e.what());
+  } catch (...) {
+    logger::error("[verb:containers] PlayPickUpSound {:x} on {:x} threw",
+                  bound->formID, actor->formID);
+  }
+  return false;
+}
+
 bool TESModPlatform::StopArtObject(IVM* vm, StackID stackId,
                                    RE::StaticFunctionTag*,
                                    RE::TESObjectREFR* refr,
@@ -1979,6 +1999,16 @@ RE::BSFixedString TESModPlatform::SendTriggerEvent(
   std::string_view name, RE::TESObjectREFR* actionRef)
 {
   return RE::BSFixedString(ScriptState::SendTrigger(trigger, name, actionRef));
+}
+
+// ADR-063's toucher: the server's word on a presser rule trigger, a grant's
+// held enters replayed (FridaHooks.cpp Frida::TriggerWord)
+RE::BSFixedString TESModPlatform::TriggerWord(IVM* vm, StackID stackId,
+                                              RE::StaticFunctionTag*,
+                                              RE::TESObjectREFR* trigger,
+                                              int32_t word)
+{
+  return RE::BSFixedString(Frida::TriggerWord(trigger, word));
 }
 
 // a guest's press of a scripted reference in a cell this
@@ -2408,6 +2438,12 @@ bool TESModPlatform::Register(IVM* vm)
       "StopArtObject", "TESModPlatform", StopArtObject));
 
   vm->BindNativeMethod(
+    new RE::BSScript::NativeFunction<true, decltype(PlayPickUpSound), bool,
+                                     RE::StaticFunctionTag*, RE::Actor*,
+                                     RE::TESForm*, bool>(
+      "PlayPickUpSound", "TESModPlatform", PlayPickUpSound));
+
+  vm->BindNativeMethod(
     new RE::BSScript::NativeFunction<true, decltype(Stagger), bool,
                                      RE::StaticFunctionTag*, RE::Actor*, float,
                                      RE::Actor*>("Stagger", "TESModPlatform",
@@ -2485,6 +2521,12 @@ bool TESModPlatform::Register(IVM* vm)
                                      RE::TESObjectREFR*, std::string_view,
                                      RE::TESObjectREFR*>(
       "SendTriggerEvent", "TESModPlatform", SendTriggerEvent));
+
+  vm->BindNativeMethod(
+    new RE::BSScript::NativeFunction<true, decltype(TriggerWord),
+                                     RE::BSFixedString, RE::StaticFunctionTag*,
+                                     RE::TESObjectREFR*, int32_t>(
+      "TriggerWord", "TESModPlatform", TriggerWord));
 
   vm->BindNativeMethod(
     new RE::BSScript::NativeFunction<true, decltype(ArmActivation),

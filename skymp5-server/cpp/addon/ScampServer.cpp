@@ -216,26 +216,6 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
     uint32_t listenPort = serverSettings.at("port").get<uint32_t>();
     uint32_t maxPlayers = serverSettings.at("maxPlayers").get<uint32_t>();
 
-    if (serverSettings.find("weaponStaminaModifiers") !=
-        serverSettings.end()) {
-      if (serverSettings.at("weaponStaminaModifiers").is_object()) {
-        auto modifiers = serverSettings.at("weaponStaminaModifiers")
-                           .get<std::unordered_map<std::string, float>>();
-        if (modifiers.empty()) {
-          logger->info("\"weaponStaminaModifiers field is empty. Using "
-                       "default values for stamina managment instead.\"");
-        } else {
-          logger->info(
-            "Using keywords based stamina forfeits for players attacks");
-        }
-        partOne->animationSystem.SetWeaponStaminaModifiers(
-          std::move(modifiers));
-      }
-    } else {
-      logger->info("\"weaponStaminaModifiers field is missing. Using "
-                   "default values for stamina managment instead.\"");
-    }
-
     if (serverSettings["logLevel"].is_string()) {
       const auto level = spdlog::level::from_str(serverSettings["logLevel"]);
       logger->set_level(level);
@@ -450,12 +430,6 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
     partOne->SetPlayerGlobalsSettings(
       serverSettings.contains("playerGlobals")
         ? serverSettings.at("playerGlobals").dump()
-        : std::string("[]"));
-    // the script shapes a world object is known by: `scriptShapes`, the same
-    // way
-    partOne->SetScriptShapesSettings(
-      serverSettings.contains("scriptShapes")
-        ? serverSettings.at("scriptShapes").dump()
         : std::string("[]"));
     // the quests whose stages are the world's (ADR-056): `sharedQuests`, the
     // curated list

@@ -53,6 +53,12 @@ constexpr int32_t kEntry = -3;
 // so the reference's OnActivate reads Game.GetPlayer() as the presser's
 // figure (ScriptState.cpp ArmActivationImpl)
 constexpr int32_t kActivation = -4;
+// a relayed spoken line, a reference's line another game's engine voiced
+// (ADR-063): its subject the line's topic info, armed at once by
+// setRelayedScope with no acting player (root kRelayed), so the info's
+// fragments, which this game's engine runs at the line's begin and end when
+// it says the line on its own copy of the reference, are rooted at the relay
+constexpr int32_t kSpoken = -5;
 
 // ARM_MS, UNMEASURED (the code assumes a stage's arm joins its fragment's
 // stack alone, one join per item, a word's every stack in the window;

@@ -9,7 +9,8 @@ import { remoteIdToLocalId } from "../../view/worldViewMisc";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { RemoteServer } from "./remoteServer";
 import { SettingsService } from "./settingsService";
-import { questActing, relayScope } from "../../sync/questActing";
+import { questActing, relayScope, reportPlace } from "../../sync/questActing";
+import { playerCellRead, rootSelfRead } from "../../sync/placeReads";
 
 const TAG = "verb:quest-stage";
 
@@ -160,8 +161,9 @@ const CAUSE_SAY_MS = 60000;
 // a quest event's cause as the platform named it: world true or false, or
 // undefined from a platform that names none; its stack's root, "" for none;
 // the root frame's self's form id, 0 for
-// none or from an older platform
-type Cause = { world: boolean | undefined; root: string; rootSelf: number };
+// none or from an older platform; whether the platform named that self a
+// scene's line (rootSceneLine)
+type Cause = { world: boolean | undefined; root: string; rootSelf: number; sceneLine: boolean };
 
 // one of the server's quest words or stages waiting for the update pass
 type QuestItem = {
@@ -1544,7 +1546,8 @@ export class QuestStageService extends ClientListener {
     // 0 with the seat's own cause (the server judges it a start,
     // counted), or repeats its last report inside the window; any other stage
     // goes whatever its cause, named on the report (the server judges a
-    // start-up stage's by it); true when it went
+    // start-up stage's by it), a world cause with its place (reportPlace);
+    // true when it went
     private reportStage(questId: number, stage: number, cause: Cause): boolean {
         if (!this.reports(questId)) {
             return false;
@@ -1571,6 +1574,12 @@ export class QuestStageService extends ClientListener {
         questActing.noteReport(questId, acting, acting !== undefined && this.isMe(acting));
         if (this.nameCause(message, cause) && stage === 0) {
             this.causeSent++;
+        }
+        // a world cause's place (sync/questActing reportPlace over
+        // sync/placeReads, ADR-063)
+        const cell = reportPlace(message.cause === CAUSE_WORLD, () => rootSelfRead(this.sp, cause.rootSelf, cause.sceneLine), () => playerCellRead(this.sp));
+        if (cell !== undefined) {
+            message.cell = cell;
         }
         this.send(message);
         logTrace(this, "this game set stage", stage, "of shared quest", questId.toString(16) + "; reported" + QuestStageService.forActing(acting));
@@ -1896,10 +1905,10 @@ export class QuestStageService extends ClientListener {
 
     // an event's cause as the platform named it (the class comment);
     // world undefined from a platform that names none
-    private causeOf(e: { cause?: unknown; root?: unknown; rootSelf?: unknown }): Cause {
+    private causeOf(e: { cause?: unknown; root?: unknown; rootSelf?: unknown; rootSceneLine?: unknown }): Cause {
         const world = e.cause === "world" ? true : e.cause === "seat" ? false : undefined;
         const rootSelf = typeof e.rootSelf === "number" && Number.isInteger(e.rootSelf) ? e.rootSelf >>> 0 : 0;
-        return { world, root: typeof e.root === "string" ? e.root : "", rootSelf };
+        return { world, root: typeof e.root === "string" ? e.root : "", rootSelf, sceneLine: e.rootSceneLine === true };
     }
 
     // the per-event trace, every event; the claimed words first, under

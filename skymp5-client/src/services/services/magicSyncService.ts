@@ -35,12 +35,16 @@ interface PendingHostedLaunch {
 
 // a hosted caster's cast its cast event reported, by hand (onSpellCast): the
 // event's message, whether the cast is a stream (a concentration spell, whose
-// engine relaunches its beam while the hand holds it), and when the stream
-// last gave news here (its event, then each launch of it in that hand)
+// engine relaunches its beam while the hand holds it), when the stream
+// last gave news here (its event, then each launch of it in that hand), and
+// whether a launch of it has come (a stream that launches falls silent when
+// it ends; one that never launches, a self stream, gives no news after its
+// event)
 interface ReportedHandCast {
     msg: SpellCastMsgData;
     stream: boolean;
     newsAt: number;
+    launched: boolean;
 }
 
 // a hosted caster's projectile cast event held for its launch (onSpellCast):
@@ -183,7 +187,7 @@ export class MagicSyncService extends ClientListener {
                     byHand = new Map<number, ReportedHandCast>();
                     this.lastHostedCastByHand.set(casterId, byHand);
                 }
-                byHand.set(msg.castingSource, { msg, stream: MagicSyncService.isConcentration(event.spell), newsAt: Date.now() });
+                byHand.set(msg.castingSource, { msg, stream: MagicSyncService.isConcentration(event.spell), newsAt: Date.now(), launched: false });
             }
         }
 
@@ -307,6 +311,7 @@ export class MagicSyncService extends ClientListener {
         }
         const silentMs = at - reported.newsAt;
         reported.newsAt = at;
+        reported.launched = true;
         return silentMs;
     }
 
@@ -644,6 +649,35 @@ export class MagicSyncService extends ClientListener {
         if (this.pendingHostedLaunches.length > 0 || this.heldHostedCasts.length > 0 || this.hostedEventCasts.size > 0 || this.hostedLaunchCasts.size > 0) {
             this.flushHostedLaunches();
         }
+        if (this.lastHostedCastByHand.size > 0) {
+            this.endSilentHostedStreams(Date.now());
+        }
+    }
+
+    // A hosted stream no equipped event ends: a creature's, whose graph is
+    // not the master behaviour's, so its actions never reach the action
+    // stream (onHostedAction), and a stream a power attack cut. Its launches
+    // stop when the host's engine ends it, so once a stream that launched has
+    // been silent past streamHoleMs, the server's own stream hole
+    // (casts::HOLE_MS, which already counts it closed for its hits), its end
+    // goes as an equipped event's would, so the other games' copies stop the
+    // beam the host's engine stopped. A stream that never launched (a self
+    // stream) gives no news to fall silent, so it is left to its equipped
+    // event
+    private endSilentHostedStreams(now: number) {
+        this.lastHostedCastByHand.forEach((byHand, actorId) => {
+            byHand.forEach((reported, hand) => {
+                const silentMs = now - reported.newsAt;
+                if (!reported.stream || !reported.launched || silentMs <= MagicSyncService.streamHoleMs) {
+                    return;
+                }
+                byHand.delete(hand);
+                this.sendHostedCastEnd(actorId, hand, reported.msg, `its launches silent ${silentMs} ms, past the ${MagicSyncService.streamHoleMs} ms hole`);
+            });
+            if (byHand.size === 0) {
+                this.lastHostedCastByHand.delete(actorId);
+            }
+        });
     }
 
     // Sends the waiting casts in the order they were made: each with the
@@ -841,17 +875,23 @@ export class MagicSyncService extends ClientListener {
             return;
         }
         byHand.delete(hand);
+        this.sendHostedCastEnd(e.actorId, hand, cast, e.eventName);
+    }
+
+    // a hosted caster's end in a hand, under the caster's own id: the cast as
+    // its event reported it, as an interrupt with no launch
+    private sendHostedCastEnd(actorId: number, hand: number, cast: SpellCastMsgData, why: string) {
         const msg: SpellCastMsgData = {
             ...cast,
             ...noSpellLaunch,
             interruptCast: true,
-            actorAnimationVariables: this.getAnimationVariablesFromActorConverted(e.actorId),
+            actorAnimationVariables: this.getAnimationVariablesFromActorConverted(actorId),
         };
         this.sendCast(msg);
-        this.hostedCastEnds.set(MagicSyncService.castKey(e.actorId, cast.spell), Date.now());
+        this.hostedCastEnds.set(MagicSyncService.castKey(actorId, cast.spell), Date.now());
         // the end was sent (its launch drop
         // says so) and never reached the watcher, and no line said it left
-        logTrace(this, `hosted cast end ${cast.spell.toString(16)} by ${e.actorId.toString(16)} hand ${hand} sent (${e.eventName})`);
+        logTrace(this, `hosted cast end ${cast.spell.toString(16)} by ${actorId.toString(16)} hand ${hand} sent (${why})`);
     }
 
     // a hosted caster's equipped event with no cast of that hand recorded

@@ -338,3 +338,24 @@ TEST_CASE("Reach of a leveled list: every base it can roll, each once, "
   // a form that is no leveled list reaches nothing
   REQUIRE(LeveledListUtils::Reach(br, br.LookupById(Gold001)).empty());
 }
+
+// ADR-049: the server rolls a placed leveled item whose list gives exactly
+// one item at every roll. Skyrim.esm: LItemArmorHelmetAny 0x16743 (Dustman's
+// Cairn's helmet 0x5b27d); LItemArrowsAll 0x68839 gives 12 of one nested
+// list per entry (PickupGrantTest); LItemFoodCabbage75 0x10bf6a has a chance
+// of none (25 of 100 rolls give nothing, above); LootGoldChange25 0x4f78d
+// gives one to nine gold; DeathItemDraugr 0x3ad7f gives all of its five
+// entries (UseAll); IronHelmet 0x12e4d is no list
+TEST_CASE("A leveled item list rolls one item when every roll gives exactly "
+          "one, a count of one",
+          "[espm][LeveledPlacementFate]")
+{
+  auto& br = GetEspmLoader().GetBrowser();
+  REQUIRE(LeveledListUtils::RollsOneItem(br, br.LookupById(0x16743)));
+  REQUIRE_FALSE(LeveledListUtils::RollsOneItem(br, br.LookupById(0x68839)));
+  REQUIRE_FALSE(LeveledListUtils::RollsOneItem(br, br.LookupById(0x10bf6a)));
+  REQUIRE_FALSE(LeveledListUtils::RollsOneItem(br, br.LookupById(0x4f78d)));
+  REQUIRE_FALSE(LeveledListUtils::RollsOneItem(br, br.LookupById(0x3ad7f)));
+  REQUIRE_FALSE(LeveledListUtils::RollsOneItem(br, br.LookupById(0x12e4d)));
+  REQUIRE_FALSE(LeveledListUtils::RollsOneItem(br, espm::LookupResult()));
+}

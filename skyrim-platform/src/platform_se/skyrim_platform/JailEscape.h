@@ -19,4 +19,12 @@ inline bool Reports(bool a_escaped, bool a_heldFaction,
 {
   return a_escaped && a_heldFaction && a_escapeGold > 0;
 }
+
+// whether a press of a door asks the escape the engine's own door activation
+// would make
+inline bool AtDoor(bool a_byPlayer, bool a_doorTeleports,
+                   std::int32_t a_sentence)
+{
+  return false;
+}
 }

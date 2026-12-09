@@ -47,7 +47,6 @@
 #include "OpenContainerMessage.h"
 #include "SetInventoryMessage.h"
 #include "SpSnippet.h"
-#include "TeleportMessage.h"
 
 #include "script_classes/PapyrusObjectReference.h" // kOriginalNameExpression
 
@@ -3487,25 +3486,25 @@ void MpObjectReference::ProcessActivateNormal(
         const uint32_t teleportWorldOrCell = destination->worldOrCell;
         const NiPoint3& pos = destination->pos;
         const NiPoint3& rot = destination->rot;
-        TeleportMessage msg;
-        msg.idx = activationSource.GetIdx();
-        msg.pos = { pos.x, pos.y, pos.z };
-        msg.rot = { rot.x, rot.y, rot.z };
-        msg.worldOrCell = teleportWorldOrCell;
-
-        if (actorActivator) {
-          actorActivator->GetActorToSendTo().SendToUser(msg, true);
-        }
+        const FormDesc landing =
+          FormDesc::FromFormId(teleportWorldOrCell, worldState->espmFiles);
 
         // where the activator stood, for the thralls that go with it
         const uint32_t fromWorldOrCell =
           activationSource.GetCellOrWorld().ToFormId(worldState->espmFiles);
         const NiPoint3 fromPos = activationSource.GetPos();
 
-        activationSource.SetCellOrWorldObsolete(
-          FormDesc::FromFormId(teleportWorldOrCell, worldState->espmFiles));
-        activationSource.SetPos(pos);
-        activationSource.SetAngle(rot);
+        if (actorActivator) {
+          // the server's own teleport (MpActor::Teleport): its game is sent
+          // the landing, the record moves there, and the movement reports
+          // its game sent from the door's side before the load wait for the
+          // arrival instead of taking the record back (ADR-079 decision 7)
+          actorActivator->Teleport(LocationalData{ pos, rot, landing });
+        } else {
+          activationSource.SetCellOrWorldObsolete(landing);
+          activationSource.SetPos(pos);
+          activationSource.SetAngle(rot);
+        }
 
         // ADR-060: a player's door is this teleport, never
         // its engine's own door transit, which keeps a commanded actor with

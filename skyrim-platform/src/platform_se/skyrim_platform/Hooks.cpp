@@ -22,6 +22,7 @@
 #include <RE/B/BGSPerkRankArray.h>
 #include <RE/B/BSContainer.h>
 #include <RE/D/DelayFunctor.h>
+#include <RE/G/GameSettingCollection.h>
 #include <RE/P/PerkEntryVisitor.h>
 #include <algorithm>
 #include <atomic>
@@ -1510,6 +1511,19 @@ void InstallConditionPlayerHook()
                PlayerContext::kCall);
 }
 
+namespace {
+// a speaker's candidate for BarkTarget::Aim, at its position: its handle
+// when it is another player's figure, so a figure's own bark, greeting or
+// hello is never aimed at itself; none for any other speaker
+BarkTarget::Candidate SpeakerCandidate(RE::TESObjectREFR& a_speaker)
+{
+  const RE::NiPoint3 s = a_speaker.GetPosition();
+  const std::uintptr_t ref =
+    IsPlayerFigure(a_speaker) ? a_speaker.GetHandle().native_handle() : 0;
+  return BarkTarget::Candidate{ ref, s.x, s.y, s.z };
+}
+}
+
 /**
  * The bark hook (BarkTarget.h; ADR-094). A flee or trespass bark tests its
  * game's player and speaks toward it through the say call (Address Library
@@ -1559,11 +1573,10 @@ void OnBarkSayEnter(GumInvocationContext* ic)
   for (const Puppets::FigureAt& f : figures) {
     candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
   }
-  const RE::NiPoint3 s = speaker->GetPosition();
   const RE::NiPoint3 p = player->GetPosition();
   const std::uintptr_t enginePlayer = reinterpret_cast<std::uintptr_t>(player);
   const std::uintptr_t aim = BarkTarget::Aim(
-    BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+    SpeakerCandidate(*speaker),
     BarkTarget::Candidate{ enginePlayer, p.x, p.y, p.z }, candidates);
   if (aim == enginePlayer) {
     return;
@@ -1636,6 +1649,9 @@ void InstallBarkHook()
 namespace {
 std::uintptr_t g_greetingReturn = 0;
 std::atomic<std::uint64_t> g_greetingAims{ 0 };
+// set when the greeting's say runs on this thread: the hello's call of the
+// greeting (HelloGreet) clears it before the call and reads it after
+thread_local bool t_greetingSaid = false;
 
 void OnGreetingSayEnter(GumInvocationContext* ic)
 {
@@ -1644,6 +1660,7 @@ void OnGreetingSayEnter(GumInvocationContext* ic)
   if (ret != g_greetingReturn) {
     return;
   }
+  t_greetingSaid = true;
   RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
   auto* speaker =
     static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 1));
@@ -1666,10 +1683,9 @@ void OnGreetingSayEnter(GumInvocationContext* ic)
   for (const Puppets::FigureAt& f : figures) {
     candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
   }
-  const RE::NiPoint3 s = speaker->GetPosition();
   const RE::NiPoint3 p = player->GetPosition();
   const std::uint32_t aim = BarkTarget::GreetingTarget(
-    current, playerHandle, BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+    current, playerHandle, SpeakerCandidate(*speaker),
     BarkTarget::Candidate{ reinterpret_cast<std::uintptr_t>(player), p.x, p.y,
                            p.z },
     candidates);
@@ -1709,7 +1725,11 @@ void OnGreetingSayEnter(GumInvocationContext* ic)
  * the speaker than the engine's own player), and the three calls are
  * rewritten to pass it; the greeting hook above then speaks to that figure.
  * The call runs in the acting scope BarkTarget::HelloScope names
- * (PlayerContext::ScopedFigure), which the conditions hook reads
+ * (PlayerContext::ScopedFigure), which the conditions hook reads. Its one
+ * call of the greeting (BarkTarget::kHelloGreeting) is rewritten too: a
+ * greeting of a figure that says no line starts the speaker's greeting timer
+ * (HelloGreet), so a speaker with no line for that figure picks again only
+ * once the timer runs out, not on every AI update
  */
 namespace {
 thread_local RE::Actor* t_helloPlayer = nullptr;
@@ -1723,6 +1743,11 @@ std::uintptr_t g_helloDetect = 0;
 std::uintptr_t g_helloSight = 0;
 std::uintptr_t g_helloDistance = 0;
 std::atomic<std::uint64_t> g_helloFigures{ 0 };
+using GreetFn = void (*)(RE::Actor*, void*);
+using GreetingTimerFn = void (*)(RE::AIProcess*, float);
+std::uintptr_t g_helloGreet = 0;
+std::uintptr_t g_greetingTimerStart = 0;
+std::atomic<std::uint64_t> g_greetingTimers{ 0 };
 
 std::int32_t HelloDetect(RE::Actor* a_speaker, RE::Actor* a_target,
                          std::uint32_t a_priority)
@@ -1745,6 +1770,37 @@ float HelloDistance(RE::TESObjectREFR* a_player, RE::TESObjectREFR* a_speaker,
     t_helloPlayer ? t_helloPlayer : a_player, a_speaker, a_arg3, a_arg4);
 }
 
+// the hello's call of the greeting (BarkTarget::kHelloGreeting): the
+// engine's greeting, then, for a hello of another player's figure whose
+// greeting said no line (BarkTarget::StartsGreetingTimer), the speaker's
+// greeting timer started through the engine's own setter (39413) with
+// fAIGreetingTimer's value, as the greeting starts it after a said line
+void HelloGreet(RE::Actor* a_speaker, void* a_line)
+{
+  const bool greetsFigure = t_helloPlayer != nullptr;
+  t_greetingSaid = false;
+  reinterpret_cast<GreetFn>(g_helloGreet)(a_speaker, a_line);
+  if (!a_speaker || g_greetingTimerStart == 0 ||
+      !BarkTarget::StartsGreetingTimer(greetsFigure, t_greetingSaid)) {
+    return;
+  }
+  RE::AIProcess* process = a_speaker->GetActorRuntimeData().currentProcess;
+  auto* settings = RE::GameSettingCollection::GetSingleton();
+  RE::Setting* timer =
+    settings ? settings->GetSetting("fAIGreetingTimer") : nullptr;
+  if (!process || !timer) {
+    return;
+  }
+  const float seconds = timer->GetFloat();
+  reinterpret_cast<GreetingTimerFn>(g_greetingTimerStart)(process, seconds);
+  const std::uint64_t n = ++g_greetingTimers;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] a hello by {:x} of figure {:x} said no "
+                 "line: its greeting timer started at {} s (timer {})",
+                 a_speaker->formID, t_helloPlayer->formID, seconds, n);
+  }
+}
+
 void HelloReplacement(RE::AIProcess* a_process, RE::Actor* a_speaker)
 {
   RE::NiPointer<RE::TESObjectREFR> figure;
@@ -1757,10 +1813,9 @@ void HelloReplacement(RE::AIProcess* a_process, RE::Actor* a_speaker)
       for (const Puppets::FigureAt& f : figures) {
         candidates.push_back(BarkTarget::Candidate{ f.handle, f.x, f.y, f.z });
       }
-      const RE::NiPoint3 s = a_speaker->GetPosition();
       const RE::NiPoint3 p = player->GetPosition();
       const std::uintptr_t aim = BarkTarget::HelloPlayer(
-        BarkTarget::Candidate{ 0, s.x, s.y, s.z },
+        SpeakerCandidate(*a_speaker),
         BarkTarget::Candidate{ reinterpret_cast<std::uintptr_t>(player), p.x,
                                p.y, p.z },
         candidates);
@@ -2154,12 +2209,31 @@ void InstallHelloHook()
     at(1), reinterpret_cast<std::uintptr_t>(&HelloSight));
   g_helloDistance = trampoline.write_call<5>(
     at(2), reinterpret_cast<std::uintptr_t>(&HelloDistance));
+  // the hello's call of the greeting, checked as the tests are; a different
+  // call leaves the greeting the engine's alone, the tests rewritten
+  const std::uintptr_t greetRet =
+    entry + BarkTarget::kHelloGreeting.returnOffset;
+  const bool greetFound = BarkTarget::CallsTarget(
+    reinterpret_cast<const std::uint8_t*>(greetRet - 5), greetRet,
+    REL::ID(BarkTarget::kHelloGreeting.callee).address());
+  if (greetFound) {
+    g_greetingTimerStart = REL::ID(39413).address();
+    g_helloGreet = trampoline.write_call<5>(
+      greetRet - 5, reinterpret_cast<std::uintptr_t>(&HelloGreet));
+  } else {
+    logger::warn("[verb:the-player] the hello's +{:x} is not a call to {} "
+                 "on this game's code: a hello of a figure whose greeting "
+                 "says no line starts no greeting timer",
+                 BarkTarget::kHelloGreeting.returnOffset,
+                 BarkTarget::kHelloGreeting.callee);
+  }
   const bool replaced = Frida::HookHandler::GetSingleton()->Replace(
     entry, reinterpret_cast<void*>(&HelloReplacement),
     reinterpret_cast<void**>(&g_helloOriginal));
   logger::info("[verb:the-player] hello hook on {}: its three tests "
-               "rewritten, the hello {}",
+               "rewritten, its greeting call {}, the hello {}",
                BarkTarget::kHelloFunction,
+               greetFound ? "rewritten" : "the engine's",
                replaced ? "replaced" : "NOT replaced");
 }
 

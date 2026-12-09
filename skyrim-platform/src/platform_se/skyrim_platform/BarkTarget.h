@@ -70,7 +70,10 @@ inline float SquaredDistance(const Candidate& a, const Candidate& b)
 // the actor the bark is aimed at: the player nearest the speaker, the
 // engine's own or another player's figure, the engine's own on a tie (a
 // bark's lines then see that player as their target, and the conditions
-// hook answers "the player" in them with it)
+// hook answers "the player" in them with it). A speaker that is itself a
+// figure, its candidate carrying its handle, is never aimed at itself: this
+// game's engine runs a figure's AI update, its hello included, and the
+// figure's own distance, 0, would win every time
 inline std::uintptr_t Aim(const Candidate& speaker,
                           const Candidate& enginePlayer,
                           const std::vector<Candidate>& figures)
@@ -78,8 +81,11 @@ inline std::uintptr_t Aim(const Candidate& speaker,
   std::uintptr_t aim = enginePlayer.ref;
   float best = SquaredDistance(speaker, enginePlayer);
   for (const Candidate& figure : figures) {
+    if (figure.ref == 0 || figure.ref == speaker.ref) {
+      continue;
+    }
     const float d = SquaredDistance(speaker, figure);
-    if (figure.ref != 0 && d < best) {
+    if (d < best) {
       best = d;
       aim = figure.ref;
     }
@@ -135,13 +141,28 @@ inline std::uintptr_t HelloScope(std::uintptr_t helloFigure,
   return helloFigure != 0 ? helloFigure : outerScope;
 }
 
+// the hello's one call of the greeting (37367), the speaker in RCX and no
+// line given in EDX, by the offset of the instruction after it from 39632's
+// entry, read from Ghidra's listing of 1.6.1170
+inline constexpr HelloTest kHelloGreeting = { 37367, 0x2c2 };
+
 // whether a hello's greeting starts the speaker's greeting timer itself once
 // the engine's greeting returns, given whether the hello greets another
-// player's figure and whether the greeting said a line; as the engine has
-// it, a greeting starts its timer only after a said line
+// player's figure and whether the greeting said a line (the second say
+// wrapper ran from it). The hello calls the greeting while whom it greets
+// stands within fAIMinGreetingDistance and the speaker's greeting timer
+// (HighProcessData::greetingTimer, CommonLibSSE-NG
+// include/RE/H/HighProcessData.h:283) has run out; the greeting asks its pick
+// (19519) for a line, and only after it says one does it start that timer
+// (39413, with fAIGreetingTimer's value). A speaker with no line for whom it
+// greets leaves the timer run out, and its hello walks the whole pick again
+// on every AI update while whom it greets stays near. A greeting of a figure
+// that says nothing starts the timer as a said line would; the engine's own
+// player's greeting stays the engine's. Read from Ghidra's decompiles of
+// 1.6.1170's 39632, 37367 and 39413
 inline bool StartsGreetingTimer(bool greetsFigure, bool lineSaid)
 {
-  return false;
+  return greetsFigure && !lineSaid;
 }
 
 // an NPC's greeting (the hello): the function that greets (Address Library

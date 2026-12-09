@@ -816,6 +816,33 @@ public:
   // term, is refused (E_ESCAPE_NO_TERM). Being out of the cell is no escape:
   // only the engine's own call is. Whether it ended a term
   bool OnJailEscape(MpActor& prisoner, uint32_t faction);
+  // What ClearCrime put back to clean
+  struct CrimeCleared
+  {
+    // the holds whose bounty the record held
+    size_t bounties = 0;
+    // the factions the player's game was told a zero bounty and no enemy:
+    // the record's holds and every crime faction of the load order
+    size_t factionsTold = 0;
+    // the faction of the term that stood, none when none did
+    std::optional<uint32_t> term;
+  };
+  // A player's crime state put back to clean on the record and on its own
+  // game, which can hold a bounty, an enemy mark or a prisoner's state the
+  // record no longer does (the console's `mp clearcrime`): each hold the
+  // record holds a bounty in is told its zero (Faction.SetCrimeGold and
+  // SetCrimeGoldViolent) and cleared on the record; every crime faction of
+  // the load order (CrimeFactions) is told a zero bounty too, and every
+  // faction told is told Faction.SetPlayerEnemy(false); the term ends on the
+  // record as an escape ends it, its belongings left in the hold's chest; and
+  // the game is told the term is cleared (JailTerm's `cleared`), where its
+  // engine's own clear of the prison state runs
+  CrimeCleared ClearCrime(MpActor& player);
+  // Every crime faction of the load order: the FACT records whose flags
+  // track crime (libespm FACT.h's TrackCrime, TESFaction.h:28's
+  // kTrackCrime), each as the winning record has it, read once; none
+  // without the game's files
+  const std::vector<uint32_t>& CrimeFactions();
   // The arrest's strip as the prisoner's game reports it during the window,
   // each of its engine's moves as its own container event named it: a put
   // into either of the faction's chests moves that exact stack from the

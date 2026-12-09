@@ -83,7 +83,7 @@ const fn cmd(name: &'static str, short: &'static str, class: Class, rank: Rank, 
 /// /teleportto, moderators'): `mp list` names the players online by number,
 /// `mp tp <n>` brings that player to the caller, `mp tpto <n>` takes the
 /// caller to it, through the server's teleport wherever the two are.
-pub const TABLE: [Command; 42] = [
+pub const TABLE: [Command; 43] = [
     cmd("additem", "", Class::Server, Rank::Admin, true),
     cmd("removeitem", "", Class::Server, Rank::Admin, true),
     cmd("equipitem", "", Class::Server, Rank::Admin, true),
@@ -96,6 +96,9 @@ pub const TABLE: [Command; 42] = [
     cmd("mp host", "", Class::Server, Rank::Player, true),
     // `mp racemenu`: the caller's own race menu opened by the server's word
     cmd("mp racemenu", "", Class::Server, Rank::Player, true),
+    // `mp clearcrime`: the caller's own crime state put back to clean, on the
+    // record and on its own game; a cheat for a player, so an admin's
+    cmd("mp clearcrime", "", Class::Server, Rank::Admin, true),
     cmd("mp tp", "", Class::Server, Rank::Moderator, true),
     cmd("mp tpto", "", Class::Server, Rank::Moderator, true),
     cmd("centeroncell", "coc", Class::Server, Rank::Admin, true),

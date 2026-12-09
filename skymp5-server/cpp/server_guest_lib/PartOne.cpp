@@ -273,6 +273,9 @@ struct PartOne::Impl
   // each crime faction's prisoner-belongings chest (FACT's PLCN), the chest
   // to its faction
   std::optional<std::unordered_map<uint32_t, uint32_t>> belongingsChests;
+  // every crime faction of the load order (FACT's Track Crime flag), read
+  // once at the first ask (CrimeFactions)
+  std::optional<std::vector<uint32_t>> crimeFactions;
 
   // every player actor's ground speed budget (the rule is Rust's, ADR-020)
   rust::Box<skymp::rules::MovementBudgets> movementBudgets =
@@ -10972,6 +10975,107 @@ bool PartOne::OnJailEscape(MpActor& prisoner, uint32_t faction)
     prisoner.GetFormId(), faction, now, record.jail->releaseAt,
     jail ? jail->belongingsChest : 0);
   return true;
+}
+
+const std::vector<uint32_t>& PartOne::CrimeFactions()
+{
+  static const std::vector<uint32_t> kNone;
+  if (!HasEspm()) {
+    return kNone;
+  }
+  if (!pImpl->crimeFactions) {
+    auto& factions = pImpl->crimeFactions.emplace();
+    auto& browser = GetEspm().GetBrowser();
+    auto& cache = worldState.GetEspmCache();
+    // every faction a file names, each then judged by its winning record (a
+    // later file's override may set the flag or clear it)
+    std::set<uint32_t> named;
+    const auto byFile = browser.GetRecordsByType("FACT");
+    for (size_t i = 0; i < byFile.size(); ++i) {
+      const auto* mapping = browser.GetCombMapping(i);
+      if (!mapping || !byFile[i]) {
+        continue;
+      }
+      for (const auto* rec : *byFile[i]) {
+        named.insert(espm::utils::GetMappedId(rec->GetId(), *mapping));
+      }
+    }
+    constexpr auto kTrackCrime =
+      static_cast<uint32_t>(espm::FACT::Flags::TrackCrime);
+    for (uint32_t id : named) {
+      const auto* fact = espm::Convert<espm::FACT>(browser.LookupById(id).rec);
+      if (fact &&
+          (static_cast<uint32_t>(fact->GetData(cache).flags) & kTrackCrime)) {
+        factions.push_back(id);
+      }
+    }
+    spdlog::info("[verb:jail] {} crime faction(s) read from the load order's "
+                 "FACT records (their Track Crime flag)",
+                 factions.size());
+  }
+  return *pImpl->crimeFactions;
+}
+
+PartOne::CrimeCleared PartOne::ClearCrime(MpActor& player)
+{
+  CrimeCleared cleared;
+  const auto record = player.GetCrimeRecord();
+  const auto& files = worldState.espmFiles;
+
+  // each faction told its zero bounty once, both kinds (TellCrimeGold): the
+  // record's holds first, each cleared on the record after its tell, then
+  // every crime faction, a bounty on the record or none, since the game can
+  // hold one the record does not
+  std::vector<uint32_t> told;
+  std::unordered_set<uint32_t> seen;
+  const auto tell = [&](uint32_t faction) {
+    if (faction != 0 && seen.insert(faction).second) {
+      TellCrimeGold(player, faction, 0, 0);
+      told.push_back(faction);
+    }
+  };
+  for (const auto& gold : record.crimeGold) {
+    tell(gold.faction.ToFormId(files));
+    player.SetCrimeGold(gold.faction, 0, 0);
+    ++cleared.bounties;
+  }
+  for (uint32_t faction : CrimeFactions()) {
+    tell(faction);
+  }
+  // and no faction told holds the player as its enemy
+  using Arg = std::optional<
+    std::variant<bool, double, std::string, SpSnippetObjectArgument>>;
+  const std::vector<Arg> notEnemy{ false };
+  for (uint32_t faction : told) {
+    SpSnippet("Faction", "SetPlayerEnemy", notEnemy, faction)
+      .Execute(&player, SpSnippetMode::kNoReturnResult);
+  }
+  cleared.factionsTold = told.size();
+
+  // the term ends on the record as an escape ends it (OnJailEscape), its
+  // belongings left in the hold's chest, and the game is told it cleared,
+  // where its engine's own clear runs; told with no term too, since the
+  // game can hold a prisoner's state the record does not
+  if (record.jail) {
+    cleared.term = record.jail->faction.ToFormId(files);
+    player.SetJailTerm(std::nullopt);
+  }
+  pImpl->jailServedTold.erase(player.GetFormId());
+  JailTermMessage word;
+  word.faction = cleared.term.value_or(0);
+  word.cleared = true;
+  player.SendToUser(word, true);
+
+  spdlog::info("[verb:jail] {:x}'s crime state cleared: {} recorded "
+               "bounty(ies) cleared, {} faction(s) told a zero bounty and no "
+               "enemy, {}; its game told its term cleared",
+               player.GetFormId(), cleared.bounties, cleared.factionsTold,
+               cleared.term ? fmt::format("the term by {:x} ended, its "
+                                          "belongings left in its hold's "
+                                          "chest",
+                                          *cleared.term)
+                            : std::string("no term stood"));
+  return cleared;
 }
 
 bool PartOne::TellJailTerm(MpActor& prisoner)

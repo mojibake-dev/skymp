@@ -291,9 +291,12 @@ test("At Dustman's Cairn's three-word wall the first learner walks out, another 
     book.released(DUSTMAN_WALL, LATER, "walk-up", readOf(w), 2000);
     assert.deepEqual(w.words, [false, false, true]);
     assert.ok(loopRuns(w));
+    // the walk-back leaves the copy as the other player's visit holds it (the model's disabled flag is the first
+    // learner's walk-out's: a set image does not carry it here)
+    const held = JSON.stringify({ read: readOf(w), words: w.words });
     carryOut(w, book.plan(DUSTMAN_WALL, FIRST, "walk-up", readOf(w)), FIRST);
     assert.equal(w.listener, "listening");
-    assert.ok(!w.disabled);
+    assert.equal(JSON.stringify({ read: readOf(w), words: w.words }), held);
     assert.deepEqual(w.words, [false, false, true]);
     assert.ok(loopRuns(w), "the other player's visit still runs its loop");
     learn(w, LATER);

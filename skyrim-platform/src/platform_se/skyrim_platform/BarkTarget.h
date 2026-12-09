@@ -135,6 +135,15 @@ inline std::uintptr_t HelloScope(std::uintptr_t helloFigure,
   return helloFigure != 0 ? helloFigure : outerScope;
 }
 
+// whether a hello's greeting starts the speaker's greeting timer itself once
+// the engine's greeting returns, given whether the hello greets another
+// player's figure and whether the greeting said a line; as the engine has
+// it, a greeting starts its timer only after a said line
+inline bool StartsGreetingTimer(bool greetsFigure, bool lineSaid)
+{
+  return false;
+}
+
 // an NPC's greeting (the hello): the function that greets (Address Library
 // 37367) writes its game's player's handle to the speaker's
 // dialogueItemTarget (CommonLibSSE-NG include/RE/A/Actor.h,

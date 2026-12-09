@@ -31,6 +31,7 @@
 #include <RE/A/Actor.h>
 #include <RE/B/BGSListForm.h>
 #include <RE/C/CodeTasklet.h>
+#include <RE/E/ExtraTeleport.h>
 #include <RE/F/FormTypes.h>
 #include <RE/I/IFunction.h>
 #include <RE/I/IObjectHandlePolicy.h>
@@ -920,6 +921,31 @@ bool OwnedForRecord(const RE::TESObjectREFR* ref, bool isActor)
   }
   const RE::TESObjectCELL* cell = ref->GetParentCell();
   return cell && Frida::IsCellHosted(cell->formID);
+}
+
+// ADR-063: a reference in the cell an arrest jails this game's player in is
+// that player's engine's to reset while the cell's reset runs before any
+// grant of it: GoToPrison (40655) marks the jail's cell for a forced reset,
+// which the queued move (40656) runs at once when the cell is loaded here.
+// The jail's cell is the one its faction's jail marker's teleport lands in
+// (TESFaction.h FACTION_CRIME_DATA::factionJailMarker, ExtraTeleport.h's
+// linked door); the server takes the report from the prisoner alone, inside
+// its arrest's window
+bool InPrisonersJail(const RE::TESObjectREFR* ref)
+{
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  RE::TESFaction* faction =
+    player ? player->GetPlayerRuntimeData().currentPrisonFaction : nullptr;
+  RE::TESObjectREFR* marker =
+    faction ? faction->crimeData.factionJailMarker : nullptr;
+  auto* teleport =
+    marker ? marker->extraList.GetByType<RE::ExtraTeleport>() : nullptr;
+  if (!teleport || !teleport->teleportData) {
+    return false;
+  }
+  const auto door = teleport->teleportData->linkedDoor.get();
+  const RE::TESObjectCELL* jail = door ? door->GetParentCell() : nullptr;
+  return jail && ref->GetParentCell() == jail;
 }
 
 // one argument in the batch, the shared shape's Arg: a boolean, a number, a
@@ -6548,7 +6574,8 @@ public:
     if (const auto* light = base->As<RE::TESObjectLIGH>()) {
       reached.carriedLight = light->CanBeCarried();
     }
-    reached.ownedForRecord = OwnedForRecord(ref, reached.actor);
+    reached.ownedForRecord =
+      OwnedForRecord(ref, reached.actor) || InPrisonersJail(ref);
     // the attached scripts counted only for a reference the kinds leave out
     // (the VM's lock is taken once per such reference)
     if (reached.ownedForRecord && !reached.actor &&

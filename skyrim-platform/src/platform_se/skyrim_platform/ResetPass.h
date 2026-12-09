@@ -20,6 +20,7 @@ constexpr std::uint8_t kScroll = 0x17;
 constexpr std::uint8_t kArmor = 0x1A;
 constexpr std::uint8_t kBook = 0x1B;
 constexpr std::uint8_t kContainer = 0x1C;
+constexpr std::uint8_t kDoor = 0x1D;
 constexpr std::uint8_t kIngredient = 0x1E;
 constexpr std::uint8_t kLight = 0x1F;
 constexpr std::uint8_t kMisc = 0x20;
@@ -47,13 +48,14 @@ struct Reached
 };
 
 // a base whose reference's reset a server record follows with no script: a
-// container (its contents), a flora or a tree (its harvest), an item (its
-// take, the server's item kinds, espm::utils::IsItem; a light only when it is
-// carried)
+// container (its contents), a door (its lock and its open state), a flora or
+// a tree (its harvest), an item (its take, the server's item kinds,
+// espm::utils::IsItem; a light only when it is carried)
 inline bool RecordedKind(std::uint8_t a_baseFormType, bool a_carriedLight)
 {
   switch (a_baseFormType) {
     case kContainer:
+    case kDoor:
     case kTree:
     case kFlora:
     case kScroll:

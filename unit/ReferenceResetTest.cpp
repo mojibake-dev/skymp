@@ -471,3 +471,68 @@ TEST_CASE("The cell's host's Reset of a placed leveled helmet rolls it "
 
   Leave(p);
 }
+
+namespace {
+// Whiterun's crime faction CrimeFactionWhiterun 0x267ea, whose jail marker's
+// teleport lands in WhiterunDragonsreachBasement 0x4a376, and a cell door
+// there, 0xa7618 (DOOR WRJailDoor01, its own XLOC: level 50, key 0x5aec4)
+constexpr uint32_t kWhiterunCrime = 0x267ea;
+constexpr uint32_t kWhiterunJail = 0x4a376;
+constexpr uint32_t kCellDoor = 0xa7618;
+
+void Arrested(PartOne& p, Networking::UserId user, uint32_t faction)
+{
+  DoMessage(p, user,
+            nlohmann::json{ { "t", MsgType::Arrest },
+                            { "faction", faction },
+                            { "days", 1 } });
+}
+}
+
+TEST_CASE("An arrested player's game's reset of a door in its jail cell, "
+          "which nobody hosts, drops the door's lock record inside its "
+          "arrest's window; another player's report of it is refused",
+          "[ReferenceReset][Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  const NiPoint3 street{ 22000.f, -2000.f, -2400.f };
+  DoConnect(p, 0);
+  p.CreateActor(kHostActor, street, 0, kWhiterunCell);
+  p.SetUserActor(0, kHostActor);
+  DoConnect(p, 1);
+  p.CreateActor(kGuestActor, street, 0, kWhiterunCell);
+  p.SetUserActor(1, kGuestActor);
+  REQUIRE_FALSE(p.GetCellHost(kWhiterunJail).hosted);
+
+  // the door as an earlier prisoner's pick left it on the record
+  auto& door = p.worldState.GetFormAt<MpObjectReference>(kCellDoor);
+  MpChangeFormREFR::Lock picked;
+  picked.level = 50;
+  picked.key = 0x5aec4;
+  picked.locked = false;
+  picked.broken = 10;
+  door.SetLock(picked);
+  REQUIRE(door.LockRecorded());
+
+  // the arrest moves the host's player into the jail, and its engine's
+  // forced reset of the cell reports the door's reset before any grant of
+  // the cell (epoch 0: its game hosts no cell there)
+  Arrested(p, 0, kWhiterunCrime);
+  REQUIRE(p.worldState.GetFormAt<MpActor>(kHostActor).GetCrimeRecord().jail);
+
+  {
+    LogCapture log;
+    // the other player holds no arrest there: refused, the record stands
+    Reset(p, 1, 0, kCellDoor);
+    INFO(log.Text());
+    REQUIRE(door.LockRecorded());
+  }
+  {
+    LogCapture log;
+    Reset(p, 0, 0, kCellDoor);
+    INFO(log.Text());
+    REQUIRE_FALSE(door.LockRecorded());
+  }
+
+  Leave(p);
+}

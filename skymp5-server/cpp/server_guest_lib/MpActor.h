@@ -405,6 +405,9 @@ public:
     uint32_t evidenceChest = 0;   // the faction's stolen-goods chest (STOL)
     uint32_t belongingsChest = 0; // its prisoner-belongings chest (PLCN)
     std::vector<uint32_t> outfit; // the items of its jail outfit (JOUT)
+    // the interior cell its jail marker's teleport lands in, which the
+    // prisoner's engine resets at the arrest (0 for an exterior landing)
+    uint32_t jailCell = 0;
     std::chrono::steady_clock::time_point until{};
   };
   void OpenArrestWindow(ArrestWindow window);

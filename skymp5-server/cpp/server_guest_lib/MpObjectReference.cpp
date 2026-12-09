@@ -983,6 +983,24 @@ void MpObjectReference::SetLock(const MpChangeFormREFR::Lock& lock)
   }
 }
 
+void MpObjectReference::ForgetLock()
+{
+  EditChangeForm(
+    [](MpChangeFormREFR& changeForm) { changeForm.lock.reset(); });
+  const auto pair = LockPairId();
+  auto worldState = GetParent();
+  if (!pair || !worldState) {
+    return;
+  }
+  const auto& pairForm = worldState->LookupFormByIdNoLoad(*pair);
+  MpObjectReference* pairRef =
+    pairForm ? pairForm->AsObjectReference() : nullptr;
+  if (pairRef) {
+    pairRef->EditChangeForm(
+      [](MpChangeFormREFR& changeForm) { changeForm.lock.reset(); });
+  }
+}
+
 bool MpObjectReference::LockRecorded() const
 {
   if (ChangeForm().lock.has_value()) {

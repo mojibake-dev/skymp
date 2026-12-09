@@ -81,3 +81,16 @@ TEST_CASE("A reset tree or flora whose 3D stands has its harvested look put "
     REQUIRE_FALSE(ResetPass::ReappliesLook(kind, true));
   }
 }
+
+TEST_CASE("A reset door is queued as its owner's Reset: its lock and its open "
+          "state are records the server keeps",
+          "[ResetPass]")
+{
+  // FormType::Door (FormTypes.h:169)
+  constexpr std::uint8_t kDoorType = 0x1D;
+  REQUIRE(ResetPass::RecordedKind(kDoorType, false));
+  REQUIRE(ResetPass::Queues(Owned(kDoorType)));
+  auto notOwned = Owned(kDoorType);
+  notOwned.ownedForRecord = false;
+  REQUIRE_FALSE(ResetPass::Queues(notOwned));
+}

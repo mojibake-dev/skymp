@@ -6198,6 +6198,9 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
     }
   }
   held.harvested = subject->IsHarvested();
+  // a lock an owner's engine wrote (a door's pick, a key's use): the reset
+  // returns the game files' lock
+  held.locked = !actor && subject->LockRecorded();
   // ADR-049: a placed leveled item the server rolled is rolled again
   held.leveled_pick = !actor && subject->GetLeveledPick().has_value();
   held.scripted = subject->GetScriptState().has_value();
@@ -6276,6 +6279,11 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   if (judged.forget) {
     subject->SetScriptState(std::nullopt);
     done.push_back("its script record dropped");
+  }
+  if (judged.unlock) {
+    subject->ForgetLock();
+    done.push_back("its lock record dropped: the game files' lock stands "
+                   "until an owner's engine reports its own");
   }
   if (judged.grant_done && judged.contents != 3) {
     done.push_back("reset at this grant already; its record stands");
@@ -8482,6 +8490,17 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
       if (host.hosted) {
         facts.owner = host.player;
         facts.owner_epoch = host.epoch;
+      } else if (at.record == 9) {
+        // ADR-063: a jail cell nobody hosts is its prisoner's engine's to
+        // reset inside its arrest's window, at no epoch: GoToPrison (40655)
+        // marks the cell for a forced reset, which the queued move (40656)
+        // runs at once on the prisoner's game when the cell is loaded there,
+        // before any grant of it
+        const auto* window = reporter->GetArrestWindow();
+        if (window && window->jailCell != 0 && window->jailCell == *cell) {
+          facts.owner = reporter->GetFormId();
+          facts.owner_epoch = 0;
+        }
       }
     }
   }

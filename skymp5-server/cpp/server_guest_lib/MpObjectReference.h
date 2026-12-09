@@ -242,6 +242,11 @@ public:
   // report (its standing lock at bind, or a write) records one
   bool LockRecorded() const;
   void SetLock(const MpChangeFormREFR::Lock& lock);
+  // The record's lock dropped, this side's and its load door pair's (a cell's
+  // reset returns the game files' lock): GetLock reads the XLOC again, and no
+  // seat is sent it, each keeping its own engine's lock until an owner's
+  // report records one
+  void ForgetLock();
   void SendLockPrompt(MpActor& to);
   // whether `actorId` was prompted on this reference's lock
   // within `windowMs`, while no game had written the lock (the activation's

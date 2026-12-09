@@ -672,6 +672,8 @@ mod ffi {
         leveled_pick: bool,
         /// A script record.
         scripted: bool,
+        /// A lock an owner's engine wrote (MpObjectReference::LockRecorded).
+        locked: bool,
     }
 
     /// An owner's Reset as reported (wire-rules reset's `Report`).
@@ -705,6 +707,9 @@ mod ffi {
         reroll: bool,
         /// The script record dropped.
         forget: bool,
+        /// The lock record dropped: the game files' lock stands until an
+        /// owner's engine reports its own.
+        unlock: bool,
         /// Reset at this grant already: the record stands.
         grant_done: bool,
         /// The grant epoch is stamped as the reference's last reset.
@@ -5276,7 +5281,7 @@ fn reference_reset(held: &ResetHeld, report: &ResetReport) -> ResetVerdict {
         (true, true) => reset::Container::Merchant { restocked_on: held.restocked.then_some(held.restocked_on) },
     };
     let judged = reset::judge(
-        reset::Held { container, body, harvested: held.harvested, leveled_pick: held.leveled_pick, scripted: held.scripted },
+        reset::Held { container, body, harvested: held.harvested, leveled_pick: held.leveled_pick, scripted: held.scripted, locked: held.locked },
         reset::Report { landed: report.landed, reset_at: report.reset_at, epoch: report.epoch, days_passed: report.days_passed },
     );
     let contents = match judged.contents {
@@ -5292,6 +5297,7 @@ fn reference_reset(held: &ResetHeld, report: &ResetReport) -> ResetVerdict {
         regrow: judged.regrow,
         reroll: judged.reroll,
         forget: judged.forget,
+        unlock: judged.unlock,
         grant_done: judged.grant_done,
         stamp_epoch: judged.stamp_epoch,
         day: judged.day,
@@ -8749,7 +8755,7 @@ mod tests {
     fn the_bridge_judges_an_owners_reset_of_a_reference() {
         // grant 3, day 4 of the shared clock
         let report = |landed: bool, reset_at: u32| ResetReport { landed, reset_at, epoch: 3, days_passed: 4.5 };
-        let verdict = |contents: u8| ResetVerdict { contents, stand: false, regrow: false, reroll: false, forget: false, grant_done: false, stamp_epoch: false, day: 4, stamp_day: false };
+        let verdict = |contents: u8| ResetVerdict { contents, stand: false, regrow: false, reroll: false, forget: false, unlock: false, grant_done: false, stamp_epoch: false, day: 4, stamp_day: false };
         // an ordinary container (the bandit chest): never rolled, its
         // reported contents its record once per grant
         let chest = ResetHeld { container: true, ..ResetHeld::default() };
@@ -8772,6 +8778,12 @@ mod tests {
         let helmet = ResetHeld { leveled_pick: true, ..ResetHeld::default() };
         assert_eq!(reference_reset(&helmet, &report(false, 0)), ResetVerdict { reroll: true, stamp_epoch: true, ..verdict(0) });
         assert_eq!(reference_reset(&helmet, &report(false, 3)), ResetVerdict { grant_done: true, ..verdict(0) });
+        // a door's recorded lock: dropped once per grant, and at epoch 0 (a
+        // prisoner's game, which hosts no cell there) every time
+        let door = ResetHeld { locked: true, ..ResetHeld::default() };
+        assert_eq!(reference_reset(&door, &report(false, 0)), ResetVerdict { unlock: true, stamp_epoch: true, ..verdict(0) });
+        assert_eq!(reference_reset(&door, &report(false, 3)), ResetVerdict { grant_done: true, ..verdict(0) });
+        assert!(reference_reset(&door, &ResetReport { epoch: 0, ..report(false, 3) }).unlock);
     }
 
     #[test]

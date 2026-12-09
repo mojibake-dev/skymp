@@ -12,6 +12,7 @@
 #include "PropBodies.h"
 #include "Puppets.h"
 #include "QuestCause.h"
+#include "SayCut.h"
 #include "ScriptNatives.h"
 #include "ScriptShapes.h"
 #include "ScriptState.h"
@@ -3558,20 +3559,20 @@ Napi::Value PuppetApi::SayTopicInfo(const Napi::CallbackInfo& info)
         const bool repeat = topicInfo && highBefore &&
           highBefore->greetingPlayer && highBefore->greetTopic &&
           highBefore->greetTopic->info == topicInfo;
-        // Faendal and Alvor: a line asked
-        // while the last one still plays with no state byte (the sound
-        // descriptor path: timer running, state -1) takes that path too and
-        // plays with no lips (4540c, bccc6, 105384, each "played"); the host's
-        // own engine cuts a line for the next, so the one in flight is stopped
-        // and its item cleared here first, and this line starts through
-        // SpeakSoundFunction's lip branch.
-        // the rumor ca6da asked 1.7 s after the greeting
-        // 45447,
-        // a lip-path line still in flight (state 3), took the sound path too
-        // ("played", quiet 3D, no lips), since the pre-clear skipped state 3.
-        // The host's engine cuts any line for the next, so does this seat
+        // A line asked while another is in flight takes the sound descriptor
+        // path and plays in 3D with no lip sync. The host's engine cuts any
+        // line for the next, so this seat cuts the line in flight first
+        // (SayCut.h): one on the sound descriptor path (its voice timer
+        // running) or on SpeakSoundFunction's lip path (the state byte at
+        // 3, the timer not yet armed). It is stopped, its item cleared, and
+        // the voice state left as the engine's END leaves it: the done bits
+        // set and the state byte idle. This line then starts through
+        // SpeakSoundFunction's lip branch, and a say that starts nothing
+        // leaves no state 3 for the puppet's voice pair (PuppetHooks.cpp
+        // DriveVoice) to run on a cleared item
         bool precleared = false;
-        if (!repeat && highBefore && timerBefore > 0.f) {
+        if (SayCut::CutsLineInFlight(repeat, highBefore != nullptr,
+                                     timerBefore, stateBefore)) {
           // the line in flight ends here, not by the
           // engine's END, so the spoken-line read gets a CUT row for its
           // item (read before the stop and the clear)
@@ -3589,6 +3590,9 @@ Napi::Value PuppetApi::SayTopicInfo(const Napi::CallbackInfo& info)
           // inaudible branch below)
           runtime.boolBits.set(RE::Actor::BOOL_BITS::kSoundFileDone,
                                RE::Actor::BOOL_BITS::kVoiceFileDone);
+          // and its state byte idle, as the END's would be
+          runtime.soundCallBackSet =
+            static_cast<std::int8_t>(SayCut::kCallbackIdle);
           precleared = true;
         }
         // with no info resolved here the say carries the relayed topic

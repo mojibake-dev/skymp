@@ -522,6 +522,12 @@ inline REL::ID ApplyLoaded(35568);
 // the finish pass `(BGSSaveLoadGame*, uint8 fromFullLoad)`: InitLoadGame, the
 // flush of the queued sub-buffers, FinishLoadGame
 inline REL::ID FinishPass(35567);
+// the animation manager's flush `()`: dispatches the animation-set callbacks
+// AnimationFileManagerSingleton holds queued (63997), as the far move 40438
+// runs it at its end; Actor::LoadGame and FinishLoadGame queue an actor's
+// (callback 40071 through 39430 and 39432, with its AIProcess and that
+// process's lock)
+inline REL::ID AnimationFlush(63974);
 // BGSNumericIDIndex::SetNumericID `(BGSNumericIDIndex*, FormID)`: the id
 // census's replacement site (CommonLibSSE-NG's own id)
 inline REL::ID SetNumericID(35928);

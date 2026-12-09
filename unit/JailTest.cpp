@@ -1023,6 +1023,96 @@ TEST_CASE(
   Leave(p);
 }
 
+namespace {
+// the Lockpick, Skyrim.esm MISC 0xa: the one the arrest's strip (40746) adds
+// to the prisoner after its move into the belongings chest
+constexpr uint32_t kLockpick = 0xa;
+
+// a fresh actor's starting kit holds lockpicks: taken off, so the case's
+// own are all the prisoner carries
+void EmptyLockpicks(MpActor& actor)
+{
+  actor.RemoveItem(kLockpick, actor.GetInventory().GetItemCount(kLockpick),
+                   nullptr);
+  REQUIRE(actor.GetInventory().GetItemCount(kLockpick) == 0);
+}
+}
+
+TEST_CASE(
+  "A prisoner whose strip puts its lockpicks into the belongings chest keeps "
+  "on the record the one lockpick the strip gives it after that move",
+  "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 40.f);
+  auto& prisoner = Arrive(p);
+  prisoner.AddItem(kLockpick, 10);
+  const uint32_t carried = prisoner.GetInventory().GetItemCount(kLockpick);
+  auto& belongings = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  const uint32_t inBelongings =
+    belongings.GetInventory().GetItemCount(kLockpick);
+
+  // the game's report counts no lockpick: the strip moved the ten and the
+  // engine added one of the same base, so its gains net to a loss
+  Arrest(p, kFalkreath, 1);
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+  Put(p, kLockpick, carried, kBelongings);
+  REQUIRE(belongings.GetInventory().GetItemCount(kLockpick) ==
+          inBelongings + carried);
+  REQUIRE(prisoner.GetCrimeRecord().jail->belongings.GetItemCount(kLockpick) ==
+          carried);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kLockpick) == 1);
+  Leave(p);
+}
+
+TEST_CASE(
+  "A prisoner whose stolen lockpicks the strip puts into the stolen goods "
+  "chest keeps on the record the one lockpick the strip gives it",
+  "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 40.f);
+  auto& prisoner = Arrive(p);
+  EmptyLockpicks(prisoner);
+  Inventory::Entry stolen(kLockpick, 3);
+  stolen.ownerId = kFalkreath;
+  prisoner.AddItems({ stolen });
+  auto& evidence = p.worldState.GetFormAt<MpObjectReference>(kStolenGoods);
+  const uint32_t inEvidence = evidence.GetInventory().GetItemCount(kLockpick);
+
+  Arrest(p, kFalkreath, 1);
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+  Put(p, kLockpick, 3, kStolenGoods, std::nullopt, kFalkreath);
+  REQUIRE(evidence.GetInventory().GetItemCount(kLockpick) == inEvidence + 3);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kLockpick) == 1);
+  Leave(p);
+}
+
+TEST_CASE(
+  "An arrest's report of the one lockpick the strip gives a prisoner who "
+  "carried none adds it to the record, and refuses a count past one",
+  "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 40.f);
+  auto& prisoner = Arrive(p);
+  EmptyLockpicks(prisoner);
+
+  // the strip's one lockpick is a gain the report counts, beside the outfit
+  Arrest(p, kFalkreath, 1, { { kRobes, 1 }, { kBoots, 1 }, { kLockpick, 1 } });
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kLockpick) == 1);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kRobes) == 1);
+  Leave(p);
+
+  auto& again = Arrive(p);
+  EmptyLockpicks(again);
+  Arrest(p, kFalkreath, 1, { { kLockpick, 2 } });
+  REQUIRE(again.GetCrimeRecord().jail);
+  REQUIRE(again.GetInventory().GetItemCount(kLockpick) == 0);
+  Leave(p);
+}
+
 TEST_CASE("A fine's confiscation: an owned stack's put into a hold's evidence "
           "chest is taken from the street, marked on the record or not, and "
           "an unowned one is any put",

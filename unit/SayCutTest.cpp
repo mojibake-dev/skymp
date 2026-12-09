@@ -42,3 +42,23 @@ TEST_CASE("A say with no line in flight cuts nothing", "[SayCut]")
   REQUIRE_FALSE(CutsLineInFlight(false, true, -1.f, -1));
   REQUIRE_FALSE(CutsLineInFlight(false, true, 0.f, -1));
 }
+
+TEST_CASE("A cut line leaves its speaker free for the next say, however "
+          "long its voice timer had left",
+          "[SayCut]")
+{
+  using SayCut::Busy;
+  using SayCut::Cut;
+  using SayCut::Voice;
+  // a line on its voice timer with 0.06 s left, the done bits clear
+  Voice timed{ false, -1, 0.06f };
+  Cut(timed);
+  REQUIRE_FALSE(Busy(timed));
+  REQUIRE(timed.state == SayCut::kCallbackIdle);
+  REQUIRE(timed.timer == SayCut::kTimerStopped);
+  // a lip-path line just started: the state byte at 3, the timer at -1
+  Voice lip{ false, SayCut::kLipLineStarted, -1.f };
+  Cut(lip);
+  REQUIRE_FALSE(Busy(lip));
+  REQUIRE(lip.state == SayCut::kCallbackIdle);
+}

@@ -78,7 +78,7 @@ const char* kShapes = R"([
    "states": ["done"],
    "putBack": {"from": "done", "to": "",
                "vars": [{"name": "::wordLearned_var", "bool": false},
-                        {"name": "iInTrigger", "int": 0}]}},
+                        {"name": "iInTrigger", "int": 1}]}},
   {"shape": "wordwall-listener", "properties": [],
    "states": ["listening", "done"],
    "putBack": {"from": "done", "to": "listening", "vars": []}}
@@ -240,8 +240,9 @@ void Knows(PartOne& p, uint32_t actor, uint32_t word)
     FormDesc::FromFormId(word, p.worldState.espmFiles)));
 }
 
-// the overrides of the trigger and the relayed entries into it sent to
-// `user`, in order: "override" or "enter <caster>"
+// the overrides of the trigger and the relayed entries into it and leaves
+// of it sent to `user`, in order: "override", "enter <caster>" or
+// "leave <caster>"
 std::vector<std::string> SentAboutTheWall(PartOne& p, Networking::UserId user,
                                           const Wall& wall)
 {
@@ -254,8 +255,11 @@ std::vector<std::string> SentAboutTheWall(PartOne& p, Networking::UserId user,
     if (m.j["t"] == kScriptStateOverride && m.j["refrId"] == wall.trigger) {
       out.push_back("override");
     } else if (m.j["t"] == static_cast<int>(MsgType::RelayedActivation) &&
-               m.j["target"] == wall.trigger && m.j["entry"] == 1) {
-      out.push_back(fmt::format("enter {:x}", m.j["caster"].get<uint32_t>()));
+               m.j["target"] == wall.trigger &&
+               (m.j["entry"] == 1 || m.j["entry"] == 2)) {
+      out.push_back(fmt::format("{} {:x}",
+                                m.j["entry"] == 1 ? "enter" : "leave",
+                                m.j["caster"].get<uint32_t>()));
     }
   }
   return out;
@@ -282,7 +286,7 @@ void RequireWordScriptPutBack(const nlohmann::json& script, const Wall& wall)
   REQUIRE(script["vars"][0]["b"] == false);
   REQUIRE(script["vars"][1]["name"] == "iInTrigger");
   REQUIRE(script["vars"][1]["k"] == 3);
-  REQUIRE(script["vars"][1]["i"] == 0);
+  REQUIRE(script["vars"][1]["i"] == 1);
 }
 }
 
@@ -342,7 +346,8 @@ TEST_CASE("A guest's entry into Dimhollow Crypt's fired wall, a word of it "
   Fired(p, kDimhollowCrypt);
   GuestEnters(p, kDimhollowCrypt);
   REQUIRE(SentAboutTheWall(p, 0, kDimhollowCrypt) ==
-          std::vector<std::string>{ "override", "enter ff000f92" });
+          std::vector<std::string>{ "override", "leave ff000f92",
+                                    "enter ff000f92" });
   const auto override = OverrideTo(p, 0);
   REQUIRE(override["scripts"].size() == 1);
   RequireWordScriptPutBack(override["scripts"][0], kDimhollowCrypt);
@@ -369,7 +374,8 @@ TEST_CASE("A guest's entry into the Sanctuary's fired wall puts back its "
   Fired(p, kSanctuary);
   GuestEnters(p, kSanctuary);
   REQUIRE(SentAboutTheWall(p, 0, kSanctuary) ==
-          std::vector<std::string>{ "override", "enter ff000f92" });
+          std::vector<std::string>{ "override", "leave ff000f92",
+                                    "enter ff000f92" });
   const auto override = OverrideTo(p, 0);
   REQUIRE(override["scripts"].size() == 2);
   RequireWordScriptPutBack(override["scripts"][0], kSanctuary);
@@ -392,7 +398,8 @@ TEST_CASE("The wall's own Disable puts the owner's copy back when the owner's "
   REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow).empty());
   OwnerRecords(p, kBloodskalBarrow, "done", "done", 1);
   REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow) ==
-          std::vector<std::string>{ "override", "enter ff000f91" });
+          std::vector<std::string>{ "override", "leave ff000f91",
+                                    "enter ff000f91" });
   RequireWordScriptPutBack(OverrideTo(p, 0)["scripts"][0], kBloodskalBarrow);
   // the DLC listener's leave went to "done": back to listening
   REQUIRE(OverrideTo(p, 0)["scripts"].size() == 2);
@@ -406,8 +413,9 @@ TEST_CASE("The wall's own Disable puts the owner's copy back when the owner's "
   OwnerDisables(p, kBloodskalBarrow);
   OwnerRecords(p, kBloodskalBarrow, "done", "done", 2);
   REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow) ==
-          std::vector<std::string>{ "override" });
-  // the owner's player knows every word: nothing put back
+          std::vector<std::string>{ "override", "leave ff000f91" });
+  // the owner's player knows every word: nothing put back for it; the guest
+  // inside the trigger, who lacks them, has the wall put back in its place
   trigger.SetRefState(false, false, trigger.GetRefStateSeq().value_or(0));
   for (uint32_t word : kBloodskalBarrow.words) {
     Knows(p, kHostActor, word);
@@ -415,6 +423,51 @@ TEST_CASE("The wall's own Disable puts the owner's copy back when the owner's "
   p.Messages().clear();
   OwnerDisables(p, kBloodskalBarrow);
   OwnerRecords(p, kBloodskalBarrow, "done", "done", 3);
+  REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow) ==
+          std::vector<std::string>{ "override", "leave ff000f92",
+                                    "enter ff000f92" });
+  // no player inside who lacks a word: nothing put back for anyone
+  trigger.SetRefState(false, false, trigger.GetRefStateSeq().value_or(0));
+  for (uint32_t word : kBloodskalBarrow.words) {
+    Knows(p, kGuestActor, word);
+  }
+  p.Messages().clear();
+  OwnerDisables(p, kBloodskalBarrow);
+  OwnerRecords(p, kBloodskalBarrow, "done", "done", 4);
   REQUIRE(SentAboutTheWall(p, 0, kBloodskalBarrow).empty());
   Leave(p, kBloodskalBarrow);
+}
+
+TEST_CASE(
+  "A later learner at a wall an earlier learner fired has its walk-out "
+  "raised on the owner's copy after the put-back and ahead of its "
+  "walk-up, so the scripts' own leave turns back on what the earlier "
+  "walk-up turned off, at the wall of every family, a guest's walk-up "
+  "and the owner's own player's",
+  "[WallShape][espm]")
+{
+  PartOne& p = GetPartOne();
+  for (const Wall* wall : { &kBleakFalls, &kDustmansCairn, &kDimhollowCrypt,
+                            &kBloodskalBarrow, &kSanctuary }) {
+    INFO(fmt::format("wall {:x}", wall->trigger));
+    // the host learned first and the wall fired: the guest walks up
+    Enter(p, *wall);
+    Record(p, *wall, "done", "done");
+    Fired(p, *wall);
+    GuestEnters(p, *wall);
+    REQUIRE(SentAboutTheWall(p, 0, *wall) ==
+            std::vector<std::string>{ "override", "leave ff000f92",
+                                      "enter ff000f92" });
+    REQUIRE(SentAboutTheWall(p, 1, *wall).empty());
+    Leave(p, *wall);
+    // the guest learned first on the host's copy: the wall's own Disable and
+    // the record after it, and the host's own player inside lacks a word
+    Enter(p, *wall);
+    OwnerDisables(p, *wall);
+    OwnerRecords(p, *wall, "done", "done", 1);
+    REQUIRE(SentAboutTheWall(p, 0, *wall) ==
+            std::vector<std::string>{ "override", "leave ff000f91",
+                                      "enter ff000f91" });
+    Leave(p, *wall);
+  }
 }

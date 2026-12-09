@@ -5660,26 +5660,26 @@ bool InWallChamber(const MpActor& actor, const MpObjectReference& trigger)
 }
 }
 
-void ActionListener::OverrideFiredWall(MpActor& player,
+bool ActionListener::OverrideFiredWall(MpActor& player,
                                        MpObjectReference& trigger, bool once,
                                        bool raise, const char* why)
 {
   const auto key = std::make_pair(player.GetFormId(), trigger.GetFormId());
   if (once && wallOverridesSent.count(key)) {
-    return;
+    return false;
   }
   // the wall has fired for someone: its trigger's own switch-off is in the
   // record; a wall still on plays itself
   const auto& record = trigger.GetScriptState();
   if (!trigger.IsDisabled() || !record) {
-    return;
+    return false;
   }
   // the owner: the host of the trigger's cell, whose engine runs its scripts
   const auto cell = partOne.worldState.CellOf(
     trigger.GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
     trigger.GetPos());
   if (!cell) {
-    return;
+    return false;
   }
   const auto host = partOne.GetCellHost(*cell);
   const auto& hostForm =
@@ -5687,7 +5687,7 @@ void ActionListener::OverrideFiredWall(MpActor& player,
   MpActor* owner = hostForm ? hostForm->AsActor() : nullptr;
   if (!owner ||
       partOne.serverState.UserByActor(owner) == Networking::InvalidUserId) {
-    return;
+    return false;
   }
   // each script of the wall's record by its row of the shapes table: one
   // standing where its row's put-back leaves goes back to the state the row
@@ -5726,12 +5726,24 @@ void ActionListener::OverrideFiredWall(MpActor& player,
   // nothing stands where a put-back leaves: the owner's copy plays the wall
   // as it is
   if (override.scripts.empty()) {
-    return;
+    return false;
   }
   owner->SendToUser(override, true);
+  // the player's walk-out raised on the owner's copy ahead of any walk-up,
+  // the relay of a trigger leave (its own actor to the owner itself, which
+  // its client maps to 0x14): the scripts, put back to listening with the
+  // word unlearned, run their own leave, which in the game is a walk-out
+  // without a learn and turns back on what an earlier learner's walk-up
+  // turned off (a wall of three words switches the two words it did not
+  // pick off at the enter and on again only at such a leave), and counts
+  // the player out (the put-back's count stands at one for it)
+  RelayedActivationMessage out;
+  out.target = trigger.GetFormId();
+  out.caster = player.GetFormId();
+  out.entry = 2;
+  owner->SendToUser(out, true);
   // the player's walk-up raised on the owner's copy, the relay of a trigger
-  // entry (its own actor to the owner itself, which its client maps to 0x14),
-  // for a player inside the trigger
+  // entry, for a player inside the trigger
   const bool inside = InWallChamber(player, trigger);
   if (raise && inside) {
     RelayedActivationMessage relay;
@@ -5743,10 +5755,11 @@ void ActionListener::OverrideFiredWall(MpActor& player,
   wallOverridesSent.insert(key);
   spdlog::info("[verb:word-wall] {:x} lacks a word of wall {:x}, which "
                "taught already: its {} script(s) put back on its owner {:x}'s "
-               "copy{} ({})",
+               "copy and its walk-out raised{} ({})",
                player.GetFormId(), trigger.GetFormId(),
                override.scripts.size(), owner->GetFormId(),
                raise && inside ? " and its walk-up raised there" : "", why);
+  return true;
 }
 
 void ActionListener::CheckWallOverrides(MpActor& actor)
@@ -9306,11 +9319,37 @@ void ActionListener::OnScriptState(const RawMessageData& rawMsgData,
 
   // a word wall's record after its own switch-off (the Disable makes the
   // trigger due for a read, so this record shows the scripts as the learn
-  // left them): the owner's own player who lacks a word of it has the wall
-  // put back on its copy, its walk-up raised from inside
-  if (refr->IsDisabled() && !partOne.DisabledFor(*refr, *sender)) {
-    OverrideFiredWall(*sender, *refr, false, true,
-                      "its own record after the wall's switch-off");
+  // left them): one player who lacks a word of it has the wall put back on
+  // the owner's copy, its walk-up raised from inside. The owner's own player
+  // first; when it knows them all, the first guest inside the trigger who
+  // lacks one, whose walk-up the wall's own run spent going to done after
+  // another player's learn (the switch-off comes at the listener's next
+  // enter or leave, so that walk-up met a wall still on and was relayed as
+  // it was), a guest once a walk-in. One copy of the wall teaches one
+  // learner at a time: the next switch-off, after that learn, serves the
+  // next player
+  if (refr->IsDisabled()) {
+    if (!partOne.DisabledFor(*refr, *sender)) {
+      OverrideFiredWall(*sender, *refr, false, true,
+                        "its own record after the wall's switch-off");
+    } else {
+      const std::vector<MpActor*> listeners(refr->GetActorListeners().begin(),
+                                            refr->GetActorListeners().end());
+      for (MpActor* guest : listeners) {
+        if (!guest || guest == sender ||
+            partOne.serverState.UserByActor(guest) ==
+              Networking::InvalidUserId ||
+            partOne.DisabledFor(*refr, *guest) ||
+            !InWallChamber(*guest, *refr)) {
+          continue;
+        }
+        if (OverrideFiredWall(*guest, *refr, true, true,
+                              "the owner's record after the wall's "
+                              "switch-off")) {
+          break;
+        }
+      }
+    }
   }
 
   // a graph state that moved goes at once to the reference's other

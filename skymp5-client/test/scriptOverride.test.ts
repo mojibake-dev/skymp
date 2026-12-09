@@ -47,6 +47,18 @@ test("a script the copy does not carry, or a variable its chain does not declare
     assert.deepEqual(out.left, ["WordWallTriggerScript's ::noSuch_var (not declared)", "NoSuchScript (not attached)"]);
 });
 
+test("a variable two classes of the chain declare is the most derived class's, as the VM finds it: the read's names come parent first", () => {
+    // DBSanctuaryWordWallTriggerScript extends WordWallTriggerScript and declares its own iInTrigger beside its
+    // parent's; its StartWordWall, StopWordWall and update loop read its own
+    const out = overrideByName(
+        [{ type: "DBSanctuaryWordWallTriggerScript", state: "done", flags: 11, vars: [{ k: 3, i: 5 }, { k: 5, b: true }, { k: 3, i: 2 }] }],
+        [["iInTrigger", "::wordLearned_var", "iInTrigger"]],
+        [{ type: "DBSanctuaryWordWallTriggerScript", state: "", vars: [{ name: "iInTrigger", k: 3, i: 1 }] }],
+    );
+    assert.deepEqual(out.scripts[0].vars, [{ k: 3, i: 5 }, { k: 5, b: true }, { k: 3, i: 1 }]);
+    assert.deepEqual(out.left, []);
+});
+
 test("an int and a float take their own kind's field alone", () => {
     const r = read();
     const out = overrideByName(r.scripts, r.names, [

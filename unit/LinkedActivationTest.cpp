@@ -665,3 +665,91 @@ TEST_CASE("A host's report of its script's Activate of a linked furniture "
   REQUIRE(RelayedTo(p, 0).empty());
   Leave(p);
 }
+
+// Geirmund's Hall 0xa5a71 (Skyrim.esm): the lever 0xa5df2 (NorLever01SCRIPT)
+// is the one activation parent its secret wall 0xa5ada's XAPR names, with no
+// delay and no parent-only flag; (-1480, 1340, -28) stands by the lever. A
+// door that leads nowhere toggles its isOpen at each activation
+// (MpObjectReference::ProcessActivateNormal). The cell's host's engine runs a
+// press it hosts or is relayed (RelayActivationToHost) and activates the
+// lever's linked references itself, reporting each (OnLinkedActivation)
+namespace {
+constexpr uint32_t kHall = 0xa5a71;
+constexpr uint32_t kHallLever = 0xa5df2;
+constexpr uint32_t kHallWall = 0xa5ada;
+const NiPoint3 kByTheHallLever{ -1480.f, 1340.f, -28.f };
+
+// both players by the lever and the wall shut, the host's game hosting the
+// hall, or no game when `hosted` is false
+MpObjectReference& EnterHall(PartOne& p, bool hosted = true)
+{
+  DoConnect(p, 0);
+  p.CreateActor(kHostActor, kByTheHallLever, 0, kHall);
+  p.SetUserActor(0, kHostActor);
+  DoConnect(p, 1);
+  p.CreateActor(kGuestActor, kByTheHallLever, 0, kHall);
+  p.SetUserActor(1, kGuestActor);
+  p.worldState.GetFormAt<MpObjectReference>(kHallLever);
+  auto& wall = p.worldState.GetFormAt<MpObjectReference>(kHallWall);
+  wall.SetOpen(false);
+  Place(p, kHostActor, kByTheHallLever);
+  Place(p, kGuestActor, kByTheHallLever);
+  if (hosted) {
+    Host(p, 0, kHall);
+  } else {
+    p.TickCellHosts(NowMs() + skymp::rules::host_grace_ms() + 2'000);
+  }
+  p.Messages().clear();
+  return wall;
+}
+}
+
+TEST_CASE("A guest's pull of a lever moves the door its activation parents "
+          "name once: the host's report of its engine's activation of the "
+          "door is the record",
+          "[Traps][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& wall = EnterHall(p);
+  REQUIRE_NOTHROW(Activation(p, 1, 0x14, kHallLever));
+  p.worldState.Tick();
+  REQUIRE(RelayedTo(p, 0).size() == 1);
+  REQUIRE(RelayedTo(p, 0)[0].target == kHallLever);
+  // the press alone leaves the wall to the host's engine
+  REQUIRE_FALSE(wall.IsOpen());
+  REQUIRE_NOTHROW(Activation(p, 0, kHallLever, kHallWall));
+  p.worldState.Tick();
+  REQUIRE(wall.IsOpen());
+  Leave(p);
+}
+
+TEST_CASE("The host's own pull of a lever moves the door its activation "
+          "parents name once: its report of its engine's activation of the "
+          "door is the record",
+          "[Traps][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& wall = EnterHall(p);
+  REQUIRE_NOTHROW(Activation(p, 0, 0x14, kHallLever));
+  p.worldState.Tick();
+  REQUIRE_FALSE(wall.IsOpen());
+  REQUIRE_NOTHROW(Activation(p, 0, kHallLever, kHallWall));
+  p.worldState.Tick();
+  REQUIRE(wall.IsOpen());
+  Leave(p);
+}
+
+TEST_CASE("With no game hosting the hall, a player's pull of a lever moves "
+          "the door its activation parents name through the server's own "
+          "activation of the lever's linked references",
+          "[Traps][espm]")
+{
+  PartOne& p = GetPartOne();
+  constexpr bool kHosted = false;
+  auto& wall = EnterHall(p, kHosted);
+  REQUIRE_FALSE(p.GetCellHost(kHall).hosted);
+  REQUIRE_NOTHROW(Activation(p, 1, 0x14, kHallLever));
+  p.worldState.Tick();
+  REQUIRE(wall.IsOpen());
+  Leave(p);
+}

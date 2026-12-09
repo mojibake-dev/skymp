@@ -562,7 +562,8 @@ void MpObjectReference::VisitProperties(CreateActorMessage& message,
 void MpObjectReference::Activate(MpObjectReference& activationSource,
                                  bool defaultProcessingOnly,
                                  bool isSecondActivation, bool reportedByHost,
-                                 const Inventory* openerContents)
+                                 const Inventory* openerContents,
+                                 bool childrenReported)
 {
   if (spdlog::should_log(spdlog::level::trace)) {
     for (auto& script : ListActivePexInstances()) {
@@ -628,7 +629,9 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
     if (!activationBlockedByMpApi &&
         (!activationBlocked || defaultProcessingOnly)) {
       ProcessActivateNormal(activationSource, reportedByHost, openerContents);
-      ActivateChilds();
+      if (!childrenReported) {
+        ActivateChilds();
+      }
     } else {
       spdlog::trace(
         "Activation of form {:#x} has been blocked. Reasons: "

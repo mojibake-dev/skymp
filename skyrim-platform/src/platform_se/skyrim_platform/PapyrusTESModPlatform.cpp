@@ -979,23 +979,18 @@ void TESModPlatform::AddItemEx(
     auto s = RE::ActorEquipManager::GetSingleton();
     if (containerRefr->formType == RE::FormType::ActorCharacter) {
 
-      enum EquipSlot
-      {
-        BothHands = 0x13f45,
-        LeftHand = 0x13f43,
-        RightHand = 0x13f42
-      };
-      static const auto g_bothHandsSlot = RE::TESForm::LookupByID(BothHands);
-
       auto actor = reinterpret_cast<RE::Actor*>(containerRefr);
-      if (s) {
-        auto om = RE::BGSDefaultObjectManager::GetSingleton();
-        auto slot = reinterpret_cast<RE::BGSEquipSlot*>(
-          RE::TESForm::LookupByID(RightHand));
+      auto om = RE::BGSDefaultObjectManager::GetSingleton();
+      if (s && om) {
+        // the engine's own hand slots, its default objects (DEFAULT_OBJECT
+        // overload: the DefaultObjectID one indexes the array wrongly,
+        // src/RE/B/BGSDefaultObjectManager.cpp:34)
+        auto slot = om->GetObject<RE::BGSEquipSlot>(
+          RE::DEFAULT_OBJECTS::kRightHandEquip);
 
         if (g_wornLeft && !needEquipShieldLike) // wornLeft + shield = deadlock
-          slot = reinterpret_cast<RE::BGSEquipSlot*>(
-            RE::TESForm::LookupByID(LeftHand));
+          slot = om->GetObject<RE::BGSEquipSlot>(
+            RE::DEFAULT_OBJECTS::kLeftHandEquip);
 
         if (item->formType == RE::FormType::Ammo) {
           extraList = nullptr;

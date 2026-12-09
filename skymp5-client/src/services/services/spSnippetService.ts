@@ -587,24 +587,19 @@ export class SpSnippetService extends ClientListener {
           return;
         }
 
-        const sign = snippet.function === "AddItem" ? "+" : "-";
+        const added = functionLowerCase === "additem";
+        const sign = added ? "+" : "-";
         const count = snippet.arguments[1];
 
-        let soundId = 0x334ab;
-        if (form.getFormID() !== 0xf) {
-          soundId = 0x14115;
-        }
-
-        const sound = this.sp.Sound.from(this.sp.Game.getFormEx(soundId));
-        if (sound !== null) {
-          const name = form.getName();
-          if (name.trim() === "") {
-            logTrace(this, "Sound will not be played because item has no name")
-          } else {
-            sound.play(this.sp.Game.getPlayer());
-          }
-        } else {
-          logError(this, "Unable to find sound with id " + soundId.toString(16));
+        // the engine's own sound for the item: its pickup sound for an add,
+        // its putdown sound for a removal, the item's own or its kind's
+        // default object (Actor::PlayPickUpSound, CommonLibSSE-NG
+        // include/RE/A/Actor.h:361, through TESModPlatform.PlayPickUpSound)
+        const player = this.sp.Game.getPlayer();
+        if (form.getName().trim() === "") {
+          logTrace(this, "Sound will not be played because item has no name")
+        } else if (!player || this.sp.callNative("TESModPlatform", "PlayPickUpSound", undefined, player, form, added) !== true) {
+          logError(this, "TESModPlatform.PlayPickUpSound played no sound for " + form.getFormID().toString(16));
         }
 
         if (count <= 0) {

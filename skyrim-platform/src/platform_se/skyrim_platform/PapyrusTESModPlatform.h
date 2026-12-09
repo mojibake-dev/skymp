@@ -171,6 +171,12 @@ bool ApplyArtObject(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
                     float duration);
 bool StopArtObject(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
                    RE::TESObjectREFR* refr, RE::BGSArtObject* art);
+// The engine's own sound for an item that came to actor or left it
+// (Actor::PlayPickUpSound): its pickup sound when pickup is true, its putdown
+// sound otherwise, never its use sound; false for no actor or an item that is
+// no bound object
+bool PlayPickUpSound(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
+                     RE::Actor* actor, RE::TESForm* item, bool pickup);
 
 // The server's stagger in this game: the
 // engine's own start of a stagger on `target` at `magnitude` from `source`,

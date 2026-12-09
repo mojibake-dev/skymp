@@ -3,7 +3,7 @@ import { setDefaultAnimsDisabled, applyAnimation, allowAnimationOnce } from "../
 import { isHandCastEvent } from "../services/services/actionSyncService";
 // @ts-expect-error (TODO: Remove in 2.10.0)
 import { applyAnimationVariablesToActor, armActorFate, castReady, performAction, performActionResult, setActivateTextHidden, setActorAimHeading, setActorAimPitch } from "skyrimPlatform";
-import { figureAimOffset } from "../sync/figureAim";
+import { figureAimOffset, figureAimReassertMs } from "../sync/figureAim";
 import { serverRefChanges } from "../sync/serverRefs";
 import { Appearance, applyAppearance } from "../sync/appearance";
 import { applyRaceOverlay, parseRaceOverlay } from "../sync/raceOverlay";
@@ -1515,8 +1515,12 @@ export class FormView {
       // another client hosts; the movement applies under the same test above)
       // takes its pitch from the movement (angle X, degrees, down positive)
       if (model.movement && !model.isMyClone && model.isHostedByOther) {
+        // every update while one of its hands' casts runs, a steady aim too
+        // (the figure's own aim goes back to level between writes; sync/
+        // figureAim.ts figureAimReassertMs), else at a change or the reassert
+        const aimReassertMs = figureAimReassertMs(this.refrId, FormView.reassertMs);
         const pitchDegrees = model.movement.rot[0];
-        if (Number.isFinite(pitchDegrees) && refrActor && this.aimPitchWrite.due(pitchDegrees, now, FormView.reassertMs, FormView.sameAngle)) {
+        if (Number.isFinite(pitchDegrees) && refrActor && this.aimPitchWrite.due(pitchDegrees, now, aimReassertMs, FormView.sameAngle)) {
           setActorAimPitch(this.refrId, pitchDegrees * Math.PI / 180);
         }
         // and its heading while one of its hands' casts runs, from the same
@@ -1527,7 +1531,7 @@ export class FormView {
         // whole, left a turning figure's Flames facing the way it began)
         const aimOffset = figureAimOffset(this.refrId);
         const headingDegrees = model.movement.rot[2];
-        if (aimOffset !== undefined && Number.isFinite(headingDegrees) && refrActor && this.aimHeadingWrite.due(headingDegrees * Math.PI / 180 + aimOffset, now, FormView.reassertMs, FormView.sameAngle)) {
+        if (aimOffset !== undefined && Number.isFinite(headingDegrees) && refrActor && this.aimHeadingWrite.due(headingDegrees * Math.PI / 180 + aimOffset, now, aimReassertMs, FormView.sameAngle)) {
           setActorAimHeading(this.refrId, headingDegrees * Math.PI / 180 + aimOffset);
         }
       }

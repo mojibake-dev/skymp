@@ -61,3 +61,15 @@ export const figureAimOffset = (figure: number): number | undefined => {
   });
   return newest;
 };
+
+// The reassert the view's aim writes of a figure take (formView.ts): the
+// engine aims a held stream every frame from the figure's aim (Actor::
+// GetAimAngle 37930; CommonLibSSE-NG src/RE/A/Actor.cpp:275-296), and the
+// figure's AimPitchCurrent goes back to level between two writes (assumed:
+// its own graph or AI update; not read), so a write made only at a change
+// or at the reassert left a steady upward aim level, flicking up once per
+// reassert. While one of its hands' casts runs, 0: written at every update,
+// a steady aim too. Otherwise the view's own reassert.
+export const figureAimReassertMs = (figure: number, idleReassertMs: number): number => {
+  return figureAimOffset(figure) !== undefined ? 0 : idleReassertMs;
+};

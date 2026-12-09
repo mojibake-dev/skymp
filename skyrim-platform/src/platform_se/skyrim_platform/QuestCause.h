@@ -112,8 +112,9 @@ constexpr size_t kMaxRootBytes = 257;
 
 // a call's verdict: a world cause or the seat's own, the root frame of the
 // stack that made it, "<Script>.<Function>" (empty for no script frame), and
-// that frame's self's form id (ScriptNatives.cpp SubjectOfFrame: a scene
-// fragment's scene, a quest fragment's quest), 0 for none or a JS mark;
+// that frame's self's form id (ScriptNatives.cpp CauseSelfOf: a scene
+// fragment's scene, a quest fragment's quest, a quest alias's script the
+// reference that fills the alias), 0 for none or a JS mark;
 // The client asks the self, not
 // the script's name, which scene a stage's fragment ran in
 struct Verdict

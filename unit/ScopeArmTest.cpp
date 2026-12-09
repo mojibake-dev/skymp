@@ -78,3 +78,23 @@ TEST_CASE("An activation's acting scope admits the scripts of the quest "
   REQUIRE(ScopeArm::JoinCap(2, 1) == 3);
   REQUIRE(ScopeArm::JoinCap(2, 0) == 2);
 }
+
+TEST_CASE("A stage an event on a quest alias sets names the reference that "
+          "fills the alias as its cause's root, so its report names that "
+          "reference's cell; an empty alias or the player's own names its "
+          "quest",
+          "[ScopeArm]")
+{
+  const std::uint32_t player = 0x14;
+  const std::uint32_t trigger = 0xb7aa8;
+  const std::uint32_t quest = 0x4e4e1;
+  // an alias's OnTriggerEnter on the trigger it holds: the trigger, whose
+  // cell is the report's place
+  REQUIRE(ScopeArm::CauseSelf(true, trigger, quest, player) == trigger);
+  // an empty alias names no reference: its quest, which names no place
+  REQUIRE(ScopeArm::CauseSelf(true, 0, quest, player) == quest);
+  // an alias the player fills: its event is the player's own, its quest
+  REQUIRE(ScopeArm::CauseSelf(true, player, quest, player) == quest);
+  // a stack rooted at the reference itself names its own form
+  REQUIRE(ScopeArm::CauseSelf(false, 0, trigger, player) == trigger);
+}

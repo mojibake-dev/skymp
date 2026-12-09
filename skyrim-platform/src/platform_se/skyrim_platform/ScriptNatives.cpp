@@ -2548,6 +2548,23 @@ ScopeArm::Subjects JoinSubjectsOf(const RE::BSScript::Stack* stack)
                                 alias ? FilledRefOf(form, *alias) : 0, form);
 }
 
+// the form a quest stage's cause names as its root's self
+// (ScopeArm::CauseSelf): for a stack rooted at a quest alias, the reference
+// that fills the alias (FilledRefOf), where the event that ran its script was
+// sent, unless the alias is empty or the player fills it; else the root's
+// own form (`subject`, SubjectOfFrame's: an alias's quest, a fragment's
+// quest, scene, package or info, a reference's own)
+std::uint32_t CauseSelfOf(const RE::BSScript::StackFrame* root,
+                          std::uint32_t subject)
+{
+  const RE::BSScript::Object* object = root ? ObjectOf(root->self) : nullptr;
+  const std::optional<std::uint16_t> alias =
+    object ? AliasIdOfHandle(object->GetHandle()) : std::nullopt;
+  return ScopeArm::CauseSelf(alias.has_value(),
+                             alias ? FilledRefOf(subject, *alias) : 0, subject,
+                             0x14);
+}
+
 // a scope as the lines name it: its acting player's, or a relay's that names
 // none (setRelayedScope's, ActingScope::Swaps false), never "acting player
 // 0"
@@ -2965,7 +2982,7 @@ void MarkQuestCause(std::size_t row, const RowInfo& info,
       root = script + "." + function;
     }
     const std::uint32_t subject = SubjectOfFrame(frame);
-    rootSelf = subject;
+    rootSelf = CauseSelfOf(frame, subject);
     switch (QuestCause::Classify(script, function, SelfKindOf(subject))) {
       case QuestCause::Root::kWorld:
         runWorld = carriedWorld = true;

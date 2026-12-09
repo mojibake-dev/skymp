@@ -10672,6 +10672,7 @@ PartOne::ArrestCheck PartOne::OnArrest(
   window.evidenceChest = jail->evidenceChest;
   window.belongingsChest = jail->belongingsChest;
   window.outfit = jail->outfit;
+  window.jailCell = jail->landingInterior ? jail->landingWorldOrCell : 0;
   window.until = std::chrono::steady_clock::now() + kArrestWindow;
   prisoner.OpenArrestWindow(std::move(window));
 

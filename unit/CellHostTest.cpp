@@ -1786,6 +1786,121 @@ TEST_CASE("A sighting that arrives before its cell's grant is held and "
   p.DestroyActor(kSigrid);
 }
 
+// a roster held before two grants, the record standing in the cell granted
+// second and the copy in the cell granted first: the first grant's flip
+// walks past the actor (its record in the other cell) and its replay moves
+// the record in; the second grant's flip walks past it too (the record has
+// left that cell). The game that hears the actor keeps the word its old
+// cell gave it, an AI-off puppet at the old record's place, unless the
+// replay's move sends the word itself, the record ahead of it (ADR-047,
+// ADR-063)
+TEST_CASE("A held sighting whose replay moves the record out of the cell its "
+          "host is granted next sends the host's game the record and the "
+          "word naming it the simulator",
+          "[CellHost][espm]")
+{
+  constexpr uint32_t kSigrid = 0x13483;
+  // the record's square and, 3800 units west, the copy's, c1's own
+  const NiPoint3 recordPos{ 24063.7f, -45204.2f, -40.6f };
+  const NiPoint3 sightedPos{ 20263.7f, -45204.2f, -40.6f };
+  const NiPoint3 landing{ 17225.f, -47204.f, -128.f };
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+
+  Player(p, 0, kC1, landing);
+  Player(p, 1, kC2, landing + NiPoint3{ 50.f, 0.f, 0.f });
+  const auto recordCell = p.worldState.CellOf(kTamriel, recordPos);
+  const auto sightedCell = p.worldState.CellOf(kTamriel, sightedPos);
+  REQUIRE(recordCell.has_value());
+  REQUIRE(sightedCell.has_value());
+  REQUIRE(*recordCell != *sightedCell);
+  REQUIRE(p.worldState.CellOf(kTamriel, landing) == sightedCell);
+  REQUIRE_FALSE(p.GetCellHost(*recordCell).hosted);
+  REQUIRE_FALSE(p.GetCellHost(*sightedCell).hosted);
+
+  // the record stands in a cell nobody hosts, frozen there, and both games
+  // hear it as hosted by other
+  auto& form = p.worldState.LookupFormById(kSigrid, nullptr, true);
+  REQUIRE(form);
+  MpActor* sigrid = form->AsActor();
+  REQUIRE(sigrid);
+  sigrid->SetCellOrWorldObsolete(FormDesc::Tamriel());
+  sigrid->SetPos(recordPos);
+  REQUIRE(p.worldState.CellOf(*sigrid) == recordCell);
+  REQUIRE(p.SimulatorOf(*sigrid) == 0);
+  auto& c1 = p.worldState.GetFormAt<MpActor>(kC1);
+  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
+  REQUIRE(sigrid->GetListeners().count(&c1) == 1);
+  REQUIRE(sigrid->GetListeners().count(&c2) == 1);
+
+  // c1's roster lands ahead of its grants: its engine has her in its own
+  // square, nobody's yet, so the sighting is held
+  DoMessage(p, 0,
+            nlohmann::json{
+              { "t", MsgType::ActorSightings },
+              { "sightings",
+                nlohmann::json::array({ nlohmann::json{
+                  { "refrId", kSigrid },
+                  { "worldOrCell", kTamriel },
+                  { "pos", { sightedPos.x, sightedPos.y, sightedPos.z } },
+                  { "rot", { 0.f, 0.f, 90.f } } } }) } });
+  REQUIRE(p.HeldSightingsCount(*sightedCell) == 1);
+  REQUIRE(p.worldState.CellOf(*sigrid) == recordCell);
+  p.Messages().clear();
+
+  // the grants: the copy's square first, then the record's
+  CellLoaded(p, 0, *sightedCell);
+  CellLoaded(p, 0, *recordCell);
+  REQUIRE(p.GetCellHost(*sightedCell).player == kC1);
+  REQUIRE(p.GetCellHost(*recordCell).player == kC1);
+
+  // the record stands at the sighting, and c1 simulates her
+  REQUIRE(p.worldState.CellOf(*sigrid) == sightedCell);
+  REQUIRE(sigrid->GetPos().x == Catch::Approx(sightedPos.x));
+  REQUIRE(sigrid->GetPos().y == Catch::Approx(sightedPos.y));
+  REQUIRE(p.SimulatorOf(*sigrid) == kC1);
+
+  // c1's game heard the record at the sighting, reliable, then the word
+  // naming it the simulator; c2's heard her hosted by other
+  UNSCOPED_INFO("after both grants, to c1: " << MessagesSentTo(p, 0));
+  const auto& sent = p.Messages();
+  size_t keyframeAt = sent.size();
+  size_t wordAt = sent.size();
+  for (size_t i = 0; i < sent.size(); ++i) {
+    const auto& m = sent[i];
+    if (m.userId != 0 || !m.j.is_object()) {
+      continue;
+    }
+    if (keyframeAt == sent.size() && m.reliable &&
+        m.j.value("t", -1) == static_cast<int>(MsgType::UpdateMovement) &&
+        m.j.value("idx", 0u) == sigrid->GetIdx()) {
+      keyframeAt = i;
+      REQUIRE(std::abs(m.j["data"]["pos"][0].get<float>() - sightedPos.x) <
+              1.f);
+      REQUIRE(std::abs(m.j["data"]["pos"][1].get<float>() - sightedPos.y) <
+              1.f);
+      REQUIRE(m.j["data"]["worldOrCell"].get<uint32_t>() == kTamriel);
+    }
+    if (wordAt == sent.size() &&
+        m.j.value("propName", std::string()) == "isHostedByOther" &&
+        m.j.value("dataDump", std::string()) == "false" &&
+        m.j.value("refrId", 0u) == kSigrid) {
+      wordAt = i;
+    }
+  }
+  REQUIRE(keyframeAt < sent.size());
+  REQUIRE(wordAt < sent.size());
+  REQUIRE(keyframeAt < wordAt);
+  REQUIRE(LastHostedWord(p, 0, *sigrid) == "false");
+  REQUIRE(LastHostedWord(p, 1, *sigrid) == "true");
+
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+  p.DestroyActor(kSigrid);
+}
+
 // the hold keyed by reference alone let a
 // second game's roster of the same bandit, landing last, evict the first's
 // entry, and the grant replayed the host's own entries only, so with c2's

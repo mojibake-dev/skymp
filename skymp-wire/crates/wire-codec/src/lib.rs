@@ -272,6 +272,22 @@ mod tests {
         Ok(())
     }
 
+    /// A cleared jail term (JailTerm's `cleared`, a byte after `served`),
+    /// with no term on the record and naming the term that stood, comes back
+    /// as sent; a term without that byte, a peer of the schema before it,
+    /// decodes as nothing.
+    #[test]
+    fn round_trip_a_cleared_jail_term() -> Result<(), WireError> {
+        for faction in [0, 0x267ea] {
+            let m = Message::JailTerm(skymp::JailTerm { faction, cleared: true, ..Default::default() });
+            assert_eq!(decode(&encode(&m)?), Ok(m));
+        }
+        let standing = encode(&Message::JailTerm(skymp::JailTerm { faction: 0x267ea, release_at: 2.5, ..Default::default() }))?;
+        let older = standing.get(..standing.len().saturating_sub(1)).unwrap_or_default();
+        assert_eq!(decode(older), Err(WireError::Malformed));
+        Ok(())
+    }
+
     #[test]
     fn rejects_too_long() {
         let too_long = vec![0u8; Message::MAX_ENCODED_LEN.saturating_add(1)];

@@ -3834,21 +3834,31 @@ wire_struct! {
     /// term stands, and once when the shared clock passes the end. The game
     /// keeps the newest; its jail bed's answer reads the time left from it,
     /// and a served term starts the release on that game once it is in the
-    /// world. No message ends a term: the game's own release or escape does,
-    /// and the server records the move out. Safe to receive twice: the game
-    /// keeps the newest, and a served term releases once. Reason codes: `E_VAL_RANGE` (a
-    /// faction of 0, an end below 0), `E_VAL_NONFINITE`.
+    /// world. A term ends by the game's own release or escape, which the
+    /// server records, or by the server's clear (`cleared`, the console's
+    /// `mp clearcrime`): the record's term and bounties gone, the game drops
+    /// the term it keeps and runs its engine's own clear of the prison
+    /// state. Safe to receive twice: the game keeps the newest, a served
+    /// term releases once, and a second clear clears nothing more. Reason
+    /// codes: `E_VAL_RANGE` (a standing term's faction of 0, an end below 0,
+    /// a cleared term marked served), `E_VAL_NONFINITE`.
     pub struct JailTerm {
         /// `"t": 88`.
         #[serde(default)]
         pub t: MsgT<88>,
-        /// The crime faction that jailed the player; never 0.
+        /// The crime faction that jailed the player; never 0 for a standing
+        /// term. A cleared one names the term that stood, or 0 for none.
         pub faction: u32,
         /// The shared clock's days passed (GameDaysPassed) at which the
         /// sentence ends; finite, at least 0.
         pub release_at: f32,
         /// Whether the shared clock has passed the end.
         pub served: bool,
+        /// Whether the server cleared the term (never served too): the game
+        /// keeps no term and clears its engine's prison state. Absent in an
+        /// older sender's JSON, read as false.
+        #[serde(default)]
+        pub cleared: bool,
     }
 }
 

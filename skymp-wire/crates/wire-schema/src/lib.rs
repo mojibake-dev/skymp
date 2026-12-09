@@ -1219,7 +1219,7 @@ const TABLE: [Row; 99] = [
     row("Arrest", 86, 512, C2S),
     // a faction, two sums and the paid gold at five-byte varints
     row("CrimeGold", 87, 32, C2S),
-    // a faction at a five-byte varint, the end's four bytes and the flag
+    // a faction at a five-byte varint, the end's four bytes and the two flags
     row("JailTerm", 88, 16, S2C),
     // 16 scripts, each with two names and 16 variables at PAPYRUS_NAME and
     // every payload field carried: 41,047 bytes at the caps
@@ -1967,7 +1967,7 @@ mod tests {
             // an arrest and a bounty at their longest
             Message::Arrest(skymp::Arrest { faction: u32::MAX, days: u32::MAX, ..Default::default() }),
             Message::CrimeGold(skymp::CrimeGold { faction: u32::MAX, violent: u32::MAX, non_violent: u32::MAX, paid_gold: Some(u32::MAX), ..Default::default() }),
-            Message::JailTerm(skymp::JailTerm { faction: u32::MAX, release_at: f32::MAX, served: true, ..Default::default() }),
+            Message::JailTerm(skymp::JailTerm { faction: u32::MAX, release_at: f32::MAX, served: true, cleared: true, ..Default::default() }),
             Message::JailEscape(skymp::JailEscape { faction: u32::MAX, ..Default::default() }),
             // the scripts of a world object a player's record decides, at
             // their caps

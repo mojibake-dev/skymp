@@ -1757,13 +1757,14 @@ fn check_script_variables(m: &skymp::ScriptVariables) -> Result<(), Reject> {
 }
 
 /// A player's jail term as the server's record holds it: a crime faction,
-/// never 0, and its end on the shared clock, finite and at least 0; the
-/// transport refuses it from a client by direction.
+/// never 0 for a standing term, and its end on the shared clock, finite and
+/// at least 0; a cleared term names the term that stood or 0 for none, and
+/// is never served too. The transport refuses it from a client by direction.
 fn check_jail_term(m: &skymp::JailTerm) -> Result<(), Reject> {
     if !m.release_at.is_finite() {
         return Err(Reject::NonFinite);
     }
-    if m.faction == 0 || m.release_at < 0.0 {
+    if (m.faction == 0 && !m.cleared) || (m.cleared && m.served) || m.release_at < 0.0 {
         return Err(Reject::Range);
     }
     Ok(())
@@ -5357,6 +5358,15 @@ mod tests {
         assert_eq!(validate_server(&term(0x267ea, -1.0, false)), Err(Reject::Range));
         assert_eq!(validate_server(&term(0x267ea, f32::NAN, false)), Err(Reject::NonFinite));
         assert_eq!(validate_server(&term(0x267ea, f32::INFINITY, true)), Err(Reject::NonFinite));
+        // the server's clear: with no term on the record (faction 0) or the
+        // term that stood, never served too, its end finite and at least 0
+        let cleared = |faction, release_at, served| Message::JailTerm(JailTerm { faction, release_at, served, cleared: true, ..Default::default() });
+        assert_eq!(validate_server(&cleared(0, 0.0, false)), Ok(()));
+        assert_eq!(validate_server(&cleared(0x267ea, 0.0, false)), Ok(()));
+        assert_eq!(validate_server(&cleared(0x267ea, 2.615, false)), Ok(()));
+        assert_eq!(validate_server(&cleared(0x267ea, 0.0, true)), Err(Reject::Range));
+        assert_eq!(validate_server(&cleared(0, -1.0, false)), Err(Reject::Range));
+        assert_eq!(validate_server(&cleared(0, f32::NAN, false)), Err(Reject::NonFinite));
     }
 
     #[test]
@@ -5660,12 +5670,12 @@ mod tests {
         }
 
         #[test]
-        fn jail_terms_never_panic(faction in any::<u32>(), release_at in any::<f32>(), served in any::<bool>()) {
+        fn jail_terms_never_panic(faction in any::<u32>(), release_at in any::<f32>(), served in any::<bool>(), cleared in any::<bool>()) {
             use wire_schema::skymp::JailTerm;
-            let m = Message::JailTerm(JailTerm { faction, release_at, served, ..Default::default() });
+            let m = Message::JailTerm(JailTerm { faction, release_at, served, cleared, ..Default::default() });
             let want = if !release_at.is_finite() {
                 Err(Reject::NonFinite)
-            } else if faction == 0 || release_at < 0.0 {
+            } else if (faction == 0 && !cleared) || (cleared && served) || release_at < 0.0 {
                 Err(Reject::Range)
             } else {
                 Ok(())

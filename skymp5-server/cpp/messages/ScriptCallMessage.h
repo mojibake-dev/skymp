@@ -27,6 +27,11 @@
 // inventory (each base once, its count summed; empty when the roll landed
 // nothing), which the server records as plain grants of bases the list can
 // roll (ActionListener's RecordPlayerOwn, wire-rules player_own).
+// Since SCHEMA_VERSION 92 (ADR-063) a call a scene's own fragment made of a
+// row that renders on its game's own player's screen alone names its place,
+// `cell`, which the server takes from that cell's host at the epoch and
+// serves the call to every other game with the cell loaded (ActionListener's
+// OnScriptCall, wire-rules natives' place).
 struct ScriptCallMessage : public MessageBase<ScriptCallMessage>
 {
   static constexpr auto kMsgType =
@@ -91,7 +96,8 @@ struct ScriptCallMessage : public MessageBase<ScriptCallMessage>
       .Serialize("cause", cause)
       .Serialize("acting", acting)
       .Serialize("answer", answer)
-      .Serialize("graph", graph);
+      .Serialize("graph", graph)
+      .Serialize("cell", cell);
   }
 
   // the subject's owner epoch the sender holds (the cell's host epoch;
@@ -138,4 +144,10 @@ struct ScriptCallMessage : public MessageBase<ScriptCallMessage>
   // (lowercase hex of the engine's frame), which the server sends to the
   // object's owner alone; absent on every other call
   std::optional<std::string> graph;
+  // since SCHEMA_VERSION 92 (ADR-063): on a call a scene's own fragment made
+  // of a row that renders on its game's own player's screen alone, beside its
+  // cause, the cell the sender's own player stands in (a load-order form),
+  // which the server takes from that cell's host at the epoch alone (R1);
+  // absent on every other call
+  std::optional<uint32_t> cell;
 };

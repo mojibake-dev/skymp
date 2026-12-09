@@ -4,6 +4,7 @@
 #include "FridaHooks.h"
 #include "Hosted.h"
 #include "JsUtils.h"
+#include "PlaceRoute.h"
 #include "QuestCause.h"
 #include "ScriptNatives.h"
 #include "SkyrimPlatform.h"
@@ -16,6 +17,8 @@
 #include <RE/S/SummonCreatureEffect.h>
 #include <RE/S/SummonPlacementEffect.h>
 #include <RE/T/TESFaction.h>
+#include <RE/T/TESTopic.h>
+#include <RE/T/TESTopicInfo.h>
 
 #include <algorithm>
 #include <mutex>
@@ -1496,6 +1499,29 @@ EventResult EventHandler::ProcessEvent(
 
   return EventResult::kContinue;
 }
+
+namespace {
+// the scene dialogue's topic type as PlaceRoute.h holds it and as the engine
+// names it (CommonLibSSE-NG include/RE/D/DialogueTypes.h:14)
+static_assert(PlaceRoute::kSceneDialogue ==
+              RE::DIALOGUE_TYPES::kSceneDialogue);
+
+// ADR-063: whether a quest event's root self is a scene's line, a topic info
+// whose topic's type is the scene dialogue's (PlaceRoute::SceneLine;
+// TESTopicInfo::parentTopic, include/RE/T/TESTopicInfo.h:135; TESTopic::data,
+// include/RE/T/TESTopic.h:167), raised as rootSceneLine so the client names
+// the stage it set by the scene's place, as the scene's own fragment's. Read
+// on the update task's thread, as the quest itself is read there
+bool RootIsSceneLine(uint32_t rootSelf)
+{
+  const auto* info = rootSelf != 0
+    ? RE::TESForm::LookupByID<RE::TESTopicInfo>(rootSelf)
+    : nullptr;
+  return info && info->parentTopic &&
+    PlaceRoute::SceneLine(info->parentTopic->data.type.underlying());
+}
+}
+
 EventResult EventHandler::ProcessEvent(
   const RE::TESQuestStageEvent* event,
   RE::BSTEventSource<RE::TESQuestStageEvent>*)
@@ -1530,6 +1556,9 @@ EventResult EventHandler::ProcessEvent(
       AddObjProperty(&obj, "cause", world ? "world" : "seat");
       AddObjProperty(&obj, "root", root);
       AddObjProperty(&obj, "rootSelf", rootSelf);
+      if (RootIsSceneLine(rootSelf)) {
+        AddObjProperty(&obj, "rootSceneLine", true);
+      }
 
       SendEvent("questStage", obj);
     });
@@ -1570,6 +1599,9 @@ EventResult EventHandler::ProcessEvent(
       AddObjProperty(&obj, "cause", world ? "world" : "seat");
       AddObjProperty(&obj, "root", root);
       AddObjProperty(&obj, "rootSelf", rootSelf);
+      if (RootIsSceneLine(rootSelf)) {
+        AddObjProperty(&obj, "rootSceneLine", true);
+      }
 
       if (started) {
         SendEvent("questStart", obj);

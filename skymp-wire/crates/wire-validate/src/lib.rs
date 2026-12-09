@@ -2228,7 +2228,8 @@ fn check_change_form_ack(m: &skymp::ChangeFormAck) -> Result<(), Reject> {
 /// epoch and the sender within its budget is the server's rule (wire-rules
 /// natives); a value is never judged. Since SCHEMA_VERSION 44 a call may
 /// carry `landed`, its leveled roll's landings ([`check_landed`]), and since
-/// SCHEMA_VERSION 68 `forward` ([`check_forward`]).
+/// SCHEMA_VERSION 68 `forward` ([`check_forward`]), and since SCHEMA_VERSION
+/// 92 `cell`, its place (ADR-063).
 fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
     if !all_finite(m) {
         return Err(Reject::NonFinite);
@@ -2276,6 +2277,18 @@ fn check_script_call(m: &skymp::ScriptCall) -> Result<(), Reject> {
             return Err(Reject::Range);
         }
         check_graph_state(m.graph.as_deref())?;
+    }
+    // since SCHEMA_VERSION 92 (ADR-063): a call's place is a cell of the
+    // load order, beside the call's cause, on a call of the sender's own
+    // player or of a load-order form, and beside nothing else of the
+    // channel's. Whether the row takes a place, the cause is a scene's and
+    // the sender hosts the cell are the server's rule (wire-rules natives'
+    // place)
+    if let Some(cell) = m.cell {
+        let beside = m.forward.is_some() || m.acting.is_some() || m.answer.is_some() || m.graph.is_some() || m.landed.is_some() || m.placed.is_some() || m.local_args.is_some();
+        if cell == 0 || cell >= PLAYER_FORMS || m.cause.is_none() || beside || m.self_id == 0 || m.self_id >= PLAYER_FORMS {
+            return Err(Reject::Range);
+        }
     }
     Ok(())
 }

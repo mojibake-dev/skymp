@@ -418,8 +418,14 @@ use bounded::{String, Vec};
 /// no acting player with no acting player to the games that have that cell
 /// loaded when the reporter hosts it (ADR-063). A 90 peer would misread every
 /// QuestStage.
+/// 92: ScriptCall's optional `cell`, the place of a call a scene's own
+/// fragment made of a row that renders on its game's own player's screen
+/// alone, the cell that player stands in, so the server serves the call to
+/// every other game that has that cell loaded when the reporter hosts it at
+/// the epoch, each running it on its own player (ADR-063). A 91 peer would
+/// misread every ScriptCall.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 91;
+pub const SCHEMA_VERSION: u16 = 92;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1783,7 +1789,8 @@ mod tests {
     /// 255 landings, each an item and a count at five varint bytes
     /// apiece, since SCHEMA_VERSION 55 (the spell channel) a creation's
     /// result and every argument marked as a created reference, and since
-    /// SCHEMA_VERSION 68 a forward's mark.
+    /// SCHEMA_VERSION 68 a forward's mark, and since SCHEMA_VERSION 92 a
+    /// place.
     fn script_call_at_its_caps() -> skymp::ScriptCall {
         let name = || -> String<{ cap::PAPYRUS_NAME }> { "x".repeat(cap::PAPYRUS_NAME).try_into().unwrap_or_default() };
         skymp::ScriptCall {
@@ -1807,6 +1814,7 @@ mod tests {
             acting: Some(u32::MAX),
             answer: Some(skymp::SnippetArg::String("x".repeat(cap::SNIPPET_STRING).try_into().unwrap_or_default())),
             graph: graph_state_at_its_cap(),
+            cell: Some(u32::MAX),
             ..Default::default()
         }
     }
@@ -1826,12 +1834,13 @@ mod tests {
         // presence byte and eleven), `acting` (one and five) and `answer` (a
         // presence byte, the string's tag and length, and SNIPPET_STRING),
         // and since SCHEMA_VERSION 80 `graph` (a presence byte, a three-byte
-        // length and GRAPH_STATE_HEX)
-        assert_eq!(bytes.len(), 216_172);
+        // length and GRAPH_STATE_HEX), and since SCHEMA_VERSION 92 `cell` (a
+        // presence byte and five)
+        assert_eq!(bytes.len(), 216_178);
         assert!(bytes.len() <= Message::max_len(m.wire_id()).unwrap_or(0));
         // an absent landing costs its presence byte alone
         let plain = Message::ScriptCall(skymp::ScriptCall { landed: None, ..script_call_at_its_caps() });
-        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(213_620));
+        assert_eq!(postcard::to_allocvec(&plain).map(|b| b.len()), Ok(213_626));
         // a 256th landing fails at the bound, before any check
         let over: Result<bounded::Vec<ItemDelta, { cap::SCRIPT_CALL_LANDED }>, _> = (0..=cap::SCRIPT_CALL_LANDED).map(|_| ItemDelta { item: FormId(0xf), count: 1 }).collect::<alloc::vec::Vec<_>>().try_into();
         assert!(over.is_err());

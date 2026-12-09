@@ -23,13 +23,16 @@ constexpr std::uint8_t kSceneCause = 3;
 
 // Whether a call crosses with its place: a call of a row whose look column
 // is the place (`placeRow`), made by a stack whose cause is a scene's own
-// fragment, and not inside a relayed scope.
+// fragment, and not inside a relayed scope (a stage another game set and
+// relayed here, whose game made the call). A topic line's call is its
+// talker's act, and a package's, an event's and a stage's fragment run where
+// their actor, their object or every game that applied the stage runs them,
+// so none of them crosses. The call still runs on this game; a game that
+// receives it runs it as the platform's own call, which the seam never
+// judges, so it never crosses again.
 inline bool Crosses(bool placeRow, std::uint8_t causeKind, bool relayed)
 {
-  (void)placeRow;
-  (void)causeKind;
-  (void)relayed;
-  return false;
+  return placeRow && causeKind == kSceneCause && !relayed;
 }
 
 // A scene's lines' topic type: DIALOGUE_DATA's type (CommonLibSSE-NG
@@ -39,11 +42,13 @@ inline bool Crosses(bool placeRow, std::uint8_t causeKind, bool relayed)
 constexpr std::uint8_t kSceneDialogue = 2;
 
 // Whether a topic info's fragment is a scene line's, by its topic's type
-// (TESTopicInfo::parentTopic, include/RE/T/TESTopicInfo.h:135).
+// (TESTopicInfo::parentTopic, include/RE/T/TESTopicInfo.h:135): a scene's
+// line is said by the scene's actors on the game that runs the scene, the
+// world's act as the scene's own fragment is, so a stage it sets names the
+// scene's place; any other topic's line is its talker's own.
 inline bool SceneLine(std::uint8_t topicType)
 {
-  (void)topicType;
-  return false;
+  return topicType == kSceneDialogue;
 }
 
 }

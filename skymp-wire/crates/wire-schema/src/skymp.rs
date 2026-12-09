@@ -3103,6 +3103,23 @@ wire_struct! {
     /// player_own codes (`E_SCRIPTCALL_LEVELED` for a leveled AddItem that
     /// carries no `landed`, `E_SCRIPTCALL_ROLL` for a landing its list cannot
     /// roll).
+    ///
+    /// Since SCHEMA_VERSION 92 (ADR-063) a call a scene's own fragment made
+    /// of a row that renders on its game's own player's screen alone (the
+    /// table's look column Place: a rumble, an image space, a fade, a
+    /// message, the player's controls and camera) names its place, `cell`,
+    /// the cell that game's player stands in. A scene runs on its owner's
+    /// game alone, so from that cell's host at the epoch the server serves
+    /// the call to every other game that has the cell loaded as SpSnippet 30
+    /// with that game's own player acting, each running it on its own
+    /// player; no sequence, nothing kept. Reason codes besides: `E_VAL_RANGE`
+    /// (a cell of 0 or of 0xff000000 and up, a cell beside no cause, on a
+    /// reference the sender's game created, or beside a forward, an acting
+    /// player, an answer, a frame, a landing or a creation); the server's
+    /// rule logs `E_SCRIPTCALL_ROW` (a row that renders on no one player's
+    /// screen) and `E_SCRIPTCALL_OWNER` (a place the sender does not host at
+    /// the epoch, a cause that is no scene's own fragment). Delivered once on
+    /// the reliable channel; a duplicate would play twice.
     pub struct ScriptCall {
         /// `"t": 75`.
         #[serde(default)]
@@ -3214,6 +3231,17 @@ wire_struct! {
         /// copy. Absent on every other call, and never beside `forward`,
         /// `cause`, `acting`, `answer`, a landing or a creation's result.
         pub graph: Option<String<{ cap::GRAPH_STATE_HEX }>>,
+        /// Since SCHEMA_VERSION 92 (ADR-063): on a call a scene's own
+        /// fragment made of a row whose look is the place, beside its
+        /// `cause` (a scene's, kind 3), its place: the cell the sender's own
+        /// player stands in, a load-order form (1 to 0xfeffffff); the call's
+        /// subject the sender's own player (0x14) for a static, a load-order
+        /// form for a method on one (an image space modifier, a message).
+        /// Never beside `forward`, `acting`, `answer`, `graph`, a landing or
+        /// a creation. The server takes it from that cell's host at the epoch
+        /// alone (R1) and serves the call to every other game with the cell
+        /// loaded.
+        pub cell: Option<u32>,
     }
 }
 

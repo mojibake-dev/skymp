@@ -246,10 +246,14 @@ declare module "skyrimPlatform" {
     // player's acting scope, a read only that player's own game can make:
     // self 0x14, args [{ formId }] the target, acting that player's server
     // id, sent for the server to ask that game
+    // Kind "place" (ADR-063) is a scene's own fragment's call of a row that
+    // renders on this game's player's screen alone (the table's look column
+    // Place), run here and crossing with its place: self 0x14 for a static,
+    // the form for a method on one; cause the scene ({ kind 3, form, 0 })
     interface ScriptCall {
         cls: string;
         fn: string;
-        kind: "action" | "state" | "everyone" | "touch" | "look" | "created" | "forward" | "question";
+        kind: "action" | "state" | "everyone" | "touch" | "look" | "created" | "forward" | "question" | "place";
         self: number;
         callerSelf?: number;
         args: (boolean | number | string | { formId: number } | null)[];
@@ -652,15 +656,20 @@ declare module "skyrimPlatform" {
     // Optional here as in Definitions.txt, so the two merge
     // rootSelf (the platform's QuestCause::Verdict): the
     // root frame's self's form id, a scene fragment's scene, 0 for none
+    // rootSceneLine (ADR-063): true when that self is a scene's line, a
+    // topic info whose topic is a scene's (the platform's read of the
+    // topic's type); absent otherwise
     interface QuestStartStopEvent {
         cause?: 'world' | 'seat';
         root?: string;
         rootSelf?: number;
+        rootSceneLine?: boolean;
     }
     interface QuestStageEvent {
         cause?: 'world' | 'seat';
         root?: string;
         rootSelf?: number;
+        rootSceneLine?: boolean;
     }
     // ADR-068 amendment A (rung 3, the script record): a reference whose
     // served record carries a view, so the gate holds its OnLoad and OnCellLoad

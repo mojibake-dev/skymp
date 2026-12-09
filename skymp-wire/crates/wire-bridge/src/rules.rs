@@ -4101,6 +4101,14 @@ mod ffi {
         /// subject's owner alone (audience 3) when that owner is not the
         /// sender.
         fn shape_forward(self: &mut ScriptCalls, row: i32, args: &[ScriptArg], sender: u32, self_id: u32, now_ms: u64) -> ScriptCallVerdict;
+        /// The shape step on a call that names its place (ScriptCall's
+        /// `cell`, ADR-063): as `shape`, its row one whose look is the place
+        /// (a render on one player's screen), staged or live, which `owner`
+        /// then serves to every other game with the place loaded (audience
+        /// 7) when its cause is a scene's own fragment and the sender hosts
+        /// the place at the epoch (the facts' `cell`, `owner` and
+        /// `owner_epoch` the place's, its host's and that host's epoch).
+        fn shape_place(self: &mut ScriptCalls, row: i32, args: &[ScriptArg], sender: u32, self_id: u32, now_ms: u64) -> ScriptCallVerdict;
         /// The shape step on a player's game's answer to a question about
         /// its own player (ScriptCall's `answer`), which `owner` then sends to
         /// the seats that asked (audience 5).
@@ -6977,6 +6985,21 @@ impl ScriptCalls {
         self.shape_with(row, args, sender, self_id, now_ms, true)
     }
 
+    fn shape_place(&mut self, row: i32, args: &[ScriptArg], sender: u32, self_id: u32, now_ms: u64) -> ScriptCallVerdict {
+        let row = usize::try_from(row).ok().and_then(|i| natives::TABLE.get(i));
+        self.1 = None;
+        match self.0.shape_place(row, &native_args(args), sender, self_id, now_ms) {
+            Ok(shaped) => {
+                let mut out = quiet_script_call();
+                out.code = ScriptCallCode::Accepted;
+                out.subject = shaped.subject();
+                self.1 = Some(shaped);
+                out
+            }
+            Err(r) => refused_script_call(r),
+        }
+    }
+
     fn askers(&mut self, player: u32, row: i32, args_digest: u64, now_ms: u64) -> Vec<u32> {
         let row = usize::try_from(row).ok().and_then(|i| natives::TABLE.get(i));
         self.0.askers(player, row, args_digest, now_ms)
@@ -9258,6 +9281,34 @@ mod tests {
         let pillar = ScriptCallFacts { self_id: 0xaa8cb, subject_kind: 1, owner_epoch: 3, ..facts };
         let relayed = s.judge(play.row, &[text], &pillar, 0);
         assert_eq!((relayed.code, relayed.keep_evidence, relayed.seq), (ScriptCallCode::Accepted, false, 1));
+    }
+
+    #[test]
+    fn the_bridge_serves_a_scenes_screen_call_to_its_place_as_audience_seven() {
+        // ADR-063: MQ204GreybeardsIntroScene's (SCEN 0xb3a40) Fragment_0
+        // rumbles its game's controller in High Hrothgar (CELL 0x87764),
+        // which the reporter 0xff000000 hosts at epoch 3: the facts' cell,
+        // owner and owner epoch are the place's; served to the place's other
+        // games (audience 7) as the static itself, every argument, no
+        // sequence. An achievement takes no place
+        let number = ScriptArg { kind: 2, form_id: 0 };
+        let args = [number, number, number];
+        let at = script_call_subject("Game", "shakeController", 0x14, &args);
+        assert!(at.row >= 0);
+        let facts = ScriptCallFacts { sender: 0xff00_0000, self_id: 0x14, epoch: 3, subject_kind: 0, cell: 0x87764, owner: 0xff00_0000, owner_epoch: 3, host: 0, host_epoch: 0, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 3, origin_form: 0xb3a40, origin_n: 0, args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
+        let mut s = new_script_calls();
+        let shaped = s.shape_place(at.row, &args, 0xff00_0000, 0x14, 0);
+        assert_eq!((shaped.code, shaped.subject), (ScriptCallCode::Accepted, 0x14));
+        let v = s.owner(&facts);
+        assert_eq!((v.code, v.audience, v.relay_self, v.seq, v.keep_last, v.record), (ScriptCallCode::Accepted, 7, 0, 0, false, 0));
+        assert_eq!((v.relay_cls.as_str(), v.relay_fn.as_str(), v.relay_args.as_slice()), ("Game", "shakeController", &[0u8, 1, 2][..]));
+        // another game's place: refused by its owner, its name for the log
+        assert_eq!(s.shape_place(at.row, &args, 0xff00_0001, 0x14, 0).code, ScriptCallCode::Accepted);
+        let guest = s.owner(&ScriptCallFacts { sender: 0xff00_0001, ..facts });
+        assert_eq!((guest.code, guest.name.as_str()), (ScriptCallCode::Owner, "E_SCRIPTCALL_OWNER"));
+        let achievement = script_call_subject("Game", "AddAchievement", 0x14, &[number]);
+        let refused = s.shape_place(achievement.row, &[number], 0xff00_0000, 0x14, 0);
+        assert_eq!((refused.code, refused.name.as_str()), (ScriptCallCode::Row, "E_SCRIPTCALL_ROW"));
     }
 
     #[test]

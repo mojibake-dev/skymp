@@ -8195,11 +8195,18 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
   // a shown frame: the graph state the reporter's own copy held after a
   // relayed animation, for the object's owner
   const bool showing = msg.graph.has_value();
+  // ADR-063: a call a scene's own fragment made of a row that renders on its
+  // game's own player's screen alone, naming its place, for every other game
+  // there (wire-rules natives' place)
+  const bool placing = msg.cell.has_value();
   const auto shape = answering
     ? scriptCalls.shape_answer(at.row, argSlice, reporter->GetFormId(),
                                msg.selfId, MonotonicMs())
     : showing
     ? scriptCalls.shape_shown(at.row, argSlice, reporter->GetFormId(),
+                              msg.selfId, MonotonicMs())
+    : placing
+    ? scriptCalls.shape_place(at.row, argSlice, reporter->GetFormId(),
                               msg.selfId, MonotonicMs())
     : forward
     ? scriptCalls.shape_forward(at.row, argSlice, reporter->GetFormId(),
@@ -8246,6 +8253,73 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
       refused(figures);
       return;
     }
+  }
+
+  // ADR-063 (wire-rules natives' place): a scene runs on its owner's game
+  // alone, so a call its own fragment made of a row that renders on that
+  // game's player's screen names its place, the cell that player stands in.
+  // It is judged by the place's host at the epoch and by its cause, never by
+  // a subject the server holds (an image space modifier, a message, the
+  // player). An accepted call is served to every other game the cell host
+  // table lists as having the place loaded, as the same native with that
+  // game's own player acting (0x14 there), so each runs it on its own
+  // player; nothing is kept and no sequence is taken
+  if (placing) {
+    skymp::rules::ScriptCallFacts facts{};
+    facts.sender = reporter->GetFormId();
+    facts.self_id = msg.selfId;
+    facts.epoch = msg.epoch;
+    facts.died_ago_ms = std::numeric_limits<uint64_t>::max();
+    facts.pressed_ago_ms = std::numeric_limits<uint64_t>::max();
+    facts.cell = *msg.cell;
+    const auto host = partOne.GetCellHost(*msg.cell);
+    if (host.hosted) {
+      facts.owner = host.player;
+      facts.owner_epoch = host.epoch;
+    }
+    if (msg.cause) {
+      facts.origin_kind = static_cast<uint8_t>(msg.cause->kind);
+      facts.origin_form = msg.cause->form;
+      facts.origin_n = msg.cause->n;
+    }
+    const auto verdict = scriptCalls.owner(facts);
+    if (verdict.code != skymp::rules::ScriptCallCode::Accepted) {
+      refused(verdict);
+      return;
+    }
+    std::vector<std::optional<
+      std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+      placeArgs;
+    for (uint8_t i : verdict.relay_args) {
+      if (i < msg.args.size()) {
+        placeArgs.push_back(msg.args[i]);
+      }
+    }
+    const std::string placeCls(verdict.relay_cls);
+    const std::string placeFn(verdict.relay_fn);
+    SpSnippet serve(placeCls.c_str(), placeFn.c_str(), placeArgs,
+                    verdict.relay_self);
+    size_t served = 0;
+    for (const uint32_t loader : partOne.GetCellLoaders(*msg.cell)) {
+      if (loader == reporter->GetFormId()) {
+        continue;
+      }
+      const auto& form = partOne.worldState.LookupFormByIdNoLoad(loader);
+      MpActor* player = form ? form->AsActor() : nullptr;
+      if (!player ||
+          partOne.serverState.UserByActor(player) ==
+            Networking::InvalidUserId) {
+        continue;
+      }
+      serve.Serve(player, loader);
+      ++served;
+    }
+    spdlog::info("[verb:scripts] {:x} plays {}.{} in cell {:x} (from {}.{}, "
+                 "scene {:x}): served to {} game(s) with the cell loaded, "
+                 "each on its own player",
+                 reporter->GetFormId(), msg.cls, msg.fn, *msg.cell, msg.caller,
+                 msg.handler, facts.origin_form, served);
+    return;
   }
 
   // the shaped subject's facts: subject_kind 0 no reference, 1 a world

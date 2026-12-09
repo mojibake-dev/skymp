@@ -142,6 +142,21 @@
 //! relay; SetAlpha, SetCriticalStage and AttachAshPile, one-shots, are kept
 //! nowhere. R2: the look is the simulator's engine's word, its arguments
 //! never judged.
+//!
+//! The place channel (ADR-063): a scene runs on one game, its owner's (a
+//! relayed stage's Scene.Start is skipped on every other game), so a call its
+//! own fragment makes of a row that renders on that game's player's screen
+//! alone ([`Look::Place`]: a rumble, an image space, a fade, a message box,
+//! the player's controls and camera) names its place, the cell that player
+//! stands in (ScriptCall's `cell`). Its shape step
+//! ([`ScriptCalls::shape_place`]) takes such a row alone, staged or live
+//! (`E_SCRIPTCALL_ROW` for any other: a record's, a menu's or the world's
+//! change stays on the game that ran it); its owner step ([`place`]) takes
+//! the place from its host at the epoch alone (R1) and a cause that is a
+//! scene's own fragment (`E_SCRIPTCALL_OWNER` otherwise). The core serves an
+//! accepted call to every other game that has the place loaded
+//! ([`Audience::Place`]) as the same native, each running it on its own
+//! player; no sequence, nothing kept.
 
 use std::collections::HashMap;
 
@@ -1465,6 +1480,22 @@ enum Channel {
     /// game's own copy held after a relayed animation, sent to the object's
     /// owner.
     Shown,
+    /// A call that names its place ([`ScriptCalls::shape_place`]): a render
+    /// on one player's screen a scene's own fragment made, served to every
+    /// other game with the place loaded.
+    Place,
+}
+
+/// How a reported call asks to leave: by its row's own channel, as a
+/// forward to the subject's owner, or with its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// Its row's own channel ([`channel_of`]).
+    Own,
+    /// A forward ([`forward_channel_of`]).
+    Forward,
+    /// With its place ([`place_channel_of`]).
+    Place,
 }
 
 /// The channel a forwarded call of `row` leaves by ("forward, never
@@ -1568,6 +1599,60 @@ fn channel_of(row: &Row) -> Result<Channel, Refusal> {
         return Err(refusal(Code::Row, format!("an action row for the {:?}: no relay before its rung", row.audience)));
     }
     Ok(Channel::Relay { cls, func })
+}
+
+/// The channel a call that names its place leaves by (ADR-063): a row whose
+/// look is [`Look::Place`], staged or live, which renders on its game's own
+/// player's screen alone. Any other row is refused by its row
+/// (`E_SCRIPTCALL_ROW`): its consequence is a record's, a menu's or the
+/// world's, never one screen's, so it stays on the game that ran it.
+fn place_channel_of(row: &Row) -> Result<Channel, Refusal> {
+    if row.look == Look::Place {
+        return Ok(Channel::Place);
+    }
+    Err(refusal(Code::Row, "a row that renders on no one player's screen alone: its call stays on the game that ran it, never served by its place".to_owned()))
+}
+
+/// What started a call a scene's own fragment made (ScriptCall's cause
+/// kind 3).
+const SCENE_CAUSE: u8 = 3;
+
+/// What a refusal of a place call adds to its words.
+const THE_PLACE: &str = " (the call's place)";
+
+/// The owner step on a place call (ADR-063: a scene runs on one game, its
+/// owner's, so what its own fragment renders on that game's player's screen
+/// is put on the screen of every player in its place): its cause a scene's
+/// own fragment (kind 3), and the reporter the host of the place
+/// (`facts.cell`, the call's `cell`; `facts.owner` and `facts.owner_epoch`
+/// that cell's host and its standing epoch) at the reported epoch (R1,
+/// [`hosts_at_epoch`]). Sent to every other game that has the place loaded
+/// ([`Audience::Place`]) as the same native, on the form for a method on one
+/// (an image space modifier, a message) and as a static otherwise, each game
+/// running it on its own player; every argument, no sequence, nothing kept.
+/// The cause's form is the reporter's word (R2), never read against the game
+/// files.
+fn place(row: Row, subject: u32, facts: &Facts) -> Verdict {
+    if facts.origin.kind != SCENE_CAUSE {
+        return refuse(Code::Owner, format!("its cause is no scene's own fragment (kind {}): only a scene, which runs on one game, puts its render on every screen in its place", facts.origin.kind));
+    }
+    if let Err(refused) = hosts_at_epoch(facts, facts.owner, facts.owner_epoch, THE_PLACE) {
+        return Verdict::Refuse(refused);
+    }
+    Verdict::Accept(Accept {
+        subject,
+        seq: 0,
+        relay_cls: row.cls,
+        relay_fn: row.func,
+        relay_args: EVERY_ARG.get(..row.params.len()).unwrap_or(&[]),
+        relay_self: if row.subject == Subject::SelfRef { subject } else { 0 },
+        audience: Audience::Place,
+        keep: Keep::Nothing,
+        graph_event_arg: None,
+        variable_kind: None,
+        look: false,
+        figure_args: false,
+    })
 }
 
 /// The owner step on the call of a row kept as evidence ([`Keep::Evidence`]):
@@ -2185,20 +2270,22 @@ impl ScriptCalls {
     /// arguments and the subject's form. A call refused here costs the core
     /// no lookup.
     pub fn shape(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64) -> Result<Shaped, Refusal> {
-        self.shape_with(row, args, sender, self_id, now_ms, false)
+        self.shape_with(row, args, sender, self_id, now_ms, Way::Own)
     }
 
     /// The shape step on a forwarded call: as
     /// [`ScriptCalls::shape`], from the actions' budget, its row a live,
     /// non-latent state row ([`forward_channel_of`]) whatever the row keeps.
     pub fn shape_forward(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64) -> Result<Shaped, Refusal> {
-        self.shape_with(row, args, sender, self_id, now_ms, true)
+        self.shape_with(row, args, sender, self_id, now_ms, Way::Forward)
     }
 
-    /// The shape step on a call that names its place (ScriptCall's `cell`):
-    /// judged as any call of its row.
+    /// The shape step on a call that names its place (ScriptCall's `cell`,
+    /// ADR-063): as [`ScriptCalls::shape`], from the actions' budget, its row
+    /// one whose look is [`Look::Place`] ([`place_channel_of`]), staged or
+    /// live, a static's subject the reporter's own player.
     pub fn shape_place(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64) -> Result<Shaped, Refusal> {
-        self.shape(row, args, sender, self_id, now_ms)
+        self.shape_with(row, args, sender, self_id, now_ms, Way::Place)
     }
 
     /// The shape step on a player's game's answer to a question about its
@@ -2212,7 +2299,7 @@ impl ScriptCalls {
         if self_id != OWN_PLAYER {
             return Err(refusal(Code::Args, format!("an answer about {self_id:x}: a player's game answers about its own player alone")));
         }
-        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, true)?;
+        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, Way::Forward)?;
         shaped.channel = Channel::Answer;
         Ok(shaped)
     }
@@ -2228,13 +2315,13 @@ impl ScriptCalls {
         if self_id == OWN_PLAYER {
             return Err(refusal(Code::Args, "a frame of the reporter's own player: a frame is a world object's".to_owned()));
         }
-        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, false)?;
+        let mut shaped = self.shape_with(row, args, sender, self_id, now_ms, Way::Own)?;
         shaped.channel = Channel::Shown;
         Ok(shaped)
     }
 
-    fn shape_with(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64, forward: bool) -> Result<Shaped, Refusal> {
-        let record = !forward && row.is_some_and(|r| matches!(r.keep, Keep::Record(_)) && !r.staged);
+    fn shape_with(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64, way: Way) -> Result<Shaped, Refusal> {
+        let record = way == Way::Own && row.is_some_and(|r| matches!(r.keep, Keep::Record(_)) && !r.staged);
         let (budgets, burst, per_second, whose) =
             if record { (&mut self.record_budgets, BURST_RECORD, PER_SECOND_RECORD, " (its record rows' own budget)") } else { (&mut self.budgets, BURST, PER_SECOND, "") };
         if !budgets.entry(sender).or_insert_with(|| Bucket::full(burst, now_ms)).take(burst, per_second, now_ms) {
@@ -2243,7 +2330,11 @@ impl ScriptCalls {
         let Some(row) = row else {
             return Err(refusal(Code::Row, "the pair has no row in the table".to_owned()));
         };
-        let channel = if forward { forward_channel_of(row, self_id == OWN_PLAYER)? } else { channel_of(row)? };
+        let channel = match way {
+            Way::Own => channel_of(row)?,
+            Way::Forward => forward_channel_of(row, self_id == OWN_PLAYER)?,
+            Way::Place => place_channel_of(row)?,
+        };
         if args.len() != row.params.len() {
             return Err(refusal(Code::Args, format!("{} argument(s), the row's {}", args.len(), row.params.len())));
         }
@@ -2255,8 +2346,9 @@ impl ScriptCalls {
         // an act of a static on no object names the player it is about as
         // 0x14 (the acting player, ScriptCall's `acting`), and so does an act
         // of a static on the player (its first argument the reporter's id of
-        // the acting player's figure, which the relay hands on as it came)
-        let subject = if channel == Channel::Act && matches!(row.subject, Subject::Nothing | Subject::Arg0) && self_id == OWN_PLAYER {
+        // the acting player's figure, which the relay hands on as it came);
+        // a place call of a static names the player each game runs it on
+        let subject = if matches!(channel, Channel::Act | Channel::Place) && matches!(row.subject, Subject::Nothing | Subject::Arg0) && self_id == OWN_PLAYER {
             Some(OWN_PLAYER)
         } else {
             subject_of(row, self_id, args)
@@ -2298,6 +2390,7 @@ impl ScriptCalls {
             Channel::Question => return self.question(row, facts, now_ms),
             Channel::Answer => return answer(row, facts),
             Channel::Act => return act(row, subject, facts),
+            Channel::Place => return place(row, subject, facts),
             Channel::Shown => return shown(row, subject, facts, self.seq_of(subject)),
             Channel::Evidence => return keep_evidence(subject, facts),
             Channel::Record(kind) => {

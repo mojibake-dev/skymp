@@ -81,8 +81,18 @@ const tick = async () => {
   await flush();
 };
 
+// the hands' rows: a bow (a WEAP, FormType 41, its record's ETYP BothHands), its arrows (an AMMO, 42), a sword and
+// a shield (an ARMO, 26) in the left hand
+const BOW = 0x13985;
+const ARROWS = 0x1397d;
+const SWORD = 0x12eb7;
+const SHIELD = 0x12eb6;
+const typeOf = new Map<number, number>([[BOW, 41], [ARROWS, 42], [SWORD, 41]]);
 const forms = new Map<number, unknown>(
-  [CUIRASS, BOOTS, HELMET].map((id) => [id, { getFormID: () => id, getType: () => 26, getName: () => '' }]),
+  [CUIRASS, BOOTS, HELMET, BOW, ARROWS, SWORD, SHIELD].map((id) => [
+    id,
+    { getFormID: () => id, getType: () => typeOf.get(id) ?? 26, getName: () => '' },
+  ]),
 );
 const platform = new Proxy(
   {
@@ -250,6 +260,47 @@ test("the figure's first dress of the same equipment lays only the rows the spaw
   calls.length = 0;
   assert.equal(equipment.applyEquipment(figure, worn), true);
   assert.deepEqual(dressed(), fullDress);
+});
+
+// a figure with its bow out: the bow worn, its arrows in the quiver
+const archer: Equipment = {
+  inv: {
+    entries: [
+      { baseId: CUIRASS, count: 1, worn: true },
+      { baseId: BOW, count: 1, worn: true },
+      { baseId: ARROWS, count: 12, worn: true },
+    ],
+  },
+  numChanges: 7,
+};
+// a figure with a sword in the right hand and a shield in the left
+const guard: Equipment = {
+  inv: {
+    entries: [
+      { baseId: CUIRASS, count: 1, worn: true },
+      { baseId: SWORD, count: 1, worn: true },
+      { baseId: SHIELD, count: 1, wornLeft: true },
+    ],
+  },
+  numChanges: 9,
+};
+
+test("the dress before the enable leaves the hands to the figure's first dress: a bow equipped onto the disabled copy holds its right hand alone once the copy enables", () => {
+  calls.length = 0;
+  assert.equal(dressBeforeEnable(figure, archer), true);
+  assert.deepEqual([...calls], [`setInventory ${FIGURE.toString(16)} ${CUIRASS.toString(16)},${ARROWS.toString(16)}`]);
+  calls.length = 0;
+  assert.equal(equipment.applyEquipment(figure, archer), true);
+  assert.deepEqual(dressed(), [`setInventory ${FIGURE.toString(16)} ${BOW.toString(16)}`]);
+});
+
+test("the figure's first dress lays both hands the spawn's dress left out, the right hand's weapon and the left hand's row", () => {
+  calls.length = 0;
+  assert.equal(dressBeforeEnable(figure, guard), true);
+  assert.deepEqual([...calls], [`setInventory ${FIGURE.toString(16)} ${CUIRASS.toString(16)}`]);
+  calls.length = 0;
+  assert.equal(equipment.applyEquipment(figure, guard), true);
+  assert.deepEqual(dressed(), [`setInventory ${FIGURE.toString(16)} ${SWORD.toString(16)},${SHIELD.toString(16)}`]);
 });
 
 test('an equipment changed after the spawn dressed the figure is laid whole by its first dress', () => {

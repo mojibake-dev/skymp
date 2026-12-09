@@ -47,7 +47,12 @@ class ObjectReference {
     return f && typeof f === "object" && "getFormID" in (f as object) ? f : null;
   }
 }
-const platform = new Proxy({ ObjectReference, storage: {} }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
+// the console lines the platform's printConsole takes (logLab's)
+const lines: string[] = [];
+const platform = new Proxy(
+  { ObjectReference, storage: {}, printConsole: (...a: unknown[]) => lines.push(a.join(" ")) },
+  { get: (t, k) => (k in t ? (t as any)[k] : anything) },
+);
 const Module = require("module");
 const resolve = Module._resolveFilename;
 Module._resolveFilename = function (request: string, ...rest: unknown[]) {
@@ -58,7 +63,7 @@ const { RelayedActivationService } = require("../src/services/services/relayedAc
   RelayedActivationService: typeof RelayedActivationServiceClass;
 };
 
-const host = () => {
+const host = (gateThrows = false) => {
   const sends: string[] = [];
   const handlers: Record<string, (e: any) => void> = {};
   let queued: Array<() => void> = [];
@@ -92,7 +97,12 @@ const host = () => {
         // no grant's pass waits: the run goes on the next update; no record held: the stack is let through
         return {
           afterHosting: (_cell: number, run: () => void) => controller.once("update", run),
-          beforeStack: (_id: number, _player: number, _start: string, release: () => void) => release(),
+          beforeStack: (_id: number, _player: number, _start: string, release: () => void) => {
+            if (gateThrows) {
+              throw new Error("the gate's own fault");
+            }
+            release();
+          },
         };
       }
       if (cls.name === "RemoteServer") {
@@ -128,4 +138,15 @@ test("A guest's relayed walk-out reaches the trigger's scripts the same way", ()
     h.update();
   }
   assert.deepEqual(h.sends, ["OnTriggerLeave to eaa by 1a689"]);
+});
+
+test("A relayed entry whose gate's run throws is said, and nothing is sent", () => {
+  const h = host(true);
+  lines.length = 0;
+  h.handlers["relayedActivationMessage"]({ message: { t: 0, target: TRIGGER, caster: PRESSER, entry: 1 } });
+  for (let i = 0; i < 4; i++) {
+    h.update();
+  }
+  assert.deepEqual(h.sends, []);
+  assert.ok(lines.some((l) => l.includes("relayed entry eaa by 1a689: not sent, its gate's run threw (Error: the gate's own fault)")), lines.join("\n"));
 });

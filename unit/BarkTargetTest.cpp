@@ -183,3 +183,45 @@ TEST_CASE("The hello's three tests of whom it greets are calls to the "
   REQUIRE(BarkTarget::kHelloTests[1].callee == 37762);
   REQUIRE(BarkTarget::kHelloTests[2].callee == 19824);
 }
+
+TEST_CASE("A guest's figure's own hello, which this game's engine runs on "
+          "its AI update, greets another figure or the host's player, never "
+          "the figure itself",
+          "[BarkTarget]")
+{
+  // handles as the handle table numbers them: the speaking figure, a second
+  // figure 400 units off, the host's player 900 units off
+  constexpr std::uintptr_t kSpeakingFigure = 0x200e1a;
+  constexpr std::uintptr_t kOtherFigure = 0x300abc;
+  const BarkTarget::Candidate speaker{ kSpeakingFigure, 0.f, 0.f, 0.f };
+  const BarkTarget::Candidate host{ kHostPlayer, 900.f, 0.f, 0.f };
+  REQUIRE(BarkTarget::HelloPlayer(speaker, host,
+                                  { { kSpeakingFigure, 0.f, 0.f, 0.f },
+                                    { kOtherFigure, 400.f, 0.f, 0.f } }) ==
+          kOtherFigure);
+  REQUIRE(BarkTarget::HelloPlayer(
+            speaker, host, { { kSpeakingFigure, 0.f, 0.f, 0.f } }) == 0);
+}
+
+TEST_CASE("A figure's own bark and greeting are aimed at the host's player, "
+          "not at the figure itself",
+          "[BarkTarget]")
+{
+  constexpr std::uint32_t kHostHandle = 0x100014;
+  constexpr std::uint32_t kSpeakingFigure = 0x200e1a;
+  const BarkTarget::Candidate speaker{ kSpeakingFigure, 50.f, 0.f, 0.f };
+  const BarkTarget::Candidate host{ kHostPlayer, 300.f, 0.f, 0.f };
+  const std::vector<BarkTarget::Candidate> figures{ { kSpeakingFigure, 50.f,
+                                                      0.f, 0.f } };
+  REQUIRE(BarkTarget::Aim(speaker, host, figures) == kHostPlayer);
+  REQUIRE(BarkTarget::GreetingTarget(kHostHandle, kHostHandle, speaker, host,
+                                     figures) == kHostHandle);
+}
+
+TEST_CASE("A hello's greeting of a guest's figure that says no line starts "
+          "the speaker's greeting timer, as the engine's own greeting does "
+          "after a said line",
+          "[BarkTarget]")
+{
+  REQUIRE(BarkTarget::StartsGreetingTimer(true, false));
+}

@@ -1200,8 +1200,9 @@ export class RemoteServer extends ClientListener {
       }
     };
 
-    // the spells added to the player since this
-    // CreateActor, which the login's passes below never remove, start empty
+    // the spells the server added to the player since the last CreateActor
+    // become the sync's own (sync/spell.ts), and this login's, which its
+    // passes below never remove, start empty
     if (msg.isMe) {
       resetSpellsAddedSinceLogin();
     }

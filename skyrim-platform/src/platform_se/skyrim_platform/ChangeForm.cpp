@@ -5,9 +5,9 @@
 #include "game/Offsets.h"
 
 #include <RE/A/AIProcess.h>
-#include <RE/A/AnimationFileManagerSingleton.h>
 #include <RE/A/Actor.h>
 #include <RE/A/ActorState.h>
+#include <RE/A/AnimationFileManagerSingleton.h>
 #include <RE/B/BGSNumericIDIndex.h>
 #include <RE/B/BGSSaveFormBuffer.h>
 #include <RE/B/BGSSaveLoadGame.h>

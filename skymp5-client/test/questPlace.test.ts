@@ -35,6 +35,11 @@ test("by its root's self's form type, a world cause names a placed reference's c
   for (const kind of [FormType.TopicInfo, FormType.Perk, FormType.Quest]) {
     assert.equal(reportPlace(true, unplaced(kind), unread), undefined, `form type ${kind}`);
   }
+  // a scene's line: a topic info whose topic is a scene's (the platform's
+  // read of its topic's type) names this game's player's cell, as the scene's
+  // own fragment does
+  assert.equal(reportPlace(true, () => ({ placed: false, cell: 0, formType: FormType.TopicInfo, sceneLine: true }), () => PLAYER_CELL), PLAYER_CELL);
+  assert.equal(reportPlace(true, () => ({ placed: false, cell: 0, formType: FormType.TopicInfo, sceneLine: false }), unread), undefined);
   assert.equal(reportPlace(true, () => undefined, unread), undefined);
   // a placed reference in no cell, a player in none, a form no load order holds
   assert.equal(reportPlace(true, placed(0), unread), undefined);
@@ -60,8 +65,9 @@ const anything: any = new Proxy(
 );
 const cell = (id: number) => ({ getFormID: () => id });
 // a topic info, a perk and a package whose fragments set a stage, illustrative; a form whose read throws, and one this
-// game does not hold
+// game does not hold. MQ105's line TIF__000C4368 (INFO 0xc4368, Skyrim.esm), a scene's, sets MQ105's stage 280
 const INFO = 0xb646a;
+const SCENE_LINE = 0xc4368;
 const PERK = 0xbe126;
 const PACKAGE = 0xb64a1;
 const BROKEN = 0xb64a0;
@@ -73,6 +79,7 @@ const forms: Record<number, Form> = {
   [TRIGGER]: form(FormType.Reference, TRIGGER_CELL),
   [SCENE]: form(FormType.Scene),
   [INFO]: form(FormType.TopicInfo),
+  [SCENE_LINE]: form(FormType.TopicInfo),
   [PERK]: form(FormType.Perk),
   [PACKAGE]: form(FormType.Package),
 };
@@ -130,8 +137,9 @@ const game = () => {
   new QuestStageService(platform as any, controller);
   const fire = (name: string, e: unknown) => (on[name] ?? []).forEach((cb) => cb(e));
   fire("questStageMessage", { message: { t: 57, quest: 0, stage: 0, mode: 1, shared: [] } });
-  const stage = (stage: number, cause: string, rootSelf: number) =>
-    fire("questStage", { quest: { getFormID: () => QUEST }, stage, cause, root: ROOT, rootSelf });
+  // the platform names a root's self that is a scene's line (rootSceneLine)
+  const stage = (stage: number, cause: string, rootSelf: number, rootSceneLine?: boolean) =>
+    fire("questStage", { quest: { getFormID: () => QUEST }, stage, cause, root: ROOT, rootSelf, ...(rootSceneLine === undefined ? {} : { rootSceneLine }) });
   return { sent, stage };
 };
 
@@ -161,6 +169,18 @@ test("a dialogue fragment's world-caused report names no place, so its stage kee
   assert.equal(sent.length, 1);
   assert.equal(sent[0].cause, 1);
   assert.equal("cell" in sent[0], false);
+});
+
+test("MQ105's scene line's world-caused report of stage 280 names this game's player's cell, as the scene's own fragment's does; the same topic info named no scene's names none", () => {
+  const { sent, stage } = game();
+  stage(280, "world", SCENE_LINE, true);
+  stage(282, "world", SCENE_LINE, false);
+  stage(284, "world", SCENE_LINE);
+  assert.equal(sent.length, 3);
+  assert.equal(sent[0].cause, 1);
+  assert.equal(sent[0].cell, PLAYER_CELL);
+  assert.equal("cell" in sent[1], false);
+  assert.equal("cell" in sent[2], false);
 });
 
 test("a perk fragment's world-caused report names no place", () => {

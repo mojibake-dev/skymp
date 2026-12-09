@@ -2195,6 +2195,12 @@ impl ScriptCalls {
         self.shape_with(row, args, sender, self_id, now_ms, true)
     }
 
+    /// The shape step on a call that names its place (ScriptCall's `cell`):
+    /// judged as any call of its row.
+    pub fn shape_place(&mut self, row: Option<&Row>, args: &[Arg], sender: u32, self_id: u32, now_ms: u64) -> Result<Shaped, Refusal> {
+        self.shape(row, args, sender, self_id, now_ms)
+    }
+
     /// The shape step on a player's game's answer to a question about its
     /// own player (ScriptCall's `answer`): a row a question asks
     /// ([`Hook::ActingLook`]) on the reporter's own player, from the
@@ -2908,6 +2914,122 @@ mod tests {
         let Ok(shaped) = s.shape_forward(show, &[Arg::Number; 9], HOST, 0xe2bc9, 0) else { panic!("the forward was refused") };
         let a = accepted(&s.owner(shaped, &acting));
         assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.seq), (Audience::Acting, 0xe2bc9, "Message", "Show", 0));
+    }
+
+    // what a scene's own fragment puts on one player's screen: a rumble, the
+    // image space's four and its removal, a fade, the player's controls and
+    // its AI drive, the camera's two, the message boxes and the notification
+    const SCREEN: [(&str, &str); 16] = [
+        ("Game", "shakeController"),
+        ("Game", "FadeOutGame"),
+        ("Game", "DisablePlayerControls"),
+        ("Game", "EnablePlayerControls"),
+        ("Game", "SetPlayerAIDriven"),
+        ("Game", "ForceFirstPerson"),
+        ("Game", "ForceThirdPerson"),
+        ("ImageSpaceModifier", "Apply"),
+        ("ImageSpaceModifier", "ApplyCrossFade"),
+        ("ImageSpaceModifier", "RemoveCrossFade"),
+        ("ImageSpaceModifier", "PopTo"),
+        ("ImageSpaceModifier", "Remove"),
+        ("Message", "Show"),
+        ("Message", "ShowAsHelpMessage"),
+        ("Debug", "MessageBox"),
+        ("Debug", "Notification"),
+    ];
+
+    // ADR-063: a scene runs on one game, its owner's, and what its fragment
+    // renders on that game's player's screen is put on the screen of every
+    // player in its place. The table marks those rows by their look column
+    // (Look::Place), and no row that changes a player's record, the world's
+    // or a menu's state carries it: an achievement, a stat, a word, an item,
+    // a perk, a move, a crime's gold, the race menu, chargen, fast travel
+    #[test]
+    fn the_rows_that_render_on_one_players_screen_cross_with_their_place_and_no_record_row_does() {
+        let look = |cls: &str, func: &str| row(cls, func).map(|r| r.look);
+        for (cls, func) in SCREEN {
+            assert_eq!(look(cls, func), Some(Look::Place), "{cls}.{func}");
+        }
+        for (cls, func) in [
+            ("Game", "AddAchievement"),
+            ("Game", "IncrementStat"),
+            ("Game", "TeachWord"),
+            ("ObjectReference", "AddItem"),
+            ("Actor", "AddPerk"),
+            ("ObjectReference", "MoveTo"),
+            ("Faction", "SetCrimeGold"),
+            ("Game", "ShowRaceMenu"),
+            ("Game", "SetInChargen"),
+            ("Game", "EnableFastTravel"),
+        ] {
+            assert!(look(cls, func).is_some_and(|l| l != Look::Place), "{cls}.{func}");
+        }
+        assert_eq!(TABLE.iter().filter(|r| r.look == Look::Place).count(), SCREEN.len());
+        // every one stays staged, counted on its seat; none is a firing's look
+        assert!(TABLE.iter().filter(|r| r.look == Look::Place).all(|r| r.staged));
+    }
+
+    // a call that names its place, shaped and judged as the core does
+    fn placing(s: &mut ScriptCalls, row: Option<&Row>, args: &[Arg], facts: &Facts) -> Verdict {
+        match s.shape_place(row, args, facts.sender, facts.self_id, 0) {
+            Ok(shaped) => s.owner(shaped, facts),
+            Err(r) => Verdict::Refuse(r),
+        }
+    }
+
+    // MQ204's Greybeards' introduction (SCEN 0xb3a40,
+    // MQ204GreybeardsIntroScene) runs on the game of the host of High
+    // Hrothgar (CELL 0x87764), whose Fragment_0 rumbles its player's
+    // controller: the call names the cell as its place and goes to every
+    // other game that has the cell loaded, as the same native on each game's
+    // own player. The wall's fade (IMAD 0x4e77b) is a method on a form, its
+    // relay's self
+    #[test]
+    fn a_scenes_screen_call_goes_to_the_games_in_its_place_from_the_places_host() {
+        const SCENE: u32 = 0xb3a40;
+        const HROTHGAR: u32 = 0x87764;
+        const FADE: u32 = 0x4e77b;
+        let scene = Origin { kind: 3, form: SCENE, n: 0 };
+        let placed = |sender: u32| Facts { sender, kind: SubjectKind::Unknown, cell: HROTHGAR, origin: scene, ..hosted(OWN_PLAYER) };
+        let shake = row("Game", "shakeController");
+        let mut s = ScriptCalls::default();
+        let a = accepted(&placing(&mut s, shake, &[Arg::Number; 3], &placed(HOST)));
+        assert_eq!((a.subject, a.relay_self, a.relay_cls, a.relay_fn, a.relay_args), (OWN_PLAYER, 0, "Game", "shakeController", &[0u8, 1, 2][..]));
+        assert_eq!((a.audience, a.seq, a.keep, a.look, a.figure_args), (Audience::Place, 0, Keep::Nothing, false, false));
+        let a = accepted(&placing(&mut s, row("ImageSpaceModifier", "Apply"), &[Arg::Number], &Facts { self_id: FADE, ..placed(HOST) }));
+        assert_eq!((a.audience, a.subject, a.relay_self, a.relay_fn), (Audience::Place, FADE, FADE, "Apply"));
+        // a message box shows on each game; its nine numbers go with it
+        let a = accepted(&placing(&mut s, row("Message", "Show"), &[Arg::Number; 9], &Facts { self_id: 0xe2bc9, ..placed(HOST) }));
+        assert_eq!((a.audience, a.relay_self, a.relay_args.len()), (Audience::Place, 0xe2bc9, 9));
+        // the place is its host's word at the epoch (R1): another game's,
+        // an older grant's, a cell nobody hosts or the server cannot name
+        let refused = |s: &mut ScriptCalls, facts: &Facts| code(&placing(s, shake, &[Arg::Number; 3], facts));
+        assert_eq!(refused(&mut s, &placed(GUEST)), Some(Code::Owner));
+        assert_eq!(refused(&mut s, &Facts { epoch: 2, ..placed(HOST) }), Some(Code::Owner));
+        assert_eq!(refused(&mut s, &Facts { owner: 0, owner_epoch: 0, ..placed(HOST) }), Some(Code::Owner));
+        assert_eq!(refused(&mut s, &Facts { cell: 0, ..placed(HOST) }), Some(Code::Owner));
+        // a cause that is no scene's own fragment: a topic line's (its
+        // talker's act), a package's, an event's, a stage's, none
+        for origin in [
+            Origin { kind: 2, form: 0xc4368, n: 0 },
+            Origin { kind: 4, form: 0x65c92, n: 0 },
+            Origin { kind: 5, form: 0xb649d, n: 0 },
+            Origin { kind: 1, form: 0x2d515, n: 29 },
+            Origin::default(),
+        ] {
+            assert_eq!(refused(&mut s, &Facts { origin, ..placed(HOST) }), Some(Code::Owner), "{origin:?}");
+        }
+        // a row that changes a record or opens a menu never takes a place
+        for (cls, func, args) in [
+            ("Game", "AddAchievement", vec![Arg::Number]),
+            ("Game", "IncrementStat", vec![Arg::String, Arg::Number]),
+            ("Game", "ShowRaceMenu", vec![]),
+            ("ObjectReference", "AddItem", vec![Arg::Object(0xf), Arg::Number, Arg::Bool]),
+        ] {
+            assert_eq!(refused_by(s.shape_place(row(cls, func), &args, HOST, OWN_PLAYER, 0)), Some(Code::Row), "{cls}.{func}");
+        }
+        // a place carries no sequence of its own subject's
+        assert_eq!(s.seq_of(OWN_PLAYER), 0);
     }
 
     // an act whose cause is a quest stage every seat ran is the acting

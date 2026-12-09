@@ -1,0 +1,21 @@
+{
+  "args": [
+    0.5,
+    0.5,
+    2.0
+  ],
+  "caller": "SF_MQ204GreybeardsIntroScene_000B3A40",
+  "cause": {
+    "form": 735808,
+    "kind": 3,
+    "n": 0
+  },
+  "cell": 554852,
+  "cls": "Game",
+  "epoch": 3,
+  "fn": "shakeController",
+  "handler": "Fragment_0",
+  "latent": false,
+  "selfId": 20,
+  "t": 75
+}

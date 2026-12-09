@@ -786,6 +786,69 @@ mod tests {
         assert_eq!(edited(&[("stage", Some(Value::from(0u16))), ("word", Some(Value::from(2u8)))]), Err(Reject::Range));
     }
 
+    /// ADR-063: a scene runs on its owner's game alone, and what its own
+    /// fragment renders on that game's player's screen names its place, the
+    /// cell that player stands in, which the server takes from that cell's
+    /// host alone. 75-ScriptCall-17 is the host's report of
+    /// MQ204GreybeardsIntroScene's (SCEN 0xb3a40) Fragment_0 rumbling its
+    /// player's controller in High Hrothgar (CELL 0x87764; Skyrim.esm, the
+    /// numbers illustrative). A place is a load-order form, 1 to 0xfeffffff,
+    /// beside the call's cause, on a call of the sender's own player or of a
+    /// load-order form, and beside nothing else of the channel's (a forward,
+    /// an acting player, an answer, a frame, a landing, a creation); the
+    /// other ScriptCall fixtures carry none and render none.
+    #[test]
+    fn a_scenes_screen_call_names_its_place_and_validates_only_as_one() {
+        use wire_validate::{validate, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let fixture = read("75-ScriptCall-17.json");
+        let m = recognize(&fixture).unwrap_or_else(|e| panic!("75-ScriptCall-17.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("cell"), Some(&Value::from(0x87764u32)));
+        for n in 0..=16 {
+            let name = format!("75-ScriptCall-{n}.json");
+            let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+            assert!(!text.contains("\"cell\""), "{name}: an absent place is no key");
+        }
+        // the fixture's call with its keys edited: Some sets a key, None
+        // removes it
+        let edited = |keys: &[(&str, Option<Value>)]| {
+            let mut v: Value = serde_json::from_str(&fixture).unwrap_or(Value::Null);
+            if let Some(o) = v.as_object_mut() {
+                for (key, value) in keys {
+                    match value {
+                        Some(value) => o.insert((*key).to_owned(), value.clone()),
+                        None => o.remove(*key),
+                    };
+                }
+            }
+            let text = v.to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate(&m, &mut ClientGuard::default(), 0)
+        };
+        // the last load-order form is a place; a method on a form names one
+        assert_eq!(edited(&[("cell", Some(Value::from(0xfeff_ffffu32)))]), Ok(()));
+        assert_eq!(edited(&[("cls", Some(Value::from("ImageSpaceModifier"))), ("fn", Some(Value::from("Apply"))), ("selfId", Some(Value::from(0x4e77bu32))), ("args", Some(serde_json::json!([1.0])))]), Ok(()));
+        // no cell, a form made in play
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(edited(&[("cell", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
+        }
+        // a place beside no cause, on a reference the sender's game created
+        assert_eq!(edited(&[("cause", None)]), Err(Reject::Range));
+        assert_eq!(edited(&[("selfId", Some(Value::from(0xff00_08fau32)))]), Err(Reject::Range));
+        // beside a forward, an acting player, an answer, a frame, a landing
+        for (key, value) in [
+            ("forward", Value::from(true)),
+            ("acting", Value::from(0xff00_0001u32)),
+            ("answer", Value::from(true)),
+            ("graph", Value::from("00")),
+            ("landed", serde_json::json!([])),
+        ] {
+            assert_eq!(edited(&[(key, Some(value))]), Err(Reject::Range), "{key}");
+        }
+    }
+
     /// ADR-073 step 3 (decision 12): an owner's engine write.
     /// 64-LockReport-2 is a host's report that its engine locked Alvor and
     /// Sigrid's house, the interior door 0x133fb (78843), whose XLOC holds the

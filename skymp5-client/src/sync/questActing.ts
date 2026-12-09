@@ -97,8 +97,8 @@ const LAST_LOAD_ORDER_FORM = 0xfeffffff;
 
 // the root frame's self as this game holds it: whether it is a placed
 // reference and the cell it stands in (0 for none), and its form type
-// (FormType's numbers, Form.getType's)
-export type RootSelfRead = { placed: boolean; cell: number; formType: number };
+// (FormType's numbers, Form.getType's); whether it is a scene's line
+export type RootSelfRead = { placed: boolean; cell: number; formType: number; sceneLine?: boolean };
 
 // the fragments whose act is the world's and whose self stands in no cell: a
 // scene's and a package's, run by the game that runs their actors. A topic

@@ -78,9 +78,9 @@ inline Subjects JoinSubjects(bool aliasStack, std::uint32_t aliasRef,
 inline std::uint32_t CauseSelf(bool aliasStack, std::uint32_t aliasRef,
                                std::uint32_t rootForm, std::uint32_t playerRef)
 {
-  (void)aliasStack;
-  (void)aliasRef;
-  (void)playerRef;
+  if (aliasStack && aliasRef != 0 && aliasRef != playerRef) {
+    return aliasRef;
+  }
   return rootForm;
 }
 

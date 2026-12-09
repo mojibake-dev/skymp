@@ -211,6 +211,28 @@ test("This game's own player's walk-up at a trigger no visit marked runs as the 
   setPresserRule(false);
 });
 
+test("This game's own player learned at the wall and a guest's relayed walk-up took the copy: the own player's held walk-out while the guest's visit runs is never sent and sets no image", () => {
+  const s = seat({ read: () => QUIET(false) });
+  setPresserRule(true);
+  s.state.onOwnTrigger(player, trigger, true);
+  s.tick();
+  s.state.noteTeach(TRIGGER, OWN);
+  let released = 0;
+  s.state.beforeStack(TRIGGER, GUEST, "walk-up", () => released++, () => s.calls.push("walk-out raised"));
+  for (let i = 0; i < 8; i++) {
+    s.tick();
+  }
+  assert.equal(released, 1, s.calls.join(" | "));
+  s.calls.length = 0;
+  s.state.onOwnTrigger(player, trigger, false);
+  for (let i = 0; i < 4; i++) {
+    s.tick();
+  }
+  assert.ok(!s.calls.includes("OnTriggerLeave by 14"), s.calls.join(" | "));
+  assert.ok(!s.calls.includes("apply"), s.calls.join(" | "));
+  setPresserRule(false);
+});
+
 test("A held event whose trigger is gone, or whose send throws, is said and dropped", () => {
   const s = seat({ send: () => { throw new Error("SendTriggerEvent failed"); } });
   setPresserRule(true);

@@ -268,6 +268,81 @@ test("At Dustman's Cairn's three-word wall the owner's own player learns and sta
     assert.deepEqual(w.taught, [FIRST, LATER]);
 });
 
+// a player's walk-out at the owner: the plan's set steps over the copy, and the listener's leave with the book told
+// when the plan lets it through; any other step leaves the copy as it is
+const walkOut = (book: OneTimeBook, w: Wall, object: number, player: number, now: number): void => {
+    for (const s of book.plan(object, player, "walk-out", readOf(w))) {
+        if (s.do === "set") {
+            fromRead(w, { scripts: setImage(readOf(w).scripts, s.image).scripts, disabled: w.disabled });
+        } else if (s.do === "release") {
+            leave(w);
+            book.released(object, player, "walk-out", undefined, now);
+        }
+    }
+};
+
+test("At Dustman's Cairn's three-word wall the first learner walks out, another player walks up, and the first learner walks back up before that player's learn: the walk-back leaves the other player's word lit and its loop running, so it learns that word", () => {
+    const book = new OneTimeBook();
+    const w = wall(3);
+    w.counts.set(FIRST, 1);
+    w.counts.set(LATER, 2);
+    visit(book, w, DUSTMAN_WALL, FIRST, 0);
+    carryOut(w, book.plan(DUSTMAN_WALL, LATER, "walk-up", readOf(w)), LATER);
+    book.released(DUSTMAN_WALL, LATER, "walk-up", readOf(w), 2000);
+    assert.deepEqual(w.words, [false, false, true]);
+    assert.ok(loopRuns(w));
+    carryOut(w, book.plan(DUSTMAN_WALL, FIRST, "walk-up", readOf(w)), FIRST);
+    assert.equal(w.listener, "listening");
+    assert.ok(!w.disabled);
+    assert.deepEqual(w.words, [false, false, true]);
+    assert.ok(loopRuns(w), "the other player's visit still runs its loop");
+    learn(w, LATER);
+    assert.deepEqual(w.taught, [FIRST, LATER]);
+});
+
+test("A first learner's walk-out while another player's visit runs on the copy ends with that visit: after its taught walk-out the first learner's visit is marked first with the wall as the learn left it, and after an untaught one it stays open until its own next walk-out", () => {
+    const taughtThen = (laterLearns: boolean) => {
+        const book = new OneTimeBook();
+        const w = wall(3);
+        w.counts.set(FIRST, 1);
+        w.counts.set(LATER, 2);
+        book.released(DUSTMAN_WALL, FIRST, "walk-up", readOf(w), 0);
+        enter(w, FIRST);
+        learn(w, FIRST);
+        assert.ok(book.teach(DUSTMAN_WALL, FIRST));
+        carryOut(w, book.plan(DUSTMAN_WALL, LATER, "walk-up", readOf(w)), LATER);
+        book.released(DUSTMAN_WALL, LATER, "walk-up", readOf(w), 2000);
+        walkOut(book, w, DUSTMAN_WALL, FIRST, 3000);
+        assert.ok(loopRuns(w), "the other player's visit still runs its loop");
+        if (laterLearns) {
+            learn(w, LATER);
+            assert.ok(book.teach(DUSTMAN_WALL, LATER));
+        }
+        walkOut(book, w, DUSTMAN_WALL, LATER, 4000);
+        return { book, w };
+    };
+    const taught = taughtThen(true);
+    const first = taught.book.close(DUSTMAN_WALL, readOf(taught.w), 5000);
+    assert.equal(first.mark?.madeFor, FIRST);
+    assert.notEqual(first.again, undefined);
+    assert.equal(taught.w.listener, "done");
+    const second = taught.book.close(DUSTMAN_WALL, readOf(taught.w), 6000);
+    assert.equal(second.mark?.madeFor, LATER);
+    assert.deepEqual(taught.book.record(DUSTMAN_WALL)?.doneFor, [FIRST, LATER]);
+    // the other player walks out untaught: the copy holds the pre-image again, and the first learner's visit is not
+    // marked from it; its walk-back and walk-out close it with the wall done
+    const untaught = taughtThen(false);
+    const none = untaught.book.close(DUSTMAN_WALL, readOf(untaught.w), 5000);
+    assert.equal(none.mark, undefined);
+    carryOut(untaught.w, untaught.book.plan(DUSTMAN_WALL, FIRST, "walk-up", readOf(untaught.w)), FIRST);
+    untaught.book.released(DUSTMAN_WALL, FIRST, "walk-up", readOf(untaught.w), 6000);
+    walkOut(untaught.book, untaught.w, DUSTMAN_WALL, FIRST, 7000);
+    const closed = untaught.book.close(DUSTMAN_WALL, readOf(untaught.w), 8000);
+    assert.equal(closed.mark?.madeFor, FIRST);
+    assert.equal(untaught.w.listener, "done");
+    assert.deepEqual(untaught.w.taught, [FIRST]);
+});
+
 test("A player who learned walks back to the wall: it gets the made image and no walk-out, and the wall stays done for it", () => {
     const book = new OneTimeBook();
     const w = wall(1);

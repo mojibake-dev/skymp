@@ -439,7 +439,11 @@ use bounded::{String, Vec};
 /// retires with them: wire id 97 is the dead row ReservedScriptStateOverride,
 /// MsgType 89 names nothing, and the server sends none.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 94;
+/// 95: JailTerm's `cleared`, the server's own end of a player's jail term
+/// (a crime state put back to clean): the player's game drops the term it
+/// keeps and runs the engine's own clear. A 94 peer would misread every
+/// JailTerm.
+pub const SCHEMA_VERSION: u16 = 95;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

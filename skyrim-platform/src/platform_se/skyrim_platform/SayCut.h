@@ -9,15 +9,24 @@
 // TopicInfoRouteTest.cpp reaches TopicInfoRoute.h
 namespace SayCut {
 
+// the sound callback's state byte (Actor::soundCallBackSet, Actor.h:698):
+// SpeakSoundFunction's lip path sets it at a line's start, before
+// UpdateSoundCallBack (37544) arms the voice timer; the engine's END leaves
+// it idle
+constexpr int kCallbackIdle = -1;
+constexpr int kLipLineStarted = 3;
+
 // repeat: the say is a relayed repeat of the item in progress (left to the
 // puppet's continuation, PuppetHooks.cpp DriveVoice); hasHigh: the speaker
 // has a high process; timerBefore: its voice timer before the say
 // (Actor::voiceTimer); stateBefore: its sound callback's state byte before
-// the say (Actor::soundCallBackSet, Actor.h:698)
+// the say (kLipLineStarted for a lip-path line in flight)
 inline bool CutsLineInFlight(bool repeat, bool hasHigh, float timerBefore,
                              int stateBefore)
 {
-  (void)stateBefore;
-  return !repeat && hasHigh && timerBefore > 0.f;
+  if (repeat || !hasHigh) {
+    return false;
+  }
+  return timerBefore > 0.f || stateBefore == kLipLineStarted;
 }
 }

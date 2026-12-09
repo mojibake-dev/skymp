@@ -18,3 +18,27 @@ TEST_CASE("A say cuts a lip-path line still in flight as it cuts a timed one",
   // a lip-path line in flight: the state byte at 3, the timer at -1
   REQUIRE(CutsLineInFlight(false, true, -1.f, 3));
 }
+
+TEST_CASE("A relayed repeat of the item in progress cuts nothing, timed or "
+          "on the lip path",
+          "[SayCut]")
+{
+  using SayCut::CutsLineInFlight;
+  REQUIRE_FALSE(CutsLineInFlight(true, true, 0.86f, -1));
+  REQUIRE_FALSE(CutsLineInFlight(true, true, -1.f, 3));
+}
+
+TEST_CASE("A speaker with no high process cuts nothing", "[SayCut]")
+{
+  using SayCut::CutsLineInFlight;
+  REQUIRE_FALSE(CutsLineInFlight(false, false, 0.86f, -1));
+  REQUIRE_FALSE(CutsLineInFlight(false, false, -1.f, 3));
+}
+
+TEST_CASE("A say with no line in flight cuts nothing", "[SayCut]")
+{
+  using SayCut::CutsLineInFlight;
+  // the state byte idle and the timer not running
+  REQUIRE_FALSE(CutsLineInFlight(false, true, -1.f, -1));
+  REQUIRE_FALSE(CutsLineInFlight(false, true, 0.f, -1));
+}

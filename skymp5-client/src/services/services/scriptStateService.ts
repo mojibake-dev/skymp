@@ -893,6 +893,12 @@ export class ScriptStateService extends ClientListener {
             a.read = read;
             a.steps = this.oneTime.plan(a.object, a.player, a.start, read);
         }
+        if (a.steps[0]?.do === "drop") {
+            // another player's open visit holds the copy: the stack is never
+            // let through (sync/oneTime.ts OneTimeBook.plan)
+            logLab("verb:one-time", `${hex} ${a.start} by ${who}: dropped, another player's visit holds the copy`);
+            return true;
+        }
         // every step but the last, which lets the stack through (a plan ends
         // with its release, sync/oneTime.ts applyPlan)
         while (a.at < a.steps.length - 1) {

@@ -24,8 +24,13 @@ import { ScriptImage, ScriptImageScript, ScriptObjectState, ScriptVar } from "..
 // that stack has ended, so the object's own scripts turn back on what an
 // earlier visit's walk-up turned off elsewhere and keep none of the walk-out's
 // writes to the record (its count of players inside among them), then lets the
-// walk-up through. Pure: reads in, plans and marks out; the service makes
-// the calls.
+// walk-up through. While the copy holds a player's open visit that has taught
+// nothing, another player's walk-out, or the walk-up of a player done, never
+// reaches the copy: that player's own walk-up there was taken over by the
+// holder's, and its image would end the holder's visit; a dropped walk-out's
+// open visit ends with the holder's taught walk-out, or stays open until its
+// own next walk-out when the holder's taught nothing. Pure: reads in, plans
+// and marks out; the service makes the calls.
 
 // the object as a read holds it: its scripts and its own disabled flag
 export type ObjectRead = { scripts: ScriptObjectState[]; disabled: boolean };
@@ -38,7 +43,8 @@ export type Step =
     | { do: "set"; image: ScriptImage }
     | { do: "raise-walk-out" }
     | { do: "wait-quiet" }
-    | { do: "release" };
+    | { do: "release" }
+    | { do: "drop" };
 
 // the event a player's stack starts from: a trigger's walk-up or walk-out,
 // or a press
@@ -262,7 +268,9 @@ export const PRESS_SETTLE_MS = 2000;
 // the visits one object keeps open at most
 const VISITS_PER_OBJECT = 16;
 
-type Visit = { player: number; pre: ObjectRead | undefined; taught: boolean; endsAt: number };
+// `after`: the holder whose open visit a dropped walk-out of this visit's
+// player waits on
+type Visit = { player: number; pre: ObjectRead | undefined; taught: boolean; endsAt: number; after?: number };
 
 // a visit's end: its player and the pre-image's values of the fields it
 // changed, and whether another ended visit waits for a later read
@@ -295,11 +303,25 @@ export class OneTimeBook {
     // visit record, and that visit's own player, done, gets its image back
     plan(object: number, player: number, start: StackStart, read: ObjectRead): Step[] {
         const holder = this.holders.get(object);
-        for (const v of this.visits.get(object) ?? []) {
+        const open = this.visits.get(object) ?? [];
+        for (const v of open) {
             if ((holder === undefined || v.player === holder) && v.taught && v.pre) {
                 const changed = visitImages(v.pre, read);
                 this.records.set(object, mergeVisit(this.records.get(object), changed.pre, read, v.player));
             }
+        }
+        // the copy holds another player's open visit that has taught nothing:
+        // a walk-out, or a done player's walk-up, is dropped
+        const held = holder !== undefined && holder !== player && open.some((v) => v.player === holder && v.endsAt === 0 && !v.taught);
+        if (held && (start === "walk-out" || (start === "walk-up" && imageFor(this.records.get(object), player)?.done === true))) {
+            if (start === "walk-out") {
+                for (const v of open) {
+                    if (v.player === player && v.endsAt === 0) {
+                        v.after = holder;
+                    }
+                }
+            }
+            return [{ do: "drop" }];
         }
         return applyPlan(this.records.get(object), player, start);
     }
@@ -312,9 +334,17 @@ export class OneTimeBook {
         this.holders.set(object, player);
         const open = this.visits.get(object) ?? [];
         if (start === "walk-out") {
+            // the visits whose dropped walk-out waits on this one end with it
+            // when it taught, else wait for their own next walk-out
+            const taught = open.some((v) => v.player === player && v.endsAt === 0 && v.taught);
             for (const v of open) {
                 if (v.player === player && v.endsAt === 0) {
                     v.endsAt = now + WALK_OUT_SETTLE_MS;
+                } else if (v.after === player && v.endsAt === 0) {
+                    if (taught) {
+                        v.endsAt = now + WALK_OUT_SETTLE_MS;
+                    }
+                    v.after = undefined;
                 }
             }
             return;

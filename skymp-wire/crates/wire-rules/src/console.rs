@@ -230,6 +230,17 @@ mod tests {
     }
 
     #[test]
+    fn mp_clearcrime_is_an_admin_s() {
+        // `mp clearcrime`: the caller's own crime state put back to clean,
+        // on the record and on its own game; a cheat for a player
+        assert_eq!(find("mp clearcrime").map(|c| c.name), Some("mp clearcrime"));
+        assert_eq!(decide("mp clearcrime", Rank::Admin), Decision::Run);
+        assert_eq!(decide("MP ClearCrime", Rank::Owner), Decision::Run);
+        assert_eq!(decide("mp clearcrime", Rank::Moderator), Decision::RankTooLow);
+        assert_eq!(decide("mp clearcrime", Rank::Player), Decision::RankTooLow);
+    }
+
+    #[test]
     fn saves_and_loads_are_nobody_s() {
         for name in ["save", "Load", "savegame", "loadgame"] {
             assert_eq!(decide(name, Rank::Owner), Decision::Refused, "{name}");

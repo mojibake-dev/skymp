@@ -428,6 +428,38 @@ mod tests {
         }
     }
 
+    /// A cleared term: the server's own end of a player's jail term, told to
+    /// that player's game. 88-JailTerm-0 and -1 are standing terms (-1
+    /// served); 88-JailTerm-2 clears with no term on the record (faction 0)
+    /// and -3 clears Whiterun's (CrimeFactionWhiterun 0x267ea). All four
+    /// validate; a term with no `cleared` key, an older sender's, is no
+    /// clear.
+    #[test]
+    fn jail_term_fixtures_validate_as_named() {
+        use wire_validate::{validate_server, Reject};
+        let named: [(&str, bool); 4] = [
+            ("88-JailTerm-0.json", false),
+            ("88-JailTerm-1.json", false),
+            ("88-JailTerm-2.json", true),
+            ("88-JailTerm-3.json", true),
+        ];
+        for (name, cleared) in named {
+            let text = std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(validate_server(&m), Ok(()), "{name}");
+            let back: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+            assert_eq!(back.get("cleared"), Some(&Value::Bool(cleared)), "{name}");
+        }
+        let older = r#"{"t":88,"faction":157674,"releaseAt":2.625,"served":false}"#;
+        let m = recognize(older).unwrap_or_else(|e| panic!("{e}"));
+        let back: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(back.get("cleared"), Some(&Value::Bool(false)));
+        // a standing term still names its faction
+        let no_faction = r#"{"t":88,"faction":0,"releaseAt":2.625,"served":false,"cleared":false}"#;
+        let m = recognize(no_faction).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(validate_server(&m), Err(Reject::Range));
+    }
+
     /// ADR-068 (the one seam): the ScriptCall fixtures are the
     /// contract's shapes and its refusals, as the ChangeForm ones are. 0 is
     /// the puzzle pillar's turn on Bleak Falls Temple's 0xaa8cb (a method

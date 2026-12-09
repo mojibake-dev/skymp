@@ -1,4 +1,5 @@
 #include "ActionListener.h"
+#include "ConsoleCommandMessage.h"
 #include "MpChangeForms.h"
 #include "TestUtils.hpp"
 #include "UpdateMovementMessage.h"
@@ -1409,5 +1410,247 @@ TEST_CASE("Another player's take from a hold's belongings chest comes off the "
   }
   DoDisconnect(p, 1);
   p.DestroyActor(kSecondPrisoner);
+  Leave(p);
+}
+
+namespace {
+// Skyrim.esm's CrimeFactionRift, a hold's crime faction no test above gives
+// a bounty (PartOne::JailOf's comment names its jail)
+constexpr uint32_t kRift = 0x2816b;
+
+// `mp clearcrime` from the player's own console (user 0), as every console
+// verb reaches the server (ConsoleCommandTest's Send)
+void ClearCrime(PartOne& p)
+{
+  RawMessageData msgData;
+  msgData.userId = 0;
+  ConsoleCommandMessage msg;
+  msg.data.commandName = "mp";
+  msg.data.args = { int64_t(0), std::string("clearcrime") };
+  p.GetActionListener().OnConsoleCommand(msgData, msg);
+}
+
+// the console lines user 0's game got since the messages were last cleared
+std::vector<std::pair<std::string, bool>> ConsoleLines(PartOne& p)
+{
+  std::vector<std::pair<std::string, bool>> out;
+  for (const auto& m : p.Messages()) {
+    if (m.userId == 0 && m.j.is_object() && m.j.contains("t") &&
+        m.j["t"] == MsgType::ConsoleOutput) {
+      out.emplace_back(m.j["text"].get<std::string>(),
+                       m.j["refused"].get<bool>());
+    }
+  }
+  return out;
+}
+
+// one Papyrus call on a faction the server had user 0's game make
+// (SpSnippet): the function, the faction it is bound to and its one argument
+struct FactionCall
+{
+  std::string function;
+  uint32_t faction = 0;
+  nlohmann::json argument;
+};
+
+std::vector<FactionCall> FactionCalls(PartOne& p)
+{
+  std::vector<FactionCall> calls;
+  for (const auto& m : p.Messages()) {
+    if (m.userId == 0 && m.j.is_object() && m.j.contains("t") &&
+        m.j["t"] == MsgType::SpSnippet && m.j["class"] == "Faction") {
+      const auto& args = m.j["arguments"];
+      calls.push_back(FactionCall{ m.j["function"].get<std::string>(),
+                                   m.j["selfId"].get<uint32_t>(),
+                                   args.size() == 1 ? args[0]
+                                                    : nlohmann::json() });
+    }
+  }
+  return calls;
+}
+
+size_t CountCalls(const std::vector<FactionCall>& calls,
+                  const std::string& function, uint32_t faction)
+{
+  return static_cast<size_t>(
+    std::count_if(calls.begin(), calls.end(), [&](const FactionCall& c) {
+      return c.function == function && c.faction == faction;
+    }));
+}
+
+// every call a clear: each bounty set to zero, each enemy mark set to false
+void RequireOnlyClears(const std::vector<FactionCall>& calls)
+{
+  for (const auto& call : calls) {
+    INFO(call.function << " on " << call.faction << ": " << call.argument);
+    if (call.function == "SetPlayerEnemy") {
+      REQUIRE(call.argument == false);
+    } else {
+      REQUIRE((call.function == "SetCrimeGold" ||
+               call.function == "SetCrimeGoldViolent"));
+      REQUIRE(call.argument.is_number());
+      REQUIRE(call.argument.get<double>() == 0.0);
+    }
+  }
+}
+
+struct ConsoleForAll
+{
+  explicit ConsoleForAll(PartOne& p_)
+    : p(p_)
+    , old(p_.worldState.enableConsoleCommandsForAll)
+  {
+    p.worldState.enableConsoleCommandsForAll = false;
+  }
+  ~ConsoleForAll() { p.worldState.enableConsoleCommandsForAll = old; }
+  PartOne& p;
+  bool old;
+};
+}
+
+TEST_CASE("mp clearcrime ends its caller's term and clears every bounty on "
+          "the record, and tells its own game every recorded hold's and "
+          "every crime faction's bounty zero, no enemy, and the term cleared",
+          "[Jail][ConsoleCommand][espm]")
+{
+  PartOne& p = GetPartOne();
+  ConsoleForAll console(p);
+  PinnedClock clock(p, 30.f);
+  auto& prisoner = Arrive(p);
+  prisoner.SetStaffRank(2);
+  Arrest(p, kFalkreath, 3);
+  CloseWindow(prisoner);
+  const auto& files = p.worldState.espmFiles;
+  prisoner.SetCrimeGold(FormDesc::FromFormId(kFalkreath, files), 1000, 25);
+  prisoner.SetCrimeGold(FormDesc::FromFormId(kWhiterun, files), 4000, 0);
+  prisoner.SetCrimeGold(FormDesc::FromFormId(kPlayerFaction, files), 0, 40);
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+  REQUIRE(prisoner.GetCrimeRecord().crimeGold.size() == 3);
+
+  p.Messages().clear();
+  ClearCrime(p);
+  p.Tick(); // snippets are deferred
+
+  // the record: no bounty and no term
+  REQUIRE(prisoner.GetCrimeRecord().Empty());
+
+  // its game: the term cleared, by its faction
+  const auto told = JailTermsTold(p);
+  REQUIRE(told.size() == 1);
+  REQUIRE(told[0].value("cleared", false) == true);
+  REQUIRE(told[0]["faction"] == kFalkreath);
+  REQUIRE(told[0]["served"] == false);
+
+  // each recorded hold's bounty zero, both kinds, once; each hold's crime
+  // faction the same, a bounty or none on the record, and no enemy
+  const auto calls = FactionCalls(p);
+  for (uint32_t faction : { kFalkreath, kWhiterun, kRift, kPlayerFaction }) {
+    INFO(faction);
+    REQUIRE(CountCalls(calls, "SetCrimeGold", faction) == 1);
+    REQUIRE(CountCalls(calls, "SetCrimeGoldViolent", faction) == 1);
+  }
+  for (uint32_t faction : { kFalkreath, kWhiterun, kRift }) {
+    INFO(faction);
+    REQUIRE(CountCalls(calls, "SetPlayerEnemy", faction) == 1);
+  }
+  RequireOnlyClears(calls);
+
+  // the caller's console: what was cleared
+  const auto lines = ConsoleLines(p);
+  REQUIRE(lines.size() == 2);
+  REQUIRE(!lines[0].second);
+  REQUIRE_THAT(lines[0].first,
+               Catch::Matchers::ContainsSubstring("3 recorded bounty"));
+  REQUIRE_THAT(lines[0].first,
+               Catch::Matchers::ContainsSubstring("the term by 28170 ended"));
+  REQUIRE(lines[1] ==
+          std::pair<std::string, bool>{ "mp clearcrime done", false });
+
+  // nothing stands after it: the shared clock's end releases nothing, and a
+  // login tells no bounty
+  clock.Set(40.f);
+  REQUIRE(!p.ReleaseIfServed(prisoner));
+  REQUIRE(p.TellCrimeRecord(prisoner) == 0);
+  Leave(p);
+}
+
+TEST_CASE("mp clearcrime is an admin's: below admin the record is kept and "
+          "nothing is told",
+          "[Jail][ConsoleCommand][espm]")
+{
+  PartOne& p = GetPartOne();
+  ConsoleForAll console(p);
+  PinnedClock clock(p, 30.f);
+  auto& prisoner = Arrive(p);
+  Arrest(p, kFalkreath, 3);
+  CloseWindow(prisoner);
+  const auto falkreath =
+    FormDesc::FromFormId(kFalkreath, p.worldState.espmFiles);
+  prisoner.SetCrimeGold(falkreath, 1000, 0);
+
+  for (int rank : { 0, 1 }) {
+    INFO(rank);
+    prisoner.SetStaffRank(static_cast<uint8_t>(rank));
+    p.Messages().clear();
+    ClearCrime(p);
+    p.Tick();
+    REQUIRE(ConsoleLines(p) ==
+            std::vector<std::pair<std::string, bool>>{
+              { "Not enough permissions to use this command", true } });
+    REQUIRE(prisoner.GetCrimeRecord().jail);
+    REQUIRE(prisoner.GetCrimeRecord().Find(falkreath) != nullptr);
+    REQUIRE(JailTermsTold(p).empty());
+    REQUIRE(FactionCalls(p).empty());
+  }
+
+  // an admin's clears it
+  prisoner.SetStaffRank(2);
+  p.Messages().clear();
+  ClearCrime(p);
+  p.Tick();
+  REQUIRE(prisoner.GetCrimeRecord().Empty());
+  REQUIRE(JailTermsTold(p).size() == 1);
+  Leave(p);
+}
+
+TEST_CASE("mp clearcrime on a clean record changes nothing there and still "
+          "tells its caller's game every crime faction's bounty zero, no "
+          "enemy, and no term",
+          "[Jail][ConsoleCommand][espm]")
+{
+  PartOne& p = GetPartOne();
+  ConsoleForAll console(p);
+  PinnedClock clock(p, 30.f);
+  auto& prisoner = Arrive(p);
+  prisoner.SetStaffRank(3);
+  REQUIRE(prisoner.GetCrimeRecord().Empty());
+
+  ClearCrime(p);
+  p.Tick();
+  REQUIRE(prisoner.GetCrimeRecord().Empty());
+
+  // the game's own state may hold what the record does not
+  const auto told = JailTermsTold(p);
+  REQUIRE(told.size() == 1);
+  REQUIRE(told[0].value("cleared", false) == true);
+  REQUIRE(told[0]["faction"] == 0);
+  REQUIRE(told[0]["served"] == false);
+  const auto calls = FactionCalls(p);
+  for (uint32_t faction : { kFalkreath, kWhiterun, kRift }) {
+    INFO(faction);
+    REQUIRE(CountCalls(calls, "SetCrimeGold", faction) == 1);
+    REQUIRE(CountCalls(calls, "SetCrimeGoldViolent", faction) == 1);
+    REQUIRE(CountCalls(calls, "SetPlayerEnemy", faction) == 1);
+  }
+  RequireOnlyClears(calls);
+
+  const auto lines = ConsoleLines(p);
+  REQUIRE(lines.size() == 2);
+  REQUIRE_THAT(lines[0].first,
+               Catch::Matchers::ContainsSubstring("0 recorded bounty"));
+  REQUIRE_THAT(lines[0].first,
+               Catch::Matchers::ContainsSubstring("no term stood"));
+  REQUIRE(lines[1] ==
+          std::pair<std::string, bool>{ "mp clearcrime done", false });
   Leave(p);
 }

@@ -3566,10 +3566,10 @@ Napi::Value PuppetApi::SayTopicInfo(const Napi::CallbackInfo& info)
         // running) or on SpeakSoundFunction's lip path (the state byte at
         // 3, the timer not yet armed). It is stopped, its item cleared, and
         // the voice state left as the engine's END leaves it: the done bits
-        // set and the state byte idle. This line then starts through
-        // SpeakSoundFunction's lip branch, and a say that starts nothing
-        // leaves no state 3 for the puppet's voice pair (PuppetHooks.cpp
-        // DriveVoice) to run on a cleared item
+        // set, the state byte idle and the timer stopped. This line then
+        // starts through SpeakSoundFunction's lip branch, and a say that
+        // starts nothing leaves no state 3 for the puppet's voice pair
+        // (PuppetHooks.cpp DriveVoice) to run on a cleared item
         bool precleared = false;
         if (SayCut::CutsLineInFlight(repeat, highBefore != nullptr,
                                      timerBefore, stateBefore)) {
@@ -3585,14 +3585,20 @@ Napi::Value PuppetApi::SayTopicInfo(const Napi::CallbackInfo& info)
             Offsets::Voice::ClearGreetTopic
           };
           clearGreetBefore(runtime.currentProcess);
-          // the stopped line's END never runs either: its done bits restored
-          // so this say passes the busy test (the same reason as the
-          // inaudible branch below)
-          runtime.boolBits.set(RE::Actor::BOOL_BITS::kSoundFileDone,
-                               RE::Actor::BOOL_BITS::kVoiceFileDone);
-          // and its state byte idle, as the END's would be
-          runtime.soundCallBackSet =
-            static_cast<std::int8_t>(SayCut::kCallbackIdle);
+          // the stopped line's END never runs either: its voice left as the
+          // END leaves it (SayCut.h Cut), so this say passes the busy test
+          // (the same reason as the inaudible branch below). A line on its
+          // timer keeps the timer running otherwise, and the say starts
+          // nothing until it runs out
+          SayCut::Voice voice{ (bitsBefore & 0x180) == 0x180, stateBefore,
+                               timerBefore };
+          SayCut::Cut(voice);
+          if (voice.doneBits) {
+            runtime.boolBits.set(RE::Actor::BOOL_BITS::kSoundFileDone,
+                                 RE::Actor::BOOL_BITS::kVoiceFileDone);
+          }
+          runtime.soundCallBackSet = static_cast<std::int8_t>(voice.state);
+          runtime.voiceTimer = voice.timer;
           precleared = true;
         }
         // with no info resolved here the say carries the relayed topic

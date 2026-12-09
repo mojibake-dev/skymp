@@ -2,6 +2,7 @@
 #include "Hosted.h"
 #include "InterruptPackage.h"
 #include "Puppets.h"
+#include "SayCut.h"
 #include "ScriptNatives.h"
 #include "game/Offsets.h"
 #include <algorithm>
@@ -130,15 +131,16 @@ void DriveVoice(RE::Actor& actor)
   // with a response left, the same call, the lip load synchronous (voice
   // v3's flag), which plays the item's current response, raises a BEGIN this
   // seat ignores and advances; the last line's END clears the mark and the
-  // loop stops by itself. The engine's busy test (37266, the read) is
-  // inlined: not free while the two voice bits are not both set or the
-  // timer runs.
+  // loop stops by itself. The engine's busy test (37266, the read; SayCut.h
+  // Busy): not free while the two voice bits are not both set or the timer
+  // runs.
   auto* high = runtime.currentProcess ? runtime.currentProcess->high : nullptr;
   if (ended && high && high->greetingPlayer && high->greetTopic &&
       high->greetTopic->currentResponse) {
-    const bool busy = (runtime.boolBits.underlying() & 0x180) != 0x180 ||
-      runtime.voiceTimer > 0.f;
-    if (!busy) {
+    const SayCut::Voice voice{ (runtime.boolBits.underlying() & 0x180) ==
+                                 0x180,
+                               runtime.soundCallBackSet, runtime.voiceTimer };
+    if (!SayCut::Busy(voice)) {
       REL::Relocation<SayTopicFn> say{ Offsets::Voice::SayTopic };
       const bool went = say(runtime.currentProcess, &actor, nullptr, nullptr,
                             false, high->unk45C != 0, false, false);

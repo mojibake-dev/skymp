@@ -675,8 +675,8 @@ mod ffi {
     /// (wire-rules reset's `Held`): a container and its kind (a merchant's,
     /// with its recorded restock day, or an ordinary one), a dead actor's
     /// body (`dead`, and what keeps it down: a player's, a unique base,
-    /// placed dead, a summon), a harvested flora or a taken item, a script
-    /// record.
+    /// placed dead, a summon), a harvested flora or a taken item, a placed
+    /// leveled item's recorded roll, a script record.
     #[derive(Debug, Clone, Copy, PartialEq, Default)]
     struct ResetHeld {
         /// A container (CONT).
@@ -699,6 +699,8 @@ mod ffi {
         summon: bool,
         /// A harvested flora or a taken item.
         harvested: bool,
+        /// A placed leveled item whose roll the server keeps (ADR-049).
+        leveled_pick: bool,
         /// A script record.
         scripted: bool,
     }
@@ -730,6 +732,8 @@ mod ffi {
         stand: bool,
         /// The harvest or the take undone.
         regrow: bool,
+        /// The placed leveled item rolled again at its recorded level.
+        reroll: bool,
         /// The script record dropped.
         forget: bool,
         /// Reset at this grant already: the record stands.
@@ -2046,8 +2050,9 @@ mod ffi {
     struct ScriptCallVerdict {
         /// Which word.
         code: ScriptCallCode,
-        /// The refusal's stable name for the log, empty when accepted or
-        /// skipped.
+        /// The refusal's stable name for the log, or a fold's the core says
+        /// each time (wire-rules natives FOLD_LINE); empty when accepted,
+        /// skipped or folded into the minute's count.
         name: String,
         /// Why, for the log; empty when accepted or skipped.
         why: String,
@@ -3698,6 +3703,12 @@ mod ffi {
         fn forget(self: &mut WeatherSync, user: u32);
         /// The size of the pool in force for `world`, 0 for none.
         fn pool_len(self: &WeatherSync, world: u32) -> usize;
+        /// `world`'s own slot from its climate's TNAM volatility (wire-rules
+        /// weather climate_slot_minutes), in place of `changeGameMinutes`
+        /// for it; the slot's game minutes.
+        fn set_climate_slot(self: &mut WeatherSync, world: u32, volatility: u8) -> u32;
+        /// The slot's length in game minutes for `world`.
+        fn slot_minutes(self: &WeatherSync, world: u32) -> u32;
 
         /// M5: every perk of the load order and
         /// its own conditions (wire-rules perks).
@@ -4163,6 +4174,11 @@ mod ffi {
         /// wire-rules actor_looks::Looks::forget). How many it
         /// kept.
         fn looks_forget(self: &mut ScriptCalls, actor: u32) -> usize;
+        /// A line the server relayed from `owner`, the host of its speaker's
+        /// cell, its INFO `info`, at `now_ms` on the core's monotonic clock
+        /// (ADR-063, wire-rules natives' note_line): a forward its fragment
+        /// causes on another game is folded for LINE_FOLD_MS.
+        fn note_line(self: &mut ScriptCalls, info: u32, owner: u32, now_ms: u64);
 
         /// ADR-068 rung 3 (the script record): the release each cell
         /// last saw, until its next grant (wire-rules script_state).
@@ -5322,7 +5338,7 @@ fn reference_reset(held: &ResetHeld, report: &ResetReport) -> ResetVerdict {
         (true, true) => reset::Container::Merchant { restocked_on: held.restocked.then_some(held.restocked_on) },
     };
     let judged = reset::judge(
-        reset::Held { container, body, harvested: held.harvested, scripted: held.scripted },
+        reset::Held { container, body, harvested: held.harvested, leveled_pick: held.leveled_pick, scripted: held.scripted },
         reset::Report { landed: report.landed, reset_at: report.reset_at, epoch: report.epoch, days_passed: report.days_passed },
     );
     let contents = match judged.contents {
@@ -5336,6 +5352,7 @@ fn reference_reset(held: &ResetHeld, report: &ResetReport) -> ResetVerdict {
         contents,
         stand: judged.stand,
         regrow: judged.regrow,
+        reroll: judged.reroll,
         forget: judged.forget,
         grant_done: judged.grant_done,
         stamp_epoch: judged.stamp_epoch,
@@ -6773,6 +6790,18 @@ impl WeatherSync {
     fn pool_len(&self, world: u32) -> usize {
         self.0.pool(world).map_or(0, <[weather::Entry]>::len)
     }
+
+    fn set_climate_slot(&mut self, world: u32, volatility: u8) -> u32 {
+        let minutes = weather::climate_slot_minutes(volatility);
+        match self.0.set_world_minutes(world, minutes) {
+            Ok(()) => minutes,
+            Err(_) => self.0.slot_minutes(world),
+        }
+    }
+
+    fn slot_minutes(&self, world: u32) -> u32 {
+        self.0.slot_minutes(world)
+    }
 }
 
 /// ADR-068: a reported argument as wire-rules natives reads it; a kind
@@ -7143,9 +7172,10 @@ impl ScriptCalls {
                 out.record = kind.code();
             }
             natives::Verdict::Skip => {}
-            natives::Verdict::Folded { why } => {
+            natives::Verdict::Folded { why, name } => {
                 out.code = ScriptCallCode::Skipped;
                 out.why = why.to_owned();
+                out.name = name.to_owned();
             }
             natives::Verdict::Refuse(r) => out = refused_script_call(r),
         }
@@ -7193,6 +7223,10 @@ impl ScriptCalls {
 
     fn looks_forget(&mut self, actor: u32) -> usize {
         self.2.forget(actor)
+    }
+
+    fn note_line(&mut self, info: u32, owner: u32, now_ms: u64) {
+        self.0.note_line(info, owner, now_ms);
     }
 }
 
@@ -8768,7 +8802,7 @@ mod tests {
     fn the_bridge_judges_an_owners_reset_of_a_reference() {
         // grant 3, day 4 of the shared clock
         let report = |landed: bool, reset_at: u32| ResetReport { landed, reset_at, epoch: 3, days_passed: 4.5 };
-        let verdict = |contents: u8| ResetVerdict { contents, stand: false, regrow: false, forget: false, grant_done: false, stamp_epoch: false, day: 4, stamp_day: false };
+        let verdict = |contents: u8| ResetVerdict { contents, stand: false, regrow: false, reroll: false, forget: false, grant_done: false, stamp_epoch: false, day: 4, stamp_day: false };
         // an ordinary container (the bandit chest): never rolled, its
         // reported contents its record once per grant
         let chest = ResetHeld { container: true, ..ResetHeld::default() };
@@ -8786,7 +8820,11 @@ mod tests {
         assert!(reference_reset(&body, &report(false, 0)).stand);
         assert!(!reference_reset(&ResetHeld { unique: true, ..body }, &report(false, 0)).stand);
         let both = reference_reset(&ResetHeld { harvested: true, scripted: true, ..ResetHeld::default() }, &report(false, 0));
-        assert!(both.regrow && both.forget && both.stamp_epoch && !both.stand);
+        assert!(both.regrow && both.forget && both.stamp_epoch && !both.stand && !both.reroll);
+        // a placed leveled item's roll: rolled again once per grant
+        let helmet = ResetHeld { leveled_pick: true, ..ResetHeld::default() };
+        assert_eq!(reference_reset(&helmet, &report(false, 0)), ResetVerdict { reroll: true, stamp_epoch: true, ..verdict(0) });
+        assert_eq!(reference_reset(&helmet, &report(false, 3)), ResetVerdict { grant_done: true, ..verdict(0) });
     }
 
     #[test]
@@ -9173,6 +9211,24 @@ mod tests {
         }
         let spent = b.judge(at.row, &[text, text], &facts, 0);
         assert_eq!((spent.code, spent.name.as_str()), (ScriptCallCode::Rate, "E_SCRIPTCALL_RATE"));
+    }
+
+    // ADR-063: a line the server relayed from the chest's host, INFO 0xb646a
+    // spoken in Bleak Falls Temple 0x371de (Skyrim.esm): the guest's
+    // forwarded Lock on the chest 0x371e9, caused by that line, is folded and
+    // named for the core's line each time
+    #[test]
+    fn the_bridge_names_a_line_fold() {
+        let flag = ScriptArg { kind: 1, form_id: 0 };
+        let at = script_call_subject("ObjectReference", "Lock", 0x371e9, &[flag, flag]);
+        assert!(at.row >= 0);
+        let facts = ScriptCallFacts { sender: 0xff00_0001, self_id: 0x371e9, epoch: 0, subject_kind: 2, cell: 0x371de, owner: 0xff00_0000, owner_epoch: 3, host: 0xff00_0000, host_epoch: 3, firing: NO_FIRING, dead: false, died_ago_ms: u64::MAX, reanimate_caster: 0, marker: false, cause: 0, cause_live: false, acting: 0, acting_other: false, origin_kind: 2, origin_form: 0xb646a, origin_n: 0, args_digest: 1, origin_relayed: false, acting_use: false, pressed_ago_ms: u64::MAX, world_form: false, own_global: false, holder: 0 };
+        let mut s = new_script_calls();
+        s.note_line(0xb646a, 0xff00_0000, 0);
+        assert_eq!(s.shape_forward(at.row, &[flag, flag], facts.sender, facts.self_id, 10).code, ScriptCallCode::Accepted);
+        let folded = s.owner(&facts);
+        assert_eq!((folded.code, folded.name.as_str()), (ScriptCallCode::Skipped, "FOLD_LINE"));
+        assert!(folded.why.contains("a line the server relayed from the owner"), "{}", folded.why);
     }
 
     #[test]

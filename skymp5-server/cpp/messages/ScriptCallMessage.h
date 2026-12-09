@@ -27,7 +27,7 @@
 // inventory (each base once, its count summed; empty when the roll landed
 // nothing), which the server records as plain grants of bases the list can
 // roll (ActionListener's RecordPlayerOwn, wire-rules player_own).
-// Since SCHEMA_VERSION 92 (ADR-063) a call a scene's own fragment made of a
+// Since SCHEMA_VERSION 93 (ADR-063) a call a scene's own fragment made of a
 // row that renders on its game's own player's screen alone names its place,
 // `cell`, which the server takes from that cell's host at the epoch and
 // serves the call to every other game with the cell loaded (ActionListener's
@@ -144,7 +144,7 @@ struct ScriptCallMessage : public MessageBase<ScriptCallMessage>
   // (lowercase hex of the engine's frame), which the server sends to the
   // object's owner alone; absent on every other call
   std::optional<std::string> graph;
-  // since SCHEMA_VERSION 92 (ADR-063): on a call a scene's own fragment made
+  // since SCHEMA_VERSION 93 (ADR-063): on a call a scene's own fragment made
   // of a row that renders on its game's own player's screen alone, beside its
   // cause, the cell the sender's own player stands in (a load-order form),
   // which the server takes from that cell's host at the epoch alone (R1);

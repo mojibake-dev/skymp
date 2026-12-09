@@ -21,6 +21,7 @@
 #include "ScriptNatives.h"
 #include "ScriptShapes.h"
 #include "ScriptState.h"
+#include "ServerRefs.h"
 #include "SkyrimPlatform.h"
 #include "StringHolder.h"
 #include "TrapFamily.h"
@@ -273,6 +274,20 @@ bool PlayerQuestLineDue(uint32_t questId)
     g_playerQuestLines.clear();
   }
   return g_playerQuestLines.insert(questId).second;
+}
+
+// the gate's placed-here line, once per reference (a mutex set, cleared past
+// 1024 references)
+std::mutex g_placedHereLinesMutex;
+std::unordered_set<uint32_t> g_placedHereLines;
+
+bool PlacedHereLineDue(uint32_t refId)
+{
+  std::lock_guard<std::mutex> lock(g_placedHereLinesMutex);
+  if (g_placedHereLines.size() > 1024 && g_placedHereLines.count(refId) == 0) {
+    g_placedHereLines.clear();
+  }
+  return g_placedHereLines.insert(refId).second;
 }
 }
 
@@ -2296,6 +2311,23 @@ void OnSendEventEnter(GumInvocationContext* ic)
         TallyOwnedEvent(*owned, cls, eventNameStr, handle);
         blockEvents = false;
       }
+    }
+  }
+
+  // ADR-063: a reference this game's own engine placed (a runtime id no view
+  // of a server's form holds, ServerRefs.h) is this game's, so its scripts'
+  // events pass here whatever their class: a cast's marker, an explosion's
+  // placed bolt. A runtime reference the server sent stays with the rules
+  // above, and the never admitted list and the spent trap returned above
+  if (blockEvents && selfId != 0 && ServerRefs::PlacedHere(selfId)) {
+    blockEvents = false;
+    static std::atomic<uint64_t> s_placedHerePassed{ 0 };
+    const auto n = ++s_placedHerePassed;
+    if (PlacedHereLineDue(selfId)) {
+      logger::info("[verb:papyrus-events] {} to handle {:x} passed (placed "
+                   "here): a script of {:x}, a reference this game's engine "
+                   "placed ({} so far)",
+                   eventNameStr, handle, selfId, n);
     }
   }
 

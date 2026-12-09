@@ -418,14 +418,19 @@ use bounded::{String, Vec};
 /// no acting player with no acting player to the games that have that cell
 /// loaded when the reporter hosts it (ADR-063). A 90 peer would misread every
 /// QuestStage.
-/// 92: ScriptCall's optional `cell`, the place of a call a scene's own
+/// 92: ActorSpeech's optional `speaker`, the reference that speaks a line when
+/// it is no actor (a marker a scene's alias forces), with `idx` u32::MAX, so
+/// the host of the reference's cell relays the line its engine voiced to
+/// every other game that has the cell loaded (ADR-063). A 91 peer would
+/// misread every ActorSpeech.
+/// 93: ScriptCall's optional `cell`, the place of a call a scene's own
 /// fragment made of a row that renders on its game's own player's screen
 /// alone, the cell that player stands in, so the server serves the call to
 /// every other game that has that cell loaded when the reporter hosts it at
-/// the epoch, each running it on its own player (ADR-063). A 91 peer would
+/// the epoch, each running it on its own player (ADR-063). A 92 peer would
 /// misread every ScriptCall.
 /// MsgTypes 84 to 90 (wire ids 92 to 98) are all built here; none is held.
-pub const SCHEMA_VERSION: u16 = 92;
+pub const SCHEMA_VERSION: u16 = 93;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1789,7 +1794,7 @@ mod tests {
     /// 255 landings, each an item and a count at five varint bytes
     /// apiece, since SCHEMA_VERSION 55 (the spell channel) a creation's
     /// result and every argument marked as a created reference, and since
-    /// SCHEMA_VERSION 68 a forward's mark, and since SCHEMA_VERSION 92 a
+    /// SCHEMA_VERSION 68 a forward's mark, and since SCHEMA_VERSION 93 a
     /// place.
     fn script_call_at_its_caps() -> skymp::ScriptCall {
         let name = || -> String<{ cap::PAPYRUS_NAME }> { "x".repeat(cap::PAPYRUS_NAME).try_into().unwrap_or_default() };
@@ -1834,7 +1839,7 @@ mod tests {
         // presence byte and eleven), `acting` (one and five) and `answer` (a
         // presence byte, the string's tag and length, and SNIPPET_STRING),
         // and since SCHEMA_VERSION 80 `graph` (a presence byte, a three-byte
-        // length and GRAPH_STATE_HEX), and since SCHEMA_VERSION 92 `cell` (a
+        // length and GRAPH_STATE_HEX), and since SCHEMA_VERSION 93 `cell` (a
         // presence byte and five)
         assert_eq!(bytes.len(), 216_178);
         assert!(bytes.len() <= Message::max_len(m.wire_id()).unwrap_or(0));
@@ -1961,7 +1966,7 @@ mod tests {
                 effects: (0..cap::MAGIC_EFFECTS).map(|_| u32::MAX).collect::<alloc::vec::Vec<_>>().try_into().ok(),
                 ..Default::default()
             }),
-            Message::ActorSpeech(skymp::ActorSpeech { idx: u32::MAX, topic: u32::MAX, info: u32::MAX, ..Default::default() }),
+            Message::ActorSpeech(skymp::ActorSpeech { idx: u32::MAX, topic: u32::MAX, info: u32::MAX, speaker: Some(u32::MAX), ..Default::default() }),
             // a prop's sample, claim and owner word at their longest: every id
             // a five-byte varint, every float carried (ADR-058)
             Message::PropTransform(prop_sample_at_its_longest()),

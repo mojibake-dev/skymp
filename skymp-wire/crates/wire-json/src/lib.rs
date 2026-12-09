@@ -432,6 +432,23 @@ mod tests {
         }
     }
 
+    /// ADR-049: 51-ActorFate-2 is a placed leveled item's fate, the actor's
+    /// entry in shape: Dustman's Cairn's helmet 0x5b27d (DummyHelmet, XLIB
+    /// LItemArmorHelmetAny) rolled a HideHelmet 0x13913 at the loader's
+    /// level 1, with no worn items and no inventory rows, which render as
+    /// empty arrays. 0 and 1 are generated.
+    #[test]
+    fn a_placed_leveled_items_fate_fixture_is_an_entry_with_no_worn_and_no_rows() {
+        use wire_validate::validate_server;
+        let text = std::fs::read_to_string(fixtures_dir().join("51-ActorFate-2.json")).unwrap_or_default();
+        let m = recognize(&text).unwrap_or_else(|e| panic!("51-ActorFate-2.json: {e}"));
+        assert_eq!(validate_server(&m), Ok(()));
+        let entries: Vec<(u32, u32, u16, usize, usize)> = if let Message::ActorFate(f) = &m { f.fates.iter().map(|e| (e.refr_id, e.base_id, e.level, e.worn.len(), e.inv.len())).collect() } else { Vec::new() };
+        assert_eq!(entries, vec![(0x5b27d, 0x13913, 1, 0, 0)]);
+        let rendered = render(&m).unwrap_or_default();
+        assert!(rendered.contains("\"worn\":[]") && rendered.contains("\"inv\":[]"), "{rendered}");
+    }
+
     /// ADR-068 (the one seam): the ScriptCall fixtures are the
     /// contract's shapes and its refusals, as the ChangeForm ones are. 0 is
     /// the puzzle pillar's turn on Bleak Falls Temple's 0xaa8cb (a method
@@ -845,6 +862,53 @@ mod tests {
         ] {
             assert_eq!(edited(&[(key, Some(value))]), Err(Reject::Range), "{key}");
         }
+    }
+
+    /// ADR-063: a line a reference speaks, the reference by its form id and
+    /// no actor named. 54-ActorSpeech-2 is a host's line spoken by XMarker
+    /// 0xb649e, INFO 0xb646a of topic 0xb6469 (Skyrim.esm): its idx is
+    /// u32::MAX and its speaker a load-order form, 1 to 0xfeffffff; an
+    /// actor's line names its idx and no speaker. The actor lines 54-0 and
+    /// 54-1 carry none and render none.
+    #[test]
+    fn a_reference_speakers_line_validates_and_renders_only_when_present() {
+        use wire_validate::{validate, validate_server, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let fixture = read("54-ActorSpeech-2.json");
+        let m = recognize(&fixture).unwrap_or_else(|e| panic!("54-ActorSpeech-2.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        assert_eq!(validate_server(&m), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("speaker"), Some(&Value::from(0xb649eu32)));
+        for n in 0..=1 {
+            let name = format!("54-ActorSpeech-{n}.json");
+            let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+            assert!(!text.contains("\"speaker\""), "{name}: an actor's line names no speaker");
+        }
+        // the fixture's line with its keys edited: Some sets a key, None
+        // removes it
+        let edited = |keys: &[(&str, Option<Value>)]| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(&fixture).unwrap_or_default();
+            for (key, value) in keys {
+                match value {
+                    Some(value) => o.insert((*key).to_owned(), value.clone()),
+                    None => o.remove(*key),
+                };
+            }
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate(&m, &mut ClientGuard::default(), 0)
+        };
+        // the last load-order form speaks
+        assert_eq!(edited(&[("speaker", Some(Value::from(0xfeff_ffffu32)))]), Ok(()));
+        // no reference, a server-made form
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(edited(&[("speaker", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
+        }
+        // a reference speaker beside an actor's idx, and no actor with no
+        // speaker
+        assert_eq!(edited(&[("idx", Some(Value::from(7u32)))]), Err(Reject::Range));
+        assert_eq!(edited(&[("speaker", None)]), Err(Reject::Range));
     }
 
     /// ADR-073 step 3 (decision 12): an owner's engine write.

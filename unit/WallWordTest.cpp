@@ -134,8 +134,9 @@ void Forwarded(PartOne& p, uint32_t epoch, uint32_t word, uint32_t entry)
 }
 
 // the learner's own game reports the wall script's Game.TeachWord(word) it
-// ran, the cause naming the trigger its entry set off
-void Taught(PartOne& p, uint32_t word)
+// ran, the cause naming the trigger its entry set off; `caused` false sends
+// none, as a call from the script's update loop carries (a timer's stack)
+void Taught(PartOne& p, uint32_t word, bool caused = true)
 {
   SpSnippetObjectArgument object;
   object.formId = word;
@@ -150,7 +151,9 @@ void Taught(PartOne& p, uint32_t word)
   msg.caller = "WordWallTriggerScript";
   msg.handler = "StartFX";
   msg.latent = false;
-  msg.cause = ScriptCallMessage::Cause{ 5, kDustmanTrigger, 0 };
+  if (caused) {
+    msg.cause = ScriptCallMessage::Cause{ 5, kDustmanTrigger, 0 };
+  }
   RawMessageData raw;
   raw.userId = 0;
   p.GetActionListener().OnScriptCall(raw, msg);
@@ -172,6 +175,25 @@ TEST_CASE("A wall script's TeachWord, reported by the learner's own game, "
   Taught(p, kToor);
   REQUIRE(learner.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kToor));
   // the record holds the script's word, not the trigger's first
+  REQUIRE_FALSE(learner.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kYol));
+  Leave(p);
+}
+
+TEST_CASE("A wall script's TeachWord from its update loop, reported by the "
+          "learner's own game with no cause, records the word the script "
+          "taught within the trigger's reach and nothing from beyond it",
+          "[WallWord][espm]")
+{
+  PartOne& p = GetPartOne();
+  Enter(p, kPastDustmanReach, kDustman);
+  auto& learner = p.worldState.GetFormAt<MpActor>(kLearner);
+  // from past the trigger's bounds and the activation reach: no reference
+  // that carries the script stands within the player's reach
+  Taught(p, kToor, false);
+  REQUIRE_FALSE(learner.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kToor));
+  learner.SetPos(kByDustmanTrigger);
+  Taught(p, kToor, false);
+  REQUIRE(learner.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kToor));
   REQUIRE_FALSE(learner.HasShoutEntry(MpActor::ShoutEntry::WordKnown, kYol));
   Leave(p);
 }

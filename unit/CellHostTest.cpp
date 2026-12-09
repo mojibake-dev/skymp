@@ -10,6 +10,7 @@
 #include "HostGrantMessage.h"
 #include "HostReleaseMessage.h"
 #include "HostedActorStateMessage.h"
+#include "LocationalDataUtils.h"
 #include "OpenContainerMessage.h"
 #include "TeleportMessage.h"
 #include "TestUtils.hpp"
@@ -18,19 +19,23 @@
 #include "UpdateEquipmentMessage.h"
 #include "UpdateMovementMessage.h"
 #include "UpdatePropertyMessage.h"
+#include "libespm/Convert.h"
 #include "libespm/Loader.h"
+#include "libespm/REFR.h"
 #include "libespm/WEAP.h"
 #include "wire_bridge_cxx/rules.h"
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <optional>
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 PartOne& GetPartOne();
@@ -2888,6 +2893,156 @@ TEST_CASE("A hosted actor's spoken line travels from its host alone to the "
   p.DestroyActor(kActor);
   p.DestroyActor(kC1);
   p.DestroyActor(kC2);
+}
+
+// ADR-063: the owner of what speaks says it. A scene's line whose speaker is
+// no actor (a marker its alias forces) is voiced by the engine of the
+// speaker's cell's host, its say for a non-actor speaker raising the line's
+// begin naming the reference, so the line crosses from that host alone and
+// reaches every other game that has the cell loaded, where the same
+// reference says it. XMarker 0xb649e speaks INFO 0xb646a of topic 0xb6469
+// (Skyrim.esm), its cell and place read from its REFR record as the server
+// reads a placement it holds no reference for
+namespace {
+constexpr uint32_t kLineMarker = 0xb649e;
+constexpr uint32_t kLineTopic = 0xb6469;
+constexpr uint32_t kLineInfo = 0xb646a;
+constexpr uint32_t kNoActor = std::numeric_limits<uint32_t>::max();
+
+// the marker's world or cell and its place, from its REFR record
+std::pair<uint32_t, NiPoint3> MarkerPlace(PartOne& p)
+{
+  const auto& browser = p.GetEspm().GetBrowser();
+  const auto lookup = browser.LookupById(kLineMarker);
+  const auto* refr = espm::Convert<espm::REFR>(lookup.rec);
+  REQUIRE(refr);
+  const auto data = refr->GetData(p.worldState.GetEspmCache());
+  REQUIRE(data.loc);
+  return { LocationalDataUtils::GetWorldOrCell(browser, lookup),
+           LocationalDataUtils::GetPos(data.loc) };
+}
+
+// `user`'s line spoken by the reference `speaker`, no actor named
+void SpeakAsReference(PartOne& p, Networking::UserId user, uint32_t speaker)
+{
+  DoMessage(p, user,
+            nlohmann::json{ { "t", static_cast<int>(MsgType::ActorSpeech) },
+                            { "idx", kNoActor },
+                            { "topic", kLineTopic },
+                            { "info", kLineInfo },
+                            { "speaker", speaker } });
+}
+
+// the spoken lines `user` got, each as its idx, speaker, topic and info
+using Line = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>;
+std::vector<Line> LinesTo(PartOne& p, Networking::UserId user)
+{
+  std::vector<Line> lines;
+  for (auto& m : p.Messages()) {
+    if (m.userId == user && m.j.is_object() &&
+        m.j.value("t", -1) == static_cast<int>(MsgType::ActorSpeech)) {
+      lines.emplace_back(m.j.value("idx", 0u), m.j.value("speaker", 0u),
+                         m.j.value("topic", 0u), m.j.value("info", 0u));
+    }
+  }
+  return lines;
+}
+
+// the host c1 and the watcher c2 in the marker's cell, both loading it, c1
+// first; c3 outside, in Tamriel. The cell's id
+uint32_t EnterMarkerCell(PartOne& p)
+{
+  const auto [cellOrWorld, at] = MarkerPlace(p);
+  const auto cell = p.worldState.CellOf(cellOrWorld, at);
+  REQUIRE(cell.has_value());
+  p.TickCellHosts(NowMs() + skymp::rules::host_grace_ms() + kPastMs);
+  DoConnect(p, 0);
+  p.CreateActor(kC1, at + NiPoint3{ 40.f, 0.f, 0.f }, 0, cellOrWorld);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, at + NiPoint3{ 60.f, 0.f, 0.f }, 0, cellOrWorld);
+  p.SetUserActor(1, kC2);
+  Player(p, 2, kC3, kHere);
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+  REQUIRE(p.GetCellHost(*cell).hosted);
+  REQUIRE(p.GetCellHost(*cell).player == kC1);
+  p.Messages().clear();
+  return *cell;
+}
+
+// the connections gone first, so the host's cell starts its grace, then the
+// grace run out
+void LeaveMarkerCell(PartOne& p)
+{
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 2);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+  p.DestroyActor(kC3);
+  p.TickCellHosts(NowMs() + skymp::rules::host_grace_ms() + kPastMs);
+}
+}
+
+TEST_CASE("A line a reference speaks goes from the host of the reference's "
+          "cell to every other game that has the cell loaded, and a "
+          "non-host's is refused (E_SPEECH_HOST)",
+          "[CellHost][Speech]")
+{
+  auto& p = GetPartOne();
+  const uint32_t cell = EnterMarkerCell(p);
+  LogCapture log;
+
+  // the host's engine voiced the marker's line: the watcher's game, with the
+  // cell loaded, says it on its own copy of the marker; the game outside gets
+  // nothing, and nothing goes back to the host
+  SpeakAsReference(p, 0, kLineMarker);
+  REQUIRE(
+    LinesTo(p, 1) ==
+    std::vector<Line>{ { kNoActor, kLineMarker, kLineTopic, kLineInfo } });
+  REQUIRE(LinesTo(p, 2).empty());
+  REQUIRE(LinesTo(p, 0).empty());
+  REQUIRE(log.Count(fmt::format("[verb:npc-stream] speech by reference "
+                                "b649e in cell {:x} from ff000c01: topic "
+                                "b6469 info b646a to 1 game(s) with the cell "
+                                "loaded",
+                                cell)) == 1);
+
+  // the watcher's game sends the same line: it hosts no such cell
+  p.Messages().clear();
+  SpeakAsReference(p, 1, kLineMarker);
+  REQUIRE(LinesTo(p, 0).empty());
+  REQUIRE(LinesTo(p, 1).empty());
+  REQUIRE(LinesTo(p, 2).empty());
+  REQUIRE(log.Count(fmt::format("E_SPEECH_HOST: ff000c02 sent a line spoken "
+                                "by reference b649e in cell {:x}, which "
+                                "ff000c01 hosts: dropped",
+                                cell)) == 1);
+  LeaveMarkerCell(p);
+}
+
+TEST_CASE("A line named as a reference's that the server cannot place, or "
+          "an actor's, is refused (E_SPEECH_SPEAKER) and goes nowhere",
+          "[CellHost][Speech]")
+{
+  auto& p = GetPartOne();
+  EnterMarkerCell(p);
+  LogCapture log;
+
+  // an actor speaks by its idx; a topic info is no reference
+  SpeakAsReference(p, 0, kC2);
+  SpeakAsReference(p, 1, kLineInfo);
+  for (Networking::UserId user = 0; user <= 2; ++user) {
+    REQUIRE(LinesTo(p, user).empty());
+  }
+  REQUIRE(log.Count("E_SPEECH_SPEAKER: ff000c01 sent a line spoken by "
+                    "reference ff000c02, an actor, which speaks by its idx: "
+                    "dropped") == 1);
+  REQUIRE(log.Count("E_SPEECH_SPEAKER: ff000c02 sent a line spoken by "
+                    "reference b646a, which the server neither holds nor "
+                    "reads a placement for: dropped") == 1);
+  LeaveMarkerCell(p);
 }
 
 TEST_CASE("A hosted actor's furniture use is its host's engine's: the server "

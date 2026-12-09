@@ -687,11 +687,24 @@ void RerollOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
   // facegen node present after a respawn's and a login's re-roll). No
   // DoReset3D: on a model-less actor it only parked flags the reload
   // consumed (an invisible copy was the drop with no reload).
+  // A Load3D alone leaves the actor out of its cell's Havok world: no
+  // character controller and the loaded data's attach flag clear, since
+  // 37323's Set3D(nullptr) ran DetachHavok on the old 3D. The engine's own
+  // load follows Load3D with InitHavok (A/Actor.h:311, slot 0x66 of
+  // T/TESObjectREFR.h:298), which binds the controller to the new 3D and adds
+  // its bodies to the cell's world; called here the same way, on this thread,
+  // so a reloaded copy whose AI never runs takes projectiles and contacts
+  // again. It starts no AI and evaluates no package.
   bool reloaded = false;
+  bool havok = false;
   bool updated = false;
   if (had3D && !actor->Is3DLoaded()) {
     actor->Load3D(false);
     reloaded = true;
+    if (actor->Is3DLoaded()) {
+      actor->InitHavok();
+      havok = true;
+    }
   }
   RedressOnGameThread(refrId, fate);
   if (had3D && actor->Is3DLoaded()) {
@@ -706,10 +719,11 @@ void RerollOnGameThread(RE::Actor* actor, const Fates::Fate& fate,
   logger::info("[verb:npc-fate] rerolled {:x} through the engine from pick "
                "{:x} toward the fate's {:x} (3D loaded {} before, {} after; "
                "armed {} time(s) by 37323's own init, the inventory reset {}, "
-               "the model reloaded {}, the record dressed on it, the skin, "
-               "head and face passes run {}) on {}",
+               "the model reloaded {}, its Havok attached {}, the record "
+               "dressed on it, the skin, head and face passes run {}) on {}",
                refrId, pickedId, fate.baseId, had3D, actor->Is3DLoaded(),
-               armedBy37323, reset, reloaded, updated, FateThreadNote());
+               armedBy37323, reset, reloaded, havok, updated,
+               FateThreadNote());
 }
 
 void RerollTask(uint32_t refrId, uint32_t tick);
@@ -839,6 +853,80 @@ Napi::Value FateApi::RerollActor(const Napi::CallbackInfo& info)
     }
     (void)RerollWhenIdle(actor, fate, refrId, 0);
   });
+  return Napi::Boolean::New(info.Env(), queued);
+}
+
+namespace {
+// applyLeveledItemFate's task on the main thread. The calls are CommonLib's
+// own: TESObjectREFR::GetObjectReference (include/RE/T/TESObjectREFR.h:411),
+// SetObjectReference (vfunc 0x84, :332; src/RE/T/TESObjectREFR.cpp:935-937),
+// Disable (vfunc 0x89, :337), Enable (:374, CommonLib's relocation,
+// src/RE/T/TESObjectREFR.cpp:95-100), Is3DLoaded (:435) and IsDisabled
+// (:442). Assumed, unconfirmed by a trace: a shown reference's Disable and
+// Enable(false) around the base's set rebuild its 3D as the new item, and
+// neither touches its trap or its inventory; a reference not shown takes
+// the base alone and builds the item at its next load. A disabled reference
+// (a taken item) is never enabled here.
+void ApplyLeveledItemOnGameThread(uint32_t refrId, uint32_t itemId)
+{
+  auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(refrId);
+  if (!ref) {
+    logger::warn("[verb:npc-fate] applyLeveledItemFate({:x}): no such "
+                 "reference",
+                 refrId);
+    return;
+  }
+  if (ref->As<RE::Actor>()) {
+    logger::warn("[verb:npc-fate] applyLeveledItemFate({:x}): an actor, "
+                 "whose fate is rerollActor's; nothing done",
+                 refrId);
+    return;
+  }
+  auto* form = RE::TESForm::LookupByID(itemId);
+  auto* item = form ? form->As<RE::TESBoundObject>() : nullptr;
+  if (!item || form->As<RE::TESNPC>()) {
+    logger::warn("[verb:npc-fate] applyLeveledItemFate({:x}): its fate names "
+                 "{:x}, no item in this game: the engine's roll stands",
+                 refrId, itemId);
+    return;
+  }
+  auto* before = ref->GetObjectReference();
+  if (before == item) {
+    logger::info("[verb:npc-fate] applyLeveledItemFate({:x}): its base is "
+                 "{:x} already",
+                 refrId, itemId);
+    return;
+  }
+  const bool shown = ref->Is3DLoaded() && !ref->IsDisabled();
+  if (shown) {
+    ref->Disable();
+  }
+  ref->SetObjectReference(item);
+  if (shown) {
+    ref->Enable(false);
+  }
+  logger::info("[verb:npc-fate] applyLeveledItemFate({:x}): base {:x} set "
+               "to {:x}{} ({})",
+               refrId, before ? before->formID : 0u, itemId,
+               shown ? ", its 3D rebuilt" : "", FateThreadNote());
+}
+}
+
+Napi::Value FateApi::ApplyLeveledItemFate(const Napi::CallbackInfo& info)
+{
+  const auto refrId = NapiHelper::ExtractUInt32(info[0], "refrId");
+  Fates::Fate fate;
+  if (refrId == 0 || refrId == 0x14 || !Fates::Enabled() ||
+      !Fates::Get(refrId, fate) || fate.baseId == 0) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  // the reference is looked up on the game thread alone (rerollActor's
+  // shape), where the base's set has to run anyway
+  const uint32_t itemId = fate.baseId;
+  const bool queued =
+    QueueFateTask("applyLeveledItemFate", refrId, [refrId, itemId]() {
+      ApplyLeveledItemOnGameThread(refrId, itemId);
+    });
   return Napi::Boolean::New(info.Env(), queued);
 }
 

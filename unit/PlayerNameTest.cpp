@@ -2,7 +2,11 @@
 
 using Catch::Matchers::ContainsSubstring;
 
-TEST_CASE("SweetHidePlayerNames Service Integration", "[SweetHide]")
+// A player's own name reaches every other game that streams it, whatever
+// plugins the load order holds: no plugin's name hides it
+TEST_CASE("A player's own name reaches the other game whatever the load order "
+          "holds",
+          "[PlayerName]")
 {
   PartOne partOne;
   partOne.worldState.espmFiles.push_back("SweetPie.esp");
@@ -30,21 +34,6 @@ TEST_CASE("SweetHidePlayerNames Service Integration", "[SweetHide]")
 
   auto& msg = res.filteredMessages[0];
   REQUIRE(msg.appearance.has_value());
-
-  // Verify who received the message
-  // FindRefrMessageResult doesn't give us the userId, but
-  // filteredMessagesOriginals does.
-  auto& originalMsg = res.filteredMessagesOriginals[0];
-  // partOne.Messages() stores {userId, message}
-  // But Wait, PartOne::Message struct might not have userId public or it might
-  // be different. Let's check TestUtils.hpp or PartOne.h for Message struct.
-
-  // Since we know User 1 just connected and User 0 was already there,
-  // User 1 should see User 0. User 0 should see User 1.
-  // Message with idx=0 is about User 0. So it must be sent to User 1.
-
-  CAPTURE(msg.appearance->name);
-  // With current PartOne.cpp hardcoded logic, this SHOULD be "Stranger".
-  // Note: jAppearance has name "Oberyn".
-  REQUIRE(msg.appearance->name == "Stranger");
+  // jAppearance's name
+  REQUIRE(msg.appearance->name == "Oberyn");
 }

@@ -73,12 +73,12 @@ divergences:
     wire: 1
     reason: the first loader in reach hosts the cell (HostGrant); the legacy server has no cell hosts
   - client: c1
-    msg: {t: 51}
+    msg: {t: 51, fates: [{refrId: 0xff000003}]}
     legacy: 0
     wire: 1
     reason: the placed copy's fate ahead of its create word (ActorFate, PartOne's onSubscribe; ADR-050 decision 3); the legacy server has no fates
   - client: c2
-    msg: {t: 51}
+    msg: {t: 51, fates: [{refrId: 0xff000003}]}
     legacy: 0
     wire: 1
     reason: the same fate to the copy's other listener
@@ -203,7 +203,7 @@ divergences:
     wire: 1
     reason: the grant's flip of the cell's actors to its new host (FlipHostedFlags), the copy among them; the command ended with its commander's departure and the body is no thrall, so its cell's host simulates it
   - client: c3
-    msg: {t: 51}
+    msg: {t: 51, fates: [{refrId: 0xff000003}]}
     legacy: 0
     wire: 1
     reason: the copy's fate ahead of its create word to the returning character's game (ActorFate, onSubscribe); the legacy server has no fates

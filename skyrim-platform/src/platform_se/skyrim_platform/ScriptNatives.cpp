@@ -2,6 +2,7 @@
 #include "ActRoute.h"
 #include "ActingScope.h"
 #include "CallNativeApi.h"
+#include "CensusSubjects.h"
 #include "EventsApi.h"
 #include "FigureCombat.h"
 #include "FileUtils.h"
@@ -25,6 +26,7 @@
 #include "Settings.h"
 #include "SkyrimPlatform.h"
 #include "TrapFamily.h"
+#include "game/Offsets.h"
 #include "skymp_wire.h"
 #include <RE/A/Actor.h>
 #include <RE/B/BGSListForm.h>
@@ -517,6 +519,8 @@ std::unordered_map<const RE::BSScript::IFunction*, std::size_t> g_rowOf;
 // flip's "Class.Name on <id>"), except an alias row's, batched on every seat
 // since rung 4, and a quest marker's (AddToMap, since ADR-073 step 4's S6);
 // a batched call is the batch's, never counted
+// A native's first " (not hosted)" call on each self is also named in a
+// line with its calling script (LogNotHosted, once for the process)
 enum CountKind : std::size_t
 {
   kCountOwned,
@@ -1412,7 +1416,7 @@ bool SkipsBody(const RowInfo& info)
 // slots as CountSelf keeps them: a slot's key is kSlotUsed | the self's form
 // id, 0 while free, every slot freed at the census's flush
 constexpr std::size_t kSkipLinesPerRow = 3;
-using LineSlots = std::array<std::atomic<std::uint64_t>, kSkipLinesPerRow>;
+using LineSlots = CensusSubjects::Slots<kSkipLinesPerRow>;
 std::array<LineSlots, kRowCount> g_skipLines{};
 // the effect rule's lines, its creation case's placement and its helper
 // case's call on a helper, on the same slots and bound
@@ -1431,23 +1435,52 @@ LineSlots g_sceneLines{};
 // row's first call counted " (effect ended)" logged once for the process,
 // every later one counted alone; never freed at the flush
 std::array<std::atomic<bool>, kRowCount> g_effectEndedSaid{};
+// the census's named not-hosted subjects (ADR-063: a non-owner renders and
+// never simulates, so each is a call the owner's game should have made): a
+// call counted " (not hosted)" names its native, its self and its calling
+// script in a line the first time that native meets that self, once for the
+// process, keyed by row and self (CensusSubjects::RowSelfKey) on one table
+// never freed at the flush; past its slots a line says so once, and later
+// subjects are counted alone
+constexpr std::size_t kNotHostedNames = 256;
+CensusSubjects::Slots<kNotHostedNames> g_notHostedNames{};
+std::atomic<bool> g_notHostedFullSaid{ false };
 
 // true when the self takes a free slot of its row's window, its line due;
 // false for a self already logged this window or past the bound
 bool SelfLineDue(LineSlots& slots, std::uint32_t selfId)
 {
-  const std::uint64_t key = kSlotUsed | selfId;
-  for (auto& slot : slots) {
-    std::uint64_t seen = slot.load(std::memory_order_relaxed);
-    if (seen == 0 &&
-        slot.compare_exchange_strong(seen, key, std::memory_order_relaxed)) {
-      return true;
+  return CensusSubjects::ClaimKey(slots, kSlotUsed | selfId) ==
+    CensusSubjects::Claim::kFirst;
+}
+
+// a call counted " (not hosted)": its line the first time its native meets
+// its self, the calling script the frame below the native's own
+void LogNotHosted(std::size_t row, std::uint32_t selfId,
+                  const RE::BSScript::StackFrame* below)
+{
+  switch (CensusSubjects::ClaimKey(g_notHostedNames,
+                                   CensusSubjects::RowSelfKey(row, selfId))) {
+    case CensusSubjects::Claim::kFirst: {
+      std::string script;
+      std::string handler;
+      NameCaller(below, script, handler);
+      logger::info("{}",
+                   CensusSubjects::NotHostedLine(g_natives[row].cls,
+                                                 g_natives[row].fn, selfId,
+                                                 script, handler));
+      return;
     }
-    if (seen == key) {
-      return false;
-    }
+    case CensusSubjects::Claim::kFull:
+      if (FirstTime(g_notHostedFullSaid)) {
+        logger::info("[verb:scripts] the census named {} not-hosted "
+                     "subjects; later ones are counted alone",
+                     kNotHostedNames);
+      }
+      return;
+    case CensusSubjects::Claim::kSeen:
+      return;
   }
-  return false;
 }
 
 // every slot freed at the census's flush
@@ -4812,6 +4845,7 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
       return marks;
     }
     Count(row, kCountNotHosted);
+    LogNotHosted(row, ref->formID, top->previousFrame);
     return marks;
   }
   // (e) owned. A state row is the record's (ADR-065: the change form carries
@@ -6415,6 +6449,55 @@ std::size_t g_resetRow = kRowCount;
 // (EventHandler.cpp) stays off: its sink answers kStop, which would end the
 // event for every sink after it, the VM's OnReset among them. Filtered here,
 // so nothing crosses for the pass's other references
+// the trees and flora a pass reset with their 3D standing, whose harvested
+// look is put back on the main thread once the pass is done
+// (ResetPass::ReappliesLook): one task for each batch, each reference taken
+// again by its handle, so one unloaded since is passed over
+std::mutex g_lookMutex;
+std::vector<RE::ObjectRefHandle> g_lookPending;
+
+using HarvestLookFn = void (*)(RE::TESObjectREFR*, RE::NiAVObject*);
+
+void QueueLookReapply(RE::TESObjectREFR* a_ref)
+{
+  auto* tasks = SKSE::GetTaskInterface();
+  if (!tasks) {
+    return;
+  }
+  bool first = false;
+  {
+    std::lock_guard<std::mutex> lock(g_lookMutex);
+    first = g_lookPending.empty();
+    g_lookPending.push_back(a_ref->GetHandle());
+  }
+  if (!first) {
+    return;
+  }
+  tasks->AddTask([]() {
+    std::vector<RE::ObjectRefHandle> batch;
+    {
+      std::lock_guard<std::mutex> lock(g_lookMutex);
+      batch.swap(g_lookPending);
+    }
+    REL::Relocation<HarvestLookFn> harvestLook{
+      Offsets::CellReset::HarvestLook
+    };
+    std::size_t put = 0;
+    for (const auto& handle : batch) {
+      const auto ref = handle.get();
+      auto* root = ref ? ref->Get3D() : nullptr;
+      if (!root) {
+        continue;
+      }
+      harvestLook(ref.get(), root);
+      ++put;
+    }
+    logger::info("[verb:cell-reset] harvested look put back on {} of {} "
+                 "reset tree(s) and flora with 3D",
+                 put, batch.size());
+  });
+}
+
 class ResetPassSink final : public RE::BSTEventSink<RE::TESResetEvent>
 {
 public:
@@ -6432,11 +6515,18 @@ public:
     const RE::TESBoundObject* base = ref ? ref->GetBaseObject() : nullptr;
     // a game-file reference alone: a created one (0xff000000 and up) is a
     // mirror of a server copy, whose record is the server's own
-    if (!base || ref->formID >= 0xff000000 || g_resetRow >= kRowCount) {
+    if (!base || ref->formID >= 0xff000000) {
+      return RE::BSEventNotifyControl::kContinue;
+    }
+    const auto baseFormType = static_cast<std::uint8_t>(base->GetFormType());
+    if (ResetPass::ReappliesLook(baseFormType, ref->Get3D() != nullptr)) {
+      QueueLookReapply(ref);
+    }
+    if (g_resetRow >= kRowCount) {
       return RE::BSEventNotifyControl::kContinue;
     }
     ResetPass::Reached reached;
-    reached.baseFormType = static_cast<std::uint8_t>(base->GetFormType());
+    reached.baseFormType = baseFormType;
     reached.actor = ref->GetFormType() == RE::FormType::ActorCharacter;
     if (const auto* light = base->As<RE::TESObjectLIGH>()) {
       reached.carriedLight = light->CanBeCarried();

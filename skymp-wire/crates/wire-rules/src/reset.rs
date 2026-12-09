@@ -4,8 +4,9 @@
 //! owner's `ObjectReference.Reset` on the reference, the row a script's own
 //! Reset is. What the server records of the reference returns to what its
 //! cell's reset makes of it: a dead NPC stands again at its placement, a
-//! harvested flora or a taken item is back, and its script record is dropped,
-//! each once per grant of its cell, the bound that keeps a host's repeated
+//! harvested flora or a taken item is back, a placed leveled item is rolled
+//! again (ADR-049: the server's roll is the one roll), and its script record
+//! is dropped, each once per grant of its cell, the bound that keeps a host's repeated
 //! reports from doing it again and again. A container's contents are never
 //! rolled by the server: the engine that reset it reports them (ScriptCall's
 //! `landed`, R2), and that report is the record (ADR-063), once per grant for
@@ -24,6 +25,9 @@ pub struct Held {
     pub body: Option<Body>,
     /// A harvested flora or a taken item.
     pub harvested: bool,
+    /// A placed leveled item (its placement names a leveled item list) whose
+    /// roll the server keeps (ADR-049).
+    pub leveled_pick: bool,
     /// A script record.
     pub scripted: bool,
 }
@@ -100,6 +104,9 @@ pub struct Judged {
     pub stand: bool,
     /// The harvest or the take undone.
     pub regrow: bool,
+    /// The placed leveled item rolled again at its recorded level and the
+    /// new roll sent to every game.
+    pub reroll: bool,
     /// The script record dropped.
     pub forget: bool,
     /// The grant's own parts (and an ordinary container's contents) were
@@ -118,7 +125,7 @@ pub struct Judged {
 #[must_use]
 pub fn judge(held: Held, report: Report) -> Judged {
     let stand = held.body.is_some_and(|b| !(b.player || b.unique || b.placed_dead || b.summon));
-    let grant_parts = stand || held.harvested || held.scripted;
+    let grant_parts = stand || held.harvested || held.leveled_pick || held.scripted;
     let at_grant = report.reset_at != 0 && report.reset_at == report.epoch;
     let day = day_of(report.days_passed);
     let mut judged = Judged { day, ..Judged::default() };
@@ -144,6 +151,7 @@ pub fn judge(held: Held, report: Report) -> Judged {
     } else {
         judged.stand = stand;
         judged.regrow = held.harvested;
+        judged.reroll = held.leveled_pick;
         judged.forget = held.scripted;
         judged.stamp_epoch = grant_parts || ordinary_contents;
     }
@@ -193,8 +201,8 @@ pub fn restock(recorded: Option<u32>, days_passed: f32) -> Restock {
 mod tests {
     use super::*;
 
-    const BANDIT: Held = Held { container: Container::None, body: Some(Body { player: false, unique: false, placed_dead: false, summon: false }), harvested: false, scripted: false };
-    const CHEST: Held = Held { container: Container::Ordinary, body: None, harvested: false, scripted: false };
+    const BANDIT: Held = Held { container: Container::None, body: Some(Body { player: false, unique: false, placed_dead: false, summon: false }), harvested: false, leveled_pick: false, scripted: false };
+    const CHEST: Held = Held { container: Container::Ordinary, body: None, harvested: false, leveled_pick: false, scripted: false };
 
     // reported at grant 3 on day 4 of the shared clock
     fn at(landed: bool, reset_at: u32) -> Report {
@@ -262,6 +270,23 @@ mod tests {
         assert_eq!((both.forget, both.contents, both.stamp_epoch), (true, Contents::Recorded, true));
         let again = judge(Held { scripted: true, ..CHEST }, at(true, 3));
         assert_eq!((again.forget, again.contents, again.grant_done), (false, Contents::GrantDone, true));
+    }
+
+    #[test]
+    fn a_placed_leveled_item_is_rolled_again_once_per_grant() {
+        // Dustman's Cairn's helmet 0x5b27d (XLIB LItemArmorHelmetAny), its
+        // roll on the record, standing or taken
+        let helmet = Held { leveled_pick: true, ..Held::default() };
+        assert_eq!(judge(helmet, at(false, 0)), Judged { contents: Contents::NoContainer, reroll: true, stamp_epoch: true, day: 4, ..Judged::default() });
+        // the same grant: the record stands
+        assert_eq!(judge(helmet, at(false, 3)), Judged { contents: Contents::NoContainer, grant_done: true, day: 4, ..Judged::default() });
+        // the next grant rolls it again
+        assert!(judge(helmet, Report { epoch: 4, ..at(false, 3) }).reroll);
+        // taken: back and rolled again, under the one grant
+        let taken = judge(Held { harvested: true, ..helmet }, at(false, 0));
+        assert_eq!((taken.regrow, taken.reroll, taken.stamp_epoch), (true, true, true));
+        // no roll on the record: nothing to roll
+        assert!(!judge(Held { harvested: true, ..Held::default() }, at(false, 0)).reroll);
     }
 
     #[test]

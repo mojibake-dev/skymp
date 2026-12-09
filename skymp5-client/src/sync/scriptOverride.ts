@@ -5,7 +5,9 @@ import { ScriptObjectState, ScriptVar } from "../services/messages/scriptStateTy
 // object's scripts: each script the override names, found by type without
 // case as the VM finds a class, takes the override's state and the variables
 // it names, each found by name without case among the read's own names (the
-// chain's declared names, in the read's positions); every other script,
+// chain's declared names, in the read's positions, parent first; a name two
+// classes of the chain declare is the most derived class's, as the VM finds
+// a variable); every other script,
 // state and position stays the read's own. The read is not written. `left`
 // says what the override named that the copy lacks: a script not attached,
 // a variable its chain does not declare, a value without its kind's field.
@@ -26,7 +28,13 @@ export const overrideByName = (
         out[n] = { ...out[n], state: p.state };
         const declared = names[n] ?? [];
         for (const v of p.vars) {
-            const i = declared.findIndex((name) => same(name, v.name));
+            let i = -1;
+            for (let j = declared.length - 1; j >= 0; --j) {
+                if (same(declared[j], v.name)) {
+                    i = j;
+                    break;
+                }
+            }
             if (i === -1 || i >= out[n].vars.length) {
                 left.push(`${p.type}'s ${v.name} (not declared)`);
                 continue;

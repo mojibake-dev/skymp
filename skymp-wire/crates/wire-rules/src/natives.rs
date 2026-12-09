@@ -1305,6 +1305,22 @@ pub struct Origin {
 /// milliseconds: every seat that runs the same root reports within it.
 pub const FOLD_MS: u64 = 10_000;
 
+/// How long a line the server relayed from its owner folds the forwards its
+/// fragment causes on the other games, milliseconds (ADR-063): the line's
+/// begin fragment runs at its say there, its end fragment at its last
+/// response (UNMEASURED; the client's scope over the line is 30 s).
+pub const LINE_FOLD_MS: u64 = 60_000;
+
+/// A cause's kind for a conversation line ([`Origin`]'s kind 2, a topic
+/// info's fragment; its form the INFO).
+pub const ORIGIN_LINE: u8 = 2;
+
+/// The name a line's fold is said by, each time (ADR-063).
+pub const FOLD_LINE: &str = "FOLD_LINE";
+
+/// The relayed lines kept at once; past it the oldest goes.
+pub const LINES_CAP: usize = 256;
+
 /// Why a reported call is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
@@ -1422,10 +1438,15 @@ pub enum Verdict {
     /// Dropped quietly: a door's or a container's call.
     Skip,
     /// Not delivered, said: a forward whose cause was delivered already, or
-    /// whose cause's quest stage reached the owner, whose own run makes it.
+    /// whose cause's quest stage reached the owner, whose own run makes it,
+    /// or (ADR-063, [`FOLD_LINE`]) whose cause is a line the server relayed
+    /// from the owner, whose own engine ran the call.
     Folded {
         /// Why, for the core's line.
         why: &'static str,
+        /// A fold the core says each time, by this name; empty for the ones
+        /// it counts into one line a minute.
+        name: &'static str,
     },
     /// Refused, logged by the code's name.
     Refuse(Refusal),
@@ -2105,7 +2126,7 @@ fn act(row: Row, subject: u32, facts: &Facts) -> Verdict {
         return refuse(Code::Owner, format!("an act for {:x}: no other connected player acts", facts.acting));
     }
     if facts.origin.kind != 0 && facts.origin_relayed {
-        return Verdict::Folded { why: "its cause's quest stage reached the acting player's own game, whose own run makes the act" };
+        return Verdict::Folded { why: "its cause's quest stage reached the acting player's own game, whose own run makes the act", name: "" };
     }
     let relay_self = match row.subject {
         Subject::SelfRef if subject == OWN_PLAYER => facts.acting,
@@ -2253,6 +2274,9 @@ pub struct ScriptCalls {
     /// arguments' digest, to the seats that asked it and until when
     /// (QUESTION_MS after each ask).
     questions: HashMap<(u32, &'static str, &'static str, u64), HashMap<u32, u64>>,
+    /// Each line the server relayed from its owner (ADR-063), by its INFO
+    /// and that owner, to when (LINE_FOLD_MS, at most LINES_CAP).
+    lines: HashMap<(u32, u32), u64>,
 }
 
 /// How long an asking seat hears a question's answers after its ask,
@@ -2260,6 +2284,25 @@ pub struct ScriptCalls {
 pub const QUESTION_MS: u64 = 10_000;
 
 impl ScriptCalls {
+    /// A line the server relayed from `owner`, the host of its speaker's
+    /// cell, its INFO `info`, at `now_ms` (ADR-063): kept for LINE_FOLD_MS,
+    /// so a forward its fragment causes on another game is folded; the
+    /// lapsed go first, then the oldest past LINES_CAP.
+    pub fn note_line(&mut self, info: u32, owner: u32, now_ms: u64) {
+        self.lines.retain(|_, at| now_ms.saturating_sub(*at) < LINE_FOLD_MS);
+        if self.lines.len() >= LINES_CAP && !self.lines.contains_key(&(info, owner)) {
+            if let Some(oldest) = self.lines.iter().min_by_key(|(_, at)| **at).map(|(key, _)| *key) {
+                self.lines.remove(&oldest);
+            }
+        }
+        self.lines.insert((info, owner), now_ms);
+    }
+
+    /// Whether `owner` relayed the line `info` within LINE_FOLD_MS of `now_ms`.
+    fn line_relayed(&self, info: u32, owner: u32, now_ms: u64) -> bool {
+        self.lines.get(&(info, owner)).is_some_and(|at| now_ms.saturating_sub(*at) < LINE_FOLD_MS)
+    }
+
     /// The shape step on one reported call of `row` (none for a pair the
     /// table lacks) with `args`, from `sender` naming `self_id`, at `now_ms`
     /// on a monotonic clock: the core asks it before it reads anything of
@@ -2527,12 +2570,15 @@ impl ScriptCalls {
         }
         if facts.origin.kind != 0 {
             if facts.origin_relayed {
-                return Verdict::Folded { why: "its cause's quest stage reached the owner, whose own run makes the call" };
+                return Verdict::Folded { why: "its cause's quest stage reached the owner, whose own run makes the call", name: "" };
+            }
+            if facts.origin.kind == ORIGIN_LINE && self.line_relayed(facts.origin.form, facts.owner, now_ms) {
+                return Verdict::Folded { why: "its cause is a line the server relayed from the owner, whose own engine ran the call", name: FOLD_LINE };
             }
             let key = (facts.origin, row.cls, row.func, subject, facts.args_digest);
             self.folds.retain(|_, at| now_ms.saturating_sub(*at) < FOLD_MS);
             if self.folds.contains_key(&key) {
-                return Verdict::Folded { why: "its cause's call was delivered already" };
+                return Verdict::Folded { why: "its cause's call was delivered already", name: "" };
             }
             self.folds.insert(key, now_ms);
         }
@@ -2905,6 +2951,53 @@ mod tests {
         assert!(matches!(forward(&mut s, &Facts { origin_relayed: true, origin: Origin { n: 20, ..stage }, ..gate }, 0), Verdict::Folded { .. }));
         // no cause read: delivered as before
         assert!(matches!(forward(&mut s, &Facts { origin: Origin::default(), ..gate }, 700), Verdict::Accept(_)));
+    }
+
+    // ADR-063: a line the server relayed from its owner, the host of its
+    // speaker's cell, whose engine ran the line's fragment: a forward whose
+    // cause is that line (kind 2, its INFO) is folded inside LINE_FOLD_MS. A
+    // line no relay named, one relayed from another game than the subject's
+    // owner, and one past the window go to the owner. INFO 0xb646a and
+    // 0x93bc8, the chest 0x371e9 (Skyrim.esm)
+    #[test]
+    fn a_forward_whose_cause_is_a_line_relayed_from_its_owner_is_folded() {
+        const CHEST: u32 = 0x371e9;
+        let lock = row("ObjectReference", "Lock");
+        let args = [Arg::Bool, Arg::Bool];
+        let line = Origin { kind: 2, form: 0xb646a, n: 0 };
+        let other = Origin { form: 0x93bc8, ..line };
+        let chest = Facts { sender: GUEST, kind: SubjectKind::DoorOrContainer, epoch: 0, origin: line, args_digest: 1, ..hosted(CHEST) };
+        let mut s = ScriptCalls::default();
+        let forward = |s: &mut ScriptCalls, facts: &Facts, now: u64| s.shape_forward(lock, &args, facts.sender, facts.self_id, now).map_or_else(Verdict::Refuse, |shaped| s.owner(shaped, facts));
+        s.note_line(line.form, chest.owner, 100);
+        s.note_line(other.form, GUEST, 100);
+        assert!(matches!(forward(&mut s, &chest, 200), Verdict::Folded { .. }));
+        // the same line's call from a third seat, and another call of it
+        assert!(matches!(forward(&mut s, &Facts { sender: 0xff00_0002, args_digest: 2, ..chest }, 300), Verdict::Folded { .. }));
+        // a line relayed from another game than the chest's owner, a line no
+        // relay named, the relayed line past its window
+        assert!(matches!(forward(&mut s, &Facts { origin: other, args_digest: 3, ..chest }, 400), Verdict::Accept(_)));
+        assert!(matches!(forward(&mut s, &Facts { origin: Origin { form: 0x10d4c1, ..line }, args_digest: 4, ..chest }, 500), Verdict::Accept(_)));
+        assert!(matches!(forward(&mut s, &Facts { args_digest: 5, ..chest }, 100 + LINE_FOLD_MS), Verdict::Accept(_)));
+    }
+
+    // the relayed lines are bounded: past LINES_CAP the oldest goes, and a
+    // line noted again keeps its place
+    #[test]
+    fn the_relayed_lines_keep_their_cap_the_oldest_going_first() {
+        let mut s = ScriptCalls::default();
+        let cap = u32::try_from(LINES_CAP).unwrap_or(0);
+        for (info, at) in (1..=cap).zip(0u64..) {
+            s.note_line(info, HOST, at);
+        }
+        assert_eq!(s.lines.len(), LINES_CAP);
+        s.note_line(cap, HOST, 1_000);
+        assert_eq!(s.lines.len(), LINES_CAP);
+        s.note_line(cap + 1, HOST, 1_000);
+        assert_eq!(s.lines.len(), LINES_CAP);
+        assert!(!s.line_relayed(1, HOST, 1_000));
+        assert!(s.line_relayed(2, HOST, 1_000));
+        assert!(s.line_relayed(cap + 1, HOST, 1_000));
     }
 
     // the wall's count of its shout's words is the walker's own: the write

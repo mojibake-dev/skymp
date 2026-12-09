@@ -7,7 +7,6 @@
 #include "PartOne.h"
 #include "RawMessageData.h"
 #include "SpellCastData.h"
-#include "SweetHidePlayerNamesService.h"
 #include "libespm/Loader.h"
 #include <array>
 #include <chrono>
@@ -32,8 +31,6 @@ public:
     : partOne(partOne_)
   {
     craftService = std::make_shared<CraftService>(partOne_);
-    sweetHidePlayerNamesService =
-      std::make_shared<SweetHidePlayerNamesService>(partOne_);
   }
 
   virtual void OnCustomPacket(const RawMessageData& rawMsgData,
@@ -162,12 +159,14 @@ public:
   // a word wall teaches each player once: at a fired wall (its trigger's own
   // switch-off in the record), a player who lacks a word of it has each
   // script of the wall's record put back on the owner's copy by the shapes
-  // table (PartOne::GetScriptShapes); `once`: once a walk-in (a guest's
+  // table (PartOne::GetScriptShapes), then its walk-out raised there, so the
+  // scripts' own leave turns back on what an earlier learner's walk-up turned
+  // off; `once`: once a walk-in (a guest's
   // entry, which the trap path relays itself); `raise`: its walk-up raised
   // there too while it stands inside the trigger (the owner's own player at
   // its record after the switch-off, a new owner at its grant); `why` names
-  // the moment in the log line
-  void OverrideFiredWall(MpActor& player, MpObjectReference& trigger,
+  // the moment in the log line; true when it put the wall back
+  bool OverrideFiredWall(MpActor& player, MpObjectReference& trigger,
                          bool once, bool raise, const char* why);
   // a player's walk-in at a fired wall ends when it is out of the wall's
   // trigger; its next walk-in puts the wall back again
@@ -811,5 +810,4 @@ private:
 
   // TODO: inverse dependency
   std::shared_ptr<CraftService> craftService;
-  std::shared_ptr<SweetHidePlayerNamesService> sweetHidePlayerNamesService;
 };

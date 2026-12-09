@@ -357,7 +357,7 @@ mod tests {
         // presence byte and `local_args`' zero (the spell channel) and since
         // SCHEMA_VERSION 68 by `forward`'s, `cause`'s, `acting`'s and
         // `answer`'s absent presence bytes, and since SCHEMA_VERSION 80 by
-        // `graph`'s, and since SCHEMA_VERSION 92 by `cell`'s; the same
+        // `graph`'s, and since SCHEMA_VERSION 93 by `cell`'s; the same
         // call with 255 landings of Gold001 x1 (each the varint 0x0f, then 1
         // zigzagged to 0x02) decodes, and with 256 it is malformed at the
         // bound

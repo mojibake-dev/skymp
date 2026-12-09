@@ -319,6 +319,14 @@ public:
   // worldspace's; none without one
   std::optional<EncounterZoneLevels> EncounterZoneOf(
     uint32_t refId, uint32_t cellOrWorld, const NiPoint3& pos) const;
+  // ADR-049 decision 1: the level a game-file placement at `pos` in
+  // `cellOrWorld` rolls its leveled list at for the loader's level: its
+  // encounter zone's level for it (ZoneRollLevel, as the engine's
+  // GetCalcLevel 20205 computes it through the zone, fn 18198), the loader's
+  // own without a zone. A leveled actor's template chain and a placed
+  // leveled item roll at it alike
+  uint16_t RollLevelAt(uint32_t refId, uint32_t cellOrWorld,
+                       const NiPoint3& pos, uint16_t loaderLevel) const;
   // The player actor whose game simulates the reference where it stands:
   // its cell's host, or the actor's follower in a cell nobody hosts, or
   // nullptr.
@@ -446,6 +454,10 @@ public:
   // a game-file actor's fate rolled anew (the respawn), installed by PartOne
   // to send the fate again
   std::function<void(MpActor&)> onActorFate;
+  // ADR-049: a placed leveled item's roll made anew (its cell's reset, the
+  // owner's Reset), installed by PartOne to send its fate entry to every
+  // game
+  std::function<void(MpObjectReference&)> onPlacementFate;
   // an actor's death state written (MpActor::SendAndSetDeathState: the
   // death true, the respawn false), installed by PartOne for the cell host
   // table
@@ -581,8 +593,6 @@ public:
   // "Skipping FF item 2 (type is MISC)"); false (server-settings.json
   // propsPersist) restores both. Set by PartOne::SetPropsPersist.
   bool propsPersist = true;
-
-  bool disableVanillaScriptsInExterior = true;
 
   ConditionsEvaluatorSettings conditionsEvaluatorSettings;
   ConditionFunctionMap conditionFunctionMap;

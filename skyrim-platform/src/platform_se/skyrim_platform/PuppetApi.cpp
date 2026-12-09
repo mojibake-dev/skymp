@@ -20,6 +20,7 @@
 #include "game/Offsets.h"
 #include <RE/A/ActivateHandler.h>
 #include <RE/A/ActiveEffect.h>
+#include <RE/A/ActorState.h>
 #include <RE/B/BGSEntryPointPerkEntry.h>
 #include <RE/B/BGSPackageDataLocation.h>
 #include <RE/B/BGSPerk.h>
@@ -891,6 +892,46 @@ Napi::Value PuppetApi::SetFigurePerks(const Napi::CallbackInfo& info)
         actorFormId, perks.size(), change.add.size(), change.remove.size(),
         applied, left,
         actor->AsActorValueOwner()->GetActorValue(RE::ActorValue::kSneak));
+    });
+  return Napi::Boolean::New(info.Env(), true);
+}
+
+// Another player's figure crouches with its player (ADR-094). The client
+// tells the figure's graph SneakStart and SneakStop, which the engine's own
+// sneaking test (id 24917) never reads: it reads the actor's ActorState1
+// sneaking bit (CommonLibSSE-NG include/RE/A/ActorState.h:109,
+// ActorState::IsSneaking :184; Actor::IsSneaking, src/RE/A/Actor.cpp:912),
+// and CalculateDetection (id 37774) asks it of its target. The bit is
+// written here on the game thread, where the actor is looked up (setPuppet's
+// note on a lookup from the JS thread); nothing else on this game writes a
+// figure's ActorState1 after its making, so the bit holds until the next
+// call. Logged when the bit changes; the client calls again at each graph
+// resend
+Napi::Value PuppetApi::SetFigureSneaking(const Napi::CallbackInfo& info)
+{
+  const auto actorFormId = NapiHelper::ExtractUInt32(info[0], "actorFormId");
+  const auto sneaking = NapiHelper::ExtractBoolean(info[1], "sneaking");
+  if (actorFormId < 0xFF000000) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  g_nativeCallRequirements.gameThrQ->AddTask(
+    [actorFormId, sneaking](Viet::Void) {
+      auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+      if (!actor) {
+        logger::warn("[verb:the-player] setFigureSneaking({:x}, {}): no "
+                     "such actor",
+                     actorFormId, sneaking);
+        return;
+      }
+      auto& state = actor->AsActorState()->actorState1;
+      if (static_cast<bool>(state.sneaking) == sneaking) {
+        return;
+      }
+      state.sneaking = sneaking ? 1 : 0;
+      logger::info("[verb:the-player] figure {:x} sneaking {}: its "
+                   "ActorState1 bit, which the engine's sneaking test reads, "
+                   "follows its player's crouch",
+                   actorFormId, sneaking);
     });
   return Napi::Boolean::New(info.Env(), true);
 }

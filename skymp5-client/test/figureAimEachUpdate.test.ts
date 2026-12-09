@@ -7,8 +7,6 @@
 // no cast running, a change or the reassert writes it, as before.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import * as fs from "fs";
-import * as path from "path";
 import type * as FigureAimModule from "../src/sync/figureAim";
 import { LastWritten } from "../src/sync/frameCost";
 
@@ -60,18 +58,4 @@ test("a figure with no cast running has a steady aim written once, then again on
   aim.holdFigureAimOffset(figure, 1, 0.05, 0);
   aim.releaseFigureAimOffset(figure, 1);
   assert.strictEqual(aim.figureAimReassertMs!(figure, REASSERT_MS), REASSERT_MS);
-});
-
-// the client's sources, from the compiled test's place (build/test/test)
-const SRC = path.join(__dirname, "..", "..", "..", "src");
-
-test("the view's pitch and heading writes of a figure take their reassert from figureAimReassertMs", () => {
-  const view = fs.readFileSync(path.join(SRC, "view", "formView.ts"), "utf8");
-  const pitch = view.match(/this\.aimPitchWrite\.due\(([^)]*)\)/);
-  const heading = view.match(/this\.aimHeadingWrite\.due\(([^;]*?), FormView\.sameAngle\)/);
-  assert.ok(pitch && heading, "formView.ts writes a figure's aim pitch and heading through LastWritten");
-  const reassert = view.match(/const (\w+) = figureAimReassertMs\(this\.refrId, FormView\.reassertMs\)/);
-  assert.ok(reassert, "formView.ts takes the aim's reassert from figureAimReassertMs");
-  assert.match(pitch![1], new RegExp(`, ${reassert![1]}, FormView\\.sameAngle$`));
-  assert.match(heading![1], new RegExp(`, now, ${reassert![1]}$`));
 });

@@ -2138,8 +2138,12 @@ wire_struct! {
 
 wire_struct! {
     /// One placement's fate (ADR-046 decision 1,
-    /// ADR-049): the server's roll for a game-file actor, for every engine to
-    /// take instead of its own.
+    /// ADR-049): the server's roll for a game-file actor, or for a placed
+    /// leveled item (a REFR whose placement names a leveled item list, XLIB,
+    /// every roll of which gives one item), for every engine to take instead
+    /// of its own. A game tells the two apart by the reference (an Actor or
+    /// not) and the base's form type; an item's entry carries no worn items
+    /// and no inventory rows.
     pub struct ActorFateEntry {
         /// The placement's form id: a game-file placement under 0xff000000,
         /// or a server-made NPC's id from 0xff000000 up (ADR-050 decision 3,
@@ -2147,27 +2151,33 @@ wire_struct! {
         pub refr_id: u32,
         /// The NPC_ the roll chose: the template chain's leaf for a leveled
         /// template, the placed base when nothing is leveled, 0 when the roll
-        /// chose none (the placement stays empty).
+        /// chose none (the placement stays empty). For a placed leveled
+        /// item, the item the server's roll of its list chose.
         pub base_id: u32,
-        /// The level the roll used (0: rolled before ADR-049's rule).
+        /// The level the roll used (0: rolled before ADR-049's rule); for a
+        /// placed leveled item the loader's level, which its encounter zone
+        /// turned into the roll's.
         pub level: u16,
-        /// The worn items the server's outfit roll chose, by form id.
+        /// The worn items the server's outfit roll chose, by form id; empty
+        /// for a placed leveled item.
         pub worn: Vec<u32, { cap::FATE_WORN }>,
         /// The record's inventory rows apart from the worn items (the
         /// server's own container roll), at most
-        /// [`cap::FATE_INV`].
+        /// [`cap::FATE_INV`]; empty for a placed leveled item.
         pub inv: Vec<FateInvRow, { cap::FATE_INV }>,
     }
 }
 
 wire_struct! {
     /// MsgType 51 (ADR-049): server to
-    /// client, reliable, R0. The fates of the game-file actors in the cells a
-    /// player's engine is about to attach (the ring around its square, two
-    /// squares out), sent once per square per player ahead of the engine's
-    /// own roll at the reference's load, and again at a respawn. The client
-    /// pins the engine's roll from it; a fate arriving after the engine rolled
-    /// goes through the engine's own re-roll. Reason codes: `E_VAL_RANGE` (a
+    /// client, reliable, R0. The fates of the game-file actors and the placed
+    /// leveled items in the cells a player's engine is about to attach (the
+    /// ring around its square, two squares out), sent once per square per
+    /// player ahead of the engine's own roll at the reference's load, and
+    /// again at a respawn or, for a placed leveled item, at its cell's reset.
+    /// The client pins the engine's roll from it; a fate arriving after the
+    /// engine rolled goes through the engine's own re-roll, or for an item
+    /// the swap of the reference's base to the named item. Reason codes: `E_VAL_RANGE` (a
     /// placement id of 0 or at or above 0xff000000, a worn id of 0, an
     /// inventory row with a base id or count of 0).
     pub struct ActorFate {

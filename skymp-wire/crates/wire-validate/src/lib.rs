@@ -5616,6 +5616,18 @@ mod tests {
     }
 
     #[test]
+    fn a_placed_leveled_items_fate_is_an_entry_with_no_worn_and_no_inventory_rows() {
+        // Dustman's Cairn's helmet 0x5b27d (XLIB LItemArmorHelmetAny) rolled
+        // a HideHelmet 0x13913 at the loader's level 1: the actor's entry in
+        // shape, nothing widened
+        assert_eq!(validate_server(&fates(&[(0x5b27d, 0x13913, 1, &[])])), Ok(()));
+        // beside an actor's in one batch
+        assert_eq!(validate_server(&fates(&[(0x5b27d, 0x13913, 1, &[]), (0x85547, 0xff00_1234, 25, &[0x1397f])])), Ok(()));
+        // a placement of 0 is no placement, whatever it names
+        assert_eq!(validate_server(&fates(&[(0, 0x13913, 1, &[])])), Err(Reject::Range));
+    }
+
+    #[test]
     fn actor_sightings_name_game_file_actors_in_a_world_at_a_place() {
         let riverwood = [24063.7, -45204.2, -40.6];
         assert_eq!(validate(&sightings(&[(0x13483, 0x3c, riverwood)]), &mut ClientGuard::default(), 0), Ok(()));

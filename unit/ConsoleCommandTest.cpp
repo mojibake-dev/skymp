@@ -155,6 +155,9 @@ TEST_CASE("AddItem executes", "[ConsoleCommand][espm]")
   auto& ac = p.worldState.GetFormAt<MpActor>(0xff000000);
   ac.SetConsoleCommandsAllowedFlag(true);
   ac.RemoveAllItems();
+  // the login's fate pass first (the placed leveled items around the
+  // player, ADR-049), so the messages read below are the command's alone
+  p.Tick();
 
   RawMessageData msgData;
   msgData.userId = 0;

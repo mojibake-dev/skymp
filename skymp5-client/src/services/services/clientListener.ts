@@ -735,6 +735,8 @@ declare module "skyrimPlatform" {
     function clearActorFate(refrId: number): boolean;
     function setActorFateEnabled(on: boolean): void;
     function rerollActor(refrId: number): boolean;
+    // ADR-049: a placed leveled item's late fate, its base set to the fate's item on the game thread
+    function applyLeveledItemFate(refrId: number): boolean;
     function resurrectActor(refrId: number, simulatedHere?: boolean): boolean;
     function redressActor(refrId: number): boolean;
     // the loot strip: a dead body's

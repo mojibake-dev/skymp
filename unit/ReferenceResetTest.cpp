@@ -427,3 +427,47 @@ TEST_CASE("A player's death still respawns the player after the server's "
 
   Leave(p);
 }
+
+// ADR-049, ADR-095 decision 1: a placed leveled item (an XLIB placement) is
+// rolled by the server and its roll kept on its record; the cell's host's
+// Reset of it rolls it again, once per grant, and the new roll is sent to
+// every game as its fate. Dustman's Cairn 0x1528c (Skyrim.esm): REFR
+// 0x5b27d, base DummyHelmet 0x6a0af, XLIB LItemArmorHelmetAny 0x16743
+TEST_CASE("The cell's host's Reset of a placed leveled helmet rolls it "
+          "again once per grant and sends every game the new roll",
+          "[ReferenceReset][LeveledPlacementFate][espm]")
+{
+  constexpr uint32_t kCairn = 0x1528c;
+  constexpr uint32_t kHelmet = 0x5b27d;
+  PartOne& p = GetPartOne();
+  const uint32_t epoch = Enter(p, kCairn, kHelmet);
+  const auto fatesOf = [&](Networking::UserId user) {
+    size_t n = 0;
+    for (auto& m : p.Messages()) {
+      auto fate = dynamic_cast<ActorFateMessage*>(m.message.get());
+      if (m.userId != user || !fate) {
+        continue;
+      }
+      n += static_cast<size_t>(std::count_if(
+        fate->fates.begin(), fate->fates.end(),
+        [&](const ActorFateMessage::Fate& f) { return f.refrId == kHelmet; }));
+    }
+    return n;
+  };
+
+  {
+    LogCapture log;
+    Reset(p, 0, epoch, kHelmet);
+    INFO(log.Text());
+    REQUIRE(fatesOf(0) == 1);
+    REQUIRE(fatesOf(1) == 1);
+  }
+
+  // the same grant: nothing rolled, nothing sent
+  p.Messages().clear();
+  Reset(p, 0, epoch, kHelmet);
+  REQUIRE(fatesOf(0) == 0);
+  REQUIRE(fatesOf(1) == 0);
+
+  Leave(p);
+}

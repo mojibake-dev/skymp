@@ -7,6 +7,7 @@
 #include "FridaHooks.h"
 #include "GraphState.h"
 #include "ItemMenuRefresh.h"
+#include "JailEscape.h"
 #include "NullPointerException.h"
 #include "QuestCause.h"
 #include "ScriptNatives.h"
@@ -20,6 +21,7 @@
 #include <RE/C/Calendar.h>
 #include <RE/E/ExtraHotkey.h>
 #include <RE/E/ExtraOwnership.h>
+#include <RE/E/ExtraTeleport.h>
 #include <RE/I/InventoryChanges.h>
 #include <RE/I/InventoryEntryData.h>
 #include <RE/M/MagicFavorites.h>
@@ -1679,6 +1681,50 @@ bool TESModPlatform::PlayPickUpSound(IVM* vm, StackID stackId,
   return false;
 }
 
+// The engine's own escape at a press of a door (JailEscape::AtDoor): the
+// door's activation block sends a player's press of a load door to the
+// server's teleport (ADR-060), so TESObjectDOOR::Activate (17922), which
+// calls PlayerCharacter::SetEscaping (40660) with its escape set for the
+// player at a door that teleports while it holds a sentence, never runs
+// there. The same test on the same data: the activator is the player, the
+// door carries ExtraTeleport's link (as 17922 reads it) and the sentence
+// (PLAYER_RUNTIME_DATA::jailSentence) is not 0. SetEscaping runs its escape
+// only with a prison faction and its escape bounty (fn 40660's body), and
+// the hook on it reports what ran (JailEscape::Reports). Queued on the game
+// thread, where the door's activation calls it
+bool TESModPlatform::EscapeAtDoor(IVM* vm, StackID stackId,
+                                  RE::StaticFunctionTag*,
+                                  RE::TESObjectREFR* door,
+                                  RE::TESObjectREFR* activator)
+{
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  if (!door || !activator || !player) {
+    return false;
+  }
+  auto* teleport = door->extraList.GetByType<RE::ExtraTeleport>();
+  const bool teleports = teleport && teleport->teleportData;
+  const std::int32_t sentence = player->GetPlayerRuntimeData().jailSentence;
+  if (!JailEscape::AtDoor(activator == player, teleports, sentence)) {
+    return false;
+  }
+  if (!g_nativeCallRequirements.gameThrQ) {
+    return false;
+  }
+  const uint32_t doorId = door->formID;
+  g_nativeCallRequirements.gameThrQ->AddTask([doorId](Viet::Void) {
+    auto* pc = RE::PlayerCharacter::GetSingleton();
+    if (!pc || pc->GetPlayerRuntimeData().jailSentence == 0) {
+      return;
+    }
+    pc->SetEscaping(false, true);
+  });
+  logger::info("[verb:jail] the player's press of load door {:x} with a "
+               "sentence of {} day(s): the engine's own escape asked "
+               "(SetEscaping, as the door's activation runs it)",
+               doorId, sentence);
+  return true;
+}
+
 bool TESModPlatform::StopArtObject(IVM* vm, StackID stackId,
                                    RE::StaticFunctionTag*,
                                    RE::TESObjectREFR* refr,
@@ -2442,6 +2488,12 @@ bool TESModPlatform::Register(IVM* vm)
                                      RE::StaticFunctionTag*, RE::Actor*,
                                      RE::TESForm*, bool>(
       "PlayPickUpSound", "TESModPlatform", PlayPickUpSound));
+
+  vm->BindNativeMethod(
+    new RE::BSScript::NativeFunction<true, decltype(EscapeAtDoor), bool,
+                                     RE::StaticFunctionTag*,
+                                     RE::TESObjectREFR*, RE::TESObjectREFR*>(
+      "EscapeAtDoor", "TESModPlatform", EscapeAtDoor));
 
   vm->BindNativeMethod(
     new RE::BSScript::NativeFunction<true, decltype(Stagger), bool,

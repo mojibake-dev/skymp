@@ -21,6 +21,7 @@ import { FIRED_MS, RelayedActivationService } from "./relayedActivationService";
 import { logError, logLab, logTrace } from "../../logging";
 import { notePickupAsked } from "../../sync/bookHold";
 import { notePress } from "../../sync/shownFrame";
+import { asksEscapeAtPress } from "../../sync/doorEscape";
 import { FormTypeEx } from "../../extensions/formTypeEx";
 
 // a reference as the lab's lines name it: its server id (a game-file
@@ -272,6 +273,19 @@ export class ActivationService extends ClientListener {
         // object's owner (shownFrame.ts)
         if (e.caster && e.caster.getFormID() === 0x14 && localTarget < 0xff000000) {
             notePress(localTarget, Date.now());
+        }
+
+        // a jailed player's escape at a load door, which the door's own
+        // activation runs and the server's teleport never does
+        // (sync/doorEscape.ts): asked before the press goes to the server
+        if (asksEscapeAtPress(e.caster ? e.caster.getFormID() : 0, !!targetBase && targetBase.getType() === this.sp.FormType.Door)) {
+            try {
+                if (this.sp.callNative("TESModPlatform", "EscapeAtDoor", undefined, e.target, e.caster) === true) {
+                    logLab("verb:jail", `escape asked at load door ${localTarget.toString(16)}: this game's player pressed it holding a sentence (the engine's own SetEscaping, as the door's activation runs it)`);
+                }
+            } catch (err) {
+                logError(this, `TESModPlatform.EscapeAtDoor threw at door ${localTarget.toString(16)}: ${err}`);
+            }
         }
 
         // ADR-063, the opener owns the container: the player's press of a

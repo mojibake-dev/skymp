@@ -178,6 +178,13 @@ bool StopArtObject(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
 bool PlayPickUpSound(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
                      RE::Actor* actor, RE::TESForm* item, bool pickup);
 
+// The engine's own escape at a press of a door (JailEscape::AtDoor): when the
+// activator is the player, the door teleports and the player holds a
+// sentence, PlayerCharacter::SetEscaping(false, true) is queued on the game
+// thread, as the door's own activation calls it; true when it was queued
+bool EscapeAtDoor(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
+                  RE::TESObjectREFR* door, RE::TESObjectREFR* activator);
+
 // The server's stagger in this game: the
 // engine's own start of a stagger on `target` at `magnitude` from `source`,
 // as a hit's reaction calls it; false where it was not called

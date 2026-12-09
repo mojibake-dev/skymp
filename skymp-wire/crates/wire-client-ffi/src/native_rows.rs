@@ -589,4 +589,31 @@ mod tests {
         assert_eq!(scoped("ObjectReference", "PushActorAway"), Some(SKYMP_NATIVE_SCOPED_RUNS));
         assert_eq!(rows.iter().filter(|r| r.scoped == SKYMP_NATIVE_SCOPED_ON_ACTING_PLAYER).count(), 216);
     }
+
+    // ADR-063: a row that renders on one player's screen reaches the
+    // platform by the look column's place code, which LoadRows bounds; the
+    // audiences a verdict alone names (never a row's) keep their codes, the
+    // place's among them, as the server's bridge numbers them
+    #[test]
+    fn a_screen_row_reaches_the_platform_by_the_place_code() {
+        let mut n = 0usize;
+        // SAFETY: `n` is a writable usize for the call.
+        let rows = unsafe { SkympNativeRows(&mut n) };
+        assert!(!rows.is_null());
+        // SAFETY: SkympNativeRows returned `n` rows valid for the process.
+        let rows = unsafe { std::slice::from_raw_parts(rows, n) };
+        let look = |cls: &str, func: &str| {
+            rows.iter()
+                .find(|r| text(r.cls).eq_ignore_ascii_case(cls) && text(r.func).eq_ignore_ascii_case(func))
+                .map(|r| r.look)
+        };
+        assert_eq!(look("Game", "shakeController"), Some(SKYMP_NATIVE_LOOK_PLACE));
+        assert_eq!(look("ImageSpaceModifier", "Apply"), Some(SKYMP_NATIVE_LOOK_PLACE));
+        assert_eq!(look("Game", "AddAchievement"), Some(SKYMP_NATIVE_LOOK_NEVER));
+        assert_eq!(rows.iter().filter(|r| r.look == SKYMP_NATIVE_LOOK_PLACE).count(), 16);
+        assert_eq!(
+            [Audience::Player, Audience::Askers, Audience::Acting, Audience::Place].map(audience_code),
+            [SKYMP_NATIVE_AUDIENCE_PLAYER, SKYMP_NATIVE_AUDIENCE_ASKERS, SKYMP_NATIVE_AUDIENCE_ACTING, SKYMP_NATIVE_AUDIENCE_PLACE]
+        );
+    }
 }

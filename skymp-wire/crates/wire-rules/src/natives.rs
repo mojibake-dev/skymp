@@ -3112,14 +3112,15 @@ mod tests {
         ] {
             assert_eq!(refused(&mut s, &Facts { origin, ..placed(HOST) }), Some(Code::Owner), "{origin:?}");
         }
-        // a row that changes a record or opens a menu never takes a place
+        // a row that changes a record or opens a menu never takes a place:
+        // refused at its shape, before any owner is asked
         for (cls, func, args) in [
             ("Game", "AddAchievement", vec![Arg::Number]),
             ("Game", "IncrementStat", vec![Arg::String, Arg::Number]),
             ("Game", "ShowRaceMenu", vec![]),
             ("ObjectReference", "AddItem", vec![Arg::Object(0xf), Arg::Number, Arg::Bool]),
         ] {
-            assert_eq!(refused_by(s.shape_place(row(cls, func), &args, HOST, OWN_PLAYER, 0)), Some(Code::Row), "{cls}.{func}");
+            assert_eq!(code(&placing(&mut s, row(cls, func), &args, &placed(HOST))), Some(Code::Row), "{cls}.{func}");
         }
         // a place carries no sequence of its own subject's
         assert_eq!(s.seq_of(OWN_PLAYER), 0);

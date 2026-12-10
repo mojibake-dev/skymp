@@ -222,7 +222,7 @@ using ChangesWriteFn = void (*)(RE::BGSSaveLoadChangesMap*, RE::FormID,
                                 const ChangeValue*);
 using ApplyLoadedFn = std::uint8_t (*)(RE::BGSSaveLoadGame*, RE::TESForm*);
 using FinishPassFn = void (*)(RE::BGSSaveLoadGame*, std::uint8_t fromFullLoad);
-using AnimationFlushFn = void (*)();
+using AnimationFlushFn = void (*)(RE::AnimationFileManagerSingleton*);
 using SetNumericIdFn = void (*)(RE::BGSNumericIDIndex*, RE::FormID);
 
 // the animation manager's queued work: the ready entries 63997 dispatches
@@ -1499,11 +1499,14 @@ std::string ApplyImpl(RE::TESObjectREFR* refr, std::string_view bodyHex,
   // is the bare pass. Left queued, a far move before the frame's own
   // dispatch (a door, a jail's release) frees the process data first, and
   // the move's closing flush (40438) then spins on the freed process's lock
-  // (63997 takes each ready entry's lock before it dispatches any)
+  // (63997 takes each ready entry's lock before it dispatches any). The flush
+  // is a method of the singleton, which it locks first (lockA, +0x0C): the
+  // engine's own calls load it into rcx and skip the call when it is null
   const std::uint32_t queuedBefore = AnimationQueued();
   bool flushed = false;
-  if (p.actor && refr->Get3D2() && p.onMainThread) {
-    e.animationFlush();
+  auto* animationManager = RE::AnimationFileManagerSingleton::GetSingleton();
+  if (p.actor && animationManager && refr->Get3D2() && p.onMainThread) {
+    e.animationFlush(animationManager);
     flushed = true;
   }
   const std::uint32_t queuedAfter = AnimationQueued();

@@ -522,11 +522,14 @@ inline REL::ID ApplyLoaded(35568);
 // the finish pass `(BGSSaveLoadGame*, uint8 fromFullLoad)`: InitLoadGame, the
 // flush of the queued sub-buffers, FinishLoadGame
 inline REL::ID FinishPass(35567);
-// the animation manager's flush `()`: dispatches the animation-set callbacks
-// AnimationFileManagerSingleton holds ready (63997), as the finish pass runs
-// it for a full load and the far move 40438 at its end; Actor::LoadGame and
-// FinishLoadGame queue an actor's (callback 40071 through 39430 and 39432,
-// with its AIProcess and that process's lock)
+// the animation manager's flush `(AnimationFileManagerSingleton*)`, a method:
+// it takes the singleton's lockA (+0x0C) first, and the engine's calls (35567
+// twice, 40438 once) load the singleton into rcx (401579, the object
+// AnimationFileManagerSingleton::GetSingleton returns) and skip a null one. It
+// dispatches the animation-set callbacks the singleton holds ready (63997), as
+// the finish pass runs it for a full load and the far move 40438 at its end;
+// Actor::LoadGame and FinishLoadGame queue an actor's (callback 40071 through
+// 39430 and 39432, with its AIProcess and that process's lock)
 inline REL::ID AnimationFlush(63974);
 // BGSNumericIDIndex::SetNumericID `(BGSNumericIDIndex*, FormID)`: the id
 // census's replacement site (CommonLibSSE-NG's own id)

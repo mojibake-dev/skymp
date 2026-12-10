@@ -51,6 +51,12 @@ Napi::Value ApplyLeveledItemFate(const Napi::CallbackInfo& info);
 // off; a reference the game cannot find, or a base with no default outfit,
 // is a warn on the main thread (the lookup runs there).
 Napi::Value RedressActor(const Napi::CallbackInfo& info);
+// wearOwnOutfits(): at a game's load's end, each actor the load left bare
+// (an engine reference, alive, enabled and loaded, its base's default
+// outfit held tagged with none of it worn) wears that outfit through the
+// engine's Actor::AddWornOutfit, one main-thread task per actor behind the
+// guard (WeaponAnimGuard). True when the pass was queued.
+Napi::Value WearOwnOutfits(const Napi::CallbackInfo& info);
 // dressBody(refrId, worn) (against the
 // loot strip), after the client laid the record's list into a dead body: the
 // worn armor of `worn` (the record's equipment as the client holds it) that
@@ -115,6 +121,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "redressActor",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(RedressActor)));
+  exports.Set(
+    "wearOwnOutfits",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(WearOwnOutfits)));
   exports.Set("applyLeveledItemFate",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(ApplyLeveledItemFate)));

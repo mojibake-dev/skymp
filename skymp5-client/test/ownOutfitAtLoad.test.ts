@@ -51,7 +51,10 @@ const seat = (npcFate: boolean | undefined, withExport: boolean) => {
       return true;
     };
   }
-  const sp: any = new Proxy(own, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
+  // a platform without the export answers no function for its name (the stand-in answers one for any other)
+  const sp: any = new Proxy(own, {
+    get: (t, k) => (k in t ? (t as any)[k] : k === 'wearOwnOutfits' ? undefined : anything),
+  });
   const loadGame: Array<() => void> = [];
   const controller: any = {
     on: (name: string, fn: () => void) => {

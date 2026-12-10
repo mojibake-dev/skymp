@@ -32,6 +32,8 @@ pub struct Held {
     pub scripted: bool,
     /// A lock an owner's engine wrote (a pick, a key's use, a script's Lock).
     pub locked: bool,
+    /// A door the record holds open.
+    pub open: bool,
 }
 
 /// What kind of container a reference is, for a report of its contents.
@@ -114,6 +116,10 @@ pub struct Judged {
     /// The lock record dropped: the game files' lock stands until an
     /// owner's engine reports its own.
     pub unlock: bool,
+    /// The door's open record shut: the reset shut the door on its owner's
+    /// game, and an open record applied to it again would open it (the
+    /// engine's SetOpen opens by activating, which unlocks a locked door).
+    pub shut: bool,
     /// The grant's own parts (and an ordinary container's contents) were
     /// reset at this grant already: the record stands.
     pub grant_done: bool,
@@ -130,7 +136,7 @@ pub struct Judged {
 #[must_use]
 pub fn judge(held: Held, report: Report) -> Judged {
     let stand = held.body.is_some_and(|b| !(b.player || b.unique || b.placed_dead || b.summon));
-    let grant_parts = stand || held.harvested || held.leveled_pick || held.scripted || held.locked;
+    let grant_parts = stand || held.harvested || held.leveled_pick || held.scripted || held.locked || held.open;
     let at_grant = report.reset_at != 0 && report.reset_at == report.epoch;
     let day = day_of(report.days_passed);
     let mut judged = Judged { day, ..Judged::default() };
@@ -159,6 +165,7 @@ pub fn judge(held: Held, report: Report) -> Judged {
         judged.reroll = held.leveled_pick;
         judged.forget = held.scripted;
         judged.unlock = held.locked;
+        judged.shut = held.open;
         judged.stamp_epoch = grant_parts || ordinary_contents;
     }
     judged
@@ -207,8 +214,8 @@ pub fn restock(recorded: Option<u32>, days_passed: f32) -> Restock {
 mod tests {
     use super::*;
 
-    const BANDIT: Held = Held { container: Container::None, body: Some(Body { player: false, unique: false, placed_dead: false, summon: false }), harvested: false, leveled_pick: false, scripted: false, locked: false };
-    const CHEST: Held = Held { container: Container::Ordinary, body: None, harvested: false, leveled_pick: false, scripted: false, locked: false };
+    const BANDIT: Held = Held { container: Container::None, body: Some(Body { player: false, unique: false, placed_dead: false, summon: false }), harvested: false, leveled_pick: false, scripted: false, locked: false, open: false };
+    const CHEST: Held = Held { container: Container::Ordinary, body: None, harvested: false, leveled_pick: false, scripted: false, locked: false, open: false };
 
     // reported at grant 3 on day 4 of the shared clock
     fn at(landed: bool, reset_at: u32) -> Report {
@@ -266,6 +273,19 @@ mod tests {
         assert!(judge(door, Report { reset_at: 3, ..prisoner }).unlock);
         // no lock recorded: nothing dropped
         assert!(!judge(Held::default(), at(false, 0)).unlock);
+    }
+
+    #[test]
+    fn a_door_recorded_open_is_shut_with_its_lock_once_per_grant() {
+        // a cell door a prisoner picked and opened: the reset shuts it on its owner's game
+        let door = Held { locked: true, open: true, ..Held::default() };
+        assert_eq!(judge(door, at(false, 0)), Judged { contents: Contents::NoContainer, unlock: true, shut: true, stamp_epoch: true, day: 4, ..Judged::default() });
+        assert_eq!(judge(door, at(false, 3)), Judged { contents: Contents::NoContainer, grant_done: true, day: 4, ..Judged::default() });
+        // a door a guard opened with his key, its lock never recorded: shut all the same
+        let opened = judge(Held { open: true, ..Held::default() }, at(false, 0));
+        assert!(opened.shut && !opened.unlock && opened.stamp_epoch);
+        // nothing open: nothing shut
+        assert!(!judge(Held { locked: true, ..Held::default() }, at(false, 0)).shut);
     }
 
     #[test]

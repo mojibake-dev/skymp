@@ -463,30 +463,40 @@ Napi::Value PuppetApi::SetPuppet(const Napi::CallbackInfo& info)
   if (actorFormId == 0 || actorFormId == 0x14) {
     return Napi::Boolean::New(info.Env(), false);
   }
-  // the flag first: the detours read it from this frame on. The actor is
-  // looked up on the game thread alone (performAction's shape): a lookup
-  // here runs on the JS thread under the forms map's lock while the game
-  // thread waits for this tick, and a cell load holding that lock would
-  // hold both (the gate's hang at a landing, under reading)
+  // the demote and the promote stop and start the actor's combat, AI and
+  // package, which the engine's AI job reads and writes on its pool threads
+  // (the process lists' job under Main::Update's list 4). They run on SKSE's
+  // task queue (AddTask: the engine's task drain, list 6's post-process job,
+  // after list 4), never on gameThrQ, whose drain in the Papyrus VM's update
+  // is not ordered against that job: a demote there could end one actor's
+  // in-game dialogue package while its partner's AI job runs the same
+  // package's procedure (28181). The actor is looked up in the task, not
+  // here: a lookup on the JS thread runs under the forms map's lock while
+  // the game thread waits for this tick, and a cell load holding that lock
+  // would hold both
+  auto* tasks = SKSE::GetTaskInterface();
+  if (!tasks) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  // the flag first: the detours read it from this frame on
   Puppets::Set(actorFormId, puppet);
   if (puppet) {
     Hooks::DropDeferredForceGreet(actorFormId);
   }
-  g_nativeCallRequirements.gameThrQ->AddTask(
-    [actorFormId, puppet](Viet::Void) {
-      auto* pActor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
-      if (!pActor) {
-        logger::warn("[verb:npc-puppet] setPuppet({:x}, {}): no such actor",
-                     actorFormId, puppet);
-        Puppets::Set(actorFormId, false);
-        return;
-      }
-      if (puppet) {
-        Demote(*pActor);
-      } else {
-        Promote(*pActor);
-      }
-    });
+  tasks->AddTask([actorFormId, puppet]() {
+    auto* pActor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
+    if (!pActor) {
+      logger::warn("[verb:npc-puppet] setPuppet({:x}, {}): no such actor",
+                   actorFormId, puppet);
+      Puppets::Set(actorFormId, false);
+      return;
+    }
+    if (puppet) {
+      Demote(*pActor);
+    } else {
+      Promote(*pActor);
+    }
+  });
   return Napi::Boolean::New(info.Env(), true);
 }
 
@@ -496,9 +506,15 @@ Napi::Value PuppetApi::ReleasePuppet(const Napi::CallbackInfo& info)
   if (actorFormId == 0 || actorFormId == 0x14) {
     return Napi::Boolean::New(info.Env(), false);
   }
+  // on SKSE's task queue, as setPuppet's demote and promote (the AI bit the
+  // engine's AI job reads)
+  auto* tasks = SKSE::GetTaskInterface();
+  if (!tasks) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
   // the flag off first: the detours stop skipping its step from this frame
   Puppets::Set(actorFormId, false);
-  g_nativeCallRequirements.gameThrQ->AddTask([actorFormId](Viet::Void) {
+  tasks->AddTask([actorFormId]() {
     auto* pActor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
     if (!pActor) {
       logger::warn("[verb:npc-puppet] releasePuppet({:x}): no such actor",
@@ -809,10 +825,12 @@ Napi::Value PuppetApi::SetHosted(const Napi::CallbackInfo& info)
   logger::info("[verb:npc-stream] setHosted({:x}, {}): hosted set {}",
                actorFormId, hosted, Hosted::Count());
   // a force-greet the hook refused before this word (ForceGreet::Deferred):
-  // the engine picks the actor's package again on the game thread, as a
-  // promote does, so its force-greet starts on the game that now runs it
-  if (hosted && Hooks::TakeDeferredForceGreet(actorFormId)) {
-    g_nativeCallRequirements.gameThrQ->AddTask([actorFormId](Viet::Void) {
+  // the engine picks the actor's package again, as a promote does and on
+  // SKSE's task queue as it does, so its force-greet starts on the game that
+  // now runs it
+  auto* tasks = SKSE::GetTaskInterface();
+  if (hosted && tasks && Hooks::TakeDeferredForceGreet(actorFormId)) {
+    tasks->AddTask([actorFormId]() {
       auto* actor = RE::TESForm::LookupByID<RE::Actor>(actorFormId);
       if (!actor || actor->IsDead() || !Hosted::SimulatedHere(actorFormId)) {
         return;

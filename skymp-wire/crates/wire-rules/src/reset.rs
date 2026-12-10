@@ -77,7 +77,10 @@ pub struct Report {
     /// The grant epoch the report names.
     pub epoch: u32,
     /// The shared clock's days passed at the report.
-    pub days_passed: f32,
+    pub days_passed: f32,    /// The reporter is an arrested player whose pass ran in a jail's cell
+    /// another game runs: no owner of the cell's records, so only what every
+    /// game applies from the record alone (a lock, an open state) follows it.
+    pub guest: bool,
 }
 
 /// What becomes of a report's contents.
@@ -116,6 +119,10 @@ pub struct Judged {
     /// The lock record dropped: the game files' lock stands until an
     /// owner's engine reports its own.
     pub unlock: bool,
+    /// The lock record returned to the game files' lock and sent to every
+    /// game: a guest's report, whose cell's owner's game takes the lock from
+    /// the record.
+    pub relock: bool,
     /// The door's open record shut: the reset shut the door on its owner's
     /// game, and an open record applied to it again would open it (the
     /// engine's SetOpen opens by activating, which unlocks a locked door).
@@ -140,6 +147,14 @@ pub fn judge(held: Held, report: Report) -> Judged {
     let at_grant = report.reset_at != 0 && report.reset_at == report.epoch;
     let day = day_of(report.days_passed);
     let mut judged = Judged { day, ..Judged::default() };
+    if report.guest {
+        // the record's own two: the open state and the lock every game applies
+        // from it. The cell's contents, bodies, harvests, rolls and script
+        // records stay its owner's game's, and no grant is stamped
+        judged.shut = held.open;
+        judged.relock = held.locked;
+        return judged;
+    }
     let mut ordinary_contents = false;
     judged.contents = match (held.container, report.landed) {
         (Container::None, _) => Contents::NoContainer,
@@ -219,7 +234,7 @@ mod tests {
 
     // reported at grant 3 on day 4 of the shared clock
     fn at(landed: bool, reset_at: u32) -> Report {
-        Report { landed, reset_at, epoch: 3, days_passed: 4.5 }
+        Report { landed, reset_at, epoch: 3, days_passed: 4.5, guest: false }
     }
 
     #[test]
@@ -286,6 +301,23 @@ mod tests {
         assert!(opened.shut && !opened.unlock && opened.stamp_epoch);
         // nothing open: nothing shut
         assert!(!judge(Held { locked: true, ..Held::default() }, at(false, 0)).shut);
+    }
+
+    #[test]
+    fn a_guests_report_returns_the_lock_and_the_open_state_alone() {
+        // a prisoner's pass in a jail another game runs: the picked, opened
+        // cell door is shut and its lock returned to the files', sent
+        let guest = Report { epoch: 0, guest: true, ..at(false, 0) };
+        let door = Held { locked: true, open: true, ..Held::default() };
+        assert_eq!(judge(door, guest), Judged { shut: true, relock: true, day: 4, ..Judged::default() });
+        // every time: no grant is stamped
+        assert_eq!(judge(door, Report { reset_at: 3, epoch: 3, ..guest }), Judged { shut: true, relock: true, day: 4, ..Judged::default() });
+        // a looted chest with a script record and a lock: its lock alone, its
+        // contents and its script record its owner's game's
+        let chest = Held { scripted: true, locked: true, harvested: true, ..CHEST };
+        assert_eq!(judge(chest, Report { landed: true, ..guest }), Judged { relock: true, day: 4, ..Judged::default() });
+        // a dead bandit stays down
+        assert_eq!(judge(BANDIT, guest), Judged { day: 4, ..Judged::default() });
     }
 
     #[test]

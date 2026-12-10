@@ -1001,6 +1001,25 @@ void MpObjectReference::ForgetLock()
   }
 }
 
+void MpObjectReference::ReturnLockToFiles()
+{
+  auto worldState = GetParent();
+  std::optional<MpChangeFormREFR::Lock> files;
+  if (worldState && IsEspmForm()) {
+    files = XlocLock(*worldState, GetFormId());
+    if (!files) {
+      if (const auto pair = LockPairId()) {
+        files = XlocLock(*worldState, *pair);
+      }
+    }
+  }
+  if (files) {
+    SetLock(*files);
+    return;
+  }
+  ForgetLock();
+}
+
 bool MpObjectReference::LockRecorded() const
 {
   if (ChangeForm().lock.has_value()) {

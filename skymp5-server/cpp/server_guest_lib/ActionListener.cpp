@@ -6159,6 +6159,31 @@ void RecordDestructionWrite(PartOne& partOne, MpActor& reporter,
 // merchant's (a vendor faction's VENC names it), whose restock day is stamped
 // and sent with them; a report without them leaves the record as it stands,
 // and says so
+namespace {
+// ADR-063: whether the report is an arrested player's own pass in a jail's
+// cell another player's game runs: the reporter owns none of the cell's
+// records, so only what every game applies from the record alone (a lock, an
+// open state) follows its reset. A container the reporter holds is its
+// holder's reset, whoever hosts the cell
+bool PrisonersResetInHostedJail(PartOne& partOne, MpActor& reporter,
+                                MpObjectReference& subject)
+{
+  const auto* window = reporter.GetArrestWindow();
+  if (!window || window->jailCell == 0 ||
+      subject.GetContainerHolder() == &reporter) {
+    return false;
+  }
+  const auto cell = partOne.worldState.CellOf(
+    subject.GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
+    subject.GetPos());
+  if (!cell || *cell != window->jailCell) {
+    return false;
+  }
+  const auto host = partOne.GetCellHost(*cell);
+  return host.hosted && host.player != reporter.GetFormId();
+}
+}
+
 void RecordReset(PartOne& partOne, MpActor& reporter,
                  const ScriptCallMessage& msg,
                  const skymp::rules::ScriptCallVerdict& verdict,
@@ -6201,10 +6226,12 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   // a lock an owner's engine wrote (a door's pick, a key's use): the reset
   // returns the game files' lock
   held.locked = !actor && subject->LockRecorded();
-  // a door the record holds open: the reset shut it on its owner's game, and
-  // the open record applied to it again would open it, which unlocks a
-  // locked door (the engine's SetOpen opens by activating, 56233)
-  held.open = subject->GetBaseType() == "DOOR" && subject->IsOpen();
+  // an open record no player's hold keeps (a door's; a container's lasts its
+  // holder's menu): the reset shut the reference on its owner's game, and the
+  // open record applied to it again would open it, which unlocks a locked
+  // door (the engine's SetOpen opens by activating, 56233)
+  held.open =
+    !actor && subject->IsOpen() && subject->GetContainerHolder() == nullptr;
   // ADR-049: a placed leveled item the server rolled is rolled again
   held.leveled_pick = !actor && subject->GetLeveledPick().has_value();
   held.scripted = subject->GetScriptState().has_value();
@@ -6212,6 +6239,7 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   report.landed = msg.landed.has_value();
   report.reset_at = partOne.GetResetEpoch(id);
   report.epoch = msg.epoch;
+  report.guest = PrisonersResetInHostedJail(partOne, reporter, *subject);
   report.days_passed = partOne.worldState.gameTime
     ? partOne.worldState.gameTime().daysPassed
     : 0.f;
@@ -6287,6 +6315,11 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   if (judged.shut) {
     subject->SetOpen(false);
     done.push_back("its open record shut");
+  }
+  if (judged.relock) {
+    subject->ReturnLockToFiles();
+    done.push_back("its lock returned to the game files', sent to every "
+                   "game that holds it");
   }
   if (judged.unlock) {
     subject->ForgetLock();
@@ -8498,17 +8531,16 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
       if (host.hosted) {
         facts.owner = host.player;
         facts.owner_epoch = host.epoch;
-      } else if (at.record == 9) {
-        // ADR-063: a jail cell nobody hosts is its prisoner's engine's to
-        // reset inside its arrest's window, at no epoch: GoToPrison (40655)
-        // marks the cell for a forced reset, which the queued move (40656)
-        // runs at once on the prisoner's game when the cell is loaded there,
-        // before any grant of it
+      }
+      if (at.record == 9) {
+        // ADR-063: an arrest's forced reset of its jail's cell is the
+        // arrested player's engine's, inside its arrest's window and at no
+        // epoch: GoToPrison (40655) marks the cell for a forced reset, which
+        // the queued move (40656) runs at once on the prisoner's game when
+        // the cell is loaded there, whoever hosts the cell
         const auto* window = reporter->GetArrestWindow();
-        if (window && window->jailCell != 0 && window->jailCell == *cell) {
-          facts.owner = reporter->GetFormId();
-          facts.owner_epoch = 0;
-        }
+        facts.prisoner =
+          window && window->jailCell != 0 && window->jailCell == *cell;
       }
     }
   }

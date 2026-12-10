@@ -12,7 +12,7 @@ import { isBadMenuShown, applyEquipment, dressBeforeEnable, isFigureBase, keepOn
 import { RespawnNeededError } from "../lib/errors";
 import { applyBodyInventory } from "../sync/inventory";
 import { itemReferenceLook } from "../sync/itemReference";
-import { appliedClock, distanceBetween, LastWritten, movementApplyDue, PASS_LONG_MS, PASS_SAY_MS, passClockMs, PassTimes, Timed } from "../sync/frameCost";
+import { appliedClock, distanceBetween, LastWritten, movementApplyDue, openApplyDue, PASS_LONG_MS, PASS_SAY_MS, passClockMs, PassTimes, Timed } from "../sync/frameCost";
 import { farMovementMs, nearUnits } from "../sync/movementSettings";
 import * as sp from "skyrimPlatform";
 import { logLab, logTrace } from "../logging";
@@ -696,6 +696,8 @@ export class FormView {
   // an engine read kept a while (sync/frameCost.ts)
   private readonly harvestedWrite = new LastWritten<boolean>();
   private readonly openWrite = new LastWritten<boolean>();
+  // the record's open state was written at this 3D load
+  private openOn3D = false;
   private readonly reconcileWrite = new LastWritten<boolean>();
   private readonly aimPitchWrite = new LastWritten<number>();
   private readonly aimHeadingWrite = new LastWritten<number>();
@@ -938,8 +940,8 @@ export class FormView {
   private applyAll(refr: ObjectReference, model: FormModel, refrActor: Actor | null) {
     let forcedWeapDrawn: boolean | null = null;
 
-    // the crosshair's reference applies its harvested and open state at once,
-    // its value changed or not
+    // the crosshair's reference applies its harvested state at once, its value
+    // changed or not, and a change of its open state without the 133 ms wait
     const atCrosshair = PlayerCharacterDataHolder.getCrosshairRefId() === this.refrId;
     if (atCrosshair) {
       this.lastHarvestedApply = 0;
@@ -960,9 +962,18 @@ export class FormView {
       this.lastHarvestedApply = now;
       ModelApplyUtils.applyModelIsHarvested(refr, !!model.isHarvested);
     }
-    if (!isActor && now - this.lastOpenApply > 133 && (atCrosshair || this.openWrite.due(!!model.isOpen, now, FormView.reassertMs))) {
+    // the record's open state, when it changes and at each 3D load, never on
+    // a timer (sync/frameCost.ts, openApplyDue), so a door this game's engine
+    // shut (a cell's reset) is not opened again by a record its report has
+    // yet to change
+    const loaded3D = refr.is3DLoaded();
+    const open3D = loaded3D && !this.openOn3D;
+    if (!isActor && now - this.lastOpenApply > 133 && openApplyDue(this.openWrite, !!model.isOpen, now, open3D)) {
       this.lastOpenApply = now;
       ModelApplyUtils.applyModelIsOpen(refr, !!model.isOpen);
+      this.openOn3D = loaded3D;
+    } else if (!loaded3D) {
+      this.openOn3D = false;
     }
     // ADR-073 step 3: a change of the record's lock (a pick, an owner's
     // write the server recorded) reaches this game's reference, a door's
@@ -983,9 +994,9 @@ export class FormView {
     // change's load, an interior's late 3D) comes up without. They go on again
     // at every 3D load, not once per view; the player's own actor has the same
     // in nodeOverridesService
-    // the 3D's state read once per apply, and again only after a movement
-    // apply that may have moved the reference across a load
-    const loaded3D = refr.is3DLoaded();
+    // the 3D's state read once per apply (above, for the open state), and
+    // again only after a movement apply that may have moved the reference
+    // across a load
     let loaded3DNow = loaded3D;
     if (loaded3D && !this.nodeOverridesOn3D) {
       this.nodeOverridesOn3D = true;

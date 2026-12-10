@@ -117,6 +117,18 @@ export class LastWritten<V> {
   }
 }
 
+// A door's record open state written to the engine (formView.ts, applyAll):
+// when the record's value changes, at the view's first apply and at each 3D
+// load of the reference (`new3D`), never on a timer, as the record's lock is
+// (ADR-073 step 3). The write goes through ObjectReference.SetOpen (56233),
+// which opens a shut door by activating it, and a locked door's activation
+// unlocks it: a reassert of an unchanged record fought the engine of the game
+// that changed the door itself (a cell's reset pass shuts and relocks a jail's
+// door while the record still says open, until that reset's report reaches
+// the server).
+export const openApplyDue = (write: LastWritten<boolean>, isOpen: boolean, now: number, new3D: boolean): boolean =>
+  write.due(isOpen, now, new3D ? 0 : Infinity);
+
 // A sweep over a set of ids that reads each of them once every `passMs`, a
 // share of them a frame: a pass is the set as it stood when the pass began,
 // each frame's share its part of the pass for the time since the frame

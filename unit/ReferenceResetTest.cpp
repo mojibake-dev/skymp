@@ -536,3 +536,35 @@ TEST_CASE("An arrested player's game's reset of a door in its jail cell, "
 
   Leave(p);
 }
+
+TEST_CASE("An arrested player's game's reset of a door in its jail cell "
+          "shuts the door's open record: the reset pass shut the door on its "
+          "game, and an open record applied to it again would open it",
+          "[ReferenceReset][Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  const NiPoint3 street{ 22000.f, -2000.f, -2400.f };
+  DoConnect(p, 0);
+  p.CreateActor(kHostActor, street, 0, kWhiterunCell);
+  p.SetUserActor(0, kHostActor);
+  DoConnect(p, 1);
+  p.CreateActor(kGuestActor, street, 0, kWhiterunCell);
+  p.SetUserActor(1, kGuestActor);
+  REQUIRE_FALSE(p.GetCellHost(kWhiterunJail).hosted);
+
+  // the door as an earlier prisoner left it on the record: opened
+  auto& door = p.worldState.GetFormAt<MpObjectReference>(kCellDoor);
+  door.SetOpen(true);
+  REQUIRE(door.IsOpen());
+
+  Arrested(p, 0, kWhiterunCrime);
+  REQUIRE(p.worldState.GetFormAt<MpActor>(kHostActor).GetCrimeRecord().jail);
+  {
+    LogCapture log;
+    Reset(p, 0, 0, kCellDoor);
+    INFO(log.Text());
+    REQUIRE_FALSE(door.IsOpen());
+  }
+
+  Leave(p);
+}

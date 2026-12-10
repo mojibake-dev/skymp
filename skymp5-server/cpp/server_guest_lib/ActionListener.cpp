@@ -6214,6 +6214,10 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   // a lock an owner's engine wrote (a door's pick, a key's use): the reset
   // returns the game files' lock
   held.locked = !actor && subject->LockRecorded();
+  // a door the record holds open: the reset shut it on its owner's game, and
+  // the open record applied to it again would open it, which unlocks a
+  // locked door (the engine's SetOpen opens by activating, 56233)
+  held.open = subject->GetBaseType() == "DOOR" && subject->IsOpen();
   // ADR-049: a placed leveled item the server rolled is rolled again
   held.leveled_pick = !actor && subject->GetLeveledPick().has_value();
   held.scripted = subject->GetScriptState().has_value();
@@ -6292,6 +6296,10 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
   if (judged.forget) {
     subject->SetScriptState(std::nullopt);
     done.push_back("its script record dropped");
+  }
+  if (judged.shut) {
+    subject->SetOpen(false);
+    done.push_back("its open record shut");
   }
   if (judged.unlock) {
     subject->ForgetLock();

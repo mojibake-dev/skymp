@@ -568,3 +568,67 @@ TEST_CASE("An arrested player's game's reset of a door in its jail cell "
 
   Leave(p);
 }
+
+TEST_CASE("An arrested player's game's reset of a door in a jail cell "
+          "another player's game runs shuts its open record and returns its "
+          "lock to the game files' lock, and takes nothing else of the "
+          "cell's reset",
+          "[ReferenceReset][Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  // the world's locks on, so the record and the game files' lock are read
+  p.worldState.locksEnabled = true;
+  const NiPoint3 street{ 22000.f, -2000.f, -2400.f };
+  auto& door = p.worldState.GetFormAt<MpObjectReference>(kCellDoor);
+  // the prisoner out on the street, the other player in the jail, its host
+  DoConnect(p, 0);
+  p.CreateActor(kHostActor, street, 0, kWhiterunCell);
+  p.SetUserActor(0, kHostActor);
+  DoConnect(p, 1);
+  const NiPoint3 inJail = door.GetPos() + NiPoint3{ 100.f, 0.f, 0.f };
+  p.CreateActor(kGuestActor, inJail, 0, kWhiterunJail);
+  p.SetUserActor(1, kGuestActor);
+  auto& jailer = p.worldState.GetFormAt<MpActor>(kGuestActor);
+  jailer.SetPos(inJail);
+  jailer.ForceSubscriptionsUpdate();
+  const auto past = NowMs() + skymp::rules::host_grace_ms() + 2'000;
+  p.TickCellHosts(past);
+  Loaded(p, 1, kWhiterunJail, true);
+  p.TickCellHosts(past);
+  REQUIRE(p.GetCellHost(kWhiterunJail).hosted);
+  REQUIRE(p.GetCellHost(kWhiterunJail).player == kGuestActor);
+
+  // the door as a prisoner left it: its lock picked, the door opened
+  MpChangeFormREFR::Lock picked;
+  picked.level = 50;
+  picked.key = 0x5aec4;
+  picked.locked = false;
+  picked.broken = 10;
+  door.SetLock(picked);
+  door.SetOpen(true);
+  REQUIRE(door.IsOpen());
+  REQUIRE(door.GetLock().has_value());
+  REQUIRE_FALSE(door.GetLock()->locked);
+
+  // the arrest's forced reset ran on the prisoner's own game, which hosts
+  // nothing there: its report names no epoch
+  Arrested(p, 0, kWhiterunCrime);
+  REQUIRE(p.worldState.GetFormAt<MpActor>(kHostActor).GetCrimeRecord().jail);
+  {
+    LogCapture log;
+    Reset(p, 0, 0, kCellDoor);
+    INFO(log.Text());
+    REQUIRE_FALSE(door.IsOpen());
+    REQUIRE(door.GetLock().has_value());
+    // the game files' lock (XLOC: level 50, its key), locked, on the record
+    // so the jail's host's game is sent it
+    REQUIRE(door.GetLock()->locked);
+    REQUIRE(door.GetLock()->level == 50);
+    REQUIRE(door.LockRecorded());
+    // no grant's reset: the cell's host's own reset of the door is still
+    // taken at its epoch
+    REQUIRE(p.GetResetEpoch(kCellDoor) == 0);
+  }
+
+  Leave(p);
+}

@@ -1285,6 +1285,11 @@ pub struct Facts {
     /// barter holds (ADR-063: a container's opener owns it), 0 for none;
     /// read for a [`RecordKind::Reset`] row on a door or a container alone.
     pub holder: u32,
+    /// The reporter's arrest's window names the subject's cell as its jail's
+    /// (ADR-063: an arrest's forced reset of its jail's cell is the arrested
+    /// player's engine's); read for a [`RecordKind::Reset`] row on a world
+    /// object, a door or a container alone.
+    pub prisoner: bool,
 }
 
 /// What started a script call (ScriptCall's `cause`): its kind (1 a quest
@@ -1834,6 +1839,12 @@ fn record_owner(subject: u32, kind: RecordKind, facts: &Facts) -> Result<(), Ref
                 Err(refusal(Code::Owner, format!("{:x} holds it, not the reporter", facts.holder)))
             }
         }
+        // ADR-063: an arrest's forced reset of its jail's cell is the arrested
+        // player's engine's, inside its arrest's window: its own pass, at no
+        // epoch, whoever hosts the cell. What of the record it returns is
+        // wire-rules reset's to judge: all of it in a cell nobody hosts, the
+        // lock and open records alone in a cell another game runs
+        (RecordKind::Reset, SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer) if facts.prisoner => Ok(()),
         (
             RecordKind::RefState | RecordKind::Placement | RecordKind::Destruction | RecordKind::Reset,
             SubjectKind::WorldObject | SubjectKind::Record | SubjectKind::DoorOrContainer,
@@ -2719,7 +2730,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0 }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0, prisoner: false }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -3972,7 +3983,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0 }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0, prisoner: false }
     }
 
     #[test]
@@ -4197,7 +4208,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0 }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0, prisoner: false }
     }
 
     #[test]
@@ -4710,6 +4721,21 @@ mod tests {
                 assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { sender: GUEST, ..subject }, 0)), Some(Code::Owner));
             }
             assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { host_epoch: 2, ..body }, 0)), Some(Code::Owner));
+        }
+
+        #[test]
+        fn a_prisoners_reset_in_its_jails_cell_is_taken_whoever_hosts_the_cell() {
+            // Whiterun's jail cell door 0xa7618 in a cell the host runs at
+            // epoch 3: the guest, arrested, reports its own pass at no epoch
+            let mut s = ScriptCalls::default();
+            let reset = row("ObjectReference", "Reset");
+            let door = Facts { kind: SubjectKind::DoorOrContainer, sender: GUEST, epoch: 0, ..hosted(0xa7618) };
+            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &door, 0)), Some(Code::Owner));
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &Facts { prisoner: true, ..door }, 0)).2, RecordKind::Reset);
+            // and in a cell nobody hosts
+            assert_eq!(recorded(&s.judge(reset, &[Arg::Absent], &Facts { prisoner: true, owner: 0, owner_epoch: 0, ..door }, 0)).2, RecordKind::Reset);
+            // a container another player holds stays its holder's
+            assert_eq!(code(&s.judge(reset, &[Arg::Absent], &Facts { prisoner: true, holder: HOST, ..door }, 0)), Some(Code::Owner));
         }
 
         #[test]

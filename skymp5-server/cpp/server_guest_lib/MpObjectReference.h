@@ -253,6 +253,11 @@ public:
   // seat is sent it, each keeping its own engine's lock until an owner's
   // report records one
   void ForgetLock();
+  // The record's lock returned to the game files' lock (this side's XLOC,
+  // else its load door pair's) and sent as any lock write is, so a game that
+  // takes the lock from the record alone locks its copy; dropped where the
+  // files hold none
+  void ReturnLockToFiles();
   void SendLockPrompt(MpActor& to);
   // whether `actorId` was prompted on this reference's lock
   // within `windowMs`, while no game had written the lock (the activation's

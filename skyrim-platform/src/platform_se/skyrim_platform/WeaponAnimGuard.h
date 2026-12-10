@@ -50,6 +50,8 @@ enum class Kind : std::uint8_t
               // reset re-arms and whose attach re-equips
   kLoadGame,  // ChangeForm.cpp: the record's apply (35568's Actor::LoadGame,
               // slot 0x0F, then 35567's FinishLoadGame)
+  kOwnOutfit, // FateApi.cpp wearOwnOutfits: a loaded actor's own outfit,
+              // held tagged and unworn after a game's load, worn
   kCount
 };
 

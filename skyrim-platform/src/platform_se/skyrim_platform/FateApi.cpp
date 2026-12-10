@@ -8,9 +8,11 @@
 #include <RE/A/AIProcess.h>
 #include <RE/A/Actor.h>
 #include <RE/A/ActorState.h>
+#include <RE/E/ExtraOutfitItem.h>
 #include <RE/M/Main.h>
 #include <RE/M/MiddleHighProcessData.h>
 #include <RE/P/PlayerCharacter.h>
+#include <RE/P/ProcessLists.h>
 #include <algorithm>
 #include <fmt/format.h>
 #include <functional>
@@ -930,6 +932,148 @@ Napi::Value FateApi::ApplyLeveledItemFate(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), queued);
 }
 
+namespace {
+// A game's load can leave an actor bare: its inventory first initialized
+// inside the load (InitItemImpl 19507, then InventoryChanges::
+// InitLeveledItems 16129, its default outfit's items added and tagged
+// ExtraOutfitItem by the outfit resolver 16155), and the load's biped pass
+// (24725) not running the outfit equipper (418622) for it, which it does
+// only before the actor's 3D exists or when forced (a static read). The
+// equipper wears an outfit whenever it runs (Actor::AddWornOutfit 19692 and
+// its own equip pass). Nothing else wears the tagged items until a fate's
+// redress, and an actor whose record this game is not served gets none.
+// For each such actor, the engine's own AddWornOutfit wears the outfit its
+// load already holds (include/RE/A/Actor.h:502, bound to 19692; the
+// redress's call, unqueued). No strip and no add: the tagged entries are the
+// engine's (or the fate detour's, the same tag).
+struct OutfitTags
+{
+  size_t tagged = 0; // stacks carrying the outfit's ExtraOutfitItem
+  size_t worn = 0;   // of those, the ones worn (IsWornList)
+};
+
+// the stacks of `changes` tagged for the outfit (ExtraOutfitItem::id,
+// include/RE/E/ExtraOutfitItem.h:20; InventoryChanges::entryList,
+// include/RE/I/InventoryChanges.h:63; InventoryEntryData::extraLists,
+// include/RE/I/InventoryEntryData.h:60), and how many of them are worn
+OutfitTags ReadOutfitTags(RE::InventoryChanges* changes, RE::FormID outfitId)
+{
+  OutfitTags tags;
+  if (!changes || !changes->entryList) {
+    return tags;
+  }
+  for (auto* entry : *changes->entryList) {
+    if (!entry || !entry->extraLists) {
+      continue;
+    }
+    for (auto* list : *entry->extraLists) {
+      if (!list) {
+        continue;
+      }
+      const auto* tag = list->GetByType<RE::ExtraOutfitItem>();
+      if (!tag || tag->id != outfitId) {
+        continue;
+      }
+      ++tags.tagged;
+      if (IsWornList(*list)) {
+        ++tags.worn;
+      }
+    }
+  }
+  return tags;
+}
+
+// The outfit an actor's load left bare, or nullptr: an engine reference
+// (below 0xff000000: a server-made copy and another player's figure are
+// dressed by their views), not the player, alive, enabled, its 3D loaded,
+// its base's default outfit held tagged with none of it worn. The changes
+// are read with no init (GetInventoryChanges(true), include/RE/T/
+// TESObjectREFR.h:405): an actor whose inventory is not built yet is not
+// one the load left bare
+RE::BGSOutfit* BareOutfit(RE::Actor* actor)
+{
+  if (!actor || actor->formID == 0x14 || actor->formID >= 0xFF000000 ||
+      actor->IsDead() || actor->IsDisabled() || !actor->Is3DLoaded()) {
+    return nullptr;
+  }
+  auto* npc = actor->GetActorBase();
+  auto* outfit = npc ? npc->defaultOutfit : nullptr;
+  if (!outfit) {
+    return nullptr;
+  }
+  const auto tags =
+    ReadOutfitTags(actor->GetInventoryChanges(true), outfit->formID);
+  return tags.tagged > 0 && tags.worn == 0 ? outfit : nullptr;
+}
+
+// one actor's wear on the main thread, through the guard as every dressing
+// pass goes (WeaponAnimGuard.h), the state read again inside it
+void WearOwnOutfitTask(uint32_t refrId, uint32_t tick)
+{
+  auto* actor = RE::TESForm::LookupByID<RE::Actor>(refrId);
+  if (!actor) {
+    WeaponAnimGuard::Forget(WeaponAnimGuard::Kind::kOwnOutfit, refrId);
+    return;
+  }
+  const auto decision = WeaponAnimGuard::Check(
+    WeaponAnimGuard::Kind::kOwnOutfit, actor, refrId, tick,
+    [refrId](uint32_t next) {
+      if (!QueueFateTask("wearOwnOutfits", refrId, [refrId, next]() {
+            WearOwnOutfitTask(refrId, next);
+          })) {
+        WeaponAnimGuard::Forget(WeaponAnimGuard::Kind::kOwnOutfit, refrId);
+      }
+    },
+    [refrId]() { WearOwnOutfitTask(refrId, 0); });
+  if (decision != WeaponAnimGuard::Decision::kRun) {
+    return;
+  }
+  auto* outfit = BareOutfit(actor);
+  if (!outfit) {
+    return;
+  }
+  actor->AddWornOutfit(outfit, false);
+  const auto after =
+    ReadOutfitTags(actor->GetInventoryChanges(true), outfit->formID);
+  Fates::Fate fate;
+  const bool fated = Fates::Get(refrId, fate);
+  logger::info("[verb:npc-fate] {:x} wears its own outfit {:x}: the load "
+               "left its {} tagged stack(s) unworn, AddWornOutfit wore {} of "
+               "them (fated {}), on {}",
+               refrId, outfit->formID, after.tagged, after.worn, fated,
+               FateThreadNote());
+}
+
+// the pass over every actor the process lists hold (ProcessLists::
+// ForAllActors, include/RE/P/ProcessLists.h:39), on the main thread: the
+// bare ones first collected by id, then each one's wear queued as its own
+// task, so no wear runs inside the lists' walk
+void WearOwnOutfitsPass()
+{
+  auto* lists = RE::ProcessLists::GetSingleton();
+  if (!lists) {
+    return;
+  }
+  std::vector<uint32_t> bare;
+  size_t seen = 0;
+  lists->ForAllActors([&bare, &seen](RE::Actor* actor) {
+    ++seen;
+    if (BareOutfit(actor)) {
+      bare.push_back(actor->formID);
+    }
+    return RE::BSContainer::ForEachResult::kContinue;
+  });
+  for (const auto refrId : bare) {
+    QueueFateTask("wearOwnOutfits", refrId,
+                  [refrId]() { WearOwnOutfitTask(refrId, 0); });
+  }
+  logger::info("[verb:npc-fate] wearOwnOutfits: {} actor(s) in the process "
+               "lists, {} left bare by the load, each one's own outfit "
+               "queued to be worn, on {}",
+               seen, bare.size(), FateThreadNote());
+}
+}
+
 Napi::Value FateApi::RedressActor(const Napi::CallbackInfo& info)
 {
   const auto refrId = NapiHelper::ExtractUInt32(info[0], "refrId");
@@ -944,6 +1088,18 @@ Napi::Value FateApi::RedressActor(const Napi::CallbackInfo& info)
   // guard (RedressTask)
   const bool queued = QueueFateTask("redressActor", refrId,
                                     [refrId]() { RedressTask(refrId, 0); });
+  return Napi::Boolean::New(info.Env(), queued);
+}
+
+// wearOwnOutfits(): at a game's load's end, every actor the load left bare
+// (its own default outfit held tagged, none of it worn) wears it, through
+// the engine's AddWornOutfit, one main-thread task per actor behind a pass
+// over the process lists (WearOwnOutfitsPass). True when the pass was
+// queued; it needs no fate and no switch: the outfit is the actor's own
+Napi::Value FateApi::WearOwnOutfits(const Napi::CallbackInfo& info)
+{
+  const bool queued =
+    QueueFateTask("wearOwnOutfits", 0, []() { WearOwnOutfitsPass(); });
   return Napi::Boolean::New(info.Env(), queued);
 }
 

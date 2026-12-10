@@ -762,6 +762,9 @@ declare module "skyrimPlatform" {
     function applyLeveledItemFate(refrId: number): boolean;
     function resurrectActor(refrId: number, simulatedHere?: boolean): boolean;
     function redressActor(refrId: number): boolean;
+    // a game's load's end: every actor the load left bare (its own default
+    // outfit held tagged, none of it worn) wears it through the engine's AddWornOutfit
+    function wearOwnOutfits(): boolean;
     // the loot strip: a dead body's
     // record-worn armor that it holds unworn, equipped again after an apply
     function dressBody(refrId: number, worn: number[]): boolean;

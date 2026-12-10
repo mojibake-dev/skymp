@@ -35,6 +35,8 @@ export class ActorFateService extends ClientListener {
         // the reference's cell and a slow poll
         this.controller.on("cellAttach", (e) => this.onCellAttach(e));
         this.controller.on("update", () => this.onUpdate());
+        // the engine's load's end: the actors it left bare wear their own outfits
+        this.controller.on("loadGame", () => this.onLoadGame());
         const setting = this.sp.settings["skymp5-client"]["npcFate"];
         this.enabled = setting !== false;
         this.sp.setActorFateEnabled(this.enabled);
@@ -43,6 +45,29 @@ export class ActorFateService extends ClientListener {
             : "npcFate is off by the settings file: fates are kept, the detours pass every roll through");
         this.controller.emitter.on("actorFateMessage", (e) => this.onActorFate(e));
     }
+
+    // A game's load can leave an engine actor bare: its inventory first
+    // initialized inside the load, its own default outfit held tagged and none
+    // of it worn, since the load's biped pass ran the engine's outfit equipper
+    // only for the actors whose inventories were built before it. A fate's
+    // redress is its only other dresser, and an actor whose record this game
+    // is not served (it stands in a cell another game hosts) gets no fate. So
+    // at each load's end the platform wears every such actor's own outfit
+    // through the engine's AddWornOutfit (wearOwnOutfits). The outfit is the
+    // actor's own, so the npcFate switch does not gate it
+    private onLoadGame() {
+        if (typeof this.sp.wearOwnOutfits !== "function") {
+            if (!this.wearOwnMissingSaid) {
+                this.wearOwnMissingSaid = true;
+                logLab("verb:npc-fate", "this platform has no wearOwnOutfits (an older dist): an actor a load leaves bare stays bare until a fate's redress");
+            }
+            return;
+        }
+        const queued = this.sp.wearOwnOutfits();
+        logLab("verb:npc-fate", `the load's end: the own outfit's wear of each actor the load left bare ${queued ? "queued" : "refused"}`);
+    }
+
+    private wearOwnMissingSaid = false;
 
     private onActorFate(event: ConnectionMessage<ActorFateMessage>) {
         // the table write is the handler's own work and stays here: Fates is a

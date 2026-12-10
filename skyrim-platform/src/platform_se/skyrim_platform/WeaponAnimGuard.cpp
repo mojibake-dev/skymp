@@ -83,6 +83,8 @@ const char* Name(Kind kind)
       return "the stand-up";
     case Kind::kLoadGame:
       return "the record's apply (Actor::LoadGame)";
+    case Kind::kOwnOutfit:
+      return "the own outfit's wear";
     default:
       return "the work";
   }
@@ -102,6 +104,8 @@ const char* Left(Kind kind)
       return "the copy stays down until the server's next respawn";
     case Kind::kLoadGame:
       return "the apply is answered refused";
+    case Kind::kOwnOutfit:
+      return "the actor stays bare until a fate's redress or its next load";
     default:
       return "nothing done";
   }

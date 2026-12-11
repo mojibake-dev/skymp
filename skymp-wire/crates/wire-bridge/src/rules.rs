@@ -8048,6 +8048,29 @@ mod tests {
     }
 
     #[test]
+    fn a_crime_s_witness_is_claimed_through_a_door_by_a_game_that_has_not_loaded_its_cell() {
+        // a thief's game in a house 0x165a0, its alarm's guard 0xdc9e5 on the
+        // exterior 0x963a outside the house's door, which only c2 has loaded
+        // and hosts: a talk from the thief's game wants the cell loaded (2),
+        // a crime's witness (3) is granted (0) and names the thief's game the
+        // guard's simulator, and its release ends the claim (2) and hands him
+        // back to the cell's host
+        let (c1, c2, house, street, guard) = (0xff00_0000, 0xff00_0001, 0x165a0, 0x963a, 0xdc9e5);
+        let mut c = new_cells();
+        assert!(c.reach(c2, &[street], 0).is_empty());
+        assert!(c.reach(c1, &[house], 0).is_empty());
+        assert_eq!(c.loaded(c2, street, 1_000).len(), 1);
+        assert_eq!(c.loaded(c1, house, 1_100).len(), 1);
+        assert_eq!(c.simulator_of(guard, street), c2);
+        assert_eq!(c.claim_actor(guard, c1, street, 0, 0, 0, 0, 2_000), 2);
+        assert_eq!(c.claim_actor(guard, c1, street, 3, 0, 0, 0, 2_100), 0);
+        assert_eq!(c.simulator_of(guard, street), c1);
+        assert_eq!(c.claim_actor(guard, c2, street, 3, 0, 0, 0, 2_200), 1);
+        assert_eq!(c.release_claim(guard, c1, 3, 0, 0, 0), 2);
+        assert_eq!(c.simulator_of(guard, street), c2);
+    }
+
+    #[test]
     fn the_claims_cross_as_codes_and_their_ends_as_decisions() {
         // ADR-073 decision 6 (step 5a): Camilla 0x13488's lead of MS13
         // 0x39645 through its alias 9, held by the trader 0x133c9's host

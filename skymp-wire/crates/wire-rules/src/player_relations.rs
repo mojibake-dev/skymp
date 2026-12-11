@@ -43,11 +43,14 @@ pub struct Entry {
 /// other faction is one. A base's flag names none.
 #[must_use]
 pub fn names_players(write: &Write, players: &[u32]) -> bool {
+    other_of(write).is_some_and(|other| players.iter().any(|&p| p != 0 && (write.form == p || other == p)))
+}
+
+/// The other faction of a faction's relation write; none for a base's flag.
+fn other_of(write: &Write) -> Option<u32> {
     match write.call {
-        Call::Ally { other, .. } | Call::Enemy { other, .. } | Call::Reaction { other, .. } => {
-            players.iter().any(|&p| p != 0 && (write.form == p || other == p))
-        }
-        Call::Essential { .. } => false,
+        Call::Ally { other, .. } | Call::Enemy { other, .. } | Call::Reaction { other, .. } => Some(other),
+        Call::Essential { .. } => None,
     }
 }
 
@@ -119,11 +122,7 @@ pub fn undo_since(kept: &[Entry], arrested_at: f64) -> Undo {
     for pair in touched {
         let remaining: Vec<Write> = kept.iter().filter(|k| k.day <= arrested_at && same_subject(&k.write, &pair)).map(|k| k.write).collect();
         if remaining.is_empty() {
-            let other = match pair.call {
-                Call::Ally { other, .. } | Call::Enemy { other, .. } | Call::Reaction { other, .. } => other,
-                Call::Essential { .. } => continue,
-            };
-            undo.files.push((pair.form, other));
+            undo.files.extend(other_of(&pair).map(|other| (pair.form, other)));
         } else {
             undo.runs.extend(remaining);
         }
@@ -204,6 +203,7 @@ mod tests {
             Verdict::Refuse(code, _) => Some(code),
             _ => None,
         };
+        assert_eq!(code(judge(&[], ally(JAIL, PLAYERS), 1.0, None, FITS)), None);
         assert_eq!(code(judge(&[], ally(JAIL, PLAYERS), 1.0, None, Facts { form_fits: false, ..FITS })), Some(Code::Form));
         assert_eq!(code(judge(&[], ally(JAIL, PLAYERS), 1.0, None, Facts { other_is_fact: false, ..FITS })), Some(Code::Other));
         assert_eq!(code(judge(&[], Write { form: JAIL, call: Call::Reaction { other: PLAYERS, value: 4 } }, 1.0, None, FITS)), Some(Code::Value));

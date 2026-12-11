@@ -35,6 +35,8 @@ test("a write called on the players' faction reads the other faction's side; a r
 
 test("a pair with no players' side, a write that is no forward, and a forward with no acting player are none", () => {
   assert.equal(fightOf("SetEnemy", JAIL, [faction(BANDITS), false, false]), undefined);
+  // a Faction native that sets no relation decides nothing
+  assert.equal(fightOf("SetCrimeGold", JAIL, [faction(PLAYERS)]), undefined);
   assert.equal(relationWrite({ ...forward("SetEnemy", JAIL, [faction(PLAYERS), false, false]), kind: "everyone" }), undefined);
   assert.equal(relationWrite({ ...forward("SetEnemy", JAIL, [faction(PLAYERS), false, false]), acting: 0 }), undefined);
 });

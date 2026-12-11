@@ -30,8 +30,9 @@ const faction = {
   getCrimeGoldNonViolent: () => 0,
 };
 
-// this game's engine's escaping mark on its player, as the platform's native reads it
-const engine = { escaping: false };
+// this game's engine's escaping mark on its player, as the platform's native reads it; "throws" for a platform with
+// no such native
+const engine: { escaping: boolean | "throws" } = { escaping: false };
 // every console line the service said
 const lines: string[] = [];
 
@@ -66,6 +67,9 @@ const seat = () => {
     storage: {} as Record<string, unknown>,
     callNative: (cls: string, fn: string) => {
       if (cls === "TESModPlatform" && fn === "IsPlayerEscaping") {
+        if (engine.escaping === "throws") {
+          throw new Error("Native function not found");
+        }
         return engine.escaping;
       }
       return anything;
@@ -109,6 +113,14 @@ test("a served term held for the escaping mark is released once the mark clears"
   update();
   assert.deepEqual(calls, [], "the release ran on a player the engine marks escaping");
   engine.escaping = false;
+  update();
+  assert.deepEqual(calls, RELEASE);
+  assert.equal(jail.term, undefined);
+});
+
+test("a platform with no escaping read releases a served term as before", () => {
+  const { jail, update } = seat();
+  engine.escaping = "throws";
   update();
   assert.deepEqual(calls, RELEASE);
   assert.equal(jail.term, undefined);

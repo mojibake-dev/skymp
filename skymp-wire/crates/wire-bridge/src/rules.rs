@@ -9433,6 +9433,14 @@ mod tests {
         let undo = player_relation_undo(&kept[1..], 10.0);
         assert_eq!(undo.files, vec![RelationPair { form: 0xea8, other: 0xdb1 }]);
         assert_eq!(player_relation_judge("Faction", "SetCrimeGold", 0xea8, 0, 0, false, false, true, true, &[], 1.0, false, 0.0).code, 3);
+        // each call back as the record keeps it
+        for (call, w) in [
+            (world_forms::Call::Enemy { other: 0xdb1, to_other: true, to_self: false }, WorldFormWrite { form: 0xea8, call: 2, other: 0xdb1, first: true, second: false, value: 0 }),
+            (world_forms::Call::Reaction { other: 0xdb1, value: 1 }, WorldFormWrite { form: 0xea8, call: 3, other: 0xdb1, first: false, second: false, value: 1 }),
+            (world_forms::Call::Essential { on: true }, WorldFormWrite { form: 0xea8, call: 4, other: 0, first: true, second: false, value: 0 }),
+        ] {
+            assert_eq!(world_form_from(&world_forms::Write { form: 0xea8, call }), w);
+        }
     }
 
     #[test]

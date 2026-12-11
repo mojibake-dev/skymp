@@ -41,3 +41,18 @@ TEST_CASE(
   REQUIRE_FALSE(CrimeWitness::TakesCrime(true));
   REQUIRE(CrimeWitness::TakesCrime(false));
 }
+
+TEST_CASE("A theft seen only by the other player's figure has no witness in "
+          "the thief's alarm, and the same figure's detection outside a crime "
+          "stays its own, so a sneak attack on it gets no bonus",
+          "[CrimeWitness]")
+{
+  const auto inAlarm = CrimeWitness::DetectsInCrime(true, true, true);
+  REQUIRE(inAlarm.has_value());
+  REQUIRE(*inAlarm == CrimeWitness::kUndetected);
+  // outside a crime's path: the engine's own detection, combat and sneak
+  // attacks included
+  REQUIRE_FALSE(CrimeWitness::DetectsInCrime(false, true, true).has_value());
+  // an NPC witness inside the alarm keeps the engine's own answer
+  REQUIRE_FALSE(CrimeWitness::DetectsInCrime(true, false, true).has_value());
+}

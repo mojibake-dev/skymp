@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // Who witnesses a crime on this game. The engine's crime points (the crime
@@ -50,6 +51,20 @@ inline Highest CaughtRollHighest(const std::vector<Seen>& seen)
     }
   }
   return out;
+}
+
+// the detection reader's answer (Actor::RequestDetectionLevel, 37764) for a
+// detector of this game's player while this thread runs a crime's alarm (the
+// theft's alarm asks each witness through it, 37422): nothing, the engine's
+// own answer, otherwise. insideCrime: the thread is inside the crime's path
+inline std::optional<std::int32_t> DetectsInCrime(bool insideCrime,
+                                                  bool detectorIsFigure,
+                                                  bool targetIsPlayer)
+{
+  (void)insideCrime;
+  (void)detectorIsFigure;
+  (void)targetIsPlayer;
+  return std::nullopt;
 }
 
 // whether an actor takes a crime handed to it, or reacts to one: never

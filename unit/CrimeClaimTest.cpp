@@ -63,9 +63,7 @@ TEST_CASE("A copy the thief's alarm hands its own player's crime to is "
 {
   // a puppet here, the crime its own player's: claimed at the alarm's call
   REQUIRE(CrimeClaim::ClaimsAtAlarm(true, false, false, true));
-  // an actor this game runs reacts on its own engine; another's crime is
-  // not this game's
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, true, false, true));
+  // another's crime is not this game's
   REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(true, false, false, false));
 }
 
@@ -79,13 +77,24 @@ TEST_CASE("A copy another game runs that the alarm hands its player's crime "
   REQUIRE(CrimeClaim::ClaimsAtAlarm(false, false, false, true));
   // another player's figure is never claimed for a crime
   REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, false, true, true));
-  // an actor this game runs reacts on its own engine
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, true, false, true));
 }
 
-TEST_CASE("An owner another game runs that takes this game's player's "
-          "trespass package is claimed, and one that declines it, one this "
-          "game runs or a figure is not",
+TEST_CASE("An actor this game runs that its alarm hands its player's crime "
+          "to is claimed at the alarm, so his cell's next host never takes "
+          "his walk after the criminal",
+          "[CrimeClaim]")
+{
+  // the guard seated on the street this game hosts when its player picks a
+  // house's lock and steps inside: the street passes to the other game, and
+  // his walk to the house's door stays this game's
+  REQUIRE(CrimeClaim::ClaimsAtAlarm(false, true, false, true));
+  // a figure this game shows is never claimed, run here or not
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, true, true, true));
+}
+
+TEST_CASE("An owner that takes this game's player's trespass package is "
+          "claimed whichever game runs it, and one that declines it or a "
+          "figure is not",
           "[CrimeClaim]")
 {
   // a resident of a house another game hosts, a puppet here, takes the
@@ -93,10 +102,11 @@ TEST_CASE("An owner another game runs that takes this game's player's "
   REQUIRE(CrimeClaim::ClaimsAtTrespass(true, true, false, false));
   // a released copy another game runs takes it: claimed alike
   REQUIRE(CrimeClaim::ClaimsAtTrespass(true, false, false, false));
+  // an owner this game runs takes it: claimed alike, so its chase out of
+  // the house stays this game's
+  REQUIRE(CrimeClaim::ClaimsAtTrespass(true, false, true, false));
   // the engine's own pick declined it (at most two takers)
   REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(false, true, false, false));
-  // an owner this game runs warns on its own engine
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(true, false, true, false));
   // another player's figure witnesses no crime
   REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(true, false, false, true));
 }

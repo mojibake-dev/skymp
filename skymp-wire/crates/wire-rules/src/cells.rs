@@ -3101,4 +3101,57 @@ mod tests {
         assert_eq!(c.simulator_of(HOD, RIVERWOOD), C2);
         assert_eq!(c.claims(), vec![(HOD, C2, RIVERWOOD), (SVEN, C3, RIVERWOOD), (HILDE, C2, RIVERWOOD)]);
     }
+
+    #[test]
+    fn a_crime_s_witness_stays_its_claimant_s_through_its_unload_of_his_cell_and_the_cell_s_next_host() {
+        // the guard on the street the criminal's game hosts: its alarm claims
+        // him, the criminal steps through a house's door (its game unloads the
+        // street, which passes to the other game), and his walk after the
+        // criminal stays the claimant's, through the door as well; the lease
+        // ends it, and the street's host simulates him then
+        const GUARD: u32 = 0xdc9e5;
+        const HOUSE: u32 = 0x165a0;
+        let mut c = both_in_reach();
+        assert_eq!(c.loaded(C1, RIVERWOOD, 1_000), vec![Decision::Grant { player: C1, cell: RIVERWOOD, epoch: 1 }]);
+        assert_eq!(c.loaded(C2, RIVERWOOD, 1_100), vec![]);
+        assert_eq!(c.claim(GUARD, C1, RIVERWOOD, Purpose::Witness, 2_000), ClaimVerdict::Granted);
+        let unload = c.unloaded(C1, RIVERWOOD, 2_100);
+        assert!(!unload.iter().any(|d| matches!(d, Decision::ClaimEnded { actor: GUARD, .. })), "{unload:?}");
+        assert_eq!(c.claims(), vec![(GUARD, C1, RIVERWOOD)]);
+        let regrant = c.tick(2_100 + GRACE_MS + 1);
+        assert!(regrant.iter().any(|d| matches!(d, Decision::Grant { player: C2, cell: RIVERWOOD, .. })), "{regrant:?}");
+        assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C1);
+        let door = CellMove { sender: C1, actor: GUARD, origin: RIVERWOOD, dest: HOUSE, adjacent: false, door: true, edge_units: u32::MAX };
+        assert_eq!(c.judge(&door, 9_000), MoveVerdict::Accept);
+        assert!(!c.tick(2_000 + CLAIM_LEASE_MS - 1).iter().any(|d| matches!(d, Decision::ClaimEnded { .. })));
+        assert_eq!(
+            c.tick(2_000 + CLAIM_LEASE_MS),
+            vec![Decision::ClaimEnded { actor: GUARD, cell: RIVERWOOD, player: C1, epoch: 2, why: ClaimEnd::Lease }]
+        );
+        assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C2);
+    }
+
+    #[test]
+    fn a_dialogue_with_a_crime_s_witness_ends_and_leaves_the_witness_s_claim() {
+        // the criminal talks to the guard its alarm claimed (the crime's
+        // dialogue): the talk joins the row as its own purpose, its release
+        // keeps the row for the witness, and the witness's release ends it
+        const GUARD: u32 = 0x78780;
+        let mut c = both_in_reach();
+        assert_eq!(c.loaded(C1, RIVERWOOD, 1_000), vec![Decision::Grant { player: C1, cell: RIVERWOOD, epoch: 1 }]);
+        assert_eq!(c.loaded(C2, RIVERWOOD, 1_100), vec![]);
+        assert_eq!(c.claim(GUARD, C2, RIVERWOOD, Purpose::Witness, 2_000), ClaimVerdict::Granted);
+        assert_eq!(c.claim(GUARD, C2, RIVERWOOD, Purpose::Talk, 2_100), ClaimVerdict::Granted);
+        assert_eq!(c.release_claim(GUARD, C2, Purpose::Talk), Release::Kept);
+        assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C2);
+        // the dialogue's end at the claimant's unload leaves the witness too
+        assert_eq!(c.claim(GUARD, C2, RIVERWOOD, Purpose::Talk, 2_200), ClaimVerdict::Granted);
+        assert_eq!(c.unloaded(C2, RIVERWOOD, 2_300), vec![]);
+        assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C2);
+        assert_eq!(
+            c.release_claim(GUARD, C2, Purpose::Witness),
+            Release::Ended(Decision::ClaimEnded { actor: GUARD, cell: RIVERWOOD, player: C2, epoch: 2, why: ClaimEnd::Release })
+        );
+        assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C1);
+    }
 }

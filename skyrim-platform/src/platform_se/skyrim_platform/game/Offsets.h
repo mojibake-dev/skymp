@@ -48,6 +48,11 @@ inline REL::Relocation<std::uintptr_t> StealAlarm{ REL::ID(37422) };
 inline REL::Relocation<std::uintptr_t> StealWarning{ REL::ID(37556) };
 inline REL::Relocation<std::uintptr_t> CrimeReaction{ REL::ID(37554) };
 inline REL::Relocation<std::uintptr_t> ReactToCrime{ REL::ID(39557) };
+// an owner's taking of the trespass package
+// (Character::InitiateTresPassPackage, 40257, 0x727440: CommonLibSSE-NG
+// include/RE/C/Character.h:47, the owner in rcx, the TrespassPackage in rdx,
+// its answer a bool). AE only: the SE id is unread.
+inline REL::Relocation<std::uintptr_t> TrespassPackage{ REL::ID(40257) };
 // the lockpicking menu's caught roll (51981, 0x939a60: one call to
 // RequestHighestDetectionLevelAgainstActor, 41408, rolling only above 0), the
 // per-actor detection state that 41408's walk reads (37758, 0x68f7d0: the

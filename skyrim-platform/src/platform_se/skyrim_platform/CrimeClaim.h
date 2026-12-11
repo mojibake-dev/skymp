@@ -63,11 +63,7 @@ inline bool ClaimsAtAlarm(bool isPuppet, bool simulatedHere, bool isFigure,
 inline bool ClaimsAtTrespass(bool took, bool isPuppet, bool simulatedHere,
                              bool isFigure)
 {
-  (void)took;
-  (void)isPuppet;
-  (void)simulatedHere;
-  (void)isFigure;
-  return false;
+  return took && ClaimsAtAlarm(isPuppet, simulatedHere, isFigure, true);
 }
 
 // whether an EndInterruptPackage (Address Library 37474) on an actor is

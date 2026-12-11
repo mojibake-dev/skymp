@@ -1,7 +1,7 @@
 # difftest world-forms (ADR-068, ADR-063): a script's write to a form nobody owns, the world's record of a faction's
 # relation and an actor base's essential flag. c1 and c2 are new characters (profiles 9 and 10, actors 0xff000002 and
 # 0xff000003, see melee-reach), both at the spawn; c2 starts 1.5 s after c1, and each client's times below are its own.
-# At 3 s c1's game reports Faction.SetEnemy(PlayerFaction 0xdb1, false, false) on WinterholdJailFaction 0xea8 from
+# At 3 s c1's game reports Faction.SetEnemy(BanditFaction 0x1bcc0, false, false) on WinterholdJailFaction 0xea8 from
 # WinterholdJailTriggerScript.OnTriggerEnter, the Chill's escape trigger's script (Skyrim.esm by an ESM reader): the wire
 # stack records it on the world's journal and relays the same native on 0xea8 to c2 at once; c1, whose own game ran it,
 # hears nothing. At 3.2 s the same report again folds: the record ends with it, nothing relayed. At 2.5 s of its own
@@ -13,7 +13,9 @@
 # the wire server's log: at 4.6 s Faction.SetAlly on 0x133ba (an NPC_, no faction: E_SCRIPTCALL_ROW); at 4.8 s SetEnemy
 # on 0xea8 toward 0xea6 (WinterholdJailFrostAtronach, an NPC_, no faction: E_WORLDFORM_OTHER); at 5 s SetReaction on
 # 0xea8 with the reaction 7 (the engine has 0 to 3: E_WORLDFORM_VALUE). The legacy server knows no MsgType 75 and drops
-# them all. A login after 4.4 s would be served the two kept writes at its first movement (the ctest WorldFormsTest
+# them all. The pair is the jail's faction and BanditFaction, two factions no player is in: a relation to a players'
+# faction (one the player's base NPC_ 7 lists, PlayerFaction 0xdb1 among them) is each player's own, never the world's
+# (wire-rules player_relations; unit/PlayerRelationsTest.cpp). A login after 4.4 s would be served the two kept writes at its first movement (the ctest WorldFormsTest
 # covers that and the restart). c2 steps again at 7 s of its own, so it outlives c1, as in every session.
 id: world-forms
 clients:
@@ -21,28 +23,28 @@ clients:
   c2: {profile_id: 10}
 steps:
   - {client: c1, at_ms: 1000, move: {dx: 10}}
-  - {client: c1, at_ms: 3000, send: {t: 75, epoch: 0, selfId: 0xea8, cls: Faction, fn: SetEnemy, args: [{formId: 0xdb1, type: Faction}, false, false], caller: WinterholdJailTriggerScript, handler: OnTriggerEnter, latent: false}, reliable: true}
-  - {client: c1, at_ms: 3200, send: {t: 75, epoch: 0, selfId: 0xea8, cls: Faction, fn: SetEnemy, args: [{formId: 0xdb1, type: Faction}, false, false], caller: WinterholdJailTriggerScript, handler: OnTriggerEnter, latent: false}, reliable: true}
+  - {client: c1, at_ms: 3000, send: {t: 75, epoch: 0, selfId: 0xea8, cls: Faction, fn: SetEnemy, args: [{formId: 0x1bcc0, type: Faction}, false, false], caller: WinterholdJailTriggerScript, handler: OnTriggerEnter, latent: false}, reliable: true}
+  - {client: c1, at_ms: 3200, send: {t: 75, epoch: 0, selfId: 0xea8, cls: Faction, fn: SetEnemy, args: [{formId: 0x1bcc0, type: Faction}, false, false], caller: WinterholdJailTriggerScript, handler: OnTriggerEnter, latent: false}, reliable: true}
   - {client: c1, at_ms: 4400, send: {t: 75, epoch: 0, selfId: 0x133ba, cls: ActorBase, fn: SetEssential, args: [false], caller: QF_MS02_00040A5E, handler: Fragment_47, latent: false}, reliable: true}
-  - {client: c1, at_ms: 4600, send: {t: 75, epoch: 0, selfId: 0x133ba, cls: Faction, fn: SetAlly, args: [{formId: 0xdb1, type: Faction}, false, false], caller: TIF__00020F99, handler: Fragment_0, latent: false}, reliable: true}
+  - {client: c1, at_ms: 4600, send: {t: 75, epoch: 0, selfId: 0x133ba, cls: Faction, fn: SetAlly, args: [{formId: 0x1bcc0, type: Faction}, false, false], caller: TIF__00020F99, handler: Fragment_0, latent: false}, reliable: true}
   - {client: c1, at_ms: 4800, send: {t: 75, epoch: 0, selfId: 0xea8, cls: Faction, fn: SetEnemy, args: [{formId: 0xea6, type: Faction}, false, false], caller: WinterholdJailTriggerScript, handler: OnTriggerEnter, latent: false}, reliable: true}
-  - {client: c1, at_ms: 5000, send: {t: 75, epoch: 0, selfId: 0xea8, cls: Faction, fn: SetReaction, args: [{formId: 0xdb1, type: Faction}, 7], caller: WinterholdJailTriggerScript, handler: OnTriggerEnter, latent: false}, reliable: true}
+  - {client: c1, at_ms: 5000, send: {t: 75, epoch: 0, selfId: 0xea8, cls: Faction, fn: SetReaction, args: [{formId: 0x1bcc0, type: Faction}, 7], caller: WinterholdJailTriggerScript, handler: OnTriggerEnter, latent: false}, reliable: true}
   - {client: c2, at_ms: 0, move: {dx: 50}}
-  - {client: c2, at_ms: 2500, send: {t: 75, epoch: 0, selfId: 0xea8, cls: Faction, fn: SetAlly, args: [{formId: 0xdb1, type: Faction}, false, false], caller: TIF__00020F99, handler: Fragment_0, latent: false}, reliable: true}
+  - {client: c2, at_ms: 2500, send: {t: 75, epoch: 0, selfId: 0xea8, cls: Faction, fn: SetAlly, args: [{formId: 0x1bcc0, type: Faction}, false, false], caller: TIF__00020F99, handler: Fragment_0, latent: false}, reliable: true}
   - {client: c2, at_ms: 7000, move: {dx: 60}}
 divergences:
   - client: c2
-    msg: {t: 30, class: Faction, function: SetEnemy, selfId: 0xea8, arguments: [{formId: 0xdb1, type: Faction}, false, false]}
+    msg: {t: 30, class: Faction, function: SetEnemy, selfId: 0xea8, arguments: [{formId: 0x1bcc0, type: Faction}, false, false]}
     legacy: 0
     wire: 1
     reason: a script's write to a form nobody owns recorded as the world's and relayed live to the other seat as the same native (ScriptCall's world form record, ADR-068); the legacy server knows no such message
   - client: c1
-    msg: {t: 30, class: Faction, function: SetAlly, selfId: 0xea8, arguments: [{formId: 0xdb1, type: Faction}, false, false]}
+    msg: {t: 30, class: Faction, function: SetAlly, selfId: 0xea8, arguments: [{formId: 0x1bcc0, type: Faction}, false, false]}
     legacy: 0
     wire: 1
     reason: the later write of the pair replaces the kept one and is relayed to the other seat (ScriptCall's world form record, ADR-068); the legacy server knows no such message
   - client: c2
-    msg: {t: 30, class: Faction, function: SetAlly, selfId: 0xea8, arguments: [{formId: 0xdb1, type: Faction}, false, false]}
+    msg: {t: 30, class: Faction, function: SetAlly, selfId: 0xea8, arguments: [{formId: 0x1bcc0, type: Faction}, false, false]}
     legacy: 0
     wire: 1
     reason: a write that replaces a kept one is run on its reporter's own seat again, behind the replaced write's relay (ScriptCall's world form record, ADR-068); the legacy server knows no such message

@@ -124,3 +124,40 @@ test("a pass's resets reach the queue from the batch event with no game call, an
   assert.equal(resets.length, BURST, "the update sends the record bucket's first burst");
   assert.equal(resets[0].selfId, CELL_DOOR, "the door's reset goes first");
 });
+
+test("a script's other call queued with a pass keeps its place among the others, behind the doors", () => {
+  const { ScriptCallService } = require("../src/services/services/scriptCallService");
+  const CELL_DOOR = 0xa7618;
+  const CHAIR = 0xe3000;
+  const ref = (id: number) => ({ getFormID: () => id, getBaseObject: () => ({ getType: () => (id === CELL_DOOR ? DOOR : 34) }) });
+  let inUpdate = false;
+  const sp: any = new Proxy({
+    FormType: { Door: DOOR },
+    Game: {
+      getFormEx: (id: number) => {
+        if (!inUpdate) {
+          throw new Error("'Game.getFormEx' can't be called in this context");
+        }
+        return ref(id);
+      },
+    },
+    ObjectReference: { from: (f: unknown) => f ?? null },
+  }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
+  const handlers: Record<string, (e?: unknown) => void> = {};
+  const sent: any[] = [];
+  const host = new Proxy({ epochForActor: () => 7, hostedCells: () => new Map() }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
+  const controller: any = {
+    on: (name: string, fn: (e?: unknown) => void) => { handlers[name] = fn; },
+    once: () => {},
+    emitter: { on: () => {}, emit: (name: string, e: { message: unknown }) => { if (name === "sendMessage") { sent.push(e.message); } } },
+    lookupListener: () => host,
+  };
+  new ScriptCallService(sp, controller);
+  const call = (fn: string, self: number) => ({ cls: "ObjectReference", fn, kind: "state", self, args: fn === "Reset" ? [null] : [false], caller: "ResetPass", handler: fn, latent: false, stackId: 0 });
+  const calls = [call("Disable", CHAIR), call("Reset", 0xe2000), call("Reset", 0xe2001), call("Reset", CELL_DOOR)];
+  assert.doesNotThrow(() => handlers.scriptCalls({ calls }), "the batch event makes no game call");
+  inUpdate = true;
+  handlers.update();
+  inUpdate = false;
+  assert.deepEqual(sent.map((m) => [m.fn, m.selfId]), [["Reset", CELL_DOOR], ["Disable", CHAIR], ["Reset", 0xe2000], ["Reset", 0xe2001]]);
+});

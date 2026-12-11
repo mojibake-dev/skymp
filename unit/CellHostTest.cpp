@@ -2072,6 +2072,186 @@ TEST_CASE("The hold is bounded: the sweep expires held sightings, a "
   p.DestroyActor(kC2);
 }
 
+namespace {
+// Whiterun's gate guard (Skyrim.esm): his post outside the walls in Tamriel,
+// where a game's engine has him, and a record at a square of the city's
+// world space 0x1a26f, where the server can serve him after a restore
+constexpr uint32_t kGateGuard = 0xdc9e4;
+const NiPoint3 kGuardPost{ 19096.f, -7451.f, -3618.f };
+const NiPoint3 kGuardInCity{ 25882.f, 1921.f, -1746.f };
+
+// the guard's record, loaded as a sighting loads it, put in the city
+MpActor& GateGuardInTheCity(PartOne& p)
+{
+  auto& form = p.worldState.LookupFormById(kGateGuard, nullptr, true);
+  REQUIRE(form);
+  MpActor* guard = form->AsActor();
+  REQUIRE(guard);
+  guard->SetCellOrWorldObsolete(
+    FormDesc::FromFormId(kWhiterun, p.worldState.espmFiles));
+  guard->SetPos(kGuardInCity);
+  return *guard;
+}
+
+// `user`'s game sights its copy of the guard at his post in Tamriel, one
+// roster entry as the view's gate sends it
+void SightGuardAtPost(PartOne& p, Networking::UserId user)
+{
+  DoMessage(p, user,
+            nlohmann::json{
+              { "t", MsgType::ActorSightings },
+              { "sightings",
+                nlohmann::json::array({ nlohmann::json{
+                  { "refrId", kGateGuard },
+                  { "worldOrCell", kTamriel },
+                  { "pos", { kGuardPost.x, kGuardPost.y, kGuardPost.z } },
+                  { "rot", { 0.f, 0.f, 90.f } } } }) } });
+}
+
+// the move orders sent to `user`'s copy of the guard since the last clear
+// (snippets are deferred to the tick, SpSnippet.cpp)
+size_t GuardMoveOrders(PartOne& p, Networking::UserId user)
+{
+  p.Tick();
+  size_t n = 0;
+  for (auto& m : p.Messages()) {
+    if (m.userId != user || !m.j.is_object() ||
+        m.j.value("t", -1) != static_cast<int>(MsgType::SpSnippet) ||
+        m.j.value("class", std::string()) != "TESModPlatform" ||
+        m.j.value("function", std::string()) != "moveRefrToPosition") {
+      continue;
+    }
+    const auto& args = m.j["arguments"];
+    if (args.is_array() && !args.empty() && args[0]["formId"] == kGateGuard) {
+      ++n;
+    }
+  }
+  return n;
+}
+
+// c1 stands in the city beside the guard's record and hosts its square, so
+// its game runs him there
+MpActor& GateGuardRunInTheCity(PartOne& p)
+{
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kGuardInCity + NiPoint3{ 100.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  const auto citySquare = p.worldState.CellOf(kWhiterun, kGuardInCity);
+  REQUIRE(citySquare.has_value());
+  CellLoaded(p, 0, *citySquare);
+  REQUIRE(p.GetCellHost(*citySquare).player == kC1);
+  MpActor& guard = GateGuardInTheCity(p);
+  REQUIRE(p.worldState.CellOf(guard) == citySquare);
+  REQUIRE(p.worldState.HostOf(guard) == &p.worldState.GetFormAt<MpActor>(kC1));
+  return guard;
+}
+}
+
+// the move order a sighting gives a sighter's own copy: a move its engine
+// lost in a login's load block (TESModPlatform's moveRefrToPosition does
+// nothing while moveRefrBlocked holds, PapyrusTESModPlatform.cpp) is given
+// again at the copy's next sighting, at the view's gate's cadence; a copy
+// that never takes it is ordered once a minute after the five
+TEST_CASE("A sighter's copy of an actor is ordered to its record five times "
+          "1.5 s apart, then once a minute; each sighter and actor counts "
+          "its own",
+          "[CellHost]")
+{
+  auto& p = GetPartOne();
+  // sighter ids no other case orders for, and another game-file actor
+  constexpr uint32_t kSighter = 0xff000c1a;
+  constexpr uint32_t kOtherSighter = 0xff000c1b;
+  constexpr uint32_t kOtherActor = 0x13483;
+  constexpr uint64_t kAt = 5'000'000;
+
+  REQUIRE(p.TakeCopyMoveOrder(kSighter, kGateGuard, kAt));
+  REQUIRE_FALSE(p.TakeCopyMoveOrder(kSighter, kGateGuard, kAt + 1'499));
+  REQUIRE(p.TakeCopyMoveOrder(kSighter, kOtherActor, kAt + 500));
+  REQUIRE(p.TakeCopyMoveOrder(kOtherSighter, kGateGuard, kAt + 500));
+  // the second to the fifth, 1.5 s apart
+  for (uint64_t i = 1; i <= 4; ++i) {
+    REQUIRE(p.TakeCopyMoveOrder(kSighter, kGateGuard, kAt + i * 1'500));
+  }
+  const uint64_t fifth = kAt + 6'000;
+  REQUIRE_FALSE(p.TakeCopyMoveOrder(kSighter, kGateGuard, fifth + 1'500));
+  REQUIRE_FALSE(p.TakeCopyMoveOrder(kSighter, kGateGuard, fifth + 59'999));
+  REQUIRE(p.TakeCopyMoveOrder(kSighter, kGateGuard, fifth + 60'000));
+  REQUIRE_FALSE(p.TakeCopyMoveOrder(kSighter, kGateGuard, fifth + 61'500));
+  REQUIRE(p.TakeCopyMoveOrder(kSighter, kGateGuard, fifth + 120'000));
+  // the other actor's orders are still in their first five
+  REQUIRE(p.TakeCopyMoveOrder(kSighter, kOtherActor, kAt + 2'000));
+}
+
+TEST_CASE("A copy of the gate guard whose record another game runs in the "
+          "city is ordered to the record at its game's sighting and again at "
+          "its next sighting 1.6 s on",
+          "[CellHost][espm]")
+{
+  auto& p = GetPartOne();
+  const bool npcWas = p.worldState.npcEnabled;
+  p.worldState.npcEnabled = true;
+  MpActor& guard = GateGuardRunInTheCity(p);
+  const auto citySquare = p.worldState.CellOf(guard);
+  // c2's game at the gate, hosting nothing
+  Player(p, 1, kC2, kGuardPost + NiPoint3{ 300.f, 0.f, 0.f });
+  p.Messages().clear();
+
+  SightGuardAtPost(p, 1);
+  REQUIRE(GuardMoveOrders(p, 1) == 1);
+  // the record stays where its host's engine runs it
+  REQUIRE(p.worldState.CellOf(guard) == citySquare);
+
+  p.Messages().clear();
+  std::this_thread::sleep_for(std::chrono::milliseconds(1'600));
+  SightGuardAtPost(p, 1);
+  REQUIRE(GuardMoveOrders(p, 1) == 1);
+  REQUIRE(p.worldState.CellOf(guard) == citySquare);
+
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+  p.DestroyActor(kGateGuard);
+  p.worldState.npcEnabled = npcWas;
+}
+
+TEST_CASE("A game that leaves and logs in again has its copy of the gate "
+          "guard ordered to the record at its first sighting after, the "
+          "orders before its leave forgotten",
+          "[CellHost][espm]")
+{
+  auto& p = GetPartOne();
+  const bool npcWas = p.worldState.npcEnabled;
+  p.worldState.npcEnabled = true;
+  GateGuardRunInTheCity(p);
+  // c3's game at the gate, hosting nothing, its five orders spent before
+  // the leave, the last 4 s ago
+  Player(p, 2, kC3, kGuardPost + NiPoint3{ 300.f, 0.f, 0.f });
+  const uint64_t now = NowMs();
+  for (uint64_t i = 0; i < 5; ++i) {
+    static_cast<void>(
+      p.TakeCopyMoveOrder(kC3, kGateGuard, now - 10'000 + i * 1'500));
+  }
+  p.Messages().clear();
+  SightGuardAtPost(p, 2);
+  REQUIRE(GuardMoveOrders(p, 2) == 0);
+
+  // the leave and the login: the first sighting after is ordered at once
+  DoDisconnect(p, 2);
+  DoConnect(p, 2);
+  p.SetUserActor(2, kC3);
+  p.Messages().clear();
+  SightGuardAtPost(p, 2);
+  REQUIRE(GuardMoveOrders(p, 2) == 1);
+
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 2);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC3);
+  p.DestroyActor(kGateGuard);
+  p.worldState.npcEnabled = npcWas;
+}
+
 TEST_CASE("An actor from the game files travels under its own id with the "
           "server's explicit hosted word, the grant flips it, and only the "
           "host's reports move it",

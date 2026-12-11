@@ -632,3 +632,71 @@ TEST_CASE("An arrested player's game's reset of a door in a jail cell "
 
   Leave(p);
 }
+
+TEST_CASE("An arrested player's game that hosts its jail cell, reporting a "
+          "door's reset, returns the door's lock to the game files' lock and "
+          "sends it to every game that holds the door, its own among them: "
+          "the record served at its grant can reach its engine after its "
+          "reset pass relocked the door",
+          "[ReferenceReset][Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  p.worldState.locksEnabled = true;
+  const NiPoint3 street{ 22000.f, -2000.f, -2400.f };
+  auto& door = p.worldState.GetFormAt<MpObjectReference>(kCellDoor);
+  // the other player out on the street; the prisoner in the jail, its host
+  DoConnect(p, 0);
+  p.CreateActor(kHostActor, street, 0, kWhiterunCell);
+  p.SetUserActor(0, kHostActor);
+  DoConnect(p, 1);
+  const NiPoint3 inJail = door.GetPos() + NiPoint3{ 100.f, 0.f, 0.f };
+  p.CreateActor(kGuestActor, inJail, 0, kWhiterunJail);
+  p.SetUserActor(1, kGuestActor);
+  auto& prisoner = p.worldState.GetFormAt<MpActor>(kGuestActor);
+  prisoner.SetPos(inJail);
+  prisoner.ForceSubscriptionsUpdate();
+  const auto past = NowMs() + skymp::rules::host_grace_ms() + 2'000;
+  p.TickCellHosts(past);
+  Loaded(p, 1, kWhiterunJail, true);
+  p.TickCellHosts(past);
+  REQUIRE(p.GetCellHost(kWhiterunJail).hosted);
+  REQUIRE(p.GetCellHost(kWhiterunJail).player == kGuestActor);
+
+  // the door as an escape left it: its lock picked, the door opened
+  MpChangeFormREFR::Lock picked;
+  picked.level = 50;
+  picked.key = 0x5aec4;
+  picked.locked = false;
+  picked.broken = 10;
+  door.SetLock(picked);
+  door.SetOpen(true);
+  REQUIRE_FALSE(door.GetLock()->locked);
+
+  // re-arrested into it: its own engine's forced reset reports the door,
+  // the pass having run before the grant (epoch 0)
+  Arrested(p, 1, kWhiterunCrime);
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+  p.Messages().clear();
+  {
+    LogCapture log;
+    Reset(p, 1, 0, kCellDoor);
+    INFO(log.Text());
+    REQUIRE_FALSE(door.IsOpen());
+    // the game files' lock (XLOC: level 50, its key), locked, on the record
+    REQUIRE(door.LockRecorded());
+    REQUIRE(door.GetLock()->locked);
+    REQUIRE(door.GetLock()->level == 50);
+  }
+  // and sent to the reporter's own game, after anything served before
+  bool sentLocked = false;
+  for (auto& m : p.Messages()) {
+    auto prop = dynamic_cast<UpdatePropertyMessage*>(m.message.get());
+    if (m.userId == 1 && prop && prop->propName == "lock") {
+      const auto lock = nlohmann::json::parse(prop->dataDump);
+      sentLocked = lock.is_object() && lock.value("locked", false);
+    }
+  }
+  REQUIRE(sentLocked);
+
+  Leave(p);
+}

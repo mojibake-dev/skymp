@@ -28,14 +28,15 @@ const anything: any = new Proxy(
 );
 const withRest = (o: object) => new Proxy(o, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
 
-// the guard's engine state here: his combat starts (every target asked), and whether he fights
+// the guard's engine state here: his combat starts (every target asked), whether he fights, and whether he died
 const started: unknown[] = [];
 let guardFights = false;
+let guardDead = false;
 const guard = withRest({
   getFormID: () => GUARD,
   getBaseObject: () => ({ getFormID: () => 0x1a69d }),
   is3DLoaded: () => true,
-  isDead: () => false,
+  isDead: () => guardDead,
   isInCombat: () => guardFights,
   getPositionX: () => 25100,
   getPositionY: () => -4170,
@@ -74,13 +75,14 @@ const realNow = Date.now;
 let clock = 1_000_000;
 
 // one seat: its PuppetService and CrimeWitnessService, the guard a puppet another game hosts; `grant` makes this
-// game his host, `state` is his host's relayed state naming `target`, `pass` is the guard's reconcile, `update` one
-// frame of both services
+// game his host, `state` is his host's relayed state naming `target` (its pass asked at once unless `asked` is
+// false), `pass` is the guard's reconcile, `update` one frame of both services, `alone` says no other game hosts him
 const seat = () => {
   started.length = 0;
   guardFights = false;
+  guardDead = false;
   const puppets = new Set([GUARD]);
-  const word = { mine: false };
+  const word = { mine: false, others: true };
   const sent: any[] = [];
   const once: Array<() => void> = [];
   const puppetOn: Record<string, (e: unknown) => void> = {};
@@ -108,7 +110,7 @@ const seat = () => {
   });
   const host = withRest({
     isMineLocal: () => word.mine,
-    isOthersLocal: () => !word.mine,
+    isOthersLocal: () => !word.mine && word.others,
     cellAttachedFor: () => true,
     hostsCell: () => word.mine,
     markHosted: () => {},
@@ -136,9 +138,12 @@ const seat = () => {
     lookupListener: (cls: { name: string }) => listeners[cls.name] ?? anything,
   };
   const puppetService = new PuppetService(sp, controller) as any;
-  const state = (target: number) => {
+  const state = (target: number, asked = true) => {
     puppetHeard["hostedActorStateMessage"]({ message: { idx: IDX, combatTarget: target } });
-    once.splice(0).forEach((cb) => cb());
+    const passes = once.splice(0);
+    if (asked) {
+      passes.forEach((cb) => cb());
+    }
   };
   const update = () => {
     clock += 300;
@@ -148,7 +153,10 @@ const seat = () => {
   const grant = () => {
     word.mine = true;
   };
-  return { state, update, grant, pass: () => puppetService.reconcile(GUARD), sent, puppets };
+  const alone = (yes: boolean) => {
+    word.others = !yes;
+  };
+  return { state, update, grant, alone, pass: () => puppetService.reconcile(GUARD), sent, puppets, puppetService, puppetOn, puppetHeard };
 };
 
 test("a guard another game runs, whose host names this seat's player his target, is asked for as a crime's witness and starts no combat on his puppet here", () => {
@@ -258,6 +266,112 @@ test("a promote of a guard whose host fought another player, or nobody, starts n
       [[true, GUARD]],
     );
     assert.deepEqual(started, [player]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("the server's end of this player's fight with the guard holds a new ask until a fresh state of his host's, or the hold's 1.5 s", () => {
+  Date.now = () => clock;
+  try {
+    const s = seat();
+    s.update();
+    s.state(ME, false);
+    s.puppetHeard["spSnippetMessage"]({ message: { class: "Actor", function: "StopCombatAlarm", selfId: GUARD, arguments: [] } });
+    s.pass();
+    s.update();
+    assert.equal(s.sent.length, 0, "held");
+    for (let i = 0; i < 5; i++) {
+      s.update();
+    }
+    s.pass();
+    s.update();
+    assert.deepEqual(
+      s.sent.map((m) => [m.claim, m.purpose, m._refrId]),
+      [[true, 4, GUARD]],
+    );
+    // a fresh state lifts a hold at once
+    const t = seat();
+    t.update();
+    t.state(ME, false);
+    t.puppetHeard["spSnippetMessage"]({ message: { class: "Actor", function: "StopCombatAlarm", selfId: GUARD, arguments: [] } });
+    t.state(OTHER, false);
+    t.state(ME);
+    t.update();
+    assert.equal(t.sent.length, 1);
+    assert.deepEqual(started, []);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("a guard no other game's state reaches is not asked for, and his last relayed target is forgotten until his next host names one", () => {
+  Date.now = () => clock;
+  try {
+    const s = seat();
+    s.update();
+    s.state(ME, false);
+    s.alone(true);
+    s.pass();
+    s.alone(false);
+    s.pass();
+    s.update();
+    assert.equal(s.sent.length, 0);
+    // a create word forgets his host's target the same way
+    s.state(ME, false);
+    s.puppetHeard["createActorMessage"]({ message: { refrId: GUARD } });
+    s.pass();
+    s.update();
+    assert.equal(s.sent.length, 0);
+    // a form that is gone here is forgotten whole
+    s.puppetService.reconcile(0x1234);
+    assert.deepEqual(started, []);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("a puppet drafted into combat here is demoted again, and an actor this game runs is left to its fight", () => {
+  Date.now = () => clock;
+  try {
+    const s = seat();
+    let demoted = 0;
+    const setPuppet = s.puppetService.sp.setPuppet;
+    s.puppetService.sp.setPuppet = (id: number, on: boolean) => {
+      demoted += id === GUARD && on ? 1 : 0;
+      return setPuppet(id, on);
+    };
+    // this game runs him: his combat is his engine's
+    s.puppets.delete(GUARD);
+    s.puppetOn["combatState"]({ actor: guard, isCombat: true, isSearching: false });
+    assert.equal(demoted, 0);
+    // a puppet: a combat's end, or an event naming no actor, changes nothing; a combat's start is undone
+    s.puppets.add(GUARD);
+    s.puppetOn["combatState"]({ actor: guard, isCombat: false, isSearching: false });
+    s.puppetOn["combatState"]({ actor: null, isCombat: true, isSearching: false });
+    assert.equal(demoted, 0);
+    s.puppetOn["combatState"]({ actor: guard, isCombat: true, isSearching: false });
+    assert.equal(demoted, 1);
+    assert.deepEqual(started, []);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("a guard that dies before the carried fight lands is started on by nobody", () => {
+  Date.now = () => clock;
+  try {
+    const s = seat();
+    s.update();
+    s.state(ME);
+    s.grant();
+    s.pass();
+    guardDead = true;
+    for (let i = 0; i < 3; i++) {
+      s.update();
+      s.pass();
+    }
+    assert.deepEqual(started, []);
   } finally {
     Date.now = realNow;
   }

@@ -1149,6 +1149,27 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
         return;
       }
     }
+    // ADR-063: the fight's target owns the fight, as a crime's owns its
+    // witnesses. An engine yields, accepts a yield and walks the alarm's
+    // walk-up for its own player alone, so an actor whose host's last state
+    // names the claimant's player its combat target (R2, the host's own
+    // report) is the claimant's to run, taken from another player's row
+    // that holds it for a crime's witness alone (wire-rules
+    // Cells::claim_fought)
+    purpose.fought = actor->GetHostedCombatTarget() == myActor->GetFormId();
+    if (purpose.fought) {
+      uint32_t holder = 0;
+      for (const auto& row : partOne.GetFollows()) {
+        if (row.actor == actor->GetFormId() && row.witness) {
+          holder = row.player;
+        }
+      }
+      fillWords = holder != 0 && holder != myActor->GetFormId()
+        ? fmt::format(", its fight's target by its host's last state, taken "
+                      "from {:x}'s crime witness",
+                      holder)
+        : std::string(", its fight's target by its host's last state");
+    }
   } else if (kind == 3) {
     // a force-greet has no reach: the claimant's engine runs the actor's
     // ForceGreet package, which walks it up to the claimant's player. Its
@@ -1279,9 +1300,9 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
           myActor->GetFormId(), actor->GetFormId(),
           partOne.worldState.CellOf(*actor).value_or(0), what, fillWords,
           verdict == PartOne::ClaimVerdict::Reclaimed ? " (held)" : "",
-          kind == 1 ? "the quest releases it, stops, or it dies"
-                    : "the scene ends, its quest stops, or it "
-                      "dies");
+          kind == 1     ? "the quest releases it, stops, or it dies"
+            : kind == 2 ? "the scene ends, its quest stops, or it dies"
+                        : "its release, its lease's end, or its death");
       }
       break;
     case PartOne::ClaimVerdict::Held:

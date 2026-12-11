@@ -1339,13 +1339,17 @@ public:
   // what a claim or a release is for: `kind` 0 a talk, 1 the lead of `quest`
   // through its alias `alias` (the server's read), 2 the scene `scene` of
   // `quest`, 3 a crime's witness; a release reads the lead's quest or the
-  // scene alone
+  // scene alone. `fought`: a crime's witness whose last recorded combat
+  // target (its simulator's state report, R2) is the claimant's player, the
+  // fight's target owning the fight (ADR-063), so another player's row
+  // holding it for a crime's witness alone gives way
   struct ClaimPurpose
   {
     uint8_t kind = 0;
     uint32_t quest = 0;
     uint32_t alias = 0;
     uint32_t scene = 0;
+    bool fought = false;
   };
   ClaimVerdict ClaimActor(MpActor& claimant, MpActor& actor,
                           const ClaimPurpose& purpose);

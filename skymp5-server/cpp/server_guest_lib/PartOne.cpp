@@ -4825,9 +4825,12 @@ PartOne::ClaimVerdict PartOne::ClaimActor(MpActor& claimant, MpActor& actor,
     return ClaimVerdict::Unloaded;
   }
   const uint32_t before = SimulatorOf(actor);
-  const auto code = pImpl->cells->claim_actor(
-    actor.GetFormId(), claimant.GetFormId(), *cell, purpose.kind,
-    purpose.quest, purpose.alias, purpose.scene, SteadyNowMs());
+  const auto code = purpose.kind == 3 && purpose.fought
+    ? pImpl->cells->claim_fought(actor.GetFormId(), claimant.GetFormId(),
+                                 *cell, SteadyNowMs())
+    : pImpl->cells->claim_actor(actor.GetFormId(), claimant.GetFormId(), *cell,
+                                purpose.kind, purpose.quest, purpose.alias,
+                                purpose.scene, SteadyNowMs());
   const auto verdict = static_cast<ClaimVerdict>(code);
   // the record ahead of the word, then the word to every listening game:
   // the claimant simulates it now. Only when the claim moved the simulator

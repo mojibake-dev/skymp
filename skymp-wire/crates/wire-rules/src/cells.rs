@@ -1104,6 +1104,30 @@ impl Cells {
         verdict
     }
 
+    /// `player` claims `actor` as a crime's witness (`claim`'s), the actor's
+    /// last recorded combat target being `player`'s own (its simulator's
+    /// state report, R2, the core's fact): the fight's target owns the
+    /// fight (ADR-063), as a crime's owns its witnesses, since an engine
+    /// yields, accepts a yield and runs the alarm's walk-up for its own
+    /// player alone. Another player's row holding the actor for a crime's
+    /// witness alone gives way, taken whole into the new row with no end
+    /// of its own (the claim's word names the new simulator); a talk, a
+    /// lead, a scene, a command or a summon holds as `claim`'s does.
+    pub fn claim_fought(&mut self, actor: u32, player: u32, cell: u32, now_ms: u64) -> ClaimVerdict {
+        let witness_alone = |f: &Follow| {
+            f.kind == FollowKind::Claim
+                && f.player != player
+                && f.witness_until_ms.is_some()
+                && f.lease_until_ms.is_none()
+                && f.leads.is_empty()
+                && f.scene.is_none()
+        };
+        if self.follows.get(&actor).is_some_and(witness_alone) {
+            self.follows.remove(&actor);
+        }
+        self.claim(actor, player, cell, Purpose::Witness, now_ms)
+    }
+
     /// `player`'s spell commands `actor`, which stands in `cell` (ADR-060, a
     /// reanimation the server accepted): the player simulates the actor
     /// until its engine ends the effect. No lease: the effect's timer is the
@@ -3173,5 +3197,56 @@ mod tests {
             Release::Ended(Decision::ClaimEnded { actor: GUARD, cell: RIVERWOOD, player: C2, epoch: 2, why: ClaimEnd::Release })
         );
         assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C1);
+    }
+
+    #[test]
+    fn a_guard_another_player_s_alarm_holds_as_its_witness_is_taken_by_the_player_it_fights() {
+        // the host's alarm claimed the guard for its player's crime, and the
+        // guard fights the other player: only that player's engine runs its
+        // yield, so the fight's target takes the witness row whole; a plain
+        // witness claim of the target's is still held
+        const GUARD: u32 = 0x3707c;
+        let mut c = both_in_reach();
+        assert_eq!(c.loaded(C1, RIVERWOOD, 1_000), vec![Decision::Grant { player: C1, cell: RIVERWOOD, epoch: 1 }]);
+        assert_eq!(c.loaded(C2, RIVERWOOD, 1_100), vec![]);
+        assert_eq!(c.claim(GUARD, C1, RIVERWOOD, Purpose::Witness, 2_000), ClaimVerdict::Granted);
+        assert_eq!(c.claim(GUARD, C2, RIVERWOOD, Purpose::Witness, 2_100), ClaimVerdict::Held);
+        assert_eq!(c.claim_fought(GUARD, C2, RIVERWOOD, 2_200), ClaimVerdict::Granted);
+        assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C2);
+        assert_eq!(c.claims(), vec![(GUARD, C2, RIVERWOOD)]);
+        assert_eq!(c.owner_epoch_of(GUARD), 2);
+        // the old holder holds nothing of it now, and its own claim is held
+        assert_eq!(c.release_claim(GUARD, C1, Purpose::Witness), Release::NotHeld);
+        assert_eq!(c.claim(GUARD, C1, RIVERWOOD, Purpose::Witness, 2_300), ClaimVerdict::Held);
+        // the target's fight claimed again renews its row; its release ends it
+        assert_eq!(c.claim_fought(GUARD, C2, RIVERWOOD, 2_400), ClaimVerdict::Reclaimed);
+        assert_eq!(
+            c.release_claim(GUARD, C2, Purpose::Witness),
+            Release::Ended(Decision::ClaimEnded { actor: GUARD, cell: RIVERWOOD, player: C2, epoch: 3, why: ClaimEnd::Release })
+        );
+        assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C1);
+    }
+
+    #[test]
+    fn a_fight_s_target_takes_no_actor_another_player_holds_for_a_talk_or_a_lead_beside_its_witness() {
+        // the guard in the criminal's dialogue, or held for its quest's lead,
+        // stays the holder's while that purpose stands; the witness alone
+        // gives way
+        const GUARD: u32 = 0x37080;
+        const LEAD: Purpose = Purpose::Lead { quest: 0x2c15f, alias: 3 };
+        let mut c = both_in_reach();
+        assert_eq!(c.loaded(C1, RIVERWOOD, 1_000), vec![Decision::Grant { player: C1, cell: RIVERWOOD, epoch: 1 }]);
+        assert_eq!(c.loaded(C2, RIVERWOOD, 1_100), vec![]);
+        assert_eq!(c.claim(GUARD, C1, RIVERWOOD, Purpose::Talk, 2_000), ClaimVerdict::Granted);
+        assert_eq!(c.claim_fought(GUARD, C2, RIVERWOOD, 2_100), ClaimVerdict::Held);
+        assert_eq!(c.claim(GUARD, C1, RIVERWOOD, Purpose::Witness, 2_200), ClaimVerdict::Granted);
+        assert_eq!(c.claim_fought(GUARD, C2, RIVERWOOD, 2_300), ClaimVerdict::Held);
+        assert_eq!(c.release_claim(GUARD, C1, Purpose::Talk), Release::Kept);
+        assert_eq!(c.claim(GUARD, C1, RIVERWOOD, LEAD, 2_400), ClaimVerdict::Granted);
+        assert_eq!(c.claim_fought(GUARD, C2, RIVERWOOD, 2_500), ClaimVerdict::Held);
+        assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C1);
+        assert_eq!(c.release_claim(GUARD, C1, LEAD), Release::Kept);
+        assert_eq!(c.claim_fought(GUARD, C2, RIVERWOOD, 2_600), ClaimVerdict::Granted);
+        assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C2);
     }
 }

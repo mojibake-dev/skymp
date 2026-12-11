@@ -3,8 +3,10 @@
 // game hosts as that cell's record, and tells a sighting in a cell another game hosts to move this game's own copy to
 // the record (PartOne::OnActorSighting). A game that hosts nothing sends it too: its engine loads the actors around its
 // player and places each by its own schedule, so a resident whose record another seat's engine walked through a city's
-// gate stands outside on this game, wordless and frozen, until the server's answer moves the copy to its record. The
-// platform module is a stand-in loaded under its name, as in test/reportList.test.ts.
+// gate stands outside on this game, wordless and frozen, until the server's answer moves the copy to its record. A copy
+// the server gave a word on, whose engine here holds it in another world space or cell than its record, is sighted the
+// same way, alone, when the view's gate asks (HostService.sightCopy). The platform module is a stand-in loaded under
+// its name, as in test/reportList.test.ts.
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { MsgType } from '../src/messages';
@@ -46,7 +48,7 @@ const { HostService } = require('../src/services/services/hostService') as {
   HostService: typeof HostServiceClass;
 };
 
-const service = () => {
+const service = (settings: Record<string, unknown> = {}) => {
   const ref = (id: number, x: number) => ({
     getFormID: () => id,
     isDisabled: () => false,
@@ -65,7 +67,7 @@ const service = () => {
   ]);
   const sent: any[] = [];
   const sp: any = {
-    settings: { 'skymp5-client': {} },
+    settings: { 'skymp5-client': settings },
     storage: {},
     Game: { getFormEx: (id: number) => refs.get(id) ?? null, getPlayer: () => null },
     ObjectReference: { from: (f: unknown) => f ?? null },
@@ -88,7 +90,7 @@ const service = () => {
     },
     lookupListener: () => ({ getWorldModel: () => world }),
   };
-  return { s: new HostService(sp, controller) as any, sent };
+  return { s: new HostService(sp, controller) as any, sent, refs };
 };
 
 test("a game that hosts nothing names its wordless copies in its roster, with where its engine has each", () => {
@@ -101,4 +103,49 @@ test("a game that hosts nothing names its wordless copies in its roster, with wh
   assert.deepEqual(sent[0].message.sightings, [
     { refrId: WORDLESS, worldOrCell: TAMRIEL, pos: [19262, -7201, -3595], rot: [0, 0, 90] },
   ]);
+});
+
+test("a copy the server gave a word on, sighted by the view's gate, goes alone in one reliable roster, with where its engine has it", () => {
+  const { s, sent, refs } = service();
+  assert.equal(s.sightCopy(refs.get(WORDED)), true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].reliability, 'reliable');
+  assert.equal(sent[0].message.t, MsgType.ActorSightings);
+  assert.deepEqual(sent[0].message.sightings, [
+    { refrId: WORDED, worldOrCell: TAMRIEL, pos: [19500, -7201, -3595], rot: [0, 0, 90] },
+  ]);
+});
+
+test("a copy indoors is sighted in its interior cell", () => {
+  const { s, sent } = service();
+  // an interior cell's id, as the engine's parent cell names it
+  const INTERIOR = 0x16a00;
+  const inside = {
+    getFormID: () => WORDED,
+    isDisabled: () => false,
+    getWorldSpace: () => null,
+    getParentCell: () => ({ getFormID: () => INTERIOR, isInterior: () => true }),
+    getPositionX: () => 120,
+    getPositionY: () => -340,
+    getPositionZ: () => 8,
+    getAngleX: () => 0,
+    getAngleY: () => 0,
+    getAngleZ: () => 180,
+  };
+  assert.equal(s.sightCopy(inside), true);
+  assert.deepEqual(sent[0].message.sightings, [
+    { refrId: WORDED, worldOrCell: INTERIOR, pos: [120, -340, 8], rot: [0, 0, 180] },
+  ]);
+});
+
+test("a copy the engine holds disabled or in no world or cell is not sighted, nor any copy while cellHost is off", () => {
+  const { s, sent, refs } = service();
+  const disabled = { ...refs.get(WORDED), isDisabled: () => true };
+  assert.equal(s.sightCopy(disabled), false);
+  const nowhere = { ...refs.get(WORDED), getWorldSpace: () => null, getParentCell: () => null };
+  assert.equal(s.sightCopy(nowhere), false);
+  assert.equal(sent.length, 0);
+  const off = service({ cellHost: false });
+  assert.equal(off.s.sightCopy(off.refs.get(WORDED)), false);
+  assert.equal(off.sent.length, 0);
 });

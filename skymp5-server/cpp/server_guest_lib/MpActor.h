@@ -386,13 +386,17 @@ public:
                     uint32_t nonViolent);
   // Starts or ends the player's jail term
   void SetJailTerm(std::optional<JailTerm> term);
-  // Adds to the jail term's belongings what the prisoner's game put into its
-  // faction's prisoner-belongings chest; false without a term
+  // Adds to the player's own stacks in its term's hold's prisoner-belongings
+  // chest what its game's strip put there; false without a term
   bool AddJailBelonging(const Inventory::Entry& entry);
-  // Takes off the jail term's belongings what the prisoner took back from
-  // its faction's prisoner-belongings chest, from its own stacks equal to
-  // the entry but the count; how many came off (0 without a term)
-  uint32_t TakeJailBelonging(const Inventory::Entry& entry);
+  // Takes off the player's own stacks in the hold's prisoner-belongings
+  // chest what was taken from that chest, from its stacks equal to the entry
+  // but the count, with or without a term; how many came off
+  uint32_t TakeJailBelonging(const FormDesc& faction,
+                             const Inventory::Entry& entry);
+  // The player's own stacks in the hold's chest gone from its record, as a
+  // served release's give-back leaves them
+  void DropJailBelongings(const FormDesc& faction);
 
   // The moments of an arrest the player's own game reported
   // (PartOne::OnArrest): until the window closes, the puts its game reports

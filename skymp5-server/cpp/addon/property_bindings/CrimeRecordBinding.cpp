@@ -22,9 +22,12 @@ Napi::Value CrimeRecordBinding::Get(Napi::Env env, ScampServer& scampServer,
     result.Set("jail", env.Null());
     return result;
   }
+  // the player's own stacks in the term's hold's belongings chest
   uint32_t belongings = 0;
-  for (const auto& entry : record.jail->belongings.entries) {
-    belongings += entry.count;
+  if (const Inventory* held = record.BelongingsIn(record.jail->faction)) {
+    for (const auto& entry : held->entries) {
+      belongings += entry.count;
+    }
   }
   auto jail = Napi::Object::New(env);
   jail.Set("faction",

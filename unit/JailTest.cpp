@@ -76,6 +76,15 @@ struct PinnedClock
   PartOne& p;
   std::function<GameTimeNow()> old;
 };
+
+// the player's own stacks in its standing term's hold's belongings chest
+Inventory OwnBelongings(const MpActor& actor)
+{
+  const auto record = actor.GetCrimeRecord();
+  REQUIRE(record.jail);
+  const Inventory* held = record.BelongingsIn(record.jail->faction);
+  return held ? *held : Inventory();
+}
 }
 
 TEST_CASE("The change form keeps a player's bounty and jail term, and older "
@@ -91,7 +100,7 @@ TEST_CASE("The change form keeps a player's bounty and jail term, and older "
   term.faction = FormDesc::FromString("28170:Skyrim.esm");
   term.days = 7;
   term.releaseAt = 12.5;
-  term.belongings.AddItems({ Inventory::Entry(kDagger, 2) });
+  record.AddBelongings(term.faction, { Inventory::Entry(kDagger, 2) });
   record.jail = term;
   changeForm.crimeRecord = record;
 
@@ -299,7 +308,7 @@ TEST_CASE("An arrest records the term on the shared clock, keeps it against "
   Put(p, kDagger, 2, kBelongings);
   REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held - 2);
   REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChest + 2);
-  REQUIRE(prisoner.GetCrimeRecord().jail->belongings.GetItemCount(kDagger) ==
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kDagger) ==
           2);
   // more than the record holds moves nothing
   Put(p, kDagger, 50, kBelongings);
@@ -890,7 +899,7 @@ TEST_CASE("A jail term stored with the old arrived mark loads, and is written "
   term.faction = FormDesc::FromString("28170:Skyrim.esm");
   term.days = 2;
   term.releaseAt = 4.5;
-  term.belongings.AddItems({ Inventory::Entry(kDagger, 1) });
+  record.AddBelongings(term.faction, { Inventory::Entry(kDagger, 1) });
   record.jail = term;
   changeForm.crimeRecord = record;
 
@@ -906,7 +915,9 @@ TEST_CASE("A jail term stored with the old arrived mark loads, and is written "
   REQUIRE(loaded.crimeRecord->jail.has_value());
   REQUIRE(loaded.crimeRecord->jail->days == 2);
   REQUIRE(loaded.crimeRecord->jail->releaseAt == Catch::Approx(4.5));
-  REQUIRE(loaded.crimeRecord->jail->belongings.GetItemCount(kDagger) == 1);
+  const Inventory* held = loaded.crimeRecord->BelongingsIn(term.faction);
+  REQUIRE(held);
+  REQUIRE(held->GetItemCount(kDagger) == 1);
 
   const nlohmann::json written = MpChangeForm::ToJson(loaded);
   REQUIRE(written["crimeRecord"]["jail"].contains("faction"));
@@ -1000,7 +1011,7 @@ TEST_CASE("A stolen stack the strip puts into the evidence chest stays there "
   REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held);
   REQUIRE(evidence.GetInventory().GetItemCount(kDagger) == inEvidence + 1);
   REQUIRE(belongings.GetInventory().GetItemCount(kDagger) == inBelongings + 1);
-  REQUIRE(prisoner.GetCrimeRecord().jail->belongings.GetItemCount(kDagger) ==
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kDagger) ==
           1);
   bool marked = false;
   for (const auto& e : evidence.GetInventory().entries) {
@@ -1051,7 +1062,7 @@ TEST_CASE("An arrest's strip lands each reported put in the chest its report "
   REQUIRE(belongings.GetInventory().GetItemCount(kDagger) == inBelongings + 2);
   // the belongings chest's two are the prisoner's own, the owned one among
   // them; the stolen goods chest's is not
-  REQUIRE(prisoner.GetCrimeRecord().jail->belongings.GetItemCount(kDagger) ==
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kDagger) ==
           2);
   Leave(p);
 }
@@ -1113,7 +1124,7 @@ TEST_CASE(
   Put(p, kBoots, 1, kBelongings);
   REQUIRE(belongings.GetInventory().GetItemCount(kRobes) == robesIn + 1);
   REQUIRE(belongings.GetInventory().GetItemCount(kBoots) == bootsIn + 1);
-  REQUIRE(prisoner.GetCrimeRecord().jail->belongings.GetItemCount(kRobes) ==
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kRobes) ==
           1);
   // the pieces its engine dressed it in again are on the record, so its
   // equipment report wearing them is taken
@@ -1158,7 +1169,7 @@ TEST_CASE(
   Put(p, kLockpick, carried, kBelongings);
   REQUIRE(belongings.GetInventory().GetItemCount(kLockpick) ==
           inBelongings + carried);
-  REQUIRE(prisoner.GetCrimeRecord().jail->belongings.GetItemCount(kLockpick) ==
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kLockpick) ==
           carried);
   REQUIRE(prisoner.GetInventory().GetItemCount(kLockpick) == 1);
   Leave(p);
@@ -1544,7 +1555,7 @@ TEST_CASE("A prisoner's own take back from its belongings chest, marked with "
   REQUIRE(p.OnCrimeGold(first, kFalkreath, 100, 0));
   Arrest(p, kFalkreath, 1);
   Put(p, kArrow, 10, kBelongings);
-  REQUIRE(first.GetCrimeRecord().jail->belongings.GetItemCount(kArrow) == 10);
+  REQUIRE(OwnBelongings(first).GetItemCount(kArrow) == 10);
   ServeInCell(p, first, *jail);
 
   // its lock picked, the chest opened in the cell: the engine's take marks
@@ -1557,7 +1568,7 @@ TEST_CASE("A prisoner's own take back from its belongings chest, marked with "
   REQUIRE(chest.IsContainerOccupant(&first));
   TakeAs(p, 0, kArrow, 10, kBelongings, kFalkreath);
   chest.Activate(first);
-  REQUIRE(first.GetCrimeRecord().jail->belongings.GetItemCount(kArrow) == 0);
+  REQUIRE(OwnBelongings(first).GetItemCount(kArrow) == 0);
 
   if (oldLock) {
     chest.SetLock(*oldLock);
@@ -1605,7 +1616,7 @@ TEST_CASE("Another player's take from a hold's belongings chest comes off the "
   TakeAs(p, 1, kArrow, 10, kBelongings, kFalkreath);
   chest.Activate(second);
   REQUIRE(chest.GetInventory().GetItemCount(kArrow) == inChestBefore);
-  REQUIRE(first.GetCrimeRecord().jail->belongings.GetItemCount(kArrow) == 0);
+  REQUIRE(OwnBelongings(first).GetItemCount(kArrow) == 0);
 
   // then the second is jailed by the same hold, its own plain ten stripped
   // into the same chest (the marked ten go to the evidence chest, the

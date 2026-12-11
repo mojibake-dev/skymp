@@ -844,8 +844,17 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
       const auto& jail = *changeForm.crimeRecord->jail;
       crime["jail"] = { { "faction", jail.faction.ToString() },
                         { "days", jail.days },
-                        { "releaseAt", jail.releaseAt },
-                        { "belongings", jail.belongings.ToJson() } };
+                        { "releaseAt", jail.releaseAt } };
+    }
+    // the player's own stacks in each hold's belongings chest, kept across
+    // terms; written only when it holds some
+    if (!changeForm.crimeRecord->belongings.empty()) {
+      auto held = nlohmann::json::array();
+      for (const auto& b : changeForm.crimeRecord->belongings) {
+        held.push_back({ { "faction", b.faction.ToString() },
+                         { "entries", b.entries.ToJson() } });
+      }
+      crime["belongings"] = std::move(held);
     }
     res["crimeRecord"] = std::move(crime);
   }
@@ -1837,7 +1846,7 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
     ReadEx(element, crimeRecord, &jTmp);
     static const JsonPointer crimeGold("crimeGold"), faction("faction"),
       violent("violent"), nonViolent("nonViolent"), jail("jail"), days("days"),
-      releaseAt("releaseAt"), belongings("belongings");
+      releaseAt("releaseAt"), belongings("belongings"), entries("entries");
     CrimeRecord record;
     std::vector<simdjson::dom::element> golds;
     ReadVector(jTmp, crimeGold, &golds);
@@ -1860,13 +1869,39 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
       term.faction = FormDesc::FromString(tmp);
       ReadEx(jailTmp, days, &term.days);
       ReadEx(jailTmp, releaseAt, &term.releaseAt);
-      simdjson::dom::element belongingsTmp;
-      ReadEx(jailTmp, belongings, &belongingsTmp);
-      term.belongings = Inventory::FromJson(belongingsTmp);
+      // the migration: a term written before the record kept its player's
+      // stacks per hold carries them as its own; they load as the player's
+      // in the term's hold, and the term is written without them
+      if (jailTmp.at_pointer(belongings.GetData()).error() ==
+          simdjson::error_code::SUCCESS) {
+        simdjson::dom::element belongingsTmp;
+        ReadEx(jailTmp, belongings, &belongingsTmp);
+        const Inventory onTerm = Inventory::FromJson(belongingsTmp);
+        if (!onTerm.IsEmpty()) {
+          record.AddBelongings(term.faction, onTerm.entries);
+        }
+      }
       // a term written while the server judged an escape by the prisoner's
       // cell carries that test's "arrived" mark: read past, and written no
       // more (the escape is the prisoner's own game's report, JailEscape)
       record.jail = std::move(term);
+    }
+    // the player's own stacks in each hold's belongings chest, read only
+    // where present: an older record reads as none
+    if (jTmp.at_pointer(belongings.GetData()).error() ==
+        simdjson::error_code::SUCCESS) {
+      std::vector<simdjson::dom::element> helds;
+      ReadVector(jTmp, belongings, &helds);
+      for (const auto& h : helds) {
+        const char* tmp;
+        ReadEx(h, faction, &tmp);
+        simdjson::dom::element entriesTmp;
+        ReadEx(h, entries, &entriesTmp);
+        const Inventory held = Inventory::FromJson(entriesTmp);
+        if (!held.IsEmpty()) {
+          record.AddBelongings(FormDesc::FromString(tmp), held.entries);
+        }
+      }
     }
     res.crimeRecord = std::move(record);
   }

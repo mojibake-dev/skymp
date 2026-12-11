@@ -49,7 +49,7 @@ CrimeRecord Bounty()
   term.faction = FormDesc::FromString(kFalkreathCrime);
   term.days = 7;
   term.releaseAt = 12.5;
-  term.belongings.AddItems({ EnchantedSword(kOwnerFaction) });
+  record.AddBelongings(term.faction, { EnchantedSword(kOwnerFaction) });
   record.jail = term;
   return record;
 }
@@ -147,8 +147,8 @@ TEST_CASE("A record carrying both features' keys keeps every one, and an "
   REQUIRE(loaded.inv.entries.size() == 2);
   REQUIRE(loaded.knownEnchantments == both.knownEnchantments);
   REQUIRE(loaded.crimeRecord == both.crimeRecord);
-  REQUIRE(loaded.crimeRecord->jail->belongings.entries[0].createdEnchantment ==
-          FireEnchantment());
-  REQUIRE(loaded.crimeRecord->jail->belongings.entries[0].ownerId ==
-          kOwnerFaction);
+  REQUIRE(loaded.crimeRecord->belongings.size() == 1);
+  const auto& held = loaded.crimeRecord->belongings[0].entries;
+  REQUIRE(held.entries[0].createdEnchantment == FireEnchantment());
+  REQUIRE(held.entries[0].ownerId == kOwnerFaction);
 }

@@ -11238,29 +11238,33 @@ void PartOne::OnJailChestTake(MpActor& taker,
   if (stack.ownerId == faction) {
     stack.ownerId.reset();
   }
-  const auto keepsHere = [&](const MpActor& actor) {
-    const auto record = actor.GetCrimeRecord();
-    if (!record.jail) {
-      return false;
+  // the hold whose chest this is that the player owns stacks in, a term
+  // standing or not (an escape ends the term, not the ownership)
+  const auto heldHere = [&](const MpActor& actor) -> std::optional<FormDesc> {
+    for (const auto& held : actor.GetCrimeRecord().belongings) {
+      const auto jail = JailOf(held.faction.ToFormId(worldState.espmFiles));
+      if (jail && jail->belongingsChest == container.GetFormId() &&
+          !held.entries.IsEmpty()) {
+        return held.faction;
+      }
     }
-    const auto jail =
-      JailOf(record.jail->faction.ToFormId(worldState.espmFiles));
-    return jail && jail->belongingsChest == container.GetFormId();
+    return std::nullopt;
   };
-  // the taker's own first, then the stacks of every other prisoner whose
-  // belongings this chest keeps, the earliest term first: a take by a player
-  // whose stack it was not makes the stack the taker's, and its prisoner's
-  // release gives back only what is still its own
+  // the taker's own first, then the stacks of every other player whose
+  // belongings this chest keeps, the serving prisoners' earliest term first
+  // and then the others': a take by a player whose stack it was not makes
+  // the stack the taker's, and its owner's release gives back only what is
+  // still its own
   uint32_t left = taken.count;
-  const auto takeOff = [&](MpActor& prisoner) {
+  const auto takeOff = [&](MpActor& owner, const FormDesc& hold) {
     Inventory::Entry part = stack;
     part.count = left;
-    const uint32_t off = prisoner.TakeJailBelonging(part);
+    const uint32_t off = owner.TakeJailBelonging(hold, part);
     left -= off;
     return off;
   };
-  if (keepsHere(taker)) {
-    const uint32_t off = takeOff(taker);
+  if (const auto hold = heldHere(taker)) {
+    const uint32_t off = takeOff(taker, *hold);
     spdlog::info("[verb:jail] {:x} takes {} of {:x} back from its belongings "
                  "chest {:x}: {} off its own belongings",
                  taker.GetFormId(), taken.count, taken.baseId,
@@ -11269,24 +11273,31 @@ void PartOne::OnJailChestTake(MpActor& taker,
   if (left == 0) {
     return;
   }
-  std::vector<MpActor*> holders;
+  std::vector<std::pair<MpActor*, FormDesc>> holders;
   for (uint32_t id : worldState.LoadedFormIds(0xff)) {
     auto& form = worldState.LookupFormById(id);
     MpActor* actor = form ? form->AsActor() : nullptr;
-    if (actor && actor != &taker && keepsHere(*actor)) {
-      holders.push_back(actor);
+    if (!actor || actor == &taker) {
+      continue;
+    }
+    if (const auto hold = heldHere(*actor)) {
+      holders.emplace_back(actor, *hold);
     }
   }
-  std::sort(holders.begin(), holders.end(), [](MpActor* a, MpActor* b) {
-    const auto termA = *a->GetCrimeRecord().jail;
-    const auto termB = *b->GetCrimeRecord().jail;
-    return termA.releaseAt - termA.days < termB.releaseAt - termB.days;
-  });
-  for (MpActor* holder : holders) {
+  const auto termStart = [](const MpActor& actor) {
+    const auto& term = actor.GetCrimeRecord().jail;
+    return term ? term->releaseAt - term->days
+                : std::numeric_limits<double>::infinity();
+  };
+  std::stable_sort(holders.begin(), holders.end(),
+                   [&](const auto& a, const auto& b) {
+                     return termStart(*a.first) < termStart(*b.first);
+                   });
+  for (auto& [holder, hold] : holders) {
     if (left == 0) {
       break;
     }
-    const uint32_t off = takeOff(*holder);
+    const uint32_t off = takeOff(*holder, hold);
     if (off > 0) {
       spdlog::info("[verb:jail] {:x} takes {} of {:x} from {:x}'s belongings "
                    "in {:x}: the taker's now, off its prisoner's belongings",
@@ -11299,10 +11310,13 @@ void PartOne::OnJailChestTake(MpActor& taker,
 size_t PartOne::GiveBackBelongings(MpActor& prisoner, const JailTerm& term,
                                    const std::optional<JailOfFaction>& jail)
 {
-  // the prisoner's own belongings, each the exact stack its strip put (its
-  // extras included), from the chest's record as far as it still holds it
-  // (another's take leaves less; another prisoner's things of the same base
-  // and extras are indistinguishable from its own, the chest being one)
+  // the prisoner's own belongings in the hold's chest, each the exact stack
+  // a strip put (its extras included), whichever term's strip put it (an
+  // escape ends a term, not the ownership), from the chest's record as far
+  // as it still holds it (another's take leaves less; another prisoner's
+  // things of the same base and extras are indistinguishable from its own,
+  // the chest being one); what the chest no longer holds is the prisoner's
+  // no more
   size_t returned = 0;
   if (!jail || jail->belongingsChest == 0) {
     return returned;
@@ -11312,7 +11326,14 @@ size_t PartOne::GiveBackBelongings(MpActor& prisoner, const JailTerm& term,
   if (!chest) {
     return returned;
   }
-  for (const auto& entry : term.belongings.entries) {
+  const auto record = prisoner.GetCrimeRecord();
+  const Inventory* held = record.BelongingsIn(term.faction);
+  if (!held) {
+    return returned;
+  }
+  const std::vector<Inventory::Entry> entries = held->entries;
+  prisoner.DropJailBelongings(term.faction);
+  for (const auto& entry : entries) {
     const uint32_t count =
       std::min(CountExact(chest->GetInventory(), entry), entry.count);
     if (count == 0) {

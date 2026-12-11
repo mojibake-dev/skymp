@@ -31,4 +31,10 @@ inline bool AtDoor(bool a_byPlayer, bool a_doorTeleports,
 {
   return a_byPlayer && a_doorTeleports && a_sentence != 0;
 }
+
+// whether a press of a door asks the escaping mark alone: no press does
+inline bool MarkAtDoor(bool, bool, bool, std::int32_t)
+{
+  return false;
+}
 }

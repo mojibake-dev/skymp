@@ -12,6 +12,9 @@ import { RemoteServer } from "./remoteServer";
 import { HostService } from "./hostService";
 import { localIdToRemoteId } from "../../view/worldViewMisc";
 import { playerDeathStep } from "../../sync/playerDeath";
+import { clearFigureKilled, markFigureKilled } from "../../sync/knockState";
+import { isFigureForm } from "../../sync/figureForm";
+import { FormModel } from "../../view/model";
 
 export class DeathService extends ClientListener {
   constructor(private sp: Sp, private controller: CombinedController) {
@@ -26,6 +29,13 @@ export class DeathService extends ClientListener {
 
   public isBusy() {
     return this.playerDead || this.busyForOtherReasonsCounter > 0;
+  }
+
+  // whether this game's own player is dead by the server's word: its engine
+  // reads it alive (applyPlayerDeath holds it in place and pushes it, never
+  // killing it), so this is the one fact of the death on this seat
+  public isPlayerDead(): boolean {
+    return this.playerDead;
   }
 
   // a death word that came during an engine killmove on the player, applied
@@ -164,6 +174,15 @@ export class DeathService extends ClientListener {
     if (actor.isDead() === isDead && this.isPlayer(actor) === false) {
       // the word and the engine agree: a queued stand-up has landed
       this.resurrectQueuedAt.delete(actor.getFormID());
+      return;
+    }
+    // another player's figure the server's word holds dead (its model's
+    // isDead, set by the death word and cleared by the respawn's live word
+    // ahead of any live sample after it): a live sample its player sent
+    // before its game heard its own death comes after the word, and would
+    // stand the body up as a new figure (the respawn's throw below) only for
+    // the next dead sample to kill it again
+    if (isDead === false && this.figureModel(actor)?.isDead === true) {
       return;
     }
     if (isDead === true) {
@@ -333,6 +352,11 @@ export class DeathService extends ClientListener {
       // formView's dead check reads it back). A figure is kept out of the
       // record (deferredKillEnded)
       this.controller.lookupListener(PuppetService).deferredKillEnded(actor.getFormID());
+      // a figure's death ragdoll is its own engine's from here: its player's
+      // relayed knock neither pushes it nor holds it (sync/knockState.ts)
+      if (this.figureModel(actor) !== undefined) {
+        markFigureKilled(actor.getFormID());
+      }
       if (silent) {
         actor.killSilent(killer);
         // "essentially t posing half stuck in
@@ -463,6 +487,9 @@ export class DeathService extends ClientListener {
       this.controller.lookupListener(PuppetService).onResurrected(id);
       logLab("verb:npc-fate", `resurrect ${id.toString(16)} (puppet ${this.sp.isPuppet(id)}, simulated here ${simulatedHere}) ${queued ? "queued" : "refused"}`);
     } else {
+      // a player's figure: deleted and placed again by its view (formView's
+      // and remoteServer's RespawnNeededError), a new figure
+      clearFigureKilled(actor.getFormID());
       throw new RespawnNeededError("needs to be respawned");
     }
   };
@@ -515,6 +542,21 @@ export class DeathService extends ClientListener {
 
   // ReanimateEffect::Start's value (34750 writes 0)
   private static readonly RISE_KIND_REANIMATE = 0;
+
+  // another player's figure's world model form, as remoteServer.ts reads a
+  // figure: a server-made id with no base or the players' 0x7, not this
+  // player's own clone; undefined for any other actor
+  private figureModel(actor: Actor): FormModel | undefined {
+    const localId = actor.getFormID();
+    if (localId < 0xff000000 || this.isPlayer(actor)) {
+      return undefined;
+    }
+    // an id with no server id maps to 0, which no figure's form carries
+    const remoteId = localIdToRemoteId(localId);
+    const world = this.controller.lookupListener(RemoteServer).getWorldModel();
+    const form = world.forms.find((f) => f !== undefined && f.refrId === remoteId);
+    return form && isFigureForm(form) ? form : undefined;
+  }
 
   // a server-made NPC's copy, as remoteServer.ts's npcCopy reads the world
   // model: a form with an NPC base (never the players' 0x7) that is not this

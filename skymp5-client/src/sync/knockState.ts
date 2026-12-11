@@ -68,3 +68,28 @@ export const clearOwnHanded = (): void => {
 
 export const isOwnHanded = (now: number = Date.now()): boolean =>
   ownHandedAt !== undefined && now - ownHandedAt <= ownHandedMs;
+
+// Another player's figure this game killed (DeathService's killActor, at the
+// server's death word or its player's dead sample): its death ragdoll is its
+// own engine's from the kill. Its player's game plays the same death as a
+// knock (a zero-force push it never gets up from) and relays that Ragdoll
+// after the word, so the relay must neither push the dead figure again nor
+// hold it (Variable10), a hold only a relayed get-up lifts. The engine's Kill
+// queues a task and the figure reads alive at the native's return, so the
+// mark holds by itself for figureKilledMs and then while the engine reads the
+// figure dead; cleared at the figure's respawn (its stand-up is a new figure)
+const figuresKilled = new Map<number, number>();
+const figureKilledMs = 10000;
+
+export const markFigureKilled = (refrId: number, now: number = Date.now()): void => {
+  figuresKilled.set(refrId, now);
+};
+
+export const clearFigureKilled = (refrId: number): void => {
+  figuresKilled.delete(refrId);
+};
+
+export const isFigureKilled = (refrId: number, engineDead: boolean, now: number = Date.now()): boolean => {
+  const at = figuresKilled.get(refrId);
+  return at !== undefined && (engineDead || now - at <= figureKilledMs);
+};

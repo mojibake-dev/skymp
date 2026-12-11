@@ -47,7 +47,7 @@ const { CrimeWitnessService } = require("../src/services/services/crimeWitnessSe
 
 // one service on a seat: the high-process actors, the puppets here, the scan's next answer, every candidate list the
 // scan was given, and every message sent
-const seat = (puppets: Set<number>, withExport = true) => {
+const seat = (puppets: Set<number>, withExport = true, high: number[] = [GUARD, CITIZEN, 0x14]) => {
   const on: Record<string, (e: unknown) => void> = {};
   const heard: Record<string, (e: unknown) => void> = {};
   const sent: any[] = [];
@@ -62,7 +62,7 @@ const seat = (puppets: Set<number>, withExport = true) => {
     lookupListener: () => undefined,
   };
   const sp: any = {
-    getHighProcessActors: () => [GUARD, CITIZEN, 0x14],
+    getHighProcessActors: () => high,
     isPuppet: (id: number) => puppets.has(id),
   };
   if (withExport) {
@@ -166,6 +166,28 @@ test("a poll inside a quarter second asks nothing; a witness this game knows no 
     // neither form is found here (no fight, no dialogue): both quiet, and after 10 s the citizen's release alone goes
     tick(s, 10000);
     assert.deepEqual(s.sent.map((m) => [m.claim, m._refrId]), [[true, CITIZEN], [false, CITIZEN]]);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("a held witness is still scanned once he leaves high process, so his walk after this player out of its loaded cells keeps his claim", () => {
+  Date.now = () => clock;
+  try {
+    const high = [GUARD, CITIZEN, 0x14];
+    const s = seat(new Set([GUARD]), true, high);
+    s.answer.claim = [GUARD];
+    s.answer.holding = [GUARD];
+    tick(s, 1000);
+    assert.equal(s.sent.length, 1);
+    // this player stepped into a house: the street unloaded here, the guard out of high process, walking his alarm
+    // package to the door
+    high.splice(0, high.length, CITIZEN, 0x14);
+    for (let i = 0; i < 60; i++) {
+      tick(s, 250);
+      assert.ok(s.asked[s.asked.length - 1].includes(GUARD), `scan ${i} asked ${s.asked[s.asked.length - 1]}`);
+    }
+    assert.equal(s.sent.length, 1);
   } finally {
     Date.now = realNow;
   }

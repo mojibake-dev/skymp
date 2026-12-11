@@ -4703,6 +4703,7 @@ std::vector<PartOne::CellFollowEntry> PartOne::GetFollows() const
     entry.player = row.player;
     entry.cell = row.cell;
     entry.talk = row.talk;
+    entry.witness = row.witness;
     entry.leads.assign(row.leads.begin(), row.leads.end());
     entry.scene = row.scene;
     entry.epoch = row.epoch;

@@ -1807,9 +1807,11 @@ public:
     uint32_t actor = 0;
     uint32_t player = 0;
     uint32_t cell = 0;
-    // a claim's: it holds a talk, the quests whose leads it holds, its scene
-    // (0 for none) and its owner epoch at the grant (ADR-066 decision 1)
+    // a claim's: it holds a talk, a crime's witness, the quests whose leads
+    // it holds, its scene (0 for none) and its owner epoch at the grant
+    // (ADR-066 decision 1)
     bool talk = false;
+    bool witness = false;
     std::vector<uint32_t> leads;
     uint32_t scene = 0;
     uint32_t epoch = 0;

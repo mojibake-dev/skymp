@@ -7,10 +7,14 @@
 // the crime's walk of the references near the criminal (39361), which follows
 // load doors into further spaces, then the walk of the process lists (39695),
 // where an actor in another space answers when it stands near a load door the
-// walk found (the engine's iCrimeAlarmRecDistance and
-// iCrimeAlarmLowRecDistance at their defaults). The server's gate of a crime
-// witness's claim (ActionListener::OnActorClaim, purpose 4) asks it. The
-// header is std only, so the unit build reaches it by path
+// walk found (iCrimeAlarmLowRecDistance, 2000), and an actor in the
+// criminal's own space at the alarm's reach (iCrimeAlarmRecDistance, 4000).
+// The server's gate of a crime witness's claim (ActionListener::OnActorClaim,
+// purpose 4) asks it where the claim finds the criminal, which may be the far
+// side of a door from where the alarm rang: a thief who picks a house's lock
+// on the street and steps inside raises the alarm on the street, so an actor
+// within the alarm's reach of a door's landing is reached from either side
+// of it. The header is std only, so the unit build reaches it by path
 namespace CrimeReach {
 
 struct Point
@@ -28,10 +32,9 @@ struct Door
   Point farAt;
 };
 
-// iCrimeAlarmRecDistance: the walk's reach from the criminal
+// iCrimeAlarmRecDistance: the alarm's reach from where it rang, the
+// criminal's spot or a door's landing beside it
 inline constexpr float kAlarmReach = 4000.f;
-// iCrimeAlarmLowRecDistance: an actor's reach to a door the walk found
-inline constexpr float kDoorReach = 2000.f;
 
 inline float Distance(const Point& a, const Point& b)
 {
@@ -54,7 +57,7 @@ inline bool Reaches(std::uint32_t criminalSpace, const Point& criminal,
   for (const auto& door : doors) {
     if (door.farSpace == actorSpace &&
         Distance(door.at, criminal) <= kAlarmReach &&
-        Distance(door.farAt, actor) <= kDoorReach) {
+        Distance(door.farAt, actor) <= kAlarmReach) {
       return true;
     }
   }

@@ -40,6 +40,14 @@ export class NetworkingService extends ClientListener {
     // fixes "can't get property idx of null or undefined"
     const target = remoteServer.getWorldModel().forms[idxInModel];
     if (!target) {
+      // an actor claim or its release names its actor by the server's index
+      // of it, which a game-file actor keeps after its view here ends: a
+      // crime's witness walks after this player through the door that ended
+      // the street's view (RemoteServer.lastServerIdx). Any other message
+      // for a form out of view is dropped
+      if (refrId && e.message.t === MsgType.ActorClaim) {
+        this.sendClaimOutOfView(e, refrId, remoteServer);
+      }
       return;
     }
     // a message about the player goes out
@@ -62,6 +70,18 @@ export class NetworkingService extends ClientListener {
 
     delete e.message._refrId;
 
+    this.sp.mpClientPlugin.send(JSON.stringify(e.message), this.isReliable(e.reliability));
+  }
+
+  private sendClaimOutOfView(e: SendMessageWithRefrIdEvent<AnyMessage>, refrId: number, remoteServer: RemoteServer) {
+    const idx = remoteServer.lastServerIdx(refrId);
+    if (idx === undefined) {
+      logLab("verb:npc-talk", `claim on ${refrId.toString(16)} not sent: the server never showed this game the actor, so no index names it`);
+      return;
+    }
+    // @ts-ignore
+    e.message.idx = idx;
+    delete e.message._refrId;
     this.sp.mpClientPlugin.send(JSON.stringify(e.message), this.isReliable(e.reliability));
   }
 

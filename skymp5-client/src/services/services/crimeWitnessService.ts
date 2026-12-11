@@ -47,8 +47,11 @@ export class CrimeWitnessService extends ClientListener {
         if (typeof take !== "function") {
             return;
         }
+        // the copies in high process, and every held witness at any process
+        // level: one walking after this player out of its loaded cells leaves
+        // high process here, and is read still
         const held = this.claims.held();
-        const candidates = this.sp.getHighProcessActors().filter((id) => this.sp.isPuppet(id) || held.includes(id));
+        const candidates = [...this.sp.getHighProcessActors().filter((id) => this.sp.isPuppet(id) && !held.includes(id)), ...held];
         const scan = (take as (ids: number[]) => { claim: number[]; holding: number[] })(candidates);
         for (const localId of this.claims.claim(scan.claim, now)) {
             const remoteId = localIdToRemoteId(localId);

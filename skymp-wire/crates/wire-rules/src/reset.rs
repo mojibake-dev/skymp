@@ -291,6 +291,22 @@ mod tests {
     }
 
     #[test]
+    fn an_owners_report_returns_a_recorded_lock_to_the_files_and_sends_it() {
+        // a jail cell's door or grate a prisoner picked, reset by the cell's
+        // own host's engine: the record served at the grant can reach that
+        // engine after its pass relocked the door, so the game files' lock
+        // goes back to every game, the owner's among them
+        let door = Held { locked: true, ..Held::default() };
+        assert!(judge(door, at(false, 0)).relock);
+        // a pass that ran before the grant reports at epoch 0
+        assert!(judge(door, Report { epoch: 0, ..at(false, 0) }).relock);
+        // the same grant's second report: the record stands
+        assert!(!judge(door, at(false, 3)).relock);
+        // no lock recorded: nothing returned
+        assert!(!judge(Held::default(), at(false, 0)).relock);
+    }
+
+    #[test]
     fn a_door_recorded_open_is_shut_with_its_lock_once_per_grant() {
         // a cell door a prisoner picked and opened: the reset shuts it on its owner's game
         let door = Held { locked: true, open: true, ..Held::default() };

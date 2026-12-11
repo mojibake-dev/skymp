@@ -24,7 +24,7 @@ import { getInventory } from "../../sync/inventory";
 import { aiVariableSlot } from "../../sync/aiVariables";
 import { worldFormSlot } from "../../sync/worldForms";
 import { destructionSlot, queuesWrite } from "../../sync/destructionRecord";
-import { firstSlot, resetGoesFirst } from "../../sync/resetOrder";
+import { headFirst, resetGoesFirst } from "../../sync/resetOrder";
 import { isTeachingNative, teachingCall } from "../../sync/oneTime";
 
 // ADR-068 (rung 2, the one seam): the platform's one hook on the
@@ -121,6 +121,7 @@ type Outgoing = {
     key: string | undefined;  // its piece of state (recordSlot) with its self; undefined for an action or a step
     dropped: boolean;         // a later call of the same piece superseded it before its send
     first?: boolean;          // a door's reset, put at the head of the queue (sync/resetOrder.ts)
+    doorRead?: boolean;       // a reset whose door read waits for the update (flush)
 };
 
 export class ScriptCallService extends ClientListener {
@@ -367,14 +368,9 @@ export class ScriptCallService extends ClientListener {
                 queued.dropped = true;
             }
         }
-        const entry: Outgoing = { call, record: true, key, dropped: false };
-        // a door's reset goes ahead of the cell's other resets, so the
-        // door's lock reaches every game in the bucket's first burst
-        if (family === "reset") {
-            const refr = this.sp.ObjectReference.from(this.sp.Game.getFormEx(call.self));
-            const base = refr ? refr.getBaseObject() : null;
-            entry.first = resetGoesFirst(family, base ? base.getType() : undefined, this.sp.FormType.Door);
-        }
+        // a reset's door read waits for the update: this event allows no
+        // game call (flush, doorsFirst)
+        const entry: Outgoing = { call, record: true, key, dropped: false, doorRead: family === "reset" };
         if (key !== undefined) {
             this.recordKeys.set(key, entry);
         }
@@ -392,11 +388,31 @@ export class ScriptCallService extends ClientListener {
                 }
             }
         }
-        if (entry.first) {
-            this.outgoing.splice(firstSlot(this.outgoing), 0, entry);
-            return;
-        }
         this.outgoing.push(entry);
+    }
+
+    // a door's reset goes ahead of the cell's other resets, so the door's
+    // lock reaches every game in the bucket's first burst; each queued
+    // reset's base is read once, here in the update, where a game call is
+    // allowed
+    private doorsFirst() {
+        let read = false;
+        for (const entry of this.outgoing) {
+            if (!entry.doorRead) {
+                continue;
+            }
+            entry.doorRead = false;
+            read = true;
+            if (entry.dropped) {
+                continue;
+            }
+            const refr = this.sp.ObjectReference.from(this.sp.Game.getFormEx(entry.call.self));
+            const base = refr ? refr.getBaseObject() : null;
+            entry.first = resetGoesFirst("reset", base ? base.getType() : undefined, this.sp.FormType.Door);
+        }
+        if (read) {
+            this.outgoing = headFirst(this.outgoing);
+        }
     }
 
     // the queued calls in order: an action as before, a record row's while the
@@ -408,6 +424,7 @@ export class ScriptCallService extends ClientListener {
     private flush(now: number) {
         this.recordTokens = Math.min(ScriptCallService.recordBurst, this.recordTokens + ((now - this.recordRefilledAt) / 1000) * ScriptCallService.recordPerS);
         this.recordRefilledAt = now;
+        this.doorsFirst();
         const host = this.controller.lookupListener(HostService);
         const queued = this.outgoing;
         this.outgoing = [];

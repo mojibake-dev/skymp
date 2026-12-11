@@ -5207,6 +5207,81 @@ TEST_CASE("A guest's crime claim on a hosted NPC is granted with no "
   p.DestroyActor(kC2);
 }
 
+// the fight's target owns the fight (ADR-063): c1's alarm claimed the guard
+// as its crime's witness, and on c1's game he fights c2's player, whose yield
+// only c2's engine runs. c2's crime claim (purpose 4) takes him once his
+// host's last state names c2's player his combat target; while it names
+// anyone else, c2's claim and then c1's are refused as another's
+TEST_CASE("A guard another player's game holds as its crime's witness is "
+          "claimed by the game whose player he fights, and by no other",
+          "[CellHost][Talk][espm]")
+{
+  LogCapture log;
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
+  REQUIRE(actor);
+  const NiPoint3 kAt = actor->GetPos();
+  const auto cell = p.worldState.CellOf(*actor);
+  REQUIRE(cell.has_value());
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 150.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+  p.TickCellHosts(NowMs());
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  RawMessageData raw;
+  raw.unparsed = unparsed;
+  raw.unparsedLength = sizeof(unparsed);
+  ActorClaimMessage msg;
+  msg.idx = actor->GetIdx();
+  msg.claim = true;
+  msg.purpose = 4;
+  // c1's alarm hands him its player's crime: c1's witness
+  raw.userId = 0;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  // he fights c1's own player: c2's claim is held
+  State(p, 0, kCow, 1.f, 1.f, 1.f, kC1, 0);
+  raw.userId = 1;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  REQUIRE(log.Count("E_CLAIM_HELD") == 1);
+
+  // he turns on c2's player: c2's claim takes him from c1's witness
+  State(p, 0, kCow, 1.f, 1.f, 1.f, kC2, 0);
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(p.worldState.HostOf(*actor) == &c2);
+  REQUIRE(log.Count("E_CLAIM_HELD") == 1);
+
+  // c1's claim again, his target still c2's player: held
+  raw.userId = 0;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(log.Count("E_CLAIM_HELD") == 2);
+
+  // c2's release hands him back to the cell's host
+  raw.userId = 1;
+  msg.claim = false;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  actor->SetHostedState(0, 0);
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+}
+
 // A spell's damage holds as a weapon's does: the server lowers a hosted
 // actor's Health by the spell's own number at the hit it accepted, and the
 // host's higher report inside the hold (wire-rules hosted_state.rs,

@@ -32,9 +32,16 @@ inline bool AtDoor(bool a_byPlayer, bool a_doorTeleports,
   return a_byPlayer && a_doorTeleports && a_sentence != 0;
 }
 
-// whether a press of a door asks the escaping mark alone: no press does
-inline bool MarkAtDoor(bool, bool, bool, std::int32_t)
+// whether a press of a door asks the escaping mark the engine's own door
+// activation would set: past the door's lock (a locked door opens the
+// lockpicking menu and returns first), TESObjectDOOR::Activate (17922) calls
+// SetEscaping with its mark set and its escape unset when the activator is the
+// player, the door teleports nowhere and the player's sentence is not 0. The
+// server opens a door a player presses, so that activation never runs for the
+// player either, and the press asks the mark itself
+inline bool MarkAtDoor(bool a_byPlayer, bool a_doorTeleports, bool a_doorLocked,
+                       std::int32_t a_sentence)
 {
-  return false;
+  return a_byPlayer && !a_doorTeleports && !a_doorLocked && a_sentence != 0;
 }
 }

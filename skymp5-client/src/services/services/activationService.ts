@@ -275,13 +275,18 @@ export class ActivationService extends ClientListener {
             notePress(localTarget, Date.now());
         }
 
-        // a jailed player's escape at a load door, which the door's own
-        // activation runs and the server's teleport never does
-        // (sync/doorEscape.ts): asked before the press goes to the server
+        // a jailed player's escape at a load door, or its escaping mark at a
+        // door that teleports nowhere, which the door's own activation makes
+        // and the server's teleport or open never does (sync/doorEscape.ts):
+        // asked before the press goes to the server
         if (asksEscapeAtPress(e.caster ? e.caster.getFormID() : 0, !!targetBase && targetBase.getType() === this.sp.FormType.Door)) {
             try {
                 if (this.sp.callNative("TESModPlatform", "EscapeAtDoor", undefined, e.target, e.caster) === true) {
-                    logLab("verb:jail", `escape asked at load door ${localTarget.toString(16)}: this game's player pressed it holding a sentence (the engine's own SetEscaping, as the door's activation runs it)`);
+                    if (this.isLoadDoor(localTarget)) {
+                        logLab("verb:jail", `escape asked at load door ${localTarget.toString(16)}: this game's player pressed it holding a sentence (the engine's own SetEscaping, as the door's activation runs it)`);
+                    } else {
+                        logLab("verb:jail", `escaping mark asked at door ${localTarget.toString(16)}: this game's player pressed it unlocked holding a sentence (the engine's own SetEscaping(true, false), as the door's activation sets it)`);
+                    }
                 }
             } catch (err) {
                 logError(this, `TESModPlatform.EscapeAtDoor threw at door ${localTarget.toString(16)}: ${err}`);

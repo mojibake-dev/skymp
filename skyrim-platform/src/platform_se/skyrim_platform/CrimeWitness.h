@@ -1,0 +1,57 @@
+#pragma once
+#include <cstdint>
+#include <vector>
+
+// Who witnesses a crime on this game. The engine's crime points (the crime
+// handed to a witness's process, 39557; the crime reaction, 37554; the caught
+// roll's highest detection, 41408 called by the lockpicking menu's roll 51981)
+// take every high actor that sees the player, another player's figure among
+// them, since a figure runs its AI update here. The header is std only, so the
+// server's T0 build reaches it by path, as SayCutTest.cpp reaches SayCut.h
+namespace CrimeWitness {
+
+// RequestHighestDetectionLevelAgainstActor's answer with no actor counted
+inline constexpr std::int32_t kUndetected = -1000;
+
+// one high actor's detection state toward this game's player, as the caught
+// roll's walk reads it (its level and its line of sight, the engine's
+// DetectionState, CommonLibSSE-NG include/RE/D/DetectionState.h), and whether
+// the actor is another player's figure
+struct Seen
+{
+  std::int32_t level = kUndetected;
+  bool lineOfSight = false;
+  bool figure = false;
+};
+
+// the walk's answer: the highest level and the count of states with line of
+// sight
+struct Highest
+{
+  std::int32_t level = kUndetected;
+  std::uint32_t lineOfSight = 0;
+};
+
+// the caught roll's highest detection of this game's player over the actors
+// the engine's walk counts
+inline Highest CaughtRollHighest(const std::vector<Seen>& seen)
+{
+  Highest out;
+  for (const auto& s : seen) {
+    if (s.lineOfSight) {
+      ++out.lineOfSight;
+    }
+    if (s.level > out.level) {
+      out.level = s.level;
+    }
+  }
+  return out;
+}
+
+// whether an actor takes a crime handed to it, or reacts to one
+inline bool TakesCrime(bool isFigure)
+{
+  (void)isFigure;
+  return true;
+}
+}

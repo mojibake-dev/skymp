@@ -1847,6 +1847,9 @@ void PartOne::Init()
   worldState.onDeathState = [this](MpActor& actor, bool isDead) {
     OnDeathState(actor, isDead);
   };
+  worldState.respawnPointOf = [this](MpActor& actor) {
+    return JailRespawnPoint(actor);
+  };
   worldState.onActorFate = [this](MpActor& actor) {
     ActorFateMessage msg;
     msg.fates.push_back(FateOf(worldState, actor));
@@ -10620,6 +10623,29 @@ std::optional<PartOne::JailOfFaction> PartOne::JailOf(uint32_t faction)
     }
   }
   return jail;
+}
+
+std::optional<LocationalData> PartOne::JailRespawnPoint(MpActor& actor)
+{
+  if (!actor.IsCreatedAsPlayer()) {
+    return std::nullopt;
+  }
+  const auto record = actor.GetCrimeRecord();
+  if (!record.jail) {
+    return std::nullopt;
+  }
+  const auto& files = worldState.espmFiles;
+  const auto faction = record.jail->faction.ToFormId(files);
+  const auto jail = JailOf(faction);
+  if (!jail) {
+    return std::nullopt;
+  }
+  spdlog::info("[verb:jail] {:x} stands again serving its term by {:x}: at "
+               "its jail's landing in {:x}, the term kept",
+               actor.GetFormId(), faction, jail->landingWorldOrCell);
+  return LocationalData{ jail->landingPos, jail->landingRot,
+                         FormDesc::FromFormId(jail->landingWorldOrCell,
+                                              files) };
 }
 
 PartOne::ArrestCheck PartOne::OnArrest(

@@ -462,6 +462,11 @@ public:
   // death true, the respawn false), installed by PartOne for the cell host
   // table
   std::function<void(MpActor&, bool)> onDeathState;
+  // where an actor's respawn stands it, asked ahead of its spawn point
+  // (MpActor::SendAndSetDeathState), installed by PartOne: a prisoner whose
+  // term stands is answered with its jail's landing; none keeps the spawn
+  // point
+  std::function<std::optional<LocationalData>(MpActor&)> respawnPointOf;
   // an actor's grid square changed at a position write, before the grid's
   // own 3x3 loads around it (MpObjectReference::SetPos): PartOne's fate pass
   // runs here for a player, so the ring is rolled at that player's level

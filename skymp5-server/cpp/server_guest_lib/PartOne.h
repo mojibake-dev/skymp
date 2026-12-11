@@ -703,6 +703,11 @@ public:
     std::vector<uint32_t> outfit; // the jail outfit's items
   };
   std::optional<JailOfFaction> JailOf(uint32_t faction);
+  // Where a player who dies serving its term stands again: its jail's
+  // landing, where the arrest's own move put it, the term kept (its own
+  // game still holds the sentence); none for a free actor or a jail the
+  // records name no landing for
+  std::optional<LocationalData> JailRespawnPoint(MpActor& actor);
 
   // The arrested player's own game's report: the faction that jailed it, the
   // sentence its engine set and the jail outfit its engine put on it (since

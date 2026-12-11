@@ -48,9 +48,24 @@ TEST_CASE("DeathState packed is correct if actor is respawning", "[Respawn]")
   p.Messages().clear();
   ac.Respawn();
 
-  REQUIRE(p.Messages().size() == 2);
+  // the respawn's own two messages, and the end of every fight with the
+  // player (PartOne::StopFightsWith): its own game told StopCombatAlarm on
+  // its own player, 0x14 there
+  std::vector<nlohmann::json> own;
+  size_t stops = 0;
+  for (auto& m : p.Messages()) {
+    if (m.j.contains("t") && m.j["t"] == MsgType::SpSnippet &&
+        m.j["class"] == "Actor" && m.j["function"] == "StopCombatAlarm") {
+      REQUIRE(m.j["selfId"] == 0x14);
+      ++stops;
+      continue;
+    }
+    own.push_back(m.j);
+  }
+  REQUIRE(stops == 1);
+  REQUIRE(own.size() == 2);
 
-  nlohmann::json message = p.Messages()[0].j;
+  nlohmann::json message = own[0];
   REQUIRE(message["t"] == MsgType::DeathStateContainer);
 
   nlohmann::json updateProperyMsg = message["tIsDead"];
@@ -69,7 +84,7 @@ TEST_CASE("DeathState packed is correct if actor is respawning", "[Respawn]")
   REQUIRE(ac.GetChangeForm().actorValues.healthPercentage == 1.f);
 
   // TODO: should probably not sending to ourselves. see also RespawnEvent.cpp
-  nlohmann::json message2 = p.Messages()[1].j;
+  nlohmann::json message2 = own[1];
   REQUIRE(message2["t"] == MsgType::UpdateProperty);
 
   REQUIRE(message2["propName"] == "isDead");

@@ -543,3 +543,73 @@ TEST_CASE("A recorded arrest shuts every door of its jail's cell and returns "
   p.worldState.locksEnabled = false;
   Leave(p);
 }
+
+TEST_CASE("A jail cell's door reset drops each door's recorded graph state "
+          "with its open state, so the cell's next host restores no open "
+          "door, a door already shut with its graph still recorded among them",
+          "[PlayerRelations][Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  p.worldState.locksEnabled = true;
+  PinnedClock clock(p, 10.f);
+  p.SetWorldForms({});
+  auto& door = p.worldState.GetFormAt<MpObjectReference>(kCellDoor);
+  auto& grate = p.worldState.GetFormAt<MpObjectReference>(kGrate);
+  auto& prisoner = Join(p, 0, kHost);
+  p.Tick();
+
+  // the cell door as a pick and an open left it, its owner's record holding
+  // the open door's graph; the grate shut again, its graph still recorded
+  MpChangeFormREFR::Lock picked;
+  picked.level = 50;
+  picked.key = 0x5aec4;
+  picked.locked = false;
+  door.SetLock(picked);
+  door.SetOpen(true);
+  ScriptStateRecord opened;
+  opened.graph = "0011223344556677";
+  door.SetScriptState(opened);
+  grate.SetOpen(false);
+  grate.SetScriptState(opened);
+
+  DoMessage(p, 0,
+            nlohmann::json{ { "t", MsgType::Arrest },
+                            { "faction", kWhiterunCrime },
+                            { "days", 1 } });
+  REQUIRE(prisoner.GetCrimeRecord().jail);
+
+  REQUIRE_FALSE(door.IsOpen());
+  REQUIRE(door.GetScriptState().has_value());
+  REQUIRE_FALSE(door.GetScriptState()->graph.has_value());
+  REQUIRE(grate.GetScriptState().has_value());
+  REQUIRE_FALSE(grate.GetScriptState()->graph.has_value());
+
+  door.SetScriptState(std::nullopt);
+  grate.SetScriptState(std::nullopt);
+  door.SetOpen(false);
+  p.worldState.locksEnabled = false;
+  p.DestroyActor(kHost);
+  DoDisconnect(p, 0);
+}
+
+TEST_CASE("A player killed outside any jail respawns with every game told to "
+          "stop its fight with it, as the single game's reload ends every "
+          "fight with its player",
+          "[PlayerRelations][espm]")
+{
+  PartOne& p = GetPartOne();
+  auto& player = Join(p, 0, kHost);
+  Join(p, 1, kGuest);
+  p.Tick();
+  REQUIRE_FALSE(player.GetCrimeRecord().jail);
+
+  player.Kill();
+  p.Messages().clear();
+  player.Respawn();
+  REQUIRE(!player.IsDead());
+
+  REQUIRE(StopSent(p, 0, kHost));
+  REQUIRE(StopSent(p, 1, kHost));
+
+  Leave(p);
+}

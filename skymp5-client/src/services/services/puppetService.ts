@@ -542,11 +542,7 @@ export class PuppetService extends ClientListener {
         }
         const refrId = localIdToRemoteId(localId);
         const target = refrId ? this.relayedTargets.get(refrId) ?? 0 : 0;
-        if (!target) {
-            return false;
-        }
-        const me = this.controller.lookupListener(RemoteServer).getMyRemoteRefrId();
-        return me !== 0 && target === me;
+        return target !== 0 && target === this.controller.lookupListener(RemoteServer).getMyRemoteRefrId();
     }
 
     // the fight a promote carries (ADR-063): the actor's host's engine fought

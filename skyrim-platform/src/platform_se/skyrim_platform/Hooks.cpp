@@ -2109,6 +2109,11 @@ std::vector<std::uint32_t> Hooks::TakeAlarmCrimeClaims()
   return out;
 }
 
+bool Hooks::InsideCrimePath()
+{
+  return t_crimePathDepth > 0;
+}
+
 void Hooks::ClearPendingCrimeClaim(std::uint32_t formId)
 {
   std::lock_guard lock(g_alarmMutex);

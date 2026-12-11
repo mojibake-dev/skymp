@@ -55,15 +55,17 @@ inline Highest CaughtRollHighest(const std::vector<Seen>& seen)
 
 // the detection reader's answer (Actor::RequestDetectionLevel, 37764) for a
 // detector of this game's player while this thread runs a crime's alarm (the
-// theft's alarm asks each witness through it, 37422): nothing, the engine's
-// own answer, otherwise. insideCrime: the thread is inside the crime's path
+// theft's alarm asks each witness through it, 37422): undetected for another
+// player's figure, which never witnesses; nothing, the engine's own answer,
+// otherwise, so a figure's detection in a fight or at a sneak attack stays
+// its own. insideCrime: the thread is inside the crime's path
 inline std::optional<std::int32_t> DetectsInCrime(bool insideCrime,
                                                   bool detectorIsFigure,
                                                   bool targetIsPlayer)
 {
-  (void)insideCrime;
-  (void)detectorIsFigure;
-  (void)targetIsPlayer;
+  if (insideCrime && detectorIsFigure && targetIsPlayer) {
+    return kUndetected;
+  }
   return std::nullopt;
 }
 

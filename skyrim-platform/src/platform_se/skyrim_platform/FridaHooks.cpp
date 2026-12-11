@@ -10,6 +10,7 @@
 #include "Fates.h"
 #include "FridaHookHandler.h"
 #include "FridaHooksUtils.h"
+#include "Hooks.h"
 #include "Hosted.h"
 #include "JailEscape.h"
 #include "JsUtils.h"
@@ -4186,12 +4187,27 @@ using RequestDetectionLevelFn = std::int32_t (*)(
   RE::Actor* self, RE::Actor* target, RE::DETECTION_PRIORITY priority);
 RequestDetectionLevelFn g_requestDetectionLevelOriginal = nullptr;
 std::atomic<uint64_t> g_guestWitnessAnswers{ 0 };
+std::atomic<uint64_t> g_figureCrimeDetects{ 0 };
 
 std::int32_t RequestDetectionLevelReplacement(RE::Actor* self,
                                               RE::Actor* target,
                                               RE::DETECTION_PRIORITY priority)
 {
   if (self && target && target == RE::PlayerCharacter::GetSingleton()) {
+    // no figure witnesses a crime: inside this game's crime path a figure's
+    // detection of its player answers undetected, and everywhere else (a
+    // fight, a sneak attack) its engine's own
+    if (const auto crime = CrimeWitness::DetectsInCrime(
+          Hooks::InsideCrimePath(), IsPlayerFigure(*self), true)) {
+      const uint64_t n = ++g_figureCrimeDetects;
+      if (n <= 5 || n % 1000 == 0) {
+        logger::info("[verb:guest-witness] figure {:x}'s detection of this "
+                     "game's player inside a crime's alarm answered "
+                     "undetected: no figure witnesses a crime (read {})",
+                     self->formID, n);
+      }
+      return *crime;
+    }
     const auto read = Puppets::ReadDetection(self->formID);
     if (const auto answer =
           PuppetDetection::Answer(true, read.isPuppet, read.relayed)) {

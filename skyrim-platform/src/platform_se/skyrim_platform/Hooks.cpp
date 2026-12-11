@@ -1853,9 +1853,12 @@ void HelloReplacement(RE::AIProcess* a_process, RE::Actor* a_speaker)
  * tests in CrimeClaim.h): the alarm this game's engine raises for its own
  * player's crime hands each witness its reaction (the steal warning, Address
  * Library 37556, inside Actor::StealAlarm 37422; the crime reaction 37554;
- * the crime handed to a witness's process 39557), and on a copy whose AI is
- * off (a puppet) that reaction runs only on the game that takes it. Each such
- * copy is claimed at the call and stays pending until its promote; while it
+ * the crime handed to a witness's process 39557), and that reaction runs only
+ * on the game that runs the witness. Each witness but a figure is claimed at
+ * the call: a copy another game runs is taken, and one this game runs is
+ * held, so its cell's next host never takes it while it walks after this
+ * player (through the door this player unloaded its cell by). A copy stays
+ * pending until its promote; while it
  * does, an interrupt package's end on it (Actor::EndInterruptPackage, 37474:
  * a quest's reference alias applied at its promote task, 24011, ends one, as
  * does ReferenceAlias.ForceRefTo) is refused, so the package the alarm put on
@@ -1917,8 +1920,7 @@ void NoteAlarmReaction(RE::Actor* actor, const char* what)
     return;
   }
   const std::uint32_t id = actor->formID;
-  if (!CrimeClaim::ClaimsAtAlarm(Puppets::Is(id), Hosted::SimulatedHere(id),
-                                 IsPlayerFigure(*actor), true)) {
+  if (!CrimeClaim::ClaimsAtAlarm(IsPlayerFigure(*actor), true)) {
     return;
   }
   bool fresh = false;
@@ -1933,10 +1935,12 @@ void NoteAlarmReaction(RE::Actor* actor, const char* what)
     }
   }
   if (fresh) {
-    logger::info("[verb:guest-witness] {:x}: this game's alarm hands its "
-                 "copy this game's player's crime ({}): claimed at the "
-                 "alarm, its interrupt package held until the promote",
-                 id, what);
+    logger::info("[verb:guest-witness] {:x}: this game's alarm hands it this "
+                 "game's player's crime ({}): claimed at the alarm, {}",
+                 id, what,
+                 Hosted::SimulatedHere(id)
+                   ? "held here so its cell's next host never takes it"
+                   : "its interrupt package held until the promote");
   }
 }
 
@@ -1979,8 +1983,8 @@ void OnStealWarningEnter(GumInvocationContext* ic)
 
 // an owner's taking of the trespass package (40257) is a step of this game's
 // crime path, so the EndInterruptPackage it makes on the owner runs
-// (RefusesInterruptEnd); an owner that took it and that another game runs is
-// claimed (CrimeClaim::ClaimsAtTrespass)
+// (RefusesInterruptEnd); an owner that took it is claimed, whichever game
+// runs it (CrimeClaim::ClaimsAtTrespass)
 thread_local std::vector<RE::Actor*> t_trespassOwners;
 
 void OnTrespassPackageEnter(GumInvocationContext* ic)
@@ -2000,13 +2004,8 @@ void OnTrespassPackageLeave(GumInvocationContext* ic)
   const bool took = (reinterpret_cast<std::uintptr_t>(
                        gum_invocation_context_get_return_value(ic)) &
                      0xff) != 0;
-  if (owner) {
-    const std::uint32_t id = owner->formID;
-    if (CrimeClaim::ClaimsAtTrespass(took, Puppets::Is(id),
-                                     Hosted::SimulatedHere(id),
-                                     IsPlayerFigure(*owner))) {
-      NoteAlarmReaction(owner, "the trespass package");
-    }
+  if (owner && CrimeClaim::ClaimsAtTrespass(took, IsPlayerFigure(*owner))) {
+    NoteAlarmReaction(owner, "the trespass package");
   }
   --t_crimePathDepth;
 }

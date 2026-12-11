@@ -934,7 +934,7 @@ bool QuestRecordedStopped(PartOne& partOne, uint32_t quest)
 }
 
 // the claim `actor`'s row holds, for a refusal's line: "<player>'s lead of
-// <quest>", "<player>'s talk", or "none"
+// <quest>", "<player>'s talk", "<player>'s crime witness", or "none"
 std::string DescribeClaim(const PartOne& partOne, const MpActor& actor)
 {
   for (const auto& row : partOne.GetFollows()) {
@@ -944,6 +944,9 @@ std::string DescribeClaim(const PartOne& partOne, const MpActor& actor)
     std::vector<std::string> purposes;
     if (row.talk) {
       purposes.push_back("talk");
+    }
+    if (row.witness) {
+      purposes.push_back("crime witness");
     }
     if (!row.leads.empty()) {
       std::vector<std::string> quests;
@@ -992,9 +995,10 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
   const uint32_t kind = msg.purpose.value_or(0);
   PartOne::ClaimPurpose purpose;
   // a force-greet (3) is held as a talk is: its lease, its release at the
-  // dialogue's end; a crime's witness (4) is the rule's own purpose (3), a
-  // talk's lease that wants no loaded cell, since the alarm reaches past a
-  // door (the reach gate below judges it)
+  // dialogue's end; a crime's witness (4) is the rule's own purpose (3), on
+  // its own lease, which wants no loaded cell and outlives the claimant's
+  // unload of it, since the alarm reaches past a door and the reaction walks
+  // through one (the reach gate below judges it)
   purpose.kind = static_cast<uint8_t>(kind == 4 ? 3 : kind <= 2 ? kind : 0);
   purpose.quest = msg.quest.value_or(0);
   purpose.scene = msg.scene.value_or(0);
@@ -1098,11 +1102,13 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
   }
   if (kind == 4) {
     // a crime's witness: the claimant's own alarm handed its player's crime
-    // to its copy of the actor, which reacts only where its AI runs. No
+    // to the actor, which reacts only on the game that runs it: a copy
+    // another game runs, taken, or the claimant's own, held so that its
+    // cell's next host never takes it mid-reaction. No
     // combat gate (a witness may fight the thief); the alarm's own reach: the
-    // claimant's cell or world, or past a load door of it as the engine's
-    // alarm walks one (CrimeReach.h: a door within 4000 units of the
-    // claimant, the actor within 2000 units of where it lands). Who saw is
+    // claimant's cell or world, or past a load door of it, the alarm rung on
+    // either side (CrimeReach.h: a door within 4000 units of the claimant,
+    // the actor within 4000 units of where it lands). Who saw is
     // the claimant's alarm's own test (ADR-094), and the server arbitrates
     // the hand-off alone (ADR-063)
     if (myActor->GetCellOrWorld() != actor->GetCellOrWorld()) {

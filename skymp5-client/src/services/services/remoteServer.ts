@@ -1051,6 +1051,9 @@ export class RemoteServer extends ClientListener {
       isMyClone: msg.isMe,
     };
     this.worldModel.forms[i] = form;
+    if (msg.refrId !== undefined && msg.refrId < 0xff000000) {
+      this.serverIdxByRefrId.set(msg.refrId, msg.idx);
+    }
 
     if (msg.appearance) {
       form.appearance = msg.appearance;
@@ -1764,6 +1767,7 @@ export class RemoteServer extends ClientListener {
     this.worldModel.forms = [];
     this.worldModel.playerCharacterFormIdx = -1;
     this.worldModel.playerCharacterRefrId = 0;
+    this.serverIdxByRefrId.clear();
 
     logTrace(this, "Handle connection accepted");
   }
@@ -1818,6 +1822,18 @@ export class RemoteServer extends ClientListener {
   getWorldModel(): WorldModel {
     return this.worldModel;
   }
+
+  // the index the server last gave a game-file reference here, kept past its
+  // view's end: the server's index of a form (WorldState's form index) is
+  // the form's own while it stands, and a reference the game files hold is
+  // never deleted there, so an actor claim may name one the server stopped
+  // showing this game (a crime's witness walking after this player through a
+  // door). Forgotten at a new connection, whose server indexes anew
+  lastServerIdx(refrId: number): number | undefined {
+    return this.serverIdxByRefrId.get(refrId);
+  }
+
+  private readonly serverIdxByRefrId = new Map<number, number>();
 
   getMyActorIndex(): number {
     return this.worldModel.playerCharacterFormIdx;

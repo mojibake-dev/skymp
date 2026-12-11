@@ -61,10 +61,10 @@ TEST_CASE("A copy the thief's alarm hands its own player's crime to is "
           "claimed at the alarm with no detection gate",
           "[CrimeClaim]")
 {
-  // a puppet here, the crime its own player's: claimed at the alarm's call
-  REQUIRE(CrimeClaim::ClaimsAtAlarm(true, false, false, true));
+  // the crime its own player's: claimed at the alarm's call
+  REQUIRE(CrimeClaim::ClaimsAtAlarm(false, true));
   // another's crime is not this game's
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(true, false, false, false));
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, false));
 }
 
 TEST_CASE("A copy another game runs that the alarm hands its player's crime "
@@ -72,11 +72,12 @@ TEST_CASE("A copy another game runs that the alarm hands its player's crime "
           "never is",
           "[CrimeClaim]")
 {
-  // a released copy (its AI on, not a puppet) another game runs: the guard
-  // outside a house whose alarm reached him through its door
-  REQUIRE(CrimeClaim::ClaimsAtAlarm(false, false, false, true));
+  // a puppet or a released copy (its AI on, not a puppet) another game runs,
+  // the guard outside a house whose alarm reached him through its door: the
+  // rule asks neither
+  REQUIRE(CrimeClaim::ClaimsAtAlarm(false, true));
   // another player's figure is never claimed for a crime
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, false, true, true));
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(true, true));
 }
 
 TEST_CASE("An actor this game runs that its alarm hands its player's crime "
@@ -86,10 +87,11 @@ TEST_CASE("An actor this game runs that its alarm hands its player's crime "
 {
   // the guard seated on the street this game hosts when its player picks a
   // house's lock and steps inside: the street passes to the other game, and
-  // his walk to the house's door stays this game's
-  REQUIRE(CrimeClaim::ClaimsAtAlarm(false, true, false, true));
-  // a figure this game shows is never claimed, run here or not
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, true, true, true));
+  // his walk to the house's door stays this game's. Which game runs him is
+  // no input of the rule
+  REQUIRE(CrimeClaim::ClaimsAtAlarm(false, true));
+  // a figure is never claimed, wherever it stands
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(true, true));
 }
 
 TEST_CASE("An owner that takes this game's player's trespass package is "
@@ -97,18 +99,14 @@ TEST_CASE("An owner that takes this game's player's trespass package is "
           "figure is not",
           "[CrimeClaim]")
 {
-  // a resident of a house another game hosts, a puppet here, takes the
-  // package: claimed, so this game's engine runs its warnings to the alarm
-  REQUIRE(CrimeClaim::ClaimsAtTrespass(true, true, false, false));
-  // a released copy another game runs takes it: claimed alike
-  REQUIRE(CrimeClaim::ClaimsAtTrespass(true, false, false, false));
-  // an owner this game runs takes it: claimed alike, so its chase out of
-  // the house stays this game's
-  REQUIRE(CrimeClaim::ClaimsAtTrespass(true, false, true, false));
+  // a resident that takes the package, a puppet here, a released copy or one
+  // this game runs: claimed, so this game's engine runs its warnings to the
+  // alarm and its chase out of the house
+  REQUIRE(CrimeClaim::ClaimsAtTrespass(true, false));
   // the engine's own pick declined it (at most two takers)
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(false, true, false, false));
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(false, false));
   // another player's figure witnesses no crime
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(true, false, false, true));
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(true, true));
 }
 
 TEST_CASE("An interrupt package's end on a puppet pending a crime claim is "

@@ -10,13 +10,16 @@ Napi::Value CellFollowsBinding::Get(Napi::Env env, ScampServer& scampServer,
     row.Set("actor", Napi::Number::New(env, rows[k].actor));
     row.Set("player", Napi::Number::New(env, rows[k].player));
     row.Set("cell", Napi::Number::New(env, rows[k].cell));
-    // ADR-073 decision 6: a claim's purposes ("talk", "lead",
+    // ADR-073 decision 6: a claim's purposes ("talk", "witness", "lead",
     // "scene"; none for a follow or a margin hold), its leads' quests, its
     // scene and its owner epoch
     auto purposes = Napi::Array::New(env);
     uint32_t n = 0;
     if (rows[k].talk) {
       purposes.Set(n++, Napi::String::New(env, "talk"));
+    }
+    if (rows[k].witness) {
+      purposes.Set(n++, Napi::String::New(env, "witness"));
     }
     if (!rows[k].leads.empty()) {
       purposes.Set(n++, Napi::String::New(env, "lead"));

@@ -1769,6 +1769,8 @@ mod ffi {
         cell: u32,
         /// A claim's: it holds a talk.
         talk: bool,
+        /// A claim's: it holds a crime's witness.
+        witness: bool,
         /// A claim's: the quests whose leads it holds.
         leads: Vec<u32>,
         /// A claim's: the scene it holds, 0 for none.
@@ -5876,11 +5878,12 @@ impl Cells {
                     player,
                     cell,
                     talk: c.talk,
+                    witness: c.witness,
                     leads: c.leads.iter().map(|&(quest, _)| quest).collect(),
                     scene: c.scene.map_or(0, |(scene, _)| scene),
                     epoch: c.epoch,
                 },
-                None => CellFollowRow { actor, player, cell, talk: false, leads: Vec::new(), scene: 0, epoch: 0 },
+                None => CellFollowRow { actor, player, cell, talk: false, witness: false, leads: Vec::new(), scene: 0, epoch: 0 },
             })
             .collect()
     }
@@ -8092,7 +8095,7 @@ mod tests {
         assert_eq!(c.owner_epoch_of(camilla), 1);
         assert_eq!(
             c.follows(),
-            vec![CellFollowRow { actor: camilla, player: c1, cell: trader, talk: false, leads: vec![ms13], scene: 0, epoch: 1 }]
+            vec![CellFollowRow { actor: camilla, player: c1, cell: trader, talk: false, witness: false, leads: vec![ms13], scene: 0, epoch: 1 }]
         );
         // the host's own talk joins it, its release keeps the lead (1), a release of nothing held is 0
         assert_eq!(c.claim_actor(camilla, c1, trader, 0, 0, 0, 0, 2_500), 0);

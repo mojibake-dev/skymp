@@ -329,9 +329,12 @@ pub enum Purpose {
     },
     /// A crime's witness: the claimant's engine handed the actor its own
     /// player's crime, so only the claimant's engine runs the actor's answer
-    /// (ADR-063). Held as a talk is, on its lease. The claimant need not have
-    /// the actor's cell loaded: a crime's alarm reaches past a load door,
-    /// which the core's reach gate judged before the claim.
+    /// (ADR-063). Held on its own lease (CLAIM_LEASE_MS) unless released, the
+    /// claimant's departure or the actor's death. The claimant need not have
+    /// the actor's cell loaded, and its unload of the cell ends no witness: a
+    /// crime's alarm reaches past a load door, which the core's reach gate
+    /// judged before the claim, and the actor's answer walks through one
+    /// after the criminal, who unloaded the actor's cell stepping through it.
     Witness,
 }
 
@@ -430,6 +433,8 @@ struct Follow {
     /// A claim's talk: its lease's end; none for a claim held for a lead or a
     /// scene alone, and for the other kinds.
     lease_until_ms: Option<u64>,
+    /// A claim's crime witness: its lease's end, apart from a talk's.
+    witness_until_ms: Option<u64>,
     /// A claim's leads, (quest, alias), at most MAX_LEADS.
     leads: Vec<(u32, u32)>,
     /// A claim's scene, (scene, quest).
@@ -443,12 +448,12 @@ impl Follow {
     /// A row of `kind` with no purpose yet: a follow, a margin hold, or the
     /// claim a purpose is about to join.
     fn moved(player: u32, cell: u32, since_ms: u64, kind: FollowKind) -> Follow {
-        Follow { player, cell, since_ms, kind, lease_until_ms: None, leads: Vec::new(), scene: None, epoch: 0 }
+        Follow { player, cell, since_ms, kind, lease_until_ms: None, witness_until_ms: None, leads: Vec::new(), scene: None, epoch: 0 }
     }
 
     /// A claim row whose last purpose ended.
     fn holds_nothing(&self) -> bool {
-        self.lease_until_ms.is_none() && self.leads.is_empty() && self.scene.is_none()
+        self.lease_until_ms.is_none() && self.witness_until_ms.is_none() && self.leads.is_empty() && self.scene.is_none()
     }
 
     /// `purpose` joins the row: Reclaimed when it held the same one (a talk's
@@ -457,8 +462,9 @@ impl Follow {
     fn join(&mut self, purpose: Purpose, now_ms: u64) -> ClaimVerdict {
         match purpose {
             Purpose::Talk | Purpose::Witness => {
-                let renewed = self.lease_until_ms.is_some();
-                self.lease_until_ms = Some(now_ms.saturating_add(CLAIM_LEASE_MS));
+                let lease = if purpose == Purpose::Talk { &mut self.lease_until_ms } else { &mut self.witness_until_ms };
+                let renewed = lease.is_some();
+                *lease = Some(now_ms.saturating_add(CLAIM_LEASE_MS));
                 if renewed {
                     ClaimVerdict::Reclaimed
                 } else {
@@ -537,6 +543,8 @@ pub struct ClaimRow {
     pub cell: u32,
     /// It holds a talk.
     pub talk: bool,
+    /// It holds a crime's witness.
+    pub witness: bool,
     /// Its leads, (quest, alias).
     pub leads: Vec<(u32, u32)>,
     /// Its scene, (scene, quest).
@@ -681,14 +689,17 @@ impl Cells {
     /// `player` reports `cell` unloaded at `now_ms`: its grace starts when it
     /// hosts the cell; otherwise it only stops being a candidate. Its follows
     /// into the cell end, and its claims' talks there (a claim row with no
-    /// purpose left ends, its word first); a lead or a scene stays.
+    /// purpose left ends, its word first); a lead, a scene or a crime's
+    /// witness stays.
     pub fn unloaded(&mut self, player: u32, cell: u32, now_ms: u64) -> Vec<Decision> {
         if let Some(p) = self.players.get_mut(&player) {
             p.loaded.remove(&cell);
         }
         // a follow into an exterior the follower no longer loads ends (ADR-047),
         // and so does a claim's talk (the claimant leaving the cell,
-        // ADR-052 decision 2); a command stays (its commander's engine keeps
+        // ADR-052 decision 2); a crime's witness stays (its answer walks
+        // after the criminal, through the door the criminal unloaded its
+        // cell by); a command stays (its commander's engine keeps
         // the thrall through a door or a walk, ADR-060), and a lead or a scene: the row's cell is her
         // last report's and she may have left it beside the holder (an escort
         // through a door), so a lead ends at its holder's own report that its
@@ -763,6 +774,7 @@ impl Cells {
         out.extend(self.end_purposes(ClaimEnd::Gone, |_, f| {
             if f.player == player {
                 f.lease_until_ms = None;
+                f.witness_until_ms = None;
                 f.leads.clear();
                 f.scene = None;
             }
@@ -1201,7 +1213,8 @@ impl Cells {
             return Release::NotHeld;
         }
         let held = match purpose {
-            Purpose::Talk | Purpose::Witness => f.lease_until_ms.take().is_some(),
+            Purpose::Talk => f.lease_until_ms.take().is_some(),
+            Purpose::Witness => f.witness_until_ms.take().is_some(),
             Purpose::Lead { quest, .. } => {
                 let before = f.leads.len();
                 f.leads.retain(|(q, _)| *q != quest);
@@ -1289,6 +1302,7 @@ impl Cells {
         self.end_purposes(ClaimEnd::Death, |a, f| {
             if a == actor {
                 f.lease_until_ms = None;
+                f.witness_until_ms = None;
                 f.leads.clear();
                 f.scene = None;
             }
@@ -1384,6 +1398,7 @@ impl Cells {
                 player: f.player,
                 cell: f.cell,
                 talk: f.lease_until_ms.is_some(),
+                witness: f.witness_until_ms.is_some(),
                 leads: f.leads.clone(),
                 scene: f.scene,
                 epoch: f.epoch,
@@ -1439,11 +1454,14 @@ impl Cells {
     /// to the visitor with the cell loaded and in reach whose round trip is
     /// lowest (earliest loaded on a tie), or to nobody.
     pub fn tick(&mut self, now_ms: u64) -> Vec<Decision> {
-        // a talk past its lease ends (ADR-052); a lead or a scene ends on its
-        // own events, never a timer (ADR-063)
+        // a talk or a crime's witness past its lease ends (ADR-052); a lead
+        // or a scene ends on its own events, never a timer (ADR-063)
         let mut out = self.end_purposes(ClaimEnd::Lease, |_, f| {
             if f.lease_until_ms.is_some_and(|t| now_ms >= t) {
                 f.lease_until_ms = None;
+            }
+            if f.witness_until_ms.is_some_and(|t| now_ms >= t) {
+                f.witness_until_ms = None;
             }
         });
         // a holder silent past the grace loses its leads and its scene, the
@@ -2375,7 +2393,7 @@ mod tests {
         assert_eq!(c.claim(CAMILLA, C1, TRADER, CAMILLA_LEAD, 2_100), ClaimVerdict::Granted);
         assert_eq!(
             c.claim_rows(),
-            vec![ClaimRow { actor: CAMILLA, player: C1, cell: TRADER, talk: false, leads: vec![(MS13, 9)], scene: None, epoch: 1 }]
+            vec![ClaimRow { actor: CAMILLA, player: C1, cell: TRADER, talk: false, witness: false, leads: vec![(MS13, 9)], scene: None, epoch: 1 }]
         );
         // the same quest's lead again: renewed, no new owner
         assert_eq!(c.claim(CAMILLA, C1, TRADER, CAMILLA_LEAD, 2_200), ClaimVerdict::Reclaimed);
@@ -2452,7 +2470,7 @@ mod tests {
         assert_eq!(c.unloaded(C1, RIVERWOOD, 5_000), vec![]);
         assert_eq!(
             c.claim_rows(),
-            vec![ClaimRow { actor: CAMILLA, player: C1, cell: RIVERWOOD, talk: false, leads: vec![(MS13, 9)], scene: None, epoch: 1 }]
+            vec![ClaimRow { actor: CAMILLA, player: C1, cell: RIVERWOOD, talk: false, witness: false, leads: vec![(MS13, 9)], scene: None, epoch: 1 }]
         );
     }
 
@@ -2585,7 +2603,7 @@ mod tests {
         assert_eq!(c.release_claim(CAMILLA, C2, Purpose::Talk), Release::Kept);
         assert_eq!(
             c.claim_rows(),
-            vec![ClaimRow { actor: CAMILLA, player: C2, cell: RIVERWOOD, talk: false, leads: vec![(ARGUMENT_QUEST, 2)], scene: None, epoch: 1 }]
+            vec![ClaimRow { actor: CAMILLA, player: C2, cell: RIVERWOOD, talk: false, witness: false, leads: vec![(ARGUMENT_QUEST, 2)], scene: None, epoch: 1 }]
         );
         assert_eq!(c.simulator_of(CAMILLA, RIVERWOOD), C2);
         assert_eq!(
@@ -2649,7 +2667,7 @@ mod tests {
         assert_eq!(c.tick(2_000 + CLAIM_LEASE_MS), vec![]);
         assert_eq!(
             c.claim_rows(),
-            vec![ClaimRow { actor: CAMILLA, player: C1, cell: RIVERWOOD, talk: false, leads: vec![(MS13, 9)], scene: None, epoch: 1 }]
+            vec![ClaimRow { actor: CAMILLA, player: C1, cell: RIVERWOOD, talk: false, witness: false, leads: vec![(MS13, 9)], scene: None, epoch: 1 }]
         );
         // the talk's release leaves the lead the same way
         assert_eq!(c.claim(CAMILLA, C1, RIVERWOOD, Purpose::Talk, 3_000), ClaimVerdict::Granted);
@@ -3142,7 +3160,9 @@ mod tests {
         assert_eq!(c.loaded(C2, RIVERWOOD, 1_100), vec![]);
         assert_eq!(c.claim(GUARD, C2, RIVERWOOD, Purpose::Witness, 2_000), ClaimVerdict::Granted);
         assert_eq!(c.claim(GUARD, C2, RIVERWOOD, Purpose::Talk, 2_100), ClaimVerdict::Granted);
+        assert!(c.claim_rows().iter().any(|r| r.actor == GUARD && r.talk && r.witness));
         assert_eq!(c.release_claim(GUARD, C2, Purpose::Talk), Release::Kept);
+        assert!(c.claim_rows().iter().any(|r| r.actor == GUARD && !r.talk && r.witness));
         assert_eq!(c.simulator_of(GUARD, RIVERWOOD), C2);
         // the dialogue's end at the claimant's unload leaves the witness too
         assert_eq!(c.claim(GUARD, C2, RIVERWOOD, Purpose::Talk, 2_200), ClaimVerdict::Granted);

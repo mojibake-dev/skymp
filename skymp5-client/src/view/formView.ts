@@ -898,7 +898,7 @@ export class FormView {
       m.pos[0], m.pos[1], m.pos[2],
       m.rot[0] * Math.PI / 180, m.rot[1] * Math.PI / 180, m.rot[2] * Math.PI / 180,
     );
-    this.noteMoveAsk(m.worldOrCell, this.farPlacedAt);
+    this.movedInto = m.worldOrCell;
     logLab("verb:npc-handoff", `placed ${this.refrId.toString(16)} at its record (${m.pos[0].toFixed(0)}, ${m.pos[1].toFixed(0)}, ${m.pos[2].toFixed(0)}) in ${m.worldOrCell.toString(16)}: the engine had it at ${engineAt}, out of this player's reach`);
   }
   // at most one such placement per view in this window: the move is the

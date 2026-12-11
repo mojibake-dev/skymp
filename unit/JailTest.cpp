@@ -2011,7 +2011,8 @@ TEST_CASE("A prisoner who dies in its jail's cell serving its term stands "
 TEST_CASE("A prisoner its own game moved out of its jail's cell before its "
           "term's end has escaped: the term ends on the record and its game "
           "is told its term cleared, its belongings left in the hold's "
-          "chest; one never seen in its cell since the arrest has not",
+          "chest; one never seen in its cell since the arrest has not, nor "
+          "has a served one, whose release ends the term",
           "[Jail][espm]")
 {
   PartOne& p = GetPartOne();
@@ -2040,23 +2041,14 @@ TEST_CASE("A prisoner its own game moved out of its jail's cell before its "
   REQUIRE(told.size() == 1);
   REQUIRE(told[0]["faction"] == kFalkreath);
   REQUIRE(told[0]["cleared"] == true);
-  Leave(p);
-}
 
-TEST_CASE("A served prisoner its own game moved out of its jail's cell is no "
-          "escapee: its release ends the term",
-          "[Jail][espm]")
-{
-  PartOne& p = GetPartOne();
-  PinnedClock clock(p, 20.f);
-  auto& prisoner = Arrive(p);
+  // arrested again and served: its move out is its release, no escape
+  clock.Set(21.f);
   Arrest(p, kFalkreath, 1);
-  const auto jail = p.JailOf(kFalkreath);
-  REQUIRE(jail.has_value());
+  REQUIRE(prisoner.GetCrimeRecord().jail);
   ServeInCell(p, prisoner, *jail);
   REQUIRE_FALSE(p.EscapeIfOut(prisoner));
-
-  clock.Set(21.01f);
+  clock.Set(22.01f);
   Report(p, prisoner, kTamriel, kInFalkreath);
   REQUIRE_FALSE(p.EscapeIfOut(prisoner));
   REQUIRE(prisoner.GetCrimeRecord().jail);
@@ -2064,4 +2056,3 @@ TEST_CASE("A served prisoner its own game moved out of its jail's cell is no "
   REQUIRE_FALSE(prisoner.GetCrimeRecord().jail);
   Leave(p);
 }
-

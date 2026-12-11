@@ -733,7 +733,8 @@ TEST_CASE("A crime record keeps a player's stacks in a hold's belongings "
 }
 
 TEST_CASE("A prisoner out of its jail's cell before its end with no escape "
-          "reported keeps its term: only its own game's escape ends it",
+          "reported has escaped at the jails' tick: its term ends and its "
+          "game is told its term cleared",
           "[Jail][espm]")
 {
   PartOne& p = GetPartOne();
@@ -744,17 +745,21 @@ TEST_CASE("A prisoner out of its jail's cell before its end with no escape "
 
   // in the jail's cell, read by the jails' tick
   ReportInJail(p, prisoner, kFalkreath);
-  p.Tick(); // the jails' tick runs inside the server's
-  REQUIRE(prisoner.GetCrimeRecord().jail);
-
-  // out in Falkreath before its end, with no escape from its game: the term
-  // stands (the tick runs once a second)
-  Report(p, prisoner, kTamriel, kInFalkreath);
   std::this_thread::sleep_for(std::chrono::milliseconds(1100));
   p.Tick(); // the jails' tick runs inside the server's
   REQUIRE(prisoner.GetCrimeRecord().jail);
-  REQUIRE(prisoner.GetCrimeRecord().jail->faction.ToFormId(
-            p.worldState.espmFiles) == kFalkreath);
+
+  // out in Falkreath before its end, with no escape from its game: leaving
+  // the cell is the escape (the tick runs once a second)
+  Report(p, prisoner, kTamriel, kInFalkreath);
+  std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+  p.Messages().clear();
+  p.Tick(); // the jails' tick runs inside the server's
+  REQUIRE_FALSE(prisoner.GetCrimeRecord().jail);
+  const auto told = JailTermsTold(p);
+  REQUIRE(told.size() == 1);
+  REQUIRE(told[0]["faction"] == kFalkreath);
+  REQUIRE(told[0]["cleared"] == true);
   Leave(p);
 }
 

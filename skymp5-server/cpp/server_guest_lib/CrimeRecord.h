@@ -86,8 +86,8 @@ struct JailBelongings
 
 struct CrimeRecord
 {
-  std::vector<CrimeGold> crimeGold; // one entry per hold with a bounty
-  std::optional<JailTerm> jail;     // none while the player is free
+  std::vector<CrimeGold> crimeGold;       // one entry per hold with a bounty
+  std::optional<JailTerm> jail;           // none while the player is free
   std::vector<JailBelongings> belongings; // one entry per hold's chest
 
   bool Empty() const

@@ -308,8 +308,7 @@ TEST_CASE("An arrest records the term on the shared clock, keeps it against "
   Put(p, kDagger, 2, kBelongings);
   REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held - 2);
   REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChest + 2);
-  REQUIRE(OwnBelongings(prisoner).GetItemCount(kDagger) ==
-          2);
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kDagger) == 2);
   // more than the record holds moves nothing
   Put(p, kDagger, 50, kBelongings);
   REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held - 2);
@@ -1011,8 +1010,7 @@ TEST_CASE("A stolen stack the strip puts into the evidence chest stays there "
   REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held);
   REQUIRE(evidence.GetInventory().GetItemCount(kDagger) == inEvidence + 1);
   REQUIRE(belongings.GetInventory().GetItemCount(kDagger) == inBelongings + 1);
-  REQUIRE(OwnBelongings(prisoner).GetItemCount(kDagger) ==
-          1);
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kDagger) == 1);
   bool marked = false;
   for (const auto& e : evidence.GetInventory().entries) {
     marked |= e.EqualExceptCount(stolen);
@@ -1062,8 +1060,7 @@ TEST_CASE("An arrest's strip lands each reported put in the chest its report "
   REQUIRE(belongings.GetInventory().GetItemCount(kDagger) == inBelongings + 2);
   // the belongings chest's two are the prisoner's own, the owned one among
   // them; the stolen goods chest's is not
-  REQUIRE(OwnBelongings(prisoner).GetItemCount(kDagger) ==
-          2);
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kDagger) == 2);
   Leave(p);
 }
 
@@ -1124,8 +1121,7 @@ TEST_CASE(
   Put(p, kBoots, 1, kBelongings);
   REQUIRE(belongings.GetInventory().GetItemCount(kRobes) == robesIn + 1);
   REQUIRE(belongings.GetInventory().GetItemCount(kBoots) == bootsIn + 1);
-  REQUIRE(OwnBelongings(prisoner).GetItemCount(kRobes) ==
-          1);
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kRobes) == 1);
   // the pieces its engine dressed it in again are on the record, so its
   // equipment report wearing them is taken
   REQUIRE(prisoner.GetInventory().GetItemCount(kRobes) == 1);
@@ -1169,8 +1165,7 @@ TEST_CASE(
   Put(p, kLockpick, carried, kBelongings);
   REQUIRE(belongings.GetInventory().GetItemCount(kLockpick) ==
           inBelongings + carried);
-  REQUIRE(OwnBelongings(prisoner).GetItemCount(kLockpick) ==
-          carried);
+  REQUIRE(OwnBelongings(prisoner).GetItemCount(kLockpick) == carried);
   REQUIRE(prisoner.GetInventory().GetItemCount(kLockpick) == 1);
   Leave(p);
 }

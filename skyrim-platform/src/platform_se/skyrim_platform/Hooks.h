@@ -85,6 +85,10 @@ std::vector<BarterFill> TakeBarterFills();
 
 // an actor's pending crime claim ends at its promote
 void ClearPendingCrimeClaim(std::uint32_t formId);
+// whether this thread is inside this game's own crime path (StealAlarm, the
+// steal warning, the crime reaction, the crime handed to a process), where a
+// figure's detection of this game's player answers undetected (CrimeWitness.h)
+bool InsideCrimePath();
 
 // this game takes the actor (setHosted true): true once when the hook refused
 // its force-greet while no game's word named its simulation

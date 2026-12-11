@@ -73,7 +73,8 @@ enum HookID
   // ADR-063: a crime's reaction claimed at this game's alarm (CrimeClaim.h,
   // Hooks.cpp): Actor::StealAlarm (37422) for its thief, the steal warning
   // (37556), the crime reaction (37554) and the crime handed to a
-  // witness's process (39557)
+  // witness's process (39557); the reaction and the hand-out are replaced
+  // since no figure takes a crime (CrimeWitness.h), their ids kept unused
   HOOK_CRIME_STEAL_ALARM,
   HOOK_CRIME_WARNING,
   HOOK_CRIME_REACTION,
@@ -81,7 +82,11 @@ enum HookID
   // ADR-063: a barter's fill (the merchant inventory, Address Library 13770):
   // the server's recorded restock day laid as the vendor faction's last
   // reset day before the fill, and the fill's restock reported (Hooks.cpp)
-  HOOK_BARTER_FILL
+  HOOK_BARTER_FILL,
+  // the lockpicking menu's caught roll (51981): its thread marked while it
+  // runs, so its one call to the highest detection (41408) leaves another
+  // player's figure out (CrimeWitness.h, FridaHooks.cpp)
+  HOOK_CAUGHT_ROLL
 };
 
 struct Hook

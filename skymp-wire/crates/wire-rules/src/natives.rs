@@ -4909,6 +4909,24 @@ mod tests {
         }
 
         #[test]
+        fn a_relation_write_a_host_forwards_for_the_acting_player_is_an_act_on_that_player() {
+            // the host's run of a trigger the guest walked into: its write of a
+            // faction's relation to the player's faction is the guest's own,
+            // run on the guest's game (the platform forwards one only when it
+            // names the player's faction, and the server checks that by the
+            // files); a base's flag names no player and is never forwarded
+            let mut s = ScriptCalls::default();
+            for (cls, func, args) in rows() {
+                let shaped = s.shape_forward(row(cls, func), &args, HOST, if cls == "ActorBase" { THONAR } else { JAIL }, 0);
+                if cls == "Faction" {
+                    assert!(matches!(shaped.map(|s| s.channel), Ok(Channel::Act)), "{cls}.{func}");
+                } else {
+                    assert_eq!(refused_by(shaped), Some(Code::Row), "{cls}.{func}");
+                }
+            }
+        }
+
+        #[test]
         fn writes_spend_the_record_rows_budget() {
             let mut s = ScriptCalls::default();
             let essential = row("ActorBase", "SetEssential");

@@ -1288,6 +1288,9 @@ void PartOne::HandlePacket(void* partOneInstance, Networking::UserId userId,
           // and the sightings it held for a grant that never came (finding
           // 66's hold)
           this_->ForgetHeldSightings(actor->GetFormId());
+          // and the move orders its copies were given, so the load block of
+          // its next login meets the first five again
+          this_->ForgetCopyMoveOrders(actor->GetFormId());
           this_->pImpl->lastSquareByPlayer.erase(actor->GetFormId());
           this_->pImpl->fatedSquares.erase(actor->GetFormId());
           // ADR-068 rung 5: its quest words' churn counters go, and
@@ -4073,8 +4076,8 @@ void PartOne::OnActorSighting(MpActor& reporter, uint32_t refrId,
   // form goes typed as both the Cell and the WorldSpace argument: the
   // client's deserializer casts and yields null for the one that does not
   // fit, so no null travels (a null argument would fault its deserializer).
-  // Once a minute per sighter and actor (TakeCopyMoveOrder). The move itself
-  // is npc-handoff's H5
+  // Five orders 1.5 s apart, then one a minute, per sighter and actor
+  // (TakeCopyMoveOrder). The move itself is npc-handoff's H5
   // (CONFIRMED at T3 for an engine reference moved into an unloaded interior
   // through this native). The code assumes that a copy with no view and
   // the puppet flag lands the same; and, after the release 4 s later, the
@@ -4279,12 +4282,24 @@ bool PartOne::TakeCopyMoveOrder(uint32_t sighter, uint32_t refrId,
 {
   auto& orders =
     pImpl->copyMoveOrders[(static_cast<uint64_t>(sighter) << 32) | refrId];
-  if (orders.count != 0 && nowMs < orders.lastMs + kCopyMoveSpacingMs) {
+  const uint64_t spacing =
+    orders.count < kCopyMoveBurst ? kCopyMoveReaskMs : kCopyMoveSpacingMs;
+  if (orders.count != 0 && nowMs < orders.lastMs + spacing) {
     return false;
   }
-  orders.count = 1;
+  if (orders.count < kCopyMoveBurst) {
+    ++orders.count;
+  }
   orders.lastMs = nowMs;
   return true;
+}
+
+void PartOne::ForgetCopyMoveOrders(uint32_t sighter)
+{
+  auto& orders = pImpl->copyMoveOrders;
+  for (auto it = orders.begin(); it != orders.end();) {
+    it = (it->first >> 32) == sighter ? orders.erase(it) : std::next(it);
+  }
 }
 
 void PartOne::HoldSighting(uint32_t reporter, uint32_t cell, uint32_t refrId,

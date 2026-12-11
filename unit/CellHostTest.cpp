@@ -5287,3 +5287,64 @@ TEST_CASE("A host's report raising a spell-hit actor's health inside the "
   p.DestroyActor(kC1);
   p.DestroyActor(kC2);
 }
+
+// a crime's witness across a load door (ActorClaim purpose 4): the claimant's
+// alarm reaches an actor in another space as the engine's walk does, through a
+// load door within 4000 units of the claimant to an actor within 2000 units of
+// where it lands (CrimeReach.h). Moorside's door 0x1738c inside (1824, -576,
+// 0) lands on the street in Tamriel at (-40054, 65484, -13802)
+TEST_CASE("A crime claim from inside an inn on an NPC on the street outside "
+          "its door is granted: the alarm reaches through the door",
+          "[CellHost][Talk][espm]")
+{
+  constexpr uint32_t kMoorside = 0x138ce;
+  const NiPoint3 kInnLanding{ 1825.f, -533.f, 1.f };
+  const NiPoint3 kStreet{ -39754.f, 65484.f, -13802.f };
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
+  REQUIRE(actor);
+  const auto wasDesc = actor->GetCellOrWorld();
+  const NiPoint3 wasPos = actor->GetPos();
+  actor->SetCellOrWorld(FormDesc::Tamriel());
+  actor->SetPos(kStreet);
+  const auto street = p.worldState.CellOf(*actor);
+  REQUIRE(street.has_value());
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kStreet + NiPoint3{ 40.f, 0.f, 0.f }, 0, kTamriel);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kInnLanding, 0, kMoorside);
+  p.SetUserActor(1, kC2);
+  CellLoaded(p, 0, *street);
+  CellLoaded(p, 1, kMoorside);
+  p.TickCellHosts(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count()));
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  RawMessageData raw;
+  raw.userId = 1;
+  raw.unparsed = unparsed;
+  raw.unparsedLength = sizeof(unparsed);
+  ActorClaimMessage msg;
+  msg.idx = actor->GetIdx();
+  msg.claim = true;
+  msg.purpose = 4;
+  p.Messages().clear();
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+
+  msg.claim = false;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  DoDisconnect(p, 1);
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+  actor->SetCellOrWorld(wasDesc);
+  actor->SetPos(wasPos);
+}

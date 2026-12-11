@@ -1452,6 +1452,77 @@ TEST_CASE("Two prisoners of one hold share its belongings chest, and each "
 // from the chest before its release comes off its own belongings first, so
 // its release gives back what is still its own and the other prisoner's
 // stays that one's.
+TEST_CASE("A served term gives back every item the prisoner's arrests put in "
+          "its belongings chest, an escaped arrest's included, and none of "
+          "another prisoner's",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 40.f);
+  auto& first = Arrive(p);
+  DoConnect(p, 1);
+  p.CreateActor(kSecondPrisoner, kInFalkreath, 0, kTamriel);
+  p.SetUserActor(1, kSecondPrisoner);
+  auto& second = p.worldState.GetFormAt<MpActor>(kSecondPrisoner);
+  p.Messages().clear();
+
+  first.AddItem(kDagger, 3);
+  second.AddItem(kDagger, 2);
+  const uint32_t firstHeld = first.GetInventory().GetItemCount(kDagger);
+  const uint32_t secondHeld = second.GetInventory().GetItemCount(kDagger);
+  const auto jail = p.JailOf(kFalkreath);
+  REQUIRE(jail.has_value());
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  const uint32_t inChestBefore = chest.GetInventory().GetItemCount(kDagger);
+
+  // the first is arrested, its three daggers stripped into the chest, and
+  // escapes, its term ended
+  Arrest(p, kFalkreath, 3);
+  Put(p, kDagger, 3, kBelongings);
+  CloseWindow(first);
+  ReportInJail(p, first, kFalkreath);
+  Escape(p, kFalkreath);
+  REQUIRE(!first.GetCrimeRecord().jail);
+
+  // the second is arrested by the same hold, its two daggers into the same
+  // chest
+  DoMessage(p, 1,
+            nlohmann::json{ { "t", MsgType::Arrest },
+                            { "faction", kFalkreath },
+                            { "days", 3 } });
+  PutAs(p, 1, kDagger, 2, kBelongings);
+  REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChestBefore + 5);
+  ReportAs(p, 1, second, jail->landingWorldOrCell, jail->landingPos);
+  CloseWindow(second);
+
+  // the first is arrested again with nothing on it to strip, serves its day
+  // and is moved out by its own game: both arrests' daggers come back, the
+  // second's stay in the chest
+  clock.Set(41.f);
+  Arrest(p, kFalkreath, 1);
+  ServeInCell(p, first, *jail);
+  clock.Set(42.01f);
+  REQUIRE(p.ReleaseIfServed(first));
+  const NiPoint3 outside = jail->releasePos + NiPoint3{ 40.f, 0.f, 0.f };
+  Report(p, first, jail->releaseWorldOrCell, outside);
+  REQUIRE(p.ReleaseIfServed(first));
+  REQUIRE(!first.GetCrimeRecord().jail);
+  REQUIRE(first.GetInventory().GetItemCount(kDagger) == firstHeld);
+  REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChestBefore + 2);
+
+  // the second's own release gives back its two
+  clock.Set(43.01f);
+  REQUIRE(p.ReleaseIfServed(second));
+  ReportAs(p, 1, second, jail->releaseWorldOrCell, outside);
+  REQUIRE(p.ReleaseIfServed(second));
+  REQUIRE(second.GetInventory().GetItemCount(kDagger) == secondHeld);
+  REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChestBefore);
+
+  DoDisconnect(p, 1);
+  p.DestroyActor(kSecondPrisoner);
+  Leave(p);
+}
+
 TEST_CASE("A prisoner's own take from its hold's belongings chest comes off "
           "its own belongings, so the other prisoner's release still gives "
           "back that one's whole stack",

@@ -1954,3 +1954,39 @@ TEST_CASE("A body another seat's grab holds takes no settle sample from its "
   Leave(p, 1, kOther);
   Leave(p, 0, kHost);
 }
+
+// A player's death is the server's word on every other listening game, as an
+// NPC's is: the dying player's own game hears it by its DeathStateContainer
+// alone, and the other players' games, where its figure stands, by the isDead
+// property (MpActor::SendAndSetDeathState). A figure that died only by its
+// player's relayed samples kept running its last sample whenever the server
+// dropped those samples
+TEST_CASE("A player's death reaches the other players' games as the isDead "
+          "word, and its own game by its container alone",
+          "[ActorDeath][Death]")
+{
+  auto& p = GetPartOne();
+  auto& dying = Arrive(p, 0, kHost);
+  auto& other = Arrive(p, 1, kOther);
+  const auto& listeners = dying.GetActorListeners();
+  REQUIRE(std::find(listeners.begin(), listeners.end(), &other) !=
+          listeners.end());
+
+  p.Messages().clear();
+  dying.Kill();
+  REQUIRE(dying.IsDead());
+  REQUIRE(DeathWordsTo(p, 1, kHost) == 1);
+  REQUIRE(DeathWordsTo(p, 0, kHost) == 0);
+  size_t containers = 0;
+  for (auto& m : p.Messages()) {
+    if (m.userId == 0 && m.j.is_object() &&
+        m.j.value("t", -1) == static_cast<int>(MsgType::DeathStateContainer)) {
+      ++containers;
+    }
+  }
+  REQUIRE(containers == 1);
+
+  StandUp(p, dying);
+  Leave(p, 1, kOther);
+  Leave(p, 0, kHost);
+}

@@ -1917,7 +1917,7 @@ void NoteAlarmReaction(RE::Actor* actor, const char* what)
     return;
   }
   const std::uint32_t id = actor->formID;
-  if (!CrimeClaim::ClaimsAtAlarm(Puppets::Is(id), true)) {
+  if (!CrimeClaim::ClaimsAtAlarm(Puppets::Is(id), false, false, true)) {
     return;
   }
   bool fresh = false;

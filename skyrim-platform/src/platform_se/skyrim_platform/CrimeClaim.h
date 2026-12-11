@@ -39,8 +39,13 @@ inline bool Holds(bool holdsCrime, bool runsStealWarning, bool runsAlarm)
 // Library 37556; the owner's reaction, 37554; the crime handed, 39557), and a
 // copy's AI is off, so only the game that takes it can run the reaction. The
 // alarm's own detection test decided who saw (ADR-094), so no detection gate
-inline bool ClaimsAtAlarm(bool isPuppet, bool criminalIsThisPlayer)
+// isPuppet: a puppet here; simulatedHere: this game runs the actor (the
+// server's word, Hosted::SimulatedHere); isFigure: another player's figure
+inline bool ClaimsAtAlarm(bool isPuppet, bool simulatedHere, bool isFigure,
+                          bool criminalIsThisPlayer)
 {
+  (void)simulatedHere;
+  (void)isFigure;
   return isPuppet && criminalIsThisPlayer;
 }
 

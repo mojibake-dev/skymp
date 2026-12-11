@@ -2211,9 +2211,9 @@ TEST_CASE("mp clearcrime on a clean record changes nothing there and still "
   Leave(p);
 }
 
-TEST_CASE("A prisoner who dies serving its term stands again at its jail's "
-          "landing with the term kept, its own game sent there; a free "
-          "player's death keeps its spawn point",
+TEST_CASE("A prisoner who dies in its jail's cell serving its term stands "
+          "again at its jail's landing with the term kept, its own game sent "
+          "there; a free player's death keeps its spawn point",
           "[Jail][espm]")
 {
   PartOne& p = GetPartOne();
@@ -2230,13 +2230,16 @@ TEST_CASE("A prisoner who dies serving its term stands again at its jail's "
           spawn.cellOrWorldDesc.ToFormId(files));
   REQUIRE((prisoner.GetPos() - spawn.pos).Length() < 1.f);
 
-  // serving: the death's respawn is the jail's landing, where the arrest's
-  // own move put it, and the term stands
+  // serving, killed in its jail's cell, where the arrest's own move put it
+  // (its game's report): the death's respawn is the jail's landing, and the
+  // term stands
   Arrest(p, kFalkreath, 3);
   const auto term = prisoner.GetCrimeRecord().jail;
   REQUIRE(term.has_value());
   const auto jail = p.JailOf(kFalkreath);
   REQUIRE(jail.has_value());
+  ReportInJail(p, prisoner, kFalkreath);
+  REQUIRE(prisoner.GetCellOrWorld().ToFormId(files) == kJailCell);
 
   prisoner.Kill();
   p.Messages().clear();

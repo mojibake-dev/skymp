@@ -14,7 +14,9 @@ PartOne& GetPartOne();
 // A script's write to a form nobody owns is the world's: a faction's
 // relation to another faction and an actor base's essential flag, reported
 // by the game whose script made the write, kept on the world's journal and
-// run on every other game, at once and after a later login.
+// run on every other game, at once and after a later login. A relation to
+// the players' faction is each player's own (PlayerRelationsTest.cpp), so
+// the world's pairs here name none.
 
 namespace {
 using Write = MpChangeFormREFR::WorldFormWrite;
@@ -26,11 +28,11 @@ constexpr uint32_t kGuest = 0xff000ac2;
 const NiPoint3 kSpot{ 133093, -55272, 9103 };
 
 // Skyrim.esm's records: FACT WinterholdJailFaction 0xea8, whose members are
-// the Chill's frost atronachs, and FACT PlayerFaction 0xdb1; NPC_ Thonar
-// 0x133ba, whom Cidhna Mine's start makes killable; NPC_
-// WinterholdJailFrostAtronach 0xea6
+// the Chill's frost atronachs, FACT BanditFaction 0x1bcc0 and FACT
+// PlayerFaction 0xdb1; NPC_ Thonar 0x133ba, whom Cidhna Mine's start makes
+// killable; NPC_ WinterholdJailFrostAtronach 0xea6
 constexpr uint32_t kJail = 0x00000ea8;
-constexpr uint32_t kPlayers = 0x00000db1;
+constexpr uint32_t kBandits = 0x0001bcc0;
 constexpr uint32_t kThonar = 0x000133ba;
 constexpr uint32_t kAtronach = 0x00000ea6;
 
@@ -86,20 +88,20 @@ void Report(PartOne& p, Networking::UserId user, const char* cls,
   p.GetActionListener().OnScriptCall(raw, msg);
 }
 
-// the Chill's trigger on its host: the jail's faction and the player's made
-// enemies as a prisoner walks out
-void Escape(PartOne& p, Networking::UserId user)
+// a script on `user`'s game makes the jail's faction and the bandits
+// enemies, a pair that names no player's faction
+void Enemies(PartOne& p, Networking::UserId user)
 {
   Report(p, user, "Faction", "SetEnemy", kJail,
-         { FactionArg(kPlayers), Arg(false), Arg(false) },
+         { FactionArg(kBandits), Arg(false), Arg(false) },
          "WinterholdJailTriggerScript", "OnTriggerEnter");
 }
 
-// the guard's line on the arrested player's game: the two allied again
-void Arrest(PartOne& p, Networking::UserId user)
+// a line's fragment on `user`'s game allies the two again
+void Allies(PartOne& p, Networking::UserId user)
 {
   Report(p, user, "Faction", "SetAlly", kJail,
-         { FactionArg(kPlayers), Arg(false), Arg(false) }, "TIF__00020F99",
+         { FactionArg(kBandits), Arg(false), Arg(false) }, "TIF__00020F99",
          "Fragment_0");
 }
 
@@ -185,9 +187,9 @@ struct LogCapture
 };
 
 const char* const kEnemyRun =
-  R"(Faction.SetEnemy ea8 [{"formId":3505,"type":"Faction"},false,false])";
+  R"(Faction.SetEnemy ea8 [{"formId":113856,"type":"Faction"},false,false])";
 const char* const kAllyRun =
-  R"(Faction.SetAlly ea8 [{"formId":3505,"type":"Faction"},false,false])";
+  R"(Faction.SetAlly ea8 [{"formId":113856,"type":"Faction"},false,false])";
 }
 
 TEST_CASE("The change form keeps the world's writes to forms nobody owns in "
@@ -231,30 +233,27 @@ TEST_CASE("An escape's enemy and an arrest's ally, each reported by the game "
   PartOne& p = GetPartOne();
   Both(p);
 
-  // a prisoner walks out of the Chill, which the host's game runs: its
-  // trigger's script makes the jail's faction the players' enemy there
-  Escape(p, 0);
+  // a script on the host's game makes the two factions enemies there
+  Enemies(p, 0);
   REQUIRE(p.GetWorldForms() ==
-          std::vector<Write>{ Kept(p, kJail, 2, kPlayers) });
+          std::vector<Write>{ Kept(p, kJail, 2, kBandits) });
   REQUIRE(RunOn(p, 1) == std::vector<std::string>{ kEnemyRun });
   REQUIRE(RunOn(p, 0).empty());
 
-  // the same player is arrested in Winterhold again: the guard's line runs
-  // on that player's own game and allies the two; the host's game, whose
-  // atronachs guard the Chill, is told
+  // a line on the guest's game allies the two; the host's game is told
   p.Messages().clear();
-  Arrest(p, 1);
+  Allies(p, 1);
   REQUIRE(p.GetWorldForms() ==
-          std::vector<Write>{ Kept(p, kJail, 1, kPlayers) });
+          std::vector<Write>{ Kept(p, kJail, 1, kBandits) });
   REQUIRE(RunOn(p, 0) == std::vector<std::string>{ kAllyRun });
 
   // the record ends with it: a second report changes nothing and goes to
   // nobody, from either game
   p.Messages().clear();
-  Arrest(p, 1);
-  Arrest(p, 0);
+  Allies(p, 1);
+  Allies(p, 0);
   REQUIRE(p.GetWorldForms() ==
-          std::vector<Write>{ Kept(p, kJail, 1, kPlayers) });
+          std::vector<Write>{ Kept(p, kJail, 1, kBandits) });
   REQUIRE(RunOn(p, 0).empty());
   REQUIRE(RunOn(p, 1).empty());
 
@@ -272,13 +271,13 @@ TEST_CASE("The world's writes to forms nobody owns survive a restart through "
   // and a one-way reaction stand beside it
   Report(running, 0, "ActorBase", "SetEssential", kThonar, { Arg(false) },
          "QF_MS02_00040A5E", "Fragment_47");
-  Escape(running, 0);
-  Report(running, 1, "Faction", "SetReaction", kPlayers,
+  Enemies(running, 0);
+  Report(running, 1, "Faction", "SetReaction", kBandits,
          { FactionArg(kJail), Arg(3.0) }, "WinterholdJailTriggerScript",
          "OnTriggerEnter");
   const std::vector<Write> kept = {
-    Kept(running, kThonar, 4, 0), Kept(running, kJail, 2, kPlayers),
-    Kept(running, kPlayers, 3, kJail, false, false, 3)
+    Kept(running, kThonar, 4, 0), Kept(running, kJail, 2, kBandits),
+    Kept(running, kBandits, 3, kJail, false, false, 3)
   };
   REQUIRE(running.GetWorldForms() == kept);
   const MpChangeForm saved = running.WorldJournal().GetChangeForm();
@@ -300,7 +299,7 @@ TEST_CASE("The world's writes to forms nobody owns survive a restart through "
     RunOn(restarted, 0) ==
     std::vector<std::string>{
       R"(ActorBase.SetEssential 133ba [false])", kEnemyRun,
-      R"(Faction.SetReaction db1 [{"formId":3752,"type":"Faction"},3.0])" });
+      R"(Faction.SetReaction 1bcc0 [{"formId":3752,"type":"Faction"},3.0])" });
   // once: a second movement runs nothing again
   restarted.Messages().clear();
   Stand(restarted, 0, player);
@@ -324,7 +323,7 @@ TEST_CASE("A write on a form that is no record of the native's class, toward "
     // from each game, since a game's refusals of one name are logged once
     // in their window
     Report(p, 0, "Faction", "SetAlly", kThonar,
-           { FactionArg(kPlayers), Arg(false), Arg(false) }, "TIF__00020F99",
+           { FactionArg(kBandits), Arg(false), Arg(false) }, "TIF__00020F99",
            "Fragment_0");
     Report(p, 1, "ActorBase", "SetEssential", kJail, { Arg(false) },
            "QF_MS02_00040A5E", "Fragment_47");
@@ -336,7 +335,7 @@ TEST_CASE("A write on a form that is no record of the native's class, toward "
            "WinterholdJailTriggerScript", "OnTriggerEnter");
     REQUIRE(log.Count("E_WORLDFORM_OTHER") == 1);
     Report(p, 1, "Faction", "SetReaction", kJail,
-           { FactionArg(kPlayers), Arg(7.0) }, "WinterholdJailTriggerScript",
+           { FactionArg(kBandits), Arg(7.0) }, "WinterholdJailTriggerScript",
            "OnTriggerEnter");
     REQUIRE(log.Count("E_WORLDFORM_VALUE") == 1);
   }
@@ -344,9 +343,9 @@ TEST_CASE("A write on a form that is no record of the native's class, toward "
   REQUIRE(RunOn(p, 0).empty());
   REQUIRE(RunOn(p, 1).empty());
   // a fitting write is taken right after them
-  Arrest(p, 1);
+  Allies(p, 1);
   REQUIRE(p.GetWorldForms() ==
-          std::vector<Write>{ Kept(p, kJail, 1, kPlayers) });
+          std::vector<Write>{ Kept(p, kJail, 1, kBandits) });
 
   LeaveBoth(p);
 }
@@ -358,17 +357,17 @@ TEST_CASE("A write that replaces a kept write is run on its own game too, "
   PartOne& p = GetPartOne();
   Both(p);
 
-  // the host's trigger and the guest's arrest in one moment: the escape
+  // the host's enemy and the guest's ally in one moment: the enemy
   // reaches the server first and is relayed to the guest, whose game has
   // made its ally already and runs the relayed enemy over it
-  Escape(p, 0);
+  Enemies(p, 0);
   REQUIRE(RunOn(p, 1) == std::vector<std::string>{ kEnemyRun });
   // the guest's ally arrives and replaces the enemy: the host runs it, and
   // the guest's game is told its own ally again, behind that enemy
   p.Messages().clear();
-  Arrest(p, 1);
+  Allies(p, 1);
   REQUIRE(p.GetWorldForms() ==
-          std::vector<Write>{ Kept(p, kJail, 1, kPlayers) });
+          std::vector<Write>{ Kept(p, kJail, 1, kBandits) });
   REQUIRE(RunOn(p, 0) == std::vector<std::string>{ kAllyRun });
   REQUIRE(RunOn(p, 1) == std::vector<std::string>{ kAllyRun });
 

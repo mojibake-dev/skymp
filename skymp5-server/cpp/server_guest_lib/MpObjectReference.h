@@ -247,7 +247,9 @@ public:
   // no seat is sent it: each keeps its own engine's lock until an owner's
   // report (its standing lock at bind, or a write) records one
   bool LockRecorded() const;
-  void SetLock(const MpChangeFormREFR::Lock& lock);
+  // `resend`: sent to its listeners even when the record held it already (a
+  // reset's relock, sent after whatever was served before it)
+  void SetLock(const MpChangeFormREFR::Lock& lock, bool resend = false);
   // The record's lock dropped, this side's and its load door pair's (a cell's
   // reset returns the game files' lock): GetLock reads the XLOC again, and no
   // seat is sent it, each keeping its own engine's lock until an owner's
@@ -257,7 +259,7 @@ public:
   // else its load door pair's) and sent as any lock write is, so a game that
   // takes the lock from the record alone locks its copy; dropped where the
   // files hold none
-  void ReturnLockToFiles();
+  void ReturnLockToFiles(bool resend = false);
   void SendLockPrompt(MpActor& to);
   // whether `actorId` was prompted on this reference's lock
   // within `windowMs`, while no game had written the lock (the activation's

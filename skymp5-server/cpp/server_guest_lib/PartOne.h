@@ -705,9 +705,50 @@ public:
   std::optional<JailOfFaction> JailOf(uint32_t faction);
   // Where a player who dies serving its term stands again: its jail's
   // landing, where the arrest's own move put it, the term kept (its own
-  // game still holds the sentence); none for a free actor or a jail the
-  // records name no landing for
+  // game still holds the sentence), when it died inside its jail's landing
+  // interior cell (the cell its record stood in at the death, noted then:
+  // NoteJailDeath); none for a free actor, a prisoner killed anywhere else
+  // (it respawns where any player does) or a jail the records name no
+  // landing for
   std::optional<LocationalData> JailRespawnPoint(MpActor& actor);
+  // At a player's death: whether it died inside its standing term's jail's
+  // landing interior cell, kept for its respawn (JailRespawnPoint)
+  void NoteJailDeath(MpActor& actor);
+  // A prisoner killed in its jail's cell stands again there as its arrest
+  // left it: every game stops its fight with it (StopFightsWith), the
+  // escaping mark its engine set at the cell door cleared on its game
+  // (TESModPlatform.ClearPlayerEscaping), its own relation writes since
+  // its arrest are undone on its game (UndoPlayerRelationsSinceArrest) and
+  // the cell's doors are shut and locked as the game files have them
+  // (ResetJailDoors)
+  void OnJailRespawn(MpActor& prisoner);
+  // Every connected game told the engine's Actor.StopCombatAlarm on
+  // `prisoner` (its own game on its own player), as the engine's arrest
+  // (GoToPrison 40655, the jail move 40438) calls
+  // StopCombatAndAlarmOnActor (41340) on the prisoner's game alone: a
+  // combat group another game runs (the Chill's atronach on its cell's
+  // host) holds the prisoner's figure as its target until told
+  void StopFightsWith(MpActor& prisoner, const char* why);
+  // Every DOOR the game files place in the interior cell `cell` that leads
+  // nowhere (no XTEL) shut, its lock returned to the game files' (locked,
+  // level, key; dropped where the files hold none), recorded and sent to
+  // every game that holds it, whichever game hosts the cell: the server's
+  // own run of the forced reset the engine's arrest marks (40656) for the
+  // doors, made world-wide. How many it changed
+  size_t ResetJailDoors(uint32_t cell, const char* why);
+  // The doors ResetJailDoors returns in `cell`, read once from the files
+  std::vector<uint32_t> JailDoorsOf(uint32_t cell);
+  // A faction's relation to the players' faction is each player's own
+  // (wire-rules player_relations): `player`'s kept writes served to its own
+  // game in their order (its login)
+  void ServePlayerRelations(MpActor& player);
+  // The writes `player` made after its standing term's arrest dropped from
+  // its record and undone on its own game: the pair's writes from before
+  // the arrest run again, or the game files' relation of a pair with none
+  void UndoPlayerRelationsSinceArrest(MpActor& player);
+  // `faction`'s combat reaction to `other` as the game files have it (FACT
+  // XNAM: 0 neutral, 1 enemy, 2 ally, 3 friend), 0 where they name none
+  int32_t FilesReaction(uint32_t faction, uint32_t other);
 
   // The arrested player's own game's report: the faction that jailed it, the
   // sentence its engine set and the jail outfit its engine put on it (since

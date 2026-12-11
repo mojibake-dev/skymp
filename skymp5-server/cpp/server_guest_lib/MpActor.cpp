@@ -2044,6 +2044,29 @@ bool MpActor::RecordKnownEnchantment(const FormDesc& enchantment)
   return true;
 }
 
+std::vector<MpChangeFormREFR::PlayerRelation> MpActor::GetPlayerRelations()
+  const
+{
+  const auto& relations = ChangeForm().playerRelations;
+  return relations ? *relations
+                   : std::vector<MpChangeFormREFR::PlayerRelation>();
+}
+
+void MpActor::SetPlayerRelations(
+  std::vector<MpChangeFormREFR::PlayerRelation> relations)
+{
+  if (relations == GetPlayerRelations()) {
+    return;
+  }
+  EditChangeForm([&](MpChangeForm& changeForm) {
+    if (relations.empty()) {
+      changeForm.playerRelations.reset();
+    } else {
+      changeForm.playerRelations = std::move(relations);
+    }
+  });
+}
+
 CrimeRecord MpActor::GetCrimeRecord() const
 {
   const auto& record = ChangeForm().crimeRecord;
@@ -2923,9 +2946,17 @@ void MpActor::SendAndSetDeathState(bool isDead, bool shouldTeleport)
     }
   }
 
+  // a death tells the world where it died before any move below
+  if (isDead) {
+    if (auto worldState = GetParent(); worldState && worldState->onDying) {
+      worldState->onDying(*this);
+    }
+  }
+
   auto position = GetSpawnPoint();
   // a respawn asks the world for its spot first: a prisoner serving its
-  // term stands again in its jail (PartOne::JailRespawnPoint)
+  // term and killed in its jail's cell stands again there
+  // (PartOne::JailRespawnPoint)
   if (!isDead) {
     if (auto worldState = GetParent();
         worldState && worldState->respawnPointOf) {

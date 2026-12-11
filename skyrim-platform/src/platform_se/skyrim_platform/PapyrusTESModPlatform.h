@@ -185,6 +185,19 @@ bool PlayPickUpSound(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
 bool EscapeAtDoor(IVM* vm, StackID stackId, RE::StaticFunctionTag*,
                   RE::TESObjectREFR* door, RE::TESObjectREFR* activator);
 
+// The engine's escaping mark on this game's player (CommonLibSSE-NG
+// PlayerCharacter.h:278, PlayerFlags::escaping, read through
+// GetPlayerRuntimeData), which SetEscaping (40660) sets at a cell door's
+// (1, 0): a prisoner out of its cell, not serving its term; false with no
+// player
+bool IsPlayerEscaping(IVM* vm, StackID stackId, RE::StaticFunctionTag*);
+
+// The escaping mark cleared as the engine's StopCombatAndAlarmOnActor
+// (41340) clears it, PlayerCharacter::SetEscaping(false, false), whose body
+// (40660) with its escape unset only sets the mark to its first argument,
+// queued on the game thread; true when it was queued
+bool ClearPlayerEscaping(IVM* vm, StackID stackId, RE::StaticFunctionTag*);
+
 // The server's stagger in this game: the
 // engine's own start of a stagger on `target` at `magnitude` from `source`,
 // as a hit's reaction calls it; false where it was not called

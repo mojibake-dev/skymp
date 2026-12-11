@@ -142,7 +142,7 @@ fn pair_of(write: &Write) -> Option<(u32, u32)> {
 
 /// Whether two writes are about one thing: one pair of factions, or one
 /// base's essential flag.
-fn same_subject(a: &Write, b: &Write) -> bool {
+pub(crate) fn same_subject(a: &Write, b: &Write) -> bool {
     match (pair_of(a), pair_of(b)) {
         (Some(x), Some(y)) => x == y,
         (None, None) => a.form == b.form,
@@ -151,7 +151,7 @@ fn same_subject(a: &Write, b: &Write) -> bool {
 }
 
 /// Whether `new` makes the kept write `old` moot.
-fn replaces(new: &Write, old: &Write) -> bool {
+pub(crate) fn replaces(new: &Write, old: &Write) -> bool {
     if !same_subject(new, old) {
         return false;
     }

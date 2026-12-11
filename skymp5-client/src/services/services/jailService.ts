@@ -52,8 +52,9 @@ const kTimeScaleId = 0x3a;
 //
 // - the release: a served term (the server's JailTerm, kept in `term`) is
 //   released by this game's own engine once this connection's login spawn has
-//   settled (releaseIfServed); the server gives the prisoner's own belongings
-//   back when the move out leaves the jail's cell.
+//   settled (releaseIfServed), and never while the engine marks its player
+//   escaping (out of its cell, not serving); the server gives the prisoner's
+//   own belongings back when the move out leaves the jail's cell.
 // - the relaunch's arrest: a term that stands at a login, on a game whose
 //   engine never ran its arrest in this run (a relaunch loads the template
 //   save: no prison faction, no sentence, no JailQuest), gets the engine's own
@@ -167,6 +168,13 @@ export class JailService extends ClientListener {
         if (this.sp.Ui.isMenuOpen("Dialogue Menu")) {
             return;
         }
+        // a prisoner out of its cell is not serving its term: while this
+        // game's engine marks its player escaping (the mark SetEscaping sets
+        // at the cell door, 40660), the term is kept and nothing is released
+        if (this.playerEscaping()) {
+            this.sayOnce(term, `the served term by ${term.faction.toString(16)}: this game's engine marks its player escaping (out of its cell); kept, not released while the mark stands`);
+            return;
+        }
         // the term is kept until its release has run: a faction this game
         // does not find, or a fine call that throws, is asked again at the
         // next update (the calls are safe to repeat: two set the bounty to 0,
@@ -257,6 +265,17 @@ export class JailService extends ClientListener {
         this.clearAsked = undefined;
         const term = asked.faction !== 0 ? ` of the term by ${asked.faction.toString(16)}` : "";
         logLab(TAG, `the server's clear${term}: no term kept here; this game's engine cleared ${cleared}`);
+    }
+
+    // the engine's escaping mark on this game's player
+    // (TESModPlatform.IsPlayerEscaping, PlayerCharacter.h:278); false on a
+    // platform without the native
+    private playerEscaping(): boolean {
+        try {
+            return this.sp.callNative("TESModPlatform", "IsPlayerEscaping", undefined) === true;
+        } catch (e) {
+            return false;
+        }
     }
 
     // a release's held reason, said once per term and reason

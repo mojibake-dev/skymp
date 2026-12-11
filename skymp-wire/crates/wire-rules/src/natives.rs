@@ -1261,6 +1261,11 @@ pub struct Facts {
     /// (wire-rules player_globals), read for a forwarded write of one
     /// ([`Hook::PlayerGlobal`]); false otherwise.
     pub own_global: bool,
+    /// The call is a faction's relation write ([`RecordKind::WorldForm`] on
+    /// a Faction row) whose self or other faction is one the player's base
+    /// lists by the server's master-file facts (wire-rules
+    /// player_relations), read for a forward of one; false otherwise.
+    pub player_relation: bool,
     /// The call's acting player (ScriptCall's `acting`), 0 for none.
     pub acting: u32,
     /// The acting player is a connected player other than the reporter.
@@ -1552,6 +1557,12 @@ fn forward_channel_of(row: &Row, names_player: bool) -> Result<Channel, Refusal>
     // a write of a player's own global the sender's script made for the
     // acting player: that player's value, set on that player's own game
     if row.hook == Hook::PlayerGlobal {
+        return Ok(Channel::Act);
+    }
+    // a faction's relation write the sender's script made for the acting
+    // player: a relation to a players' faction is that player's own, set on
+    // that player's own game (the owner step checks the faction)
+    if row.cls == "Faction" && row.keep == Keep::Record(RecordKind::WorldForm) {
         return Ok(Channel::Act);
     }
     // an act on the player, run on the acting player's own game; a quit is
@@ -2132,6 +2143,12 @@ fn act(row: Row, subject: u32, facts: &Facts) -> Verdict {
     // game's own, or the world's
     if row.hook == Hook::PlayerGlobal && !facts.own_global {
         return refuse(Code::Row, format!("{subject:x} is no player's own global: its write stays on the game that made it"));
+    }
+    // a faction's relation is another game's to make only toward a players'
+    // faction: any other pair is the world's, reported by the game whose
+    // script made it
+    if row.keep == Keep::Record(RecordKind::WorldForm) && !facts.player_relation {
+        return refuse(Code::Row, format!("{subject:x}'s relation names no players' faction: it is the world's, reported by the game that made it"));
     }
     if facts.acting == 0 || !facts.acting_other {
         return refuse(Code::Owner, format!("an act for {:x}: no other connected player acts", facts.acting));
@@ -2730,7 +2747,7 @@ mod tests {
     const GUEST: u32 = 0xff00_0001;
 
     fn hosted(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0, prisoner: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::WorldObject, cell: TEMPLE, owner: HOST, owner_epoch: 3, host: 0, host_epoch: 0, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, player_relation: false, holder: 0, prisoner: false }
     }
 
     fn accepted(v: &Verdict) -> Accept {
@@ -3983,7 +4000,7 @@ mod tests {
     // the draugr in the temple, simulated by the host (its cell's), the
     // reporter
     fn simulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0, prisoner: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: HOST, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, player_relation: false, holder: 0, prisoner: false }
     }
 
     #[test]
@@ -4208,7 +4225,7 @@ mod tests {
 
     // an actor nobody simulates, its cell's host at epoch 3 the reporter
     fn unsimulated(self_id: u32) -> Facts {
-        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, holder: 0, prisoner: false }
+        Facts { sender: HOST, self_id, epoch: 3, kind: SubjectKind::Actor, cell: TEMPLE, owner: 0, owner_epoch: 0, host: HOST, host_epoch: 3, loader: false, nearest: None, subject_size: 0.0, dead: false, died_ago_ms: None, reanimate_caster: 0, marker: false, cause: Cause::None, cause_live: false, acting: 0, acting_other: false, origin: Origin::default(), args_digest: 0, origin_relayed: false, acting_use: false, pressed_ago_ms: None, world_form: false, own_global: false, player_relation: false, holder: 0, prisoner: false }
     }
 
     #[test]
@@ -4904,8 +4921,44 @@ mod tests {
             assert_eq!(code(&s.judge(ally, &args, &Facts { kind: SubjectKind::Actor, ..fits(0x14) }, 0)), Some(Code::Row));
             assert_eq!(code(&s.judge(ally, &[Arg::Object(0xdb1)], &fits(JAIL), 0)), Some(Code::Args));
             assert_eq!(code(&s.judge(row("ActorBase", "SetEssential"), &[Arg::Number], &fits(THONAR), 0)), Some(Code::Args));
-            // never forwarded: nobody owns the form to forward it to
-            assert_eq!(refused_by(s.shape_forward(ally, &args, GUEST, JAIL, 0)), Some(Code::Row));
+            // a base's flag is never forwarded: nobody owns the form to
+            // forward it to (a faction's relation forwarded for the acting
+            // player is an act, judged by its faction at the owner step)
+            assert_eq!(refused_by(s.shape_forward(row("ActorBase", "SetEssential"), &[Arg::Bool], GUEST, THONAR, 0)), Some(Code::Row));
+        }
+
+        #[test]
+        fn a_relation_write_a_host_forwards_for_the_acting_player_is_an_act_on_that_player() {
+            // the host's run of a trigger the guest walked into: its write of a
+            // faction's relation to the player's faction is the guest's own,
+            // run on the guest's game (the platform forwards one only when it
+            // names the player's faction, and the server checks that by the
+            // files); a base's flag names no player and is never forwarded
+            let mut s = ScriptCalls::default();
+            for (cls, func, args) in rows() {
+                let shaped = s.shape_forward(row(cls, func), &args, HOST, if cls == "ActorBase" { THONAR } else { JAIL }, 0);
+                if cls == "Faction" {
+                    assert!(matches!(shaped.map(|s| s.channel), Ok(Channel::Act)), "{cls}.{func}");
+                } else {
+                    assert_eq!(refused_by(shaped), Some(Code::Row), "{cls}.{func}");
+                }
+            }
+        }
+
+        #[test]
+        fn a_forwarded_relation_goes_to_the_acting_players_game_only_toward_the_players_faction() {
+            let mut s = ScriptCalls::default();
+            let enemy = row("Faction", "SetEnemy");
+            let args = [Arg::Object(0xdb1), Arg::Bool, Arg::Bool];
+            let acting = Facts { sender: HOST, acting: GUEST, acting_other: true, player_relation: true, ..fits(JAIL) };
+            let accepted = forwarded(&mut s, enemy, &args, &acting);
+            let Verdict::Accept(a) = accepted else { panic!("refused: {accepted:?}") };
+            assert_eq!((a.audience, a.relay_self, a.relay_cls, a.relay_fn, a.seq, a.keep), (Audience::Acting, JAIL, "Faction", "SetEnemy", 0, Keep::Nothing));
+            assert_eq!(a.relay_args, &[0u8, 1, 2][..]);
+            // a pair that names no player's faction is the world's
+            assert_eq!(code(&forwarded(&mut s, enemy, &[Arg::Object(0x1bcc0), Arg::Bool, Arg::Bool], &Facts { player_relation: false, ..acting })), Some(Code::Row));
+            // no other connected player acts
+            assert_eq!(code(&forwarded(&mut s, enemy, &args, &Facts { acting_other: false, ..acting })), Some(Code::Owner));
         }
 
         #[test]

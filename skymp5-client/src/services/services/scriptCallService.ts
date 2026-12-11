@@ -4,7 +4,8 @@ import { logError, logLab, logTrace } from "../../logging";
 import { MsgType } from "../../messages";
 import { ScriptCallMessage } from "../messages/scriptCallMessage";
 import { SpSnippetArgument } from "../messages/spSnippetMessage";
-import { localIdToRemoteId } from "../../view/worldViewMisc";
+import { localIdToRemoteId, remoteIdToLocalId } from "../../view/worldViewMisc";
+import { RelationWrite, relationFight, relationWrite } from "../../sync/playerRelation";
 import { keepDeficit, keepSurplus } from "../../sync/inventory";
 import { AliasFillService } from "./aliasFillService";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
@@ -263,6 +264,13 @@ export class ScriptCallService extends ClientListener {
             if (call.kind === "forward" || call.kind === "question" || call.kind === "place") {
                 this.queue({ call, record: false, key: undefined, dropped: false });
             }
+            // a relation to a players' faction forwarded for another player
+            // (sync/playerRelation): the faction's members this game simulates
+            // fight that player's figure here, or stand down, at the update
+            const write = relationWrite(call);
+            if (write !== undefined && this.relationWrites.length < ScriptCallService.relationWritesMax) {
+                this.relationWrites.push(write);
+            }
         }
     }
 
@@ -301,8 +309,75 @@ export class ScriptCallService extends ClientListener {
         if (this.outgoing.length > 0) {
             this.flush(Date.now());
         }
+        if (this.relationWrites.length > 0) {
+            this.applyRelationWrites();
+        }
         this.sendTrapHits();
         this.summarize();
+    }
+
+    // A faction's relation to a players' faction that this game's script
+    // made for another player and forwarded to that player's own game
+    // (sync/playerRelation): the members of the other faction in the cells
+    // this game hosts, which its engine simulates, start their fight on that
+    // player's figure here for an enemy (Actor.StartCombat), or stop a fight
+    // they hold on it for an ally (Actor.StopCombat), as the relation would
+    // have them on that player's own engine. Which side is the players' is
+    // this game's engine's word on its own player (Actor.IsInFaction). The
+    // update's context
+    private applyRelationWrites() {
+        const pending = this.relationWrites;
+        this.relationWrites = [];
+        const host = this.controller.lookupListener(HostService);
+        const cells = host ? Array.from(host.hostedCells().keys()) : [];
+        const player = this.sp.Game.getPlayer();
+        const playersIn = (id: number) => {
+            const faction = this.sp.Faction.from(this.sp.Game.getFormEx(id));
+            return !!player && !!faction && player.isInFaction(faction);
+        };
+        for (const write of pending) {
+            const r = relationFight(write, playersIn);
+            if (r === undefined) {
+                logLab("verb:scripts", `relation of ${write.self.toString(16)} to ${write.other.toString(16)} forwarded for ${write.acting.toString(16)}: not one side of the players' here; its members left as they are`);
+                continue;
+            }
+            try {
+                const figureId = remoteIdToLocalId(r.acting);
+                const figure = figureId !== 0 ? this.sp.Actor.from(this.sp.Game.getFormEx(figureId)) : null;
+                const faction = this.sp.Faction.from(this.sp.Game.getFormEx(r.faction));
+                if (!figure || !faction) {
+                    logLab("verb:scripts", `relation of ${r.faction.toString(16)} to ${r.acting.toString(16)}: ${figure ? "no such faction" : "no figure"} here; its members left as they are`);
+                    continue;
+                }
+                let turned = 0;
+                for (const cell of cells) {
+                    const cellForm = this.sp.Cell.from(this.sp.Game.getFormEx(cell));
+                    if (!cellForm) {
+                        continue;
+                    }
+                    const n = cellForm.getNumRefs(this.sp.FormType.NPC);
+                    for (let i = 0; i < n; i++) {
+                        const member = this.sp.Actor.from(cellForm.getNthRef(i, this.sp.FormType.NPC));
+                        if (!member || member.isDead() || !member.isInFaction(faction)) {
+                            continue;
+                        }
+                        if (r.fight) {
+                            member.startCombat(figure);
+                            turned++;
+                            continue;
+                        }
+                        const target = member.getCombatTarget();
+                        if (target && target.getFormID() === figure.getFormID()) {
+                            member.stopCombat();
+                            turned++;
+                        }
+                    }
+                }
+                logLab("verb:scripts", `relation of ${r.faction.toString(16)} to ${r.acting.toString(16)}, that player's own: ${turned} member(s) in the cells this game hosts ${r.fight ? "fight" : "stand down from"} its figure ${figureId.toString(16)}`);
+            } catch (e) {
+                logError(this, `relation of ${r.faction.toString(16)} to ${r.acting.toString(16)}: its members' fight threw: ${e}`);
+            }
+        }
     }
 
     // a record row's call (JS state alone), queued with the piece of state it
@@ -882,6 +957,9 @@ export class ScriptCallService extends ClientListener {
         logTrace(this, `${this.kills.size} script kill mark(s) held`);
     }
 
+    // the forwarded relations to a players' faction whose members' fight
+    // waits for the update (applyRelationWrites)
+    private relationWrites: RelationWrite[] = [];
     // the calls to send in the engine's order: actions and record rows
     private outgoing: Outgoing[] = [];
     // the queued record row for each piece of state (noteRecord's key)
@@ -915,6 +993,8 @@ export class ScriptCallService extends ClientListener {
     private static readonly recordPerS = 32;
     // UNMEASURED: four thousand calls are over two minutes of the record budget
     private static readonly outgoingMax = 4096;
+    // the relation writes held for one update: a trigger writes one or two
+    private static readonly relationWritesMax = 16;
     // UNMEASURED: two of remoteServer.ts's 5 s apply periods, far past a
     // report's round trip to the server's SetInventory
     private static readonly ownItemHoldMs = 10_000;

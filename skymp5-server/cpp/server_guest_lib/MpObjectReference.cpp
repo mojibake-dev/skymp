@@ -11,6 +11,7 @@
 #include "MpActor.h"
 #include "MpChangeForms.h"
 #include "MsgType.h"
+#include "PlayerRelations.h"
 #include "Primitive.h"
 #include "ScriptVariablesHolder.h"
 #include "UpdatePropertyMessage.h"
@@ -946,7 +947,8 @@ std::optional<MpChangeFormREFR::Lock> MpObjectReference::GetLock() const
   return std::nullopt;
 }
 
-void MpObjectReference::SetLock(const MpChangeFormREFR::Lock& lock)
+void MpObjectReference::SetLock(const MpChangeFormREFR::Lock& lock,
+                                bool resend)
 {
   const auto before = GetLock();
   EditChangeForm(
@@ -963,7 +965,7 @@ void MpObjectReference::SetLock(const MpChangeFormREFR::Lock& lock)
         [&](MpChangeFormREFR& changeForm) { changeForm.lock = lock; });
     }
   }
-  if (!before || !(*before == lock)) {
+  if (resend || !before || !(*before == lock)) {
     const std::string dump = LockDump(lock);
     SendMessageToActorListeners(CreatePropertyMessage_(this, "lock", dump),
                                 true);
@@ -1001,7 +1003,7 @@ void MpObjectReference::ForgetLock()
   }
 }
 
-void MpObjectReference::ReturnLockToFiles()
+void MpObjectReference::ReturnLockToFiles(bool resend)
 {
   auto worldState = GetParent();
   std::optional<MpChangeFormREFR::Lock> files;
@@ -1014,7 +1016,7 @@ void MpObjectReference::ReturnLockToFiles()
     }
   }
   if (files) {
-    SetLock(*files);
+    SetLock(*files, resend);
     return;
   }
   ForgetLock();
@@ -2538,6 +2540,25 @@ void MpObjectReference::ApplyChangeForm(const MpChangeForm& changeForm)
         spdlog::info("[verb:containers] {:x} saved open came back shut at "
                      "load",
                      GetFormId());
+      }
+      // a faction's relation to the players' faction is each player's own
+      // (wire-rules player_relations): the world's kept writes naming it,
+      // kept before that rule, leave the world's record at load
+      if (f.worldForms && !f.worldForms->empty() && GetParent()) {
+        auto& writes = *f.worldForms;
+        const auto before = writes.size();
+        writes.erase(
+          std::remove_if(writes.begin(), writes.end(),
+                         [&](const MpChangeFormREFR::WorldFormWrite& write) {
+                           return NamesPlayersFaction(*GetParent(), write);
+                         }),
+          writes.end());
+        if (writes.size() != before) {
+          spdlog::info("[verb:scripts] {:x}: {} kept write(s) naming the "
+                       "players' faction left the world's record at load; "
+                       "each player's own record keeps its own",
+                       GetFormId(), before - writes.size());
+        }
       }
     },
     Mode::NoRequestSave);

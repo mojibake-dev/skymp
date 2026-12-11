@@ -198,3 +198,35 @@ TEST_CASE("The wall's rise of the walker's count is forwarded to the walker's "
   REQUIRE(RouteOfGlobal(false, true, true) == ActRoute::Route::kRun);
   REQUIRE(RouteOfGlobal(false, true, false) == ActRoute::Route::kRun);
 }
+
+namespace {
+// a relation write naming the player's faction, by the Facts field that
+// names it where the header has one: a header without it routes no such
+// write as an act on the acting player, so the call runs here
+template <class F>
+ActRoute::Route RouteRelation(bool otherPlayerActs, bool pressRoot)
+{
+  F f;
+  if constexpr (requires(F x) { x.playerRelation = true; }) {
+    f.playerRelation = true;
+  }
+  f.otherPlayerActs = otherPlayerActs;
+  f.pressRoot = pressRoot;
+  return ActRoute::Of(f);
+}
+}
+
+TEST_CASE("The host's run of a trigger the guest walked into forwards the "
+          "trigger's relation write with the player's faction to the guest's "
+          "own game and never runs it on the host's, whose engine holds the "
+          "relation toward the host's own player; a stage's run skips it; "
+          "outside a scope it runs",
+          "[ActRoute]")
+{
+  REQUIRE(RouteRelation<ActRoute::Facts>(true, true) ==
+          ActRoute::Route::kForward);
+  REQUIRE(RouteRelation<ActRoute::Facts>(true, false) ==
+          ActRoute::Route::kSkip);
+  REQUIRE(RouteRelation<ActRoute::Facts>(false, true) ==
+          ActRoute::Route::kRun);
+}

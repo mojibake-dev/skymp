@@ -1725,6 +1725,33 @@ bool TESModPlatform::EscapeAtDoor(IVM* vm, StackID stackId,
   return true;
 }
 
+bool TESModPlatform::IsPlayerEscaping(IVM* vm, StackID stackId,
+                                      RE::StaticFunctionTag*)
+{
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  return player && player->GetPlayerRuntimeData().playerFlags.escaping;
+}
+
+bool TESModPlatform::ClearPlayerEscaping(IVM* vm, StackID stackId,
+                                         RE::StaticFunctionTag*)
+{
+  if (!RE::PlayerCharacter::GetSingleton() ||
+      !g_nativeCallRequirements.gameThrQ) {
+    return false;
+  }
+  g_nativeCallRequirements.gameThrQ->AddTask([](Viet::Void) {
+    auto* pc = RE::PlayerCharacter::GetSingleton();
+    if (!pc || !pc->GetPlayerRuntimeData().playerFlags.escaping) {
+      return;
+    }
+    pc->SetEscaping(false, false);
+    logger::info("[verb:jail] the player's escaping mark cleared "
+                 "(SetEscaping(false, false), as the engine's "
+                 "StopCombatAndAlarmOnActor clears it)");
+  });
+  return true;
+}
+
 bool TESModPlatform::StopArtObject(IVM* vm, StackID stackId,
                                    RE::StaticFunctionTag*,
                                    RE::TESObjectREFR* refr,
@@ -2494,6 +2521,16 @@ bool TESModPlatform::Register(IVM* vm)
                                      RE::StaticFunctionTag*,
                                      RE::TESObjectREFR*, RE::TESObjectREFR*>(
       "EscapeAtDoor", "TESModPlatform", EscapeAtDoor));
+
+  vm->BindNativeMethod(
+    new RE::BSScript::NativeFunction<true, decltype(IsPlayerEscaping), bool,
+                                     RE::StaticFunctionTag*>(
+      "IsPlayerEscaping", "TESModPlatform", IsPlayerEscaping));
+
+  vm->BindNativeMethod(
+    new RE::BSScript::NativeFunction<true, decltype(ClearPlayerEscaping), bool,
+                                     RE::StaticFunctionTag*>(
+      "ClearPlayerEscaping", "TESModPlatform", ClearPlayerEscaping));
 
   vm->BindNativeMethod(
     new RE::BSScript::NativeFunction<true, decltype(Stagger), bool,

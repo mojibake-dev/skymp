@@ -4176,7 +4176,9 @@ void InstallActorGetUpHook()
  * thief's StealAlarm (37422), whose owner and witness tests are this reader.
  * Replaced through Gum: for this game's player as the target and a puppet as
  * the detector, the level its host relayed (setPuppetDetection,
- * PuppetDetection.h); the original for every other call. Runs on the
+ * PuppetDetection.h); for another player's figure as the detector,
+ * undetected, since no figure ever witnesses a crime; the original for every
+ * other call. Runs on the
  * engine's job threads: the player compare first, then one registry read
  * under its lock.
  */
@@ -4185,6 +4187,7 @@ using RequestDetectionLevelFn = std::int32_t (*)(
   RE::Actor* self, RE::Actor* target, RE::DETECTION_PRIORITY priority);
 RequestDetectionLevelFn g_requestDetectionLevelOriginal = nullptr;
 std::atomic<uint64_t> g_guestWitnessAnswers{ 0 };
+std::atomic<uint64_t> g_figureWitnessAnswers{ 0 };
 
 std::int32_t RequestDetectionLevelReplacement(RE::Actor* self,
                                               RE::Actor* target,
@@ -4192,8 +4195,19 @@ std::int32_t RequestDetectionLevelReplacement(RE::Actor* self,
 {
   if (self && target && target == RE::PlayerCharacter::GetSingleton()) {
     const auto read = Puppets::ReadDetection(self->formID);
+    const bool figure = IsPlayerFigure(*self);
     if (const auto answer =
-          PuppetDetection::Answer(true, read.isPuppet, false, read.relayed)) {
+          PuppetDetection::Answer(true, read.isPuppet, figure, read.relayed)) {
+      if (figure) {
+        const uint64_t n = ++g_figureWitnessAnswers;
+        if (n <= 5 || n % 1000 == 0) {
+          logger::info("[verb:guest-witness] figure {:x}'s detection of this "
+                       "game's player answered undetected: no figure "
+                       "witnesses a crime (read {})",
+                       self->formID, n);
+        }
+        return *answer;
+      }
       const uint64_t n = ++g_guestWitnessAnswers;
       if (n <= 5 || n % 1000 == 0) {
         logger::info("[verb:guest-witness] puppet {:x}'s detection of this "

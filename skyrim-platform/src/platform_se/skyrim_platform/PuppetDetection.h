@@ -29,15 +29,22 @@ struct Relayed
   std::int32_t level = kUndetected;
 };
 
-// the relayed level when the detector is a puppet and the target this game's
-// own player, and the host relayed one; nothing, the engine's own answer,
-// otherwise. detectorIsFigure: the detector is another player's figure
+// undetected when the detector is another player's figure and the target this
+// game's own player: no figure ever witnesses a crime. In Skyrim alone there
+// is no second player to see one, and a figure runs its AI update here, its
+// detection included, so its knowledge of this game's player would make it
+// the witness of every theft, trespass and broken lockpick in its view. The
+// relayed level when the detector is a puppet and the target this game's own
+// player, and the host relayed one; nothing, the engine's own answer,
+// otherwise
 inline std::optional<std::int32_t> Answer(bool targetIsPlayer,
                                           bool detectorIsPuppet,
                                           bool detectorIsFigure,
                                           const Relayed& relayed)
 {
-  (void)detectorIsFigure;
+  if (targetIsPlayer && detectorIsFigure) {
+    return kUndetected;
+  }
   if (!targetIsPlayer || !detectorIsPuppet || !relayed.has) {
     return std::nullopt;
   }

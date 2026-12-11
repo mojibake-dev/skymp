@@ -2138,20 +2138,23 @@ bool MpActor::AddJailBelonging(const Inventory::Entry& entry)
   if (!record || !record->jail) {
     return false;
   }
+  const FormDesc faction = record->jail->faction;
   EditChangeForm([&](MpChangeForm& changeForm) {
-    changeForm.crimeRecord->jail->belongings.AddItems({ entry });
+    changeForm.crimeRecord->AddBelongings(faction, { entry });
   });
   return true;
 }
 
-uint32_t MpActor::TakeJailBelonging(const Inventory::Entry& entry)
+uint32_t MpActor::TakeJailBelonging(const FormDesc& faction,
+                                    const Inventory::Entry& entry)
 {
   const auto& record = ChangeForm().crimeRecord;
-  if (!record || !record->jail || entry.count == 0) {
+  const Inventory* held = record ? record->BelongingsIn(faction) : nullptr;
+  if (!held || entry.count == 0) {
     return 0;
   }
   uint32_t own = 0;
-  for (const auto& e : record->jail->belongings.entries) {
+  for (const auto& e : held->entries) {
     if (e.EqualExceptCount(entry)) {
       own += e.count;
     }
@@ -2163,9 +2166,20 @@ uint32_t MpActor::TakeJailBelonging(const Inventory::Entry& entry)
   EditChangeForm([&](MpChangeForm& changeForm) {
     Inventory::Entry taken = entry;
     taken.count = off;
-    changeForm.crimeRecord->jail->belongings.RemoveItems({ taken });
+    changeForm.crimeRecord->RemoveBelongings(faction, { taken });
   });
   return off;
+}
+
+void MpActor::DropJailBelongings(const FormDesc& faction)
+{
+  const auto& record = ChangeForm().crimeRecord;
+  if (!record || !record->BelongingsIn(faction)) {
+    return;
+  }
+  EditChangeForm([&](MpChangeForm& changeForm) {
+    changeForm.crimeRecord->DropBelongings(faction);
+  });
 }
 
 void MpActor::OpenArrestWindow(ArrestWindow window)

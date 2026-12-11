@@ -785,18 +785,19 @@ public:
   // and a running term told as it stands
   void TellJailTermAtLogin(MpActor& prisoner);
   // The prisoner's own belongings back from the faction's prisoner-
-  // belongings chest: the rows its strip put there (term.belongings), never
-  // the chest's whole contents, which hold every prisoner of the hold's; how
+  // belongings chest: the rows its strips put there, this term's or an
+  // earlier one's an escape ended (CrimeRecord::belongings), never the
+  // chest's whole contents, which hold every prisoner of the hold's; how
   // many items came back
   size_t GiveBackBelongings(MpActor& prisoner, const JailTerm& term,
                             const std::optional<JailOfFaction>& jail);
   // A take that moved from a container: when the container is a crime
   // faction's prisoner-belongings chest, what was taken comes off the
   // taker's own belongings first (MpActor::TakeJailBelonging), then off the
-  // other prisoners' whose belongings the chest keeps, the earliest term
-  // first: a take by a player whose stack it was not makes the stack the
-  // taker's. The engine's stolen mark of the take (16059, the chest's
-  // faction) is no part of the match
+  // other players' whose belongings the chest keeps, a term standing or not,
+  // the serving prisoners' earliest term first: a take by a player whose
+  // stack it was not makes the stack the taker's. The engine's stolen mark
+  // of the take (16059, the chest's faction) is no part of the match
   void OnJailChestTake(MpActor& taker, const MpObjectReference& container,
                        const Inventory::Entry& taken);
   // The escape the prisoner's own game ran (PlayerCharacter::SetEscaping

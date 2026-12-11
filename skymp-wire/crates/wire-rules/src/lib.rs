@@ -41,6 +41,7 @@ pub mod perks;
 pub mod placements;
 pub mod player_globals;
 pub mod player_own;
+pub mod player_relations;
 pub mod props;
 pub mod quest_runs;
 pub mod quest_scope;

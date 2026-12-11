@@ -3557,6 +3557,25 @@ bool OnActingLook(std::size_t row, const RowInfo& info,
   return true;
 }
 
+// whether `id` is a faction the player's base lists (TESActorBaseData's
+// factions, CommonLibSSE-NG include/RE/T/TESActorBaseData.h:130): every
+// player is in it, so on any game its member among the players is that
+// game's own player
+bool IsPlayersFaction(std::uint32_t id)
+{
+  auto* player = RE::PlayerCharacter::GetSingleton();
+  const RE::TESNPC* base = player ? player->GetActorBase() : nullptr;
+  if (!base || id == 0) {
+    return false;
+  }
+  for (const auto& rank : base->factions) {
+    if (rank.faction && rank.faction->formID == id) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // an act on the acting player (ActRoute.h), never run here: the body is
 // skipped, the declared return's empty result left in its place (a latent
 // one completes at once). From a press or an entry this game runs for its
@@ -4475,6 +4494,43 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
       if (!info.relayable) {
         Count(row, kCountUnrelayable);
         return marks;
+      }
+      // a faction's relation naming a faction the player's base lists,
+      // inside another player's acting scope: the acting player's own
+      // relation (ActRoute.h), never written here, where that faction is this
+      // game's own player. From a press or an entry this game runs for that
+      // player it is forwarded for that player's own game to make; from a
+      // stage or a word that game set, it made the write itself. Outside a
+      // scope the write is this game's own player's, run here and batched as
+      // before
+      if (info.record == RecordRow::WorldForm && scope &&
+          ActingScope::Swaps(*scope) &&
+          native.cls == std::string_view("Faction") && info.params > 0) {
+        const std::uint32_t argPage = top->GetPageForFrame();
+        const CallArg other = argPage == kNoPage
+          ? CallArg{}
+          : ReadArg(top->GetStackFrameVariable(0, argPage), info.types[0]);
+        ActRoute::Facts relation;
+        relation.playerRelation = IsPlayersFaction(selfId) ||
+          (other.kind == CallArg::Kind::Form &&
+           IsPlayersFaction(other.formId));
+        relation.otherPlayerActs = true;
+        relation.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+        if (const ActRoute::Route route = ActRoute::Of(relation);
+            route != ActRoute::Route::kRun) {
+          if (ActingScope::LineDue(scope->seq, ActingScope::Line::kSkip)) {
+            logger::info("[verb:scripts] {}.{} on {:x}, a relation to a "
+                         "players' faction, skipped inside acting player "
+                         "{:x}'s scope{}, stack {}",
+                         native.cls, native.fn, selfId, scope->player.serverId,
+                         route == ActRoute::Route::kForward
+                           ? " and forwarded to that player's own game"
+                           : "",
+                         stack->stackID);
+          }
+          return OnAct(row, info, stack, top, scope, route, selfId, selfId,
+                       marks);
+        }
       }
       QueueFromFrame(row, info, stack, top, kNoPage, selfId);
       return marks;

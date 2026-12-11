@@ -105,6 +105,14 @@ Bool Function PlayPickUpSound(Actor akActor, Form item, Bool pickup) global nati
 ; door's own activation runs it; true when it was asked
 Bool Function EscapeAtDoor(ObjectReference door, ObjectReference akActivator) global native
 
+; the engine's escaping mark on the player, set at a cell door: a prisoner out
+; of its cell
+Bool Function IsPlayerEscaping() global native
+
+; the escaping mark cleared as the engine's StopCombatAndAlarmOnActor clears
+; it; true when it was asked
+Bool Function ClearPlayerEscaping() global native
+
 ; the engine's own stagger of target at
 ; magnitude from source, as a hit's reaction starts it (the server's verdict)
 Bool Function Stagger(Actor target, Float magnitude, Actor source) global native

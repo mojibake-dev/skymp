@@ -26,7 +26,12 @@
 // reference, and the server runs it as that player's own use. A write to a
 // player's own global (GlobalVariable.SetValue on one of the server's listed
 // globals) takes the same route as well: the value is the acting player's,
-// which that player's own game holds and reports.
+// which that player's own game holds and reports. So does a faction's
+// relation write naming a players' faction (Faction.SetAlly, SetEnemy or
+// SetReaction, its self or its other faction one the player's base lists,
+// PlayerFaction among them): one engine holds one relation per pair, toward
+// its own player, so the relation is the acting player's own, which that
+// player's own game holds.
 namespace ActRoute {
 
 enum class Route
@@ -55,12 +60,16 @@ struct Facts
   // server's list, ActingScope::PlayerGlobals): the acting player's value,
   // which that player's own game holds
   bool ownGlobal = false;
+  // the call is a faction's relation write naming a faction the player's
+  // base lists: the acting player's own relation, which that player's own
+  // game holds
+  bool playerRelation = false;
 };
 
 inline Route Of(const Facts& f)
 {
   if ((!f.actingSeatAlone && !f.onActingPlayer && !f.usesAsActingPlayer &&
-       !f.ownGlobal) ||
+       !f.ownGlobal && !f.playerRelation) ||
       !f.otherPlayerActs) {
     return Route::kRun;
   }

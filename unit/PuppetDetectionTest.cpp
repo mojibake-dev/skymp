@@ -18,7 +18,7 @@ TEST_CASE("A guest's theft in full view of an NPC the host's game runs is "
   PuppetDetection::Relayed seen;
   seen.has = true;
   seen.level = 57;
-  const auto answer = PuppetDetection::Answer(true, true, seen);
+  const auto answer = PuppetDetection::Answer(true, true, false, seen);
   REQUIRE(answer.has_value());
   REQUIRE(*answer == 57);
 }
@@ -30,7 +30,7 @@ TEST_CASE("A guest's theft no NPC the host's game runs can see stays "
   PuppetDetection::Relayed unseen;
   unseen.has = true;
   unseen.level = PuppetDetection::kUndetected;
-  const auto answer = PuppetDetection::Answer(true, true, unseen);
+  const auto answer = PuppetDetection::Answer(true, true, false, unseen);
   REQUIRE(answer.has_value());
   REQUIRE(*answer == PuppetDetection::kUndetected);
 }
@@ -42,16 +42,17 @@ TEST_CASE("An NPC this game runs answers by its own AI, and a puppet's "
   PuppetDetection::Relayed seen;
   seen.has = true;
   seen.level = 57;
-  REQUIRE_FALSE(PuppetDetection::Answer(true, false, seen).has_value());
-  REQUIRE_FALSE(PuppetDetection::Answer(false, true, seen).has_value());
+  REQUIRE_FALSE(PuppetDetection::Answer(true, false, false, seen).has_value());
+  REQUIRE_FALSE(PuppetDetection::Answer(false, true, false, seen).has_value());
 }
 
 TEST_CASE("A puppet whose host has relayed no level yet answers by the "
           "engine's own",
           "[PuppetDetection]")
 {
-  REQUIRE_FALSE(PuppetDetection::Answer(true, true, PuppetDetection::Relayed{})
-                  .has_value());
+  REQUIRE_FALSE(
+    PuppetDetection::Answer(true, true, false, PuppetDetection::Relayed{})
+      .has_value());
 }
 
 TEST_CASE("The guest's stealth eye opens as the host's bandit finds it: the "
@@ -126,4 +127,17 @@ TEST_CASE("A group's other targets, and a puppet with no relayed level, get "
   seen.level = 57;
   REQUIRE(PuppetDetection::StandIns(false, { { 0x2b, true, seen } }).empty());
   REQUIRE(PuppetDetection::StandIns(true, { { 0x2b, true, {} } }).empty());
+}
+
+TEST_CASE("Another player's figure never witnesses this game's player: its "
+          "detection of this game's player answers undetected, whatever its "
+          "engine knows",
+          "[PuppetDetection]")
+{
+  PuppetDetection::Relayed none;
+  const auto answer = PuppetDetection::Answer(true, false, true, none);
+  REQUIRE(answer.has_value());
+  REQUIRE(*answer == PuppetDetection::kUndetected);
+  // a figure's detection of another actor stays the engine's
+  REQUIRE_FALSE(PuppetDetection::Answer(false, false, true, none).has_value());
 }

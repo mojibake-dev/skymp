@@ -31,11 +31,13 @@ struct Relayed
 
 // the relayed level when the detector is a puppet and the target this game's
 // own player, and the host relayed one; nothing, the engine's own answer,
-// otherwise
+// otherwise. detectorIsFigure: the detector is another player's figure
 inline std::optional<std::int32_t> Answer(bool targetIsPlayer,
                                           bool detectorIsPuppet,
+                                          bool detectorIsFigure,
                                           const Relayed& relayed)
 {
+  (void)detectorIsFigure;
   if (!targetIsPlayer || !detectorIsPuppet || !relayed.has) {
     return std::nullopt;
   }
@@ -88,7 +90,7 @@ inline std::vector<StandIn> StandIns(bool targetIsPlayer,
   std::vector<StandIn> out;
   for (const auto& member : members) {
     if (const auto level =
-          Answer(targetIsPlayer, member.isPuppet, member.relayed)) {
+          Answer(targetIsPlayer, member.isPuppet, false, member.relayed)) {
       out.push_back({ member.formId, *level });
     }
   }

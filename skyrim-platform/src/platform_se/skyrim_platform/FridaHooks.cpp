@@ -4193,7 +4193,7 @@ std::int32_t RequestDetectionLevelReplacement(RE::Actor* self,
   if (self && target && target == RE::PlayerCharacter::GetSingleton()) {
     const auto read = Puppets::ReadDetection(self->formID);
     if (const auto answer =
-          PuppetDetection::Answer(true, read.isPuppet, read.relayed)) {
+          PuppetDetection::Answer(true, read.isPuppet, false, read.relayed)) {
       const uint64_t n = ++g_guestWitnessAnswers;
       if (n <= 5 || n % 1000 == 0) {
         logger::info("[verb:guest-witness] puppet {:x}'s detection of this "

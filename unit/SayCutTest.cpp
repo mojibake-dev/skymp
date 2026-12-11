@@ -62,3 +62,25 @@ TEST_CASE("A cut line leaves its speaker free for the next say, however "
   REQUIRE_FALSE(Busy(lip));
   REQUIRE(lip.state == SayCut::kCallbackIdle);
 }
+
+// A line cut in flight with its lip entry and sound still held: a cut that
+// leaves the lip entry hands it to the next say, which loads no lip file of
+// its own and writes the cut line's soundDelay
+TEST_CASE("A cut line leaves no lip entry for the next say to reuse and "
+          "releases its sound handle",
+          "[SayCut]")
+{
+  using SayCut::Cut;
+  using SayCut::ReusesLipEntry;
+  using SayCut::Voice;
+  Voice greeting{ false, -1, 2.66f, true, true };
+  REQUIRE(ReusesLipEntry(greeting));
+  Cut(greeting);
+  REQUIRE_FALSE(ReusesLipEntry(greeting));
+  REQUIRE_FALSE(greeting.soundHandle);
+  // a lip-path line just started: the state byte at 3, the timer at -1
+  Voice lip{ false, SayCut::kLipLineStarted, -1.f, true, true };
+  Cut(lip);
+  REQUIRE_FALSE(ReusesLipEntry(lip));
+  REQUIRE_FALSE(lip.soundHandle);
+}

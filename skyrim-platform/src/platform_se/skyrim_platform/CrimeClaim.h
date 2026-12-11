@@ -53,6 +53,23 @@ inline bool ClaimsAtAlarm(bool isPuppet, bool simulatedHere, bool isFigure,
   return !simulatedHere && !isFigure && criminalIsThisPlayer;
 }
 
+// whether this game claims an owner at its taking of the trespass package
+// (Character::InitiateTresPassPackage, Address Library 40257, CommonLibSSE-NG
+// include/RE/C/Character.h:47; took: its answer). A trespass is this game's
+// own player's: the trespass mark (37578) marks the player alone, and the
+// trespass alarm (37427) raises none for any other criminal. So an owner
+// another game runs that takes the package is claimed as the alarm's copies
+// are, and this game's engine runs its warnings to the alarm (40076, 37427)
+inline bool ClaimsAtTrespass(bool took, bool isPuppet, bool simulatedHere,
+                             bool isFigure)
+{
+  (void)took;
+  (void)isPuppet;
+  (void)simulatedHere;
+  (void)isFigure;
+  return false;
+}
+
 // whether an EndInterruptPackage (Address Library 37474) on an actor is
 // refused: a puppet this game claimed at its alarm keeps the package the
 // alarm put on it until the claim's promote, whatever ends it meanwhile (a

@@ -281,6 +281,16 @@ struct PartOne::Impl
   };
   std::unordered_map<uint32_t, std::vector<HeldSighting>> heldSightings;
 
+  // the move orders OnActorSighting gave each sighter's copy of an actor,
+  // keyed (sighter << 32) | actor: how many and when the last went
+  // (PartOne::TakeCopyMoveOrder)
+  struct CopyMoveOrders
+  {
+    uint32_t count = 0;
+    uint64_t lastMs = 0;
+  };
+  std::unordered_map<uint64_t, CopyMoveOrders> copyMoveOrders;
+
   // every crime faction's evidence chest (FACT's STOL) to its faction, read
   // once from the load order's FACT records at the first ask
   // (CrimeFactionOfEvidenceChest)
@@ -4063,14 +4073,13 @@ void PartOne::OnActorSighting(MpActor& reporter, uint32_t refrId,
   // form goes typed as both the Cell and the WorldSpace argument: the
   // client's deserializer casts and yields null for the one that does not
   // fit, so no null travels (a null argument would fault its deserializer).
-  // Once a minute per sighter and actor. The move itself is npc-handoff's H5
+  // Once a minute per sighter and actor (TakeCopyMoveOrder). The move itself
+  // is npc-handoff's H5
   // (CONFIRMED at T3 for an engine reference moved into an unloaded interior
   // through this native). The code assumes that a copy with no view and
   // the puppet flag lands the same; and, after the release 4 s later, the
   // copy's own schedule may walk it off the record (Hod's porch record while
   // nobody hosts the street), the minute's cadence then showing as a pop.
-  static std::unordered_map<uint64_t, std::chrono::steady_clock::time_point>
-    moved;
   const auto tellToMoveToRecord = [&](MpActor& actor, uint32_t recordCell,
                                       const char* hostedBy) {
     // a body is never moved: a dead record's copy is npc-fate's,
@@ -4078,15 +4087,9 @@ void PartOne::OnActorSighting(MpActor& reporter, uint32_t refrId,
     if (actor.IsDead()) {
       return;
     }
-    const uint64_t key =
-      (static_cast<uint64_t>(reporter.GetFormId()) << 32) | refrId;
-    const auto now = std::chrono::steady_clock::now();
-    auto& last = moved[key];
-    if (last != std::chrono::steady_clock::time_point{} &&
-        now - last < std::chrono::minutes(1)) {
+    if (!TakeCopyMoveOrder(reporter.GetFormId(), refrId, SteadyNowMs())) {
       return;
     }
-    last = now;
     const uint32_t recordCellOrWorld =
       actor.GetCellOrWorld().ToFormId(worldState.espmFiles);
     const NiPoint3 recordPos = actor.GetPos();
@@ -4269,6 +4272,19 @@ void PartOne::OnActorSighting(MpActor& reporter, uint32_t refrId,
   if (SimulatorOf(*actor) != before) {
     SendSimulatorWord(*this, *actor);
   }
+}
+
+bool PartOne::TakeCopyMoveOrder(uint32_t sighter, uint32_t refrId,
+                                uint64_t nowMs)
+{
+  auto& orders =
+    pImpl->copyMoveOrders[(static_cast<uint64_t>(sighter) << 32) | refrId];
+  if (orders.count != 0 && nowMs < orders.lastMs + kCopyMoveSpacingMs) {
+    return false;
+  }
+  orders.count = 1;
+  orders.lastMs = nowMs;
+  return true;
 }
 
 void PartOne::HoldSighting(uint32_t reporter, uint32_t cell, uint32_t refrId,

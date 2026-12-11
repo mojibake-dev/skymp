@@ -1694,6 +1694,12 @@ public:
   static constexpr uint64_t kHeldSightingMs = 30'000;
   static constexpr size_t kHeldSightingsPerCell = 64;
   static constexpr size_t kHeldSightingsTotal = 1024;
+  // The move order OnActorSighting gives a sighter's own copy of an actor
+  // (TESModPlatform.moveRefrToPosition to the record), counted per sighter
+  // and actor: one in kCopyMoveSpacingMs. True when an order may go at
+  // `nowMs`, which then counts it.
+  bool TakeCopyMoveOrder(uint32_t sighter, uint32_t refrId, uint64_t nowMs);
+  static constexpr uint64_t kCopyMoveSpacingMs = 60'000;
   // Where the players' round trips come from (IServer::GetRttMs, -1 while
   // unknown), read every tick for the table's ranking; none installed, no
   // round trip is known and the earliest loaded takes a cell.

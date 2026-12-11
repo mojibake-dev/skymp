@@ -551,10 +551,8 @@ export class DeathService extends ClientListener {
     if (localId < 0xff000000 || this.isPlayer(actor)) {
       return undefined;
     }
+    // an id with no server id maps to 0, which no figure's form carries
     const remoteId = localIdToRemoteId(localId);
-    if (!remoteId) {
-      return undefined;
-    }
     const world = this.controller.lookupListener(RemoteServer).getWorldModel();
     const form = world.forms.find((f) => f !== undefined && f.refrId === remoteId);
     return form && isFigureForm(form) ? form : undefined;

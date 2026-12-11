@@ -807,6 +807,8 @@ public:
   // cleared, the prisoner where its game put it. Whether it told or released.
   // The check runs every second for the players in the world and at a login
   bool ReleaseIfServed(MpActor& prisoner);
+  // Whether a prisoner has escaped by leaving its jail's cell: none does
+  bool EscapeIfOut(MpActor&) { return false; }
   // The jail serve's skill penalty, on the server's skill record at the
   // served term's end (fn 41568's rule, wire-rules leveling
   // apply_jail_penalty): the hold's bounty on the record times

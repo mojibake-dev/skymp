@@ -2910,6 +2910,16 @@ void MpActor::SendAndSetDeathState(bool isDead, bool shouldTeleport)
   }
 
   auto position = GetSpawnPoint();
+  // a respawn asks the world for its spot first: a prisoner serving its
+  // term stands again in its jail (PartOne::JailRespawnPoint)
+  if (!isDead) {
+    if (auto worldState = GetParent();
+        worldState && worldState->respawnPointOf) {
+      if (auto spot = worldState->respawnPointOf(*this)) {
+        position = *spot;
+      }
+    }
+  }
 
   auto respawnMsg = GetDeathStateMsg(position, isDead, shouldTeleport);
   GetActorToSendTo().SendToUser(respawnMsg, true);

@@ -2252,6 +2252,87 @@ TEST_CASE("A game that leaves and logs in again has its copy of the gate "
   p.worldState.npcEnabled = npcWas;
 }
 
+// the server can serve the gate guard at a record in the city's world space
+// (after a restore) while each game's engine has him at his post outside the
+// walls. The view's gate sights each copy where its engine has it and never
+// moves it into the city (HostService.sightCopy), and the sighting rules place
+// him: held at the post while nobody hosts its square, the record brought
+// there at the square's grant for the granted game to run; brought there at
+// once by a sighting from the square's host (ADR-047, ADR-063)
+TEST_CASE("The gate guard, his record in the city's world space and his "
+          "copies at his post outside, is held at the post until a game hosts "
+          "the post's square, which then runs him there",
+          "[CellHost][espm]")
+{
+  auto& p = GetPartOne();
+  const bool npcWas = p.worldState.npcEnabled;
+  p.worldState.npcEnabled = true;
+  const auto postSquare = p.worldState.CellOf(kTamriel, kGuardPost);
+  const auto citySquare = p.worldState.CellOf(kWhiterun, kGuardInCity);
+  REQUIRE(postSquare.has_value());
+  REQUIRE(citySquare.has_value());
+
+  // two games at the gate; nobody hosts the post's square or the city's
+  Player(p, 0, kC1, kGuardPost + NiPoint3{ 200.f, 0.f, 0.f });
+  Player(p, 1, kC2, kGuardPost + NiPoint3{ 300.f, 0.f, 0.f });
+  REQUIRE_FALSE(p.GetCellHost(*postSquare).hosted);
+  REQUIRE_FALSE(p.GetCellHost(*citySquare).hosted);
+  MpActor& guard = GateGuardInTheCity(p);
+  REQUIRE(p.worldState.CellOf(guard) == citySquare);
+  REQUIRE(p.SimulatorOf(guard) == 0);
+  p.Messages().clear();
+
+  // both games sight him at the post: held for the square's grant, the
+  // record left in the city, and neither copy told to move into it
+  SightGuardAtPost(p, 0);
+  SightGuardAtPost(p, 1);
+  REQUIRE(p.HeldSightingsCount(*postSquare) == 2);
+  REQUIRE(p.worldState.CellOf(guard) == citySquare);
+  REQUIRE(GuardMoveOrders(p, 0) == 0);
+  REQUIRE(GuardMoveOrders(p, 1) == 0);
+
+  // c1's game is granted the post's square: its sighting replays, the
+  // record stands at the post in Tamriel and c1's game runs him, told so
+  const auto toldToRun = [&](Networking::UserId user) {
+    bool told = LastHostedWord(p, user, guard) == "false";
+    for (auto& m : SentTo<CreateActorMessage>(p, user)) {
+      if (m.refrId == kGateGuard && m.props.isHostedByOther == false) {
+        told = true;
+      }
+    }
+    return told;
+  };
+  CellLoaded(p, 0, *postSquare);
+  REQUIRE(p.GetCellHost(*postSquare).player == kC1);
+  REQUIRE(p.worldState.CellOf(guard) == postSquare);
+  REQUIRE(guard.GetCellOrWorld().ToFormId(p.worldState.espmFiles) == kTamriel);
+  REQUIRE((guard.GetPos() - kGuardPost).Length() < 1.f);
+  REQUIRE(p.SimulatorOf(guard) == kC1);
+  REQUIRE(toldToRun(0));
+  REQUIRE(GuardMoveOrders(p, 1) == 0);
+
+  // served in the city again: the next sighting from c1's game, the post
+  // square's host, brings the record to the post at once
+  guard.SetCellOrWorldObsolete(
+    FormDesc::FromFormId(kWhiterun, p.worldState.espmFiles));
+  guard.SetPos(kGuardInCity);
+  REQUIRE(p.worldState.CellOf(guard) == citySquare);
+  REQUIRE(p.SimulatorOf(guard) == 0);
+  p.Messages().clear();
+  SightGuardAtPost(p, 0);
+  REQUIRE(p.worldState.CellOf(guard) == postSquare);
+  REQUIRE(p.SimulatorOf(guard) == kC1);
+  REQUIRE(toldToRun(0));
+
+  p.SweepHeldSightings(NowMs() + PartOne::kHeldSightingMs + 1);
+  DoDisconnect(p, 0);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+  p.DestroyActor(kGateGuard);
+  p.worldState.npcEnabled = npcWas;
+}
+
 TEST_CASE("An actor from the game files travels under its own id with the "
           "server's explicit hosted word, the grant flips it, and only the "
           "host's reports move it",

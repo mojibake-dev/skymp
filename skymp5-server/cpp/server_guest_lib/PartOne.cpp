@@ -539,6 +539,9 @@ struct PartOne::Impl
   // the prisoners whose game has been told its term is served since its
   // login, by form id: told once, then its own game's release
   std::unordered_set<uint32_t> jailServedTold;
+  // the prisoners seen in their jail's landing cell since their arrest
+  // (EscapeIfOut)
+  std::unordered_set<uint32_t> jailSeen;
 
   // the cell host table (ADR-035) and each
   // player's last grid square (worldOrCell, floor x, floor y), so its reach
@@ -11739,6 +11742,48 @@ size_t PartOne::ApplyJailSkillPenalty(MpActor& prisoner,
   return zeroedCount;
 }
 
+bool PartOne::EscapeIfOut(MpActor& prisoner)
+{
+  const auto record = prisoner.GetCrimeRecord();
+  const uint32_t id = prisoner.GetFormId();
+  if (!record.jail) {
+    pImpl->jailSeen.erase(id);
+    return false;
+  }
+  const auto& files = worldState.espmFiles;
+  const uint32_t faction = record.jail->faction.ToFormId(files);
+  const auto jail = JailOf(faction);
+  if (!jail || !jail->landingInterior) {
+    return false;
+  }
+  const uint32_t here = prisoner.GetCellOrWorld().ToFormId(files);
+  if (here == jail->landingWorldOrCell) {
+    pImpl->jailSeen.insert(id);
+    return false;
+  }
+  const float now =
+    worldState.gameTime ? worldState.gameTime().daysPassed : 0.f;
+  if (!pImpl->jailSeen.count(id) || prisoner.IsDead() ||
+      static_cast<double>(now) >= record.jail->releaseAt) {
+    return false;
+  }
+  pImpl->jailSeen.erase(id);
+  prisoner.SetJailTerm(std::nullopt);
+  pImpl->jailServedTold.erase(id);
+  JailTermMessage word;
+  word.faction = faction;
+  word.cleared = true;
+  prisoner.SendToUser(word, true);
+  spdlog::info(
+    "[verb:jail] {:x} left its jail's cell {:x} for {:x} at day "
+    "{:.3f}, its term by {:x} ending at {:.3f}: an escape; the term "
+    "ended, its belongings left in {:x}, its game told its term "
+    "cleared",
+    id, jail->landingWorldOrCell, here, now, faction, record.jail->releaseAt,
+    jail->belongingsChest);
+  return true;
+}
+
 bool PartOne::ReleaseIfServed(MpActor& prisoner)
 {
   const auto record = prisoner.GetCrimeRecord();
@@ -11836,7 +11881,9 @@ void PartOne::TickJailsEverySecond()
       continue;
     }
     try {
-      ReleaseIfServed(*actor);
+      if (!EscapeIfOut(*actor)) {
+        ReleaseIfServed(*actor);
+      }
     } catch (std::exception& e) {
       // a faction or a chest the load order no longer holds (FormDesc's
       // ToFormId throws): said, and the world's own tick goes on

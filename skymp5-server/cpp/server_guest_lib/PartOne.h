@@ -807,8 +807,16 @@ public:
   // cleared, the prisoner where its game put it. Whether it told or released.
   // The check runs every second for the players in the world and at a login
   bool ReleaseIfServed(MpActor& prisoner);
-  // Whether a prisoner has escaped by leaving its jail's cell: none does
-  bool EscapeIfOut(MpActor&) { return false; }
+  // A prisoner whose own game moved it out of its jail's landing interior
+  // cell before its term's end, seen in that cell since its arrest, has
+  // escaped (the cell change is the escape, whatever moved it: a console's
+  // jump, a walk the doors never saw): the term ends on the record, its
+  // belongings left in the hold's chest, and its game is told its term
+  // cleared, where its engine's own clear (Game.ClearPrison) drops the
+  // sentence it would refuse every yield under. A served term's move out
+  // is its release (ReleaseIfServed), a dead prisoner its respawn's.
+  // Whether it escaped. Run every second ahead of the release
+  bool EscapeIfOut(MpActor& prisoner);
   // The jail serve's skill penalty, on the server's skill record at the
   // served term's end (fn 41568's rule, wire-rules leveling
   // apply_jail_penalty): the hold's bounty on the record times

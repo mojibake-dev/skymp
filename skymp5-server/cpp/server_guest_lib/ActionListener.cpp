@@ -2,6 +2,7 @@
 #include "AnimationSystem.h"
 #include "ConditionsEvaluator.h"
 #include "ConsoleCommands.h"
+#include "CrimeReach.h"
 #include "CropRegeneration.h"
 #include "Exceptions.h"
 #include "GetBaseActorValues.h"
@@ -990,9 +991,11 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
   MpActor* actor = form ? form->AsActor() : nullptr;
   const uint32_t kind = msg.purpose.value_or(0);
   PartOne::ClaimPurpose purpose;
-  // a force-greet (3) and a crime's witness (4) are held as a talk is: its
-  // lease, its release at the dialogue's or the reaction's end
-  purpose.kind = static_cast<uint8_t>(kind <= 2 ? kind : 0);
+  // a force-greet (3) is held as a talk is: its lease, its release at the
+  // dialogue's end; a crime's witness (4) is the rule's own purpose (3), a
+  // talk's lease that wants no loaded cell, since the alarm reaches past a
+  // door (the reach gate below judges it)
+  purpose.kind = static_cast<uint8_t>(kind == 4 ? 3 : kind <= 2 ? kind : 0);
   purpose.quest = msg.quest.value_or(0);
   purpose.scene = msg.scene.value_or(0);
   const uint32_t package = msg.package.value_or(0);
@@ -1096,12 +1099,49 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
   if (kind == 4) {
     // a crime's witness: the claimant's own alarm handed its player's crime
     // to its copy of the actor, which reacts only where its AI runs. No
-    // reach, no combat gate (a witness may fight the thief), the claimant's
-    // cell or world; who saw is the claimant's alarm's own test (ADR-094),
-    // and the server arbitrates the hand-off alone (ADR-063)
+    // combat gate (a witness may fight the thief); the alarm's own reach: the
+    // claimant's cell or world, or past a load door of it as the engine's
+    // alarm walks one (CrimeReach.h: a door within 4000 units of the
+    // claimant, the actor within 2000 units of where it lands). Who saw is
+    // the claimant's alarm's own test (ADR-094), and the server arbitrates
+    // the hand-off alone (ADR-063)
     if (myActor->GetCellOrWorld() != actor->GetCellOrWorld()) {
-      refuse("E_CLAIM_REACH", "another cell or world");
-      return;
+      const auto& files = partOne.worldState.espmFiles;
+      const uint32_t mySpace = myActor->GetCellOrWorld().ToFormId(files);
+      const uint32_t itsSpace = actor->GetCellOrWorld().ToFormId(files);
+      const NiPoint3 myPos = myActor->GetPos();
+      const NiPoint3 itsPos = actor->GetPos();
+      std::vector<CrimeReach::Door> doors;
+      const auto& near = partOne.worldState.GetNeighborsByPosition(
+        mySpace, static_cast<int16_t>(myPos.x / 4096),
+        static_cast<int16_t>(myPos.y / 4096));
+      for (MpObjectReference* ref : near) {
+        if (!ref || ref->AsActor()) {
+          continue;
+        }
+        std::optional<MpObjectReference::DoorDestination> far;
+        try {
+          far = ref->TeleportDestination();
+        } catch (const std::exception&) {
+          // a teleport naming no destination door record reaches nowhere
+          far.reset();
+        }
+        if (!far) {
+          continue;
+        }
+        const NiPoint3 at = ref->GetPos();
+        doors.push_back({ { at.x, at.y, at.z },
+                          far->worldOrCell,
+                          { far->pos.x, far->pos.y, far->pos.z } });
+      }
+      if (!CrimeReach::Reaches(mySpace, { myPos.x, myPos.y, myPos.z },
+                               itsSpace, { itsPos.x, itsPos.y, itsPos.z },
+                               doors)) {
+        refuse("E_CLAIM_REACH",
+               "another cell or world, past the alarm's reach through its "
+               "load doors");
+        return;
+      }
     }
   } else if (kind == 3) {
     // a force-greet has no reach: the claimant's engine runs the actor's

@@ -3978,13 +3978,19 @@ void PartOne::OnDeathState(MpActor& actor, bool isDead)
   // before this call), and a respawn in its jail's cell stands it there as
   // its arrest left it
   if (actor.IsCreatedAsPlayer() && !isDead) {
+    bool inJail = false;
     if (const auto noted = pImpl->jailDeaths.find(actor.GetFormId());
         noted != pImpl->jailDeaths.end()) {
-      const bool inJail = noted->second;
+      inJail = noted->second;
       pImpl->jailDeaths.erase(noted);
-      if (inJail) {
-        OnJailRespawn(actor);
-      }
+    }
+    // any other respawn ends every fight with the player too, as the
+    // single game's reload after its player's death does: a guard another
+    // game runs would otherwise hold the respawned player as its target
+    if (inJail) {
+      OnJailRespawn(actor);
+    } else {
+      StopFightsWith(actor, "its respawn");
     }
   }
   // ADR-073 decision 6: an actor's death ends its claim, whatever it
@@ -10841,7 +10847,13 @@ size_t PartOne::ResetJailDoors(uint32_t cell, const char* why)
     }
     const bool open = door->IsOpen();
     const bool recorded = door->LockRecorded();
-    if (!open && !recorded) {
+    // the door's animation graph as an owner's record last gave it: a
+    // grant serves it to the cell's next host ahead of the cell, whose
+    // engine restores it, so an open door's graph swings the shut door open
+    // again there; the game files hold none
+    auto script = door->GetScriptState();
+    const bool graph = script && script->graph.has_value();
+    if (!open && !recorded && !graph) {
       continue;
     }
     if (open) {
@@ -10850,9 +10862,14 @@ size_t PartOne::ResetJailDoors(uint32_t cell, const char* why)
     if (recorded) {
       door->ReturnLockToFiles();
     }
+    if (graph) {
+      script->graph.reset();
+      door->SetScriptState(std::move(script));
+    }
     ++changed;
-    done.push_back(fmt::format("{:x}{}{}", id, open ? " shut" : "",
-                               recorded ? " relocked" : ""));
+    done.push_back(fmt::format("{:x}{}{}{}", id, open ? " shut" : "",
+                               recorded ? " relocked" : "",
+                               graph ? " its graph dropped" : ""));
   }
   spdlog::info("[verb:jail] the jail cell {:x}'s doors at {}: {} returned to "
                "the game files' ({})",

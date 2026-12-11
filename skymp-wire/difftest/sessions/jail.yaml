@@ -6,7 +6,10 @@
 # answers with nothing; then at 3 s an arrest by CrimeFactionFalkreath for one
 # day, which the wire server records and answers c1 alone with its term
 # (JailTerm, MsgType 88: the faction, not yet served; its end is the server's
-# clock plus a day, left free); the legacy server has none of the three
+# clock plus a day, left free), and tells every game Actor.StopCombatAlarm on
+# the prisoner, as the engine's arrest (41340) does on the prisoner's own
+# game alone: c1's own player (0x14) and c2's figure of c1 (0xff000002); the
+# legacy server has none of the three
 # messages and drops all of them. The term's jump, strip and outfit, and the
 # release on the shared clock, are T0's (JailTest); the arrest in play is the
 # seat loop's. c2 steps aside at 4 s so it outlives c1, as in every session.
@@ -20,6 +23,16 @@ steps:
   - {client: c1, at_ms: 3000, send: {t: 86, faction: 164208, days: 1}, reliable: true}
   - {client: c2, at_ms: 4000, move: {dx: 1, dy: 0}}
 divergences:
+  - client: c1
+    msg: {t: 30, class: Actor, function: StopCombatAlarm, selfId: 20, arguments: []}
+    legacy: 0
+    wire: 1
+    reason: a recorded arrest stops every game's fight with the prisoner, on its own game its own player (SpSnippet Actor.StopCombatAlarm on 0x14); the legacy server has no jail
+  - client: c2
+    msg: {t: 30, class: Actor, function: StopCombatAlarm, selfId: 0xff000002, arguments: []}
+    legacy: 0
+    wire: 1
+    reason: a recorded arrest stops every game's fight with the prisoner, on another game its figure (SpSnippet Actor.StopCombatAlarm); the legacy server has no jail
   - client: c1
     msg: {t: 88, faction: 164208, served: false}
     legacy: 0

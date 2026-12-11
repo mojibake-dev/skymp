@@ -1776,3 +1776,55 @@ TEST_CASE("mp clearcrime on a clean record changes nothing there and still "
           std::pair<std::string, bool>{ "mp clearcrime done", false });
   Leave(p);
 }
+
+TEST_CASE("A prisoner who dies serving its term stands again at its jail's "
+          "landing with the term kept, its own game sent there; a free "
+          "player's death keeps its spawn point",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 10.f);
+  auto& prisoner = Arrive(p);
+  const auto& files = p.worldState.espmFiles;
+  const auto spawn = prisoner.GetSpawnPoint();
+
+  // free: the death's respawn is the spawn point's
+  prisoner.Kill();
+  prisoner.Respawn();
+  REQUIRE(!prisoner.IsDead());
+  REQUIRE(prisoner.GetCellOrWorld().ToFormId(files) ==
+          spawn.cellOrWorldDesc.ToFormId(files));
+  REQUIRE((prisoner.GetPos() - spawn.pos).Length() < 1.f);
+
+  // serving: the death's respawn is the jail's landing, where the arrest's
+  // own move put it, and the term stands
+  Arrest(p, kFalkreath, 3);
+  const auto term = prisoner.GetCrimeRecord().jail;
+  REQUIRE(term.has_value());
+  const auto jail = p.JailOf(kFalkreath);
+  REQUIRE(jail.has_value());
+
+  prisoner.Kill();
+  p.Messages().clear();
+  prisoner.Respawn();
+  REQUIRE(!prisoner.IsDead());
+  REQUIRE(prisoner.GetCellOrWorld().ToFormId(files) == kJailCell);
+  REQUIRE((prisoner.GetPos() - jail->landingPos).Length() < 1.f);
+
+  // the respawn's teleport its own game is sent lands it in the jail's cell
+  bool sentToJail = false;
+  for (const auto& m : p.Messages()) {
+    if (m.j.contains("t") && m.j["t"] == MsgType::DeathStateContainer &&
+        m.j.contains("tTeleport") && !m.j["tTeleport"].is_null()) {
+      sentToJail = m.j["tTeleport"]["worldOrCell"] == kJailCell;
+    }
+  }
+  REQUIRE(sentToJail);
+
+  const auto after = prisoner.GetCrimeRecord().jail;
+  REQUIRE(after.has_value());
+  REQUIRE(after->releaseAt == Catch::Approx(term->releaseAt));
+  REQUIRE(after->faction.ToFormId(files) == kFalkreath);
+
+  Leave(p);
+}

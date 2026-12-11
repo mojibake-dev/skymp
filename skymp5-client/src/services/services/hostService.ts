@@ -6,7 +6,7 @@ import { ConnectionMessage } from "../events/connectionMessage";
 import { CreateActorMessage } from "../messages/createActorMessage";
 import { HostGrantMessage } from "../messages/hostGrantMessage";
 import { HostReleaseMessage } from "../messages/hostReleaseMessage";
-import { ActorSightingsMessage } from "../messages/actorSightingsMessage";
+import { ActorSighting, ActorSightingsMessage } from "../messages/actorSightingsMessage";
 import { FormModel } from "../../view/model";
 import { Movement } from "../../sync/movement";
 import { ObjectReferenceEx } from "../../extensions/objectReferenceEx";
@@ -1233,23 +1233,10 @@ export class HostService extends ClientListener {
                 gone.push(id);
                 return;
             }
-            // a reference the engine holds disabled stands nowhere: not sighted
-            // (the server would refuse an initially disabled placement anyway,
-            // WorldState::AttachEspmRecord; a runtime disable is this game's)
-            if (refr.isDisabled()) {
-                return;
+            const sighting = this.sightingOf(refr);
+            if (sighting) {
+                sightings.push(sighting);
             }
-            const worldSpace = refr.getWorldSpace();
-            const worldOrCell = worldSpace ? worldSpace.getFormID() : (refr.getParentCell()?.getFormID() ?? 0);
-            if (!worldOrCell) {
-                return;
-            }
-            sightings.push({
-                refrId: id,
-                worldOrCell,
-                pos: [refr.getPositionX(), refr.getPositionY(), refr.getPositionZ()],
-                rot: [refr.getAngleX(), refr.getAngleY(), refr.getAngleZ()],
-            });
         });
         for (const id of gone) {
             this.attached.delete(id);
@@ -1262,6 +1249,47 @@ export class HostService extends ClientListener {
             message: { t: MsgType.ActorSightings, sightings },
             reliability: "reliable",
         });
+    }
+
+    // One sighting of a copy the server gave a word on, sent alone when the
+    // view's gate finds this engine holding it in another world space or
+    // cell than its record (formView's gate, at its own cadence): the
+    // server's sighting rules (PartOne::OnActorSighting) decide, as for the
+    // roster's, whether the copy goes to a record another game runs, the
+    // record comes to the engine's spot in a cell this game hosts, or the
+    // sighting waits for that cell's grant. False when nothing was sent
+    sightCopy(refr: ObjectReference): boolean {
+        const sighting = this.enabled ? this.sightingOf(refr) : undefined;
+        if (!sighting) {
+            return false;
+        }
+        this.controller.emitter.emit("sendMessage", {
+            message: { t: MsgType.ActorSightings, sightings: [sighting] },
+            reliability: "reliable",
+        });
+        return true;
+    }
+
+    // where this engine has `refr`, as a sighting names it: its world space,
+    // else its interior cell. None for a reference the engine holds disabled,
+    // which stands nowhere (the server would refuse an initially disabled
+    // placement anyway, WorldState::AttachEspmRecord; a runtime disable is
+    // this game's), or one in neither
+    private sightingOf(refr: ObjectReference): ActorSighting | undefined {
+        if (refr.isDisabled()) {
+            return undefined;
+        }
+        const worldSpace = refr.getWorldSpace();
+        const worldOrCell = worldSpace ? worldSpace.getFormID() : (refr.getParentCell()?.getFormID() ?? 0);
+        if (!worldOrCell) {
+            return undefined;
+        }
+        return {
+            refrId: refr.getFormID(),
+            worldOrCell,
+            pos: [refr.getPositionX(), refr.getPositionY(), refr.getPositionZ()],
+            rot: [refr.getAngleX(), refr.getAngleY(), refr.getAngleZ()],
+        };
     }
 
     private report(cell: number, loaded: boolean) {

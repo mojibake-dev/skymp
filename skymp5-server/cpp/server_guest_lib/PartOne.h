@@ -1694,6 +1694,21 @@ public:
   static constexpr uint64_t kHeldSightingMs = 30'000;
   static constexpr size_t kHeldSightingsPerCell = 64;
   static constexpr size_t kHeldSightingsTotal = 1024;
+  // The move order OnActorSighting gives a sighter's own copy of an actor
+  // (TESModPlatform.moveRefrToPosition to the record), counted per sighter
+  // and actor: kCopyMoveBurst orders kCopyMoveReaskMs apart, then one in
+  // kCopyMoveSpacingMs. The native does nothing while a login's load blocks
+  // it (PapyrusTESModPlatform.cpp's moveRefrBlocked), so an order lost there
+  // goes again at the copy's next sighting, the view's gate sighting it again
+  // on that cadence; a copy that never takes it is not ordered at every
+  // roster. True when an order may go at `nowMs`, which then counts it. A
+  // sighter's leave forgets its own (ForgetCopyMoveOrders), so its next
+  // login's load block meets the first five again.
+  bool TakeCopyMoveOrder(uint32_t sighter, uint32_t refrId, uint64_t nowMs);
+  void ForgetCopyMoveOrders(uint32_t sighter);
+  static constexpr uint32_t kCopyMoveBurst = 5;
+  static constexpr uint64_t kCopyMoveReaskMs = 1'500;
+  static constexpr uint64_t kCopyMoveSpacingMs = 60'000;
   // Where the players' round trips come from (IServer::GetRttMs, -1 while
   // unknown), read every tick for the table's ranking; none installed, no
   // round trip is known and the earliest loaded takes a cell.

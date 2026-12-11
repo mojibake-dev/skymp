@@ -969,9 +969,10 @@ export class HostService extends ClientListener {
     // copy whose form never appears is released at noFormTimeoutMs. Known
     // limit (review item 6): a death deferred that long carries the engine's
     // position at the hold's end and may miss the server's hit window or its
-    // 2048-unit bound, where the server's refusal line says so.
-    private static readonly reaskAfterMs = 1500;
-    private static readonly maxAsks = 5;
+    // 2048-unit bound, where the server's refusal line says so. The view's
+    // gate asks a move on the same cadence (formView's moveAskDue).
+    static readonly reaskAfterMs = 1500;
+    static readonly maxAsks = 5;
     private static readonly placementTimeoutMs = 2000;
     private static readonly noFormTimeoutMs = 5000;
     // a dead word's hold: the bind kill runs within formView's 2 s check once

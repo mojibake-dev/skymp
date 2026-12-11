@@ -91,9 +91,31 @@ export class FormView {
     return FormView.npcHandoff;
   }
   private static npcHandoff: boolean | undefined = undefined;
-  // the record cell an engine reference was last moved into (one attempt
-  // per record cell; the engine's own cell says whether another is due)
+  // the record cell an engine reference was last moved into, the asks made
+  // into it and when the last was made (moveAskDue; the engine's own cell
+  // says whether another is due)
   private movedInto = 0;
+  private moveAsks = 0;
+  private movedAt = 0;
+
+  // whether the gate may ask the move into the record's `cell` now: the
+  // first ask into a record cell at once, then another every
+  // HostService.reaskAfterMs up to HostService.maxAsks, the hold's own
+  // cadence. TESModPlatform.moveRefrToPosition does nothing while a login's
+  // load blocks it (PapyrusTESModPlatform.cpp's moveRefrBlocked; LoadGame.cpp
+  // sets it before the load and lifts it 50 Papyrus updates after), so a
+  // single ask made then leaves the reference in the other world for good;
+  // the caller asks only while the engine still holds it elsewhere
+  private moveAskDue(cell: number, now: number): boolean {
+    return this.movedInto !== cell ||
+      (this.moveAsks < HostService.maxAsks && now - this.movedAt >= HostService.reaskAfterMs);
+  }
+
+  private noteMoveAsk(cell: number, now: number): void {
+    this.moveAsks = this.movedInto === cell ? this.moveAsks + 1 : 1;
+    this.movedInto = cell;
+    this.movedAt = now;
+  }
   // the word's last value for this view: a flip to "mine" is a promotion
   // (a handoff's pass, or a door's pass)
   private hostedBefore: boolean | undefined = undefined;
@@ -144,8 +166,9 @@ export class FormView {
         // a view created after the
         // record went indoors): the
         // reference is moved into the record's cell as the player's own
-        // cross-cell move is (remoteServer's moveRefrToPosition), one attempt
-        // per record cell, never destroyed; the npcHandoff switch leaves it
+        // cross-cell move is (remoteServer's moveRefrToPosition), asked again
+        // while the engine still holds it elsewhere (moveAskDue), never
+        // destroyed; the npcHandoff switch leaves it
         // standing where the engine put it
         this.lastWorldOrCell = model.movement.worldOrCell;
         // the view's gate at the word's flip,
@@ -164,7 +187,7 @@ export class FormView {
             const p = model.movement.pos;
             const engineAt = `(${refr0.getPositionX().toFixed(0)}, ${refr0.getPositionY().toFixed(0)}, ${refr0.getPositionZ().toFixed(0)}) in ${e.toString(16)}`;
             const recordAt = `(${p[0].toFixed(0)}, ${p[1].toFixed(0)}, ${p[2].toFixed(0)}) in ${r.toString(16)}`;
-            // a promotion resets the one-shot: the gate's move may run at
+            // a promotion resets the asks: the gate's move may run at
             // every promotion; HostService's hold
             // keeps the actor's reports until the engine's copy stands at the
             // record, by this move or its own
@@ -175,9 +198,10 @@ export class FormView {
             logLab("verb:npc-handoff", `${promoted0 ? "promote" : "demote"} gate ${this.refrId.toString(16)}: the engine at ${engineAt}, the record at ${recordAt}; ${why}`);
           }
         }
-        if (FormView.npcHandoffEnabled() && this.movedInto !== model.movement.worldOrCell) {
+        const now = Date.now();
+        if (FormView.npcHandoffEnabled() && this.moveAskDue(model.movement.worldOrCell, now)) {
           const refr = ObjectReference.from(Game.getFormEx(this.refrId));
-          const engineCell = refr ? this.engineCell.get(Date.now(), FormView.engineCellMs, () => ObjectReferenceEx.getWorldOrCell(refr)) : 0;
+          const engineCell = refr ? this.engineCell.get(now, FormView.engineCellMs, () => ObjectReferenceEx.getWorldOrCell(refr)) : 0;
           const target = Game.getFormEx(model.movement.worldOrCell);
           // never the actor's own simulator: the host's engine is the truth
           // and the host never hears its own reports, so its model lags the
@@ -206,8 +230,8 @@ export class FormView {
               pos[0], pos[1], pos[2],
               rot[0] * Math.PI / 180, rot[1] * Math.PI / 180, rot[2] * Math.PI / 180,
             );
-            this.movedInto = model.movement.worldOrCell;
-            logLab("verb:npc-handoff", `moved ${this.refrId.toString(16)} into ${model.movement.worldOrCell.toString(16)} (the engine had it in ${engineCell.toString(16)}${promotedNow ? ", at its promotion" : ""})`);
+            this.noteMoveAsk(model.movement.worldOrCell, now);
+            logLab("verb:npc-handoff", `moved ${this.refrId.toString(16)} into ${model.movement.worldOrCell.toString(16)} (the engine had it in ${engineCell.toString(16)}${promotedNow ? ", at its promotion" : ""}${this.moveAsks > 1 ? `, ask ${this.moveAsks} of ${HostService.maxAsks}` : ""})`);
           }
         }
         this.hostedBefore = model.isHostedByOther;
@@ -874,7 +898,7 @@ export class FormView {
       m.pos[0], m.pos[1], m.pos[2],
       m.rot[0] * Math.PI / 180, m.rot[1] * Math.PI / 180, m.rot[2] * Math.PI / 180,
     );
-    this.movedInto = m.worldOrCell;
+    this.noteMoveAsk(m.worldOrCell, this.farPlacedAt);
     logLab("verb:npc-handoff", `placed ${this.refrId.toString(16)} at its record (${m.pos[0].toFixed(0)}, ${m.pos[1].toFixed(0)}, ${m.pos[2].toFixed(0)}) in ${m.worldOrCell.toString(16)}: the engine had it at ${engineAt}, out of this player's reach`);
   }
   // at most one such placement per view in this window: the move is the

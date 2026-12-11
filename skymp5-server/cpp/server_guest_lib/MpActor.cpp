@@ -2945,12 +2945,21 @@ void MpActor::SendAndSetDeathState(bool isDead, bool shouldTeleport)
   // applied with no record behind it. Now the word itself goes to
   // every listening game, as the respawn's "false" already does
   // (RespawnEvent), and the client takes a puppet's death from it alone.
-  // ADR-050 decision 3: a server-made NPC's copies hear it too;
-  // only a player's actor keeps its own path (the NPC rule keyed once on
-  // "not a player", IsCreatedAsPlayer).
-  if (isDead && !IsCreatedAsPlayer()) {
-    SendMessageToActorListeners(CreatePropertyMessage_(this, "isDead", "true"),
-                                true);
+  // ADR-050 decision 3: a server-made NPC's copies hear it too.
+  // A player's death goes the same way to every other listening game, where
+  // its figure stands: the figure had died only by its player's relayed
+  // movement samples, so a sample the server dropped left it alive. The
+  // player's own game listens to itself and hears its death by the container
+  // above alone (its own death is a knock, never a kill, DeathService).
+  if (isDead) {
+    const auto word = CreatePropertyMessage_(this, "isDead", "true");
+    const bool player = IsCreatedAsPlayer();
+    for (MpActor* listener : GetActorListeners()) {
+      if (player && listener == this) {
+        continue;
+      }
+      listener->GetActorToSendTo().SendToUser(word, true);
+    }
   }
 
   EditChangeForm([&](MpChangeForm& changeForm) {

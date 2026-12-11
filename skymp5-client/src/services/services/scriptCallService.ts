@@ -403,9 +403,6 @@ export class ScriptCallService extends ClientListener {
             }
             entry.doorRead = false;
             read = true;
-            if (entry.dropped) {
-                continue;
-            }
             const refr = this.sp.ObjectReference.from(this.sp.Game.getFormEx(entry.call.self));
             const base = refr ? refr.getBaseObject() : null;
             entry.first = resetGoesFirst("reset", base ? base.getType() : undefined, this.sp.FormType.Door);

@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import type { NetworkingService as ServiceClass } from "../src/services/services/networkingService";
+import type { RemoteServer as RemoteServerClass } from "../src/services/services/remoteServer";
 
 const GUARD = 0xdc9e5;
 const FAR_GUARD = 0x4150a;
@@ -18,7 +19,7 @@ const anything: any = new Proxy(function () {
   apply: () => anything,
   construct: () => anything,
 });
-const platform = new Proxy({ storage: {} }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
+const platform: any = new Proxy({ storage: {}, settings: { "skymp5-client": {} }, once: () => anything, on: () => anything, printConsole: () => {} }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
 
 const Module = require("module");
 const resolve = Module._resolveFilename;
@@ -28,7 +29,10 @@ Module._resolveFilename = function (request: string, ...rest: unknown[]) {
 };
 require.cache["skyrimPlatform"] = { id: "skyrimPlatform", filename: "skyrimPlatform", loaded: true, exports: platform } as any;
 const { NetworkingService } = require("../src/services/services/networkingService") as { NetworkingService: typeof ServiceClass };
+const { RemoteServer } = require("../src/services/services/remoteServer") as { RemoteServer: typeof RemoteServerClass };
 const { MsgType } = require("../src/messages");
+const { IdManager } = require("../src/lib/idManager");
+require("../src/services/messages/createActorMessage");
 
 // one service on a seat whose world model holds no form: the guard left its view; the server last gave him index 57
 const seat = () => {
@@ -59,4 +63,30 @@ test("a crime witness's claim and its release go out by the index the server las
     { t: MsgType.ActorClaim, claim: true, purpose: 4, idx: 57 },
     { t: MsgType.ActorClaim, claim: false, purpose: 4, idx: 57 },
   ]);
+});
+
+test("RemoteServer keeps the index the server gave a game-file actor past its view's end, never a server-made one's, and forgets them at a new connection", () => {
+  const controller: any = new Proxy({
+    on: () => {},
+    once: () => {},
+    emitter: { on: () => {}, emit: () => {} },
+    lookupListener: () => anything,
+  }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
+  platform.storage["worldModel"] = { forms: [], playerCharacterFormIdx: -1, playerCharacterRefrId: 0 };
+  platform.storage["idManager"] = new IdManager();
+  const remote: any = new RemoteServer(platform, controller);
+  remote.skipFormViewCreation = () => false;
+  const create = (refrId: number, idx: number) => remote.onCreateActorMessage({
+    message: { t: MsgType.CreateActor, idx, refrId, baseId: 0xd8f09, baseRecordType: "NPC_", isMe: false, transform: { pos: [17752, -10389, -4552], rot: [0, 0, 0], worldOrCell: 0x3c }, customPropsJsonDumps: [] },
+  });
+  create(GUARD, 57);
+  create(0xff000c4f, 58);
+  assert.equal(remote.lastServerIdx(GUARD), 57);
+  // the street's view ends here: the guard's model goes, his index stays
+  remote.onDestroyActorMessage({ message: { t: MsgType.DestroyActor, idx: 57 } });
+  assert.equal(remote.getWorldModel().forms.findIndex((f: any) => f && f.refrId === GUARD), -1);
+  assert.equal(remote.lastServerIdx(GUARD), 57);
+  assert.equal(remote.lastServerIdx(0xff000c4f), undefined);
+  remote.handleConnectionAccepted();
+  assert.equal(remote.lastServerIdx(GUARD), undefined);
 });

@@ -8070,6 +8070,19 @@ mod tests {
         assert_eq!(c.claim_actor(guard, c1, street, 0, 0, 0, 0, 2_000), 2);
         assert_eq!(c.claim_actor(guard, c1, street, 3, 0, 0, 0, 2_100), 0);
         assert_eq!(c.simulator_of(guard, street), c1);
+        // the rows cross with their purposes: the guard's a crime's witness,
+        // a deer the street's host walked through a door into a cave nobody
+        // hosts a follow with none
+        let (deer, cave) = (0x1a2b3, 0x16000);
+        let into_cave = CellMove { sender: c2, actor: deer, origin: street, dest: cave, adjacent: false, door: true, edge_units: u32::MAX };
+        c.may_move(&into_cave, 2_150);
+        assert_eq!(
+            c.follows(),
+            vec![
+                CellFollowRow { actor: deer, player: c2, cell: cave, talk: false, witness: false, leads: Vec::new(), scene: 0, epoch: 0 },
+                CellFollowRow { actor: guard, player: c1, cell: street, talk: false, witness: true, leads: Vec::new(), scene: 0, epoch: 1 },
+            ]
+        );
         assert_eq!(c.claim_actor(guard, c2, street, 3, 0, 0, 0, 2_200), 1);
         assert_eq!(c.release_claim(guard, c1, 3, 0, 0, 0), 2);
         assert_eq!(c.simulator_of(guard, street), c2);

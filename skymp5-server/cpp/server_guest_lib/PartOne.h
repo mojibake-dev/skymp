@@ -1332,7 +1332,8 @@ public:
   };
   // what a claim or a release is for: `kind` 0 a talk, 1 the lead of `quest`
   // through its alias `alias` (the server's read), 2 the scene `scene` of
-  // `quest`; a release reads the lead's quest or the scene alone
+  // `quest`, 3 a crime's witness; a release reads the lead's quest or the
+  // scene alone
   struct ClaimPurpose
   {
     uint8_t kind = 0;

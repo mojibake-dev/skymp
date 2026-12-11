@@ -3795,7 +3795,8 @@ mod ffi {
         fn simulator_of(self: &Cells, actor: u32, cell: u32) -> u32;
         /// ADR-052, ADR-073 decision 6: `player` claims `actor` in
         /// `cell` for `purpose`: 0 a talk, 1 the lead of `quest` through its
-        /// alias `alias`, 2 the scene `scene` of `quest`. 0 granted, 1 held by
+        /// alias `alias`, 2 the scene `scene` of `quest`, 3 a crime's witness
+        /// (a talk's lease, no loaded cell wanted). 0 granted, 1 held by
         /// another player (any purpose), 2 the claimant has not loaded the
         /// cell (a talk or a scene), 3 renewed, 4 a lead from a player that
         /// does not simulate the actor, 5 a lead past MAX_LEADS quests, 6 no
@@ -3804,7 +3805,7 @@ mod ffi {
         /// ClaimWaited decision.
         fn claim_actor(self: &mut Cells, actor: u32, player: u32, cell: u32, purpose: u8, quest: u32, alias: u32, scene: u32, now_ms: u64) -> u8;
         /// `player` releases `purpose` of its claim on `actor` (0 a talk, 1
-        /// the lead of `quest`, 2 the scene `scene`), `why` a lead's release's
+        /// the lead of `quest`, 2 the scene `scene`, 3 a crime's witness), `why` a lead's release's
         /// (the holder's own report: 0 a release, 1 its game
         /// left the quest's own packages, 2 its game unloaded the actor): 0
         /// it holds no such purpose, 1 the purpose ended and the claim stands
@@ -5916,6 +5917,7 @@ fn claim_purpose(purpose: u8, quest: u32, alias: u32, scene: u32) -> Option<cell
         0 => Some(cells::Purpose::Talk),
         1 => Some(cells::Purpose::Lead { quest, alias }),
         2 => Some(cells::Purpose::Scene { scene, quest }),
+        3 => Some(cells::Purpose::Witness),
         _ => None,
     }
 }

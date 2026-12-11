@@ -991,9 +991,11 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
   MpActor* actor = form ? form->AsActor() : nullptr;
   const uint32_t kind = msg.purpose.value_or(0);
   PartOne::ClaimPurpose purpose;
-  // a force-greet (3) and a crime's witness (4) are held as a talk is: its
-  // lease, its release at the dialogue's or the reaction's end
-  purpose.kind = static_cast<uint8_t>(kind <= 2 ? kind : 0);
+  // a force-greet (3) is held as a talk is: its lease, its release at the
+  // dialogue's end; a crime's witness (4) is the rule's own purpose (3), a
+  // talk's lease that wants no loaded cell, since the alarm reaches past a
+  // door (the reach gate below judges it)
+  purpose.kind = static_cast<uint8_t>(kind == 4 ? 3 : kind <= 2 ? kind : 0);
   purpose.quest = msg.quest.value_or(0);
   purpose.scene = msg.scene.value_or(0);
   const uint32_t package = msg.package.value_or(0);

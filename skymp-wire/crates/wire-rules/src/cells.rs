@@ -327,6 +327,12 @@ pub enum Purpose {
         /// The scene's own quest (its PNAM outside an action).
         quest: u32,
     },
+    /// A crime's witness: the claimant's engine handed the actor its own
+    /// player's crime, so only the claimant's engine runs the actor's answer
+    /// (ADR-063). Held as a talk is, on its lease. The claimant need not have
+    /// the actor's cell loaded: a crime's alarm reaches past a load door,
+    /// which the core's reach gate judged before the claim.
+    Witness,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -450,7 +456,7 @@ impl Follow {
     /// new one, Full for a lead past MAX_LEADS.
     fn join(&mut self, purpose: Purpose, now_ms: u64) -> ClaimVerdict {
         match purpose {
-            Purpose::Talk => {
+            Purpose::Talk | Purpose::Witness => {
                 let renewed = self.lease_until_ms.is_some();
                 self.lease_until_ms = Some(now_ms.saturating_add(CLAIM_LEASE_MS));
                 if renewed {
@@ -1030,7 +1036,7 @@ impl Cells {
     /// `player` claims `actor`, which stands in `cell`, for `purpose`
     /// (ADR-052, ADR-073 decision 6). A talk and a scene want the cell loaded
     /// by the claimant; a lead wants the claimant to be the actor's simulator
-    /// there, loaded or not. Another player's claim of any purpose
+    /// there, loaded or not; a crime's witness wants neither. Another player's claim of any purpose
     /// holds the actor (the first holder keeps it); the claimant's own row
     /// takes the purpose beside its others; a follow or margin row gives way.
     /// A new row is the actor's next owner epoch. The row names the claimant
@@ -1040,8 +1046,10 @@ impl Cells {
         // a lead's cell is its record's, which may trail the holder's game;
         // the holder asks only while its game has her loaded and ends it at
         // her unload there; a talk and a scene are the cell's
-        // visitors'
-        if !lead && !self.players.get(&player).is_some_and(|p| p.loaded.contains_key(&cell)) {
+        // visitors'; a crime's witness stands where the claimant's alarm
+        // reached, through a door as well
+        let wants_loaded = !lead && purpose != Purpose::Witness;
+        if wants_loaded && !self.players.get(&player).is_some_and(|p| p.loaded.contains_key(&cell)) {
             return ClaimVerdict::Unloaded;
         }
         match self.follows.get_mut(&actor) {
@@ -1193,7 +1201,7 @@ impl Cells {
             return Release::NotHeld;
         }
         let held = match purpose {
-            Purpose::Talk => f.lease_until_ms.take().is_some(),
+            Purpose::Talk | Purpose::Witness => f.lease_until_ms.take().is_some(),
             Purpose::Lead { quest, .. } => {
                 let before = f.leads.len();
                 f.leads.retain(|(q, _)| *q != quest);

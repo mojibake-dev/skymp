@@ -15,7 +15,7 @@ import {
 } from "skyrimPlatform";
 import { Movement } from "./movement";
 import { applyWeapDrawn } from "./movementApply";
-import { clearKnockedDown, isFollowedDown, isKnockedDown, markKnockedDown } from "./knockState";
+import { clearKnockedDown, isFigureKilled, isFollowedDown, isKnockedDown, markKnockedDown } from "./knockState";
 import { isHandCastEvent } from "../services/services/actionSyncService";
 
 export enum AnimationEventName {
@@ -222,6 +222,12 @@ export const applyAnimation = (
 
   if (anim.animEventName === "Ragdoll") {
     if (ac) {
+      // a figure this game killed lies in its own engine's death ragdoll; its
+      // player's relayed knock is that same death played as a knock
+      // (sync/knockState.ts)
+      if (isFigureKilled(refr.getFormID(), ac.isDead())) {
+        return;
+      }
       if (storage["animationFunc1Set"] === true) {
         // @ts-ignore
         storage["animationFunc1"](ac);

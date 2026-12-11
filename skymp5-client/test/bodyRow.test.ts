@@ -26,7 +26,7 @@ test("a game-file NPC and this seat's own player keep their rules", () => {
 });
 
 test("this seat's own player dead by the server's word, alive and knocked in its engine, is no row: its game claims no body of its own while it is dead", () => {
-  // the own death's knock (DeathService: life state held, pushed, never killed), the word's fact beside the engine's
+  // the own death's knock (DeathService: held in place and pushed, never killed), the word's fact beside the engine's
   const ownDeadByWord = { ...living, own: true, deadByWord: true, serverMade: false };
   assert.equal(bodyHasNoRow(ownDeadByWord), true);
 });

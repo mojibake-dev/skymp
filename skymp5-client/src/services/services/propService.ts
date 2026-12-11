@@ -25,6 +25,7 @@ import { FormModel } from "../../view/model";
 import { getViewFromStorage, localIdToRemoteId, remoteIdToLocalId, snippetIdToLocalId } from "../../view/worldViewMisc";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { ChangeFormService } from "./changeFormService";
+import { DeathService } from "./deathService";
 import { HostService } from "./hostService";
 import { RemoteServer } from "./remoteServer";
 import { SendInputsService } from "./sendInputsService";
@@ -3728,7 +3729,12 @@ export class PropService extends ClientListener {
         // grip of a bandit another seat hosts makes no row, and that seat's
         // engine keeps the bandit shooting through the grip)
         const followed = streamed || gripped || this.followedLive(refr);
-        if (bodyHasNoRow({ dead, own: localId === 0x14, serverMade: refr >= 0xff000000, followed, pushedHere: pushed })) {
+        // this seat's own player dead by the server's word reads alive and
+        // knocked in its engine (sync/bodyRow.ts): no row, so no claim of its
+        // own body for the death
+        const own = localId === 0x14;
+        const deadByWord = own && this.controller.lookupListener(DeathService).isPlayerDead() === true;
+        if (bodyHasNoRow({ dead, deadByWord, own, serverMade: refr >= 0xff000000, followed, pushedHere: pushed })) {
             return "none";
         }
         const c = this.bodyClass(localId);

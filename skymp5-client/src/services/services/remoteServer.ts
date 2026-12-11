@@ -53,6 +53,7 @@ import { UpdateAppearanceMessage } from '../messages/updateAppearanceMessage';
 import { TeleportMessage } from '../messages/teleportMessage';
 import { DeathStateContainerMessage } from '../messages/deathStateContainerMessage';
 import { RespawnNeededError } from '../../lib/errors';
+import { isFigureForm } from '../../sync/figureForm';
 import { OpenContainerMessage } from '../messages/openContainerMessage';
 import { ActivateMessage } from '../messages/activateMessage';
 import { ClientListener, CombinedController, Sp } from './clientListener';
@@ -1670,9 +1671,18 @@ export class RemoteServer extends ClientListener {
     // DeathStateContainer's own apply on the host (deathService returns when
     // the engine already agrees).
     // ADR-050 decision 3: a server-made NPC's copies hear the
-    // word too (the server sends it for every NPC, players aside)
+    // word too (the server sends it for every NPC)
     const npcCopy = !!form && !!form.baseId && form.baseId !== 0x7 && form.isMyClone !== true;
-    if (form && msg.propName === 'isDead' && typeof form.refrId === 'number' && (form.refrId < 0xff000000 || npcCopy)) {
+    // another player's figure hears its player's death too (the server sends
+    // it to every listening game but the dying player's own): its engine's
+    // own kill ragdolls it, where its player's relayed samples were its only
+    // death before. Its stand-up stays its player's live sample's
+    // (movementApply's death state: formView deletes the dead figure and
+    // places a new one), so the respawn's live word only clears its model
+    // (above), which DeathService reads to keep a sample sent before the
+    // death from standing the body up
+    const figureDeath = !!form && isFigureForm(form) && !!msgData;
+    if (form && msg.propName === 'isDead' && typeof form.refrId === 'number' && (form.refrId < 0xff000000 || npcCopy || figureDeath)) {
       const engineRefrId = form.refrId;
       const isDead = !!msgData;
       if (!isDead) {

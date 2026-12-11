@@ -63,6 +63,7 @@
 
 #include "ArrowShotMessage.h"
 #include "CustomPacketMessage.h"
+#include "PlayerRelations.h"
 #include "SpSnippet.h"
 #include "UpdateAnimVariablesMessage.h"
 #include "UpdateEquipmentMessage.h"
@@ -612,6 +613,9 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
       loginPass = true;
       SendMapMarkers(*actor);
       SendWorldForms(*actor);
+      // its own relations to the players' faction after the world's, which
+      // name none of them
+      partOne.ServePlayerRelations(*actor);
       SendIngredientEffects(*actor);
       SendFavorites(*actor);
       SendRaceMenuPreset(*actor);
@@ -6376,7 +6380,9 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
     done.push_back("its open record shut");
   }
   if (judged.relock) {
-    subject->ReturnLockToFiles();
+    // sent again where the record held it already (an arrest's own relock):
+    // the reporter's game may have been served an older lock since
+    subject->ReturnLockToFiles(true);
     done.push_back("its lock returned to the game files', sent to every "
                    "game that holds it");
   }
@@ -7601,72 +7607,161 @@ bool WorldFormFits(PartOne& partOne, const std::string& cls, uint32_t id)
   return type && rec && rec->GetType() == type;
 }
 
-// The arguments a kept write's native takes, as a receiver runs it
-std::vector<std::optional<
-  std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
-WorldFormArgs(const skymp::rules::WorldFormWrite& write)
-{
-  std::vector<std::optional<
-    std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
-    args;
-  SpSnippetObjectArgument other;
-  other.formId = write.other;
-  other.type = "Faction";
-  switch (write.call) {
-    case 1:
-    case 2:
-      args = { other, write.first, write.second };
-      break;
-    case 3:
-      args = { other, static_cast<double>(write.value) };
-      break;
-    default:
-      args = { write.first };
-      break;
-  }
-  return args;
-}
-
-// The class and the name of a kept write's native; null for a code no build
-// writes
-std::pair<const char*, const char*> WorldFormNative(uint8_t call)
-{
-  switch (call) {
-    case 1:
-      return { "Faction", "SetAlly" };
-    case 2:
-      return { "Faction", "SetEnemy" };
-    case 3:
-      return { "Faction", "SetReaction" };
-    case 4:
-      return { "ActorBase", "SetEssential" };
-    default:
-      return { nullptr, nullptr };
-  }
-}
-
 // The world's kept writes as the rules read them, each form by its id in
 // this load order; a write whose plugin this load order lacks keeps its
 // place with no form, which matches nothing
 std::vector<skymp::rules::WorldFormWrite> WorldFormsOf(PartOne& partOne)
 {
-  const auto& files = partOne.worldState.espmFiles;
   std::vector<skymp::rules::WorldFormWrite> out;
   for (const auto& kept : partOne.GetWorldForms()) {
-    skymp::rules::WorldFormWrite write{};
-    write.call = kept.call;
-    write.first = kept.first;
-    write.second = kept.second;
-    write.value = kept.value;
-    try {
-      write.form = kept.form.ToFormId(files);
-      write.other = kept.call != 4 ? kept.other.ToFormId(files) : 0;
-    } catch (const std::exception&) {
-      write = skymp::rules::WorldFormWrite{};
-    }
-    out.push_back(write);
+    out.push_back(WorldFormIds(partOne.worldState, kept)
+                    .value_or(skymp::rules::WorldFormWrite{}));
   }
   return out;
+}
+
+// A write to a form nobody owns as its call names it: the first object, the
+// first number, the first two flags
+struct WorldFormCall
+{
+  uint32_t object = 0;
+  int64_t number = 0;
+  bool first = false;
+  bool second = false;
+};
+
+WorldFormCall WorldFormCallOf(const ScriptCallMessage& msg)
+{
+  WorldFormCall call;
+  std::vector<bool> flags;
+  bool numbered = false;
+  for (const auto& arg : msg.args) {
+    if (!arg) {
+      continue;
+    }
+    if (const auto* form = std::get_if<SpSnippetObjectArgument>(&*arg)) {
+      if (call.object == 0) {
+        call.object = static_cast<uint32_t>(form->formId);
+      }
+    } else if (const auto* value = std::get_if<double>(&*arg)) {
+      if (!numbered) {
+        numbered = true;
+        call.number = static_cast<int64_t>(*value);
+      }
+    } else if (const auto* flag = std::get_if<bool>(&*arg)) {
+      flags.push_back(*flag);
+    }
+  }
+  call.first = !flags.empty() && flags[0];
+  call.second = flags.size() > 1 && flags[1];
+  return call;
+}
+
+// whether `id` is a FACT by the master files
+bool IsFact(PartOne& partOne, uint32_t id)
+{
+  const auto* rec = id && partOne.HasEspm()
+    ? partOne.GetEspm().GetBrowser().LookupById(id).rec
+    : nullptr;
+  return rec && rec->GetType() == "FACT";
+}
+
+// Whether a call of `msg`'s native on `form` names one of the players'
+// factions, those the player's base lists (wire-rules player_relations): a
+// faction's relation is then the player's own
+bool NamesPlayers(PartOne& partOne, const ScriptCallMessage& msg,
+                  uint32_t form)
+{
+  const auto players = PlayersFactions(partOne.worldState);
+  return skymp::rules::player_relation_names(
+    msg.cls, msg.fn, form, WorldFormCallOf(msg).object,
+    rust::Slice<const uint32_t>(players.data(), players.size()));
+}
+
+// A faction's relation to the players' faction is each player's own
+// (wire-rules player_relations): a write naming it, made by `player`'s own
+// game or forwarded from a script another game ran for it (`how` says
+// which), kept on `player`'s record with the shared clock's day, at the
+// record's end with the writes it replaces dropped (while a term stands, a
+// write after its arrest keeps those made at or before it). Never the
+// world's, and run on no other game. True when the write stands on the
+// record (recorded, or the record ends with it already); a refusal is said
+// once a minute per player and code. R2: recorded as the game made it
+bool KeepPlayerRelation(
+  PartOne& partOne, MpActor& player, const ScriptCallMessage& msg,
+  uint32_t form, const std::string& how,
+  std::map<std::pair<uint32_t, std::string>,
+           std::pair<std::chrono::steady_clock::time_point, uint32_t>>&
+    refusals)
+{
+  const auto call = WorldFormCallOf(msg);
+  const double day = partOne.worldState.gameTime
+    ? static_cast<double>(partOne.worldState.gameTime().daysPassed)
+    : 0.0;
+  const auto record = player.GetCrimeRecord();
+  const bool arrested = record.jail.has_value();
+  const double arrestedAt =
+    arrested ? record.jail->releaseAt - record.jail->days : 0.0;
+  const auto relations = player.GetPlayerRelations();
+  std::vector<skymp::rules::PlayerRelationEntry> kept;
+  for (const auto& relation : relations) {
+    kept.push_back({ WorldFormIds(partOne.worldState, relation.write)
+                       .value_or(skymp::rules::WorldFormWrite{}),
+                     relation.day });
+  }
+  const auto rule = skymp::rules::player_relation_judge(
+    msg.cls, msg.fn, form, call.object, call.number, call.first, call.second,
+    WorldFormFits(partOne, msg.cls, form), IsFact(partOne, call.object),
+    rust::Slice<const skymp::rules::PlayerRelationEntry>(kept.data(),
+                                                         kept.size()),
+    day, arrested, arrestedAt);
+  if (rule.code == 3) {
+    return false;
+  }
+  if (rule.code == 2) {
+    RefuseStateRow(
+      refusals, player.GetFormId(), std::string(rule.name),
+      fmt::format("[verb:scripts] {}: {:x}'s {}.{} on {:x} {} (from {}.{}): "
+                  "{}",
+                  std::string(rule.name), player.GetFormId(), msg.cls, msg.fn,
+                  form, how, msg.caller, msg.handler, std::string(rule.why)));
+    return false;
+  }
+  if (rule.code == 1) {
+    spdlog::debug("[verb:scripts] {:x}'s {}.{} on {:x} {} (from {}.{}): its "
+                  "own record ends with it already",
+                  player.GetFormId(), msg.cls, msg.fn, form, how, msg.caller,
+                  msg.handler);
+    return true;
+  }
+  const auto write = WorldFormDescs(partOne.worldState, rule.write);
+  if (!write) {
+    spdlog::warn("[verb:scripts] {:x}'s {}.{} on {:x} {} (from {}.{}): no "
+                 "form of the load order; not recorded",
+                 player.GetFormId(), msg.cls, msg.fn, form, how, msg.caller,
+                 msg.handler);
+    return false;
+  }
+  const std::set<uint32_t> drops(rule.drops.begin(), rule.drops.end());
+  std::vector<MpChangeFormREFR::PlayerRelation> next;
+  for (size_t i = 0; i < relations.size(); ++i) {
+    if (drops.count(static_cast<uint32_t>(i)) == 0) {
+      next.push_back(relations[i]);
+    }
+  }
+  next.push_back({ *write, day });
+  const size_t held = next.size();
+  player.SetPlayerRelations(std::move(next));
+  spdlog::info("[verb:scripts] {:x}'s {}.{} on {:x} {} (from {}.{}) at day "
+               "{:.3f}: a relation to the players' faction, kept on its own "
+               "record ({} kept write(s) replaced, {} held{}), never the "
+               "world's",
+               player.GetFormId(), msg.cls, msg.fn, form, how, msg.caller,
+               msg.handler, day, drops.size(), held,
+               arrested
+                 ? fmt::format(", its term's arrest at day {:.3f}", arrestedAt)
+                 : std::string());
+  return true;
 }
 
 // A script's write to a form nobody owns (wire-rules natives' record kind
@@ -7683,39 +7778,19 @@ void RecordWorldForm(
            std::pair<std::chrono::steady_clock::time_point, uint32_t>>&
     refusals)
 {
-  // the call's arguments by their kinds: the first object, the first
-  // number, the first two flags
-  uint32_t object = 0;
-  int64_t number = 0;
-  std::vector<bool> flags;
-  bool numbered = false;
-  for (const auto& arg : msg.args) {
-    if (!arg) {
-      continue;
-    }
-    if (const auto* form = std::get_if<SpSnippetObjectArgument>(&*arg)) {
-      if (object == 0) {
-        object = static_cast<uint32_t>(form->formId);
-      }
-    } else if (const auto* value = std::get_if<double>(&*arg)) {
-      if (!numbered) {
-        numbered = true;
-        number = static_cast<int64_t>(*value);
-      }
-    } else if (const auto* flag = std::get_if<bool>(&*arg)) {
-      flags.push_back(*flag);
-    }
+  // a faction's relation to the players' faction is the reporter's own
+  // (wire-rules player_relations): its record's, run on no other game
+  if (NamesPlayers(partOne, msg, verdict.subject)) {
+    KeepPlayerRelation(partOne, reporter, msg, verdict.subject,
+                       "by its own game", refusals);
+    return;
   }
-  const bool first = !flags.empty() && flags[0];
-  const bool second = flags.size() > 1 && flags[1];
-  const auto* otherRec = object && partOne.HasEspm()
-    ? partOne.GetEspm().GetBrowser().LookupById(object).rec
-    : nullptr;
-  const bool otherIsFact = otherRec && otherRec->GetType() == "FACT";
+  const auto call = WorldFormCallOf(msg);
   const auto kept = WorldFormsOf(partOne);
   const auto rule = skymp::rules::world_form_judge(
-    msg.cls, msg.fn, verdict.subject, object, number, first, second,
-    WorldFormFits(partOne, msg.cls, verdict.subject), otherIsFact,
+    msg.cls, msg.fn, verdict.subject, call.object, call.number, call.first,
+    call.second, WorldFormFits(partOne, msg.cls, verdict.subject),
+    IsFact(partOne, call.object),
     rust::Slice<const skymp::rules::WorldFormWrite>(kept.data(), kept.size()));
   if (rule.code == 3) {
     return;
@@ -8686,6 +8761,12 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
       const auto own = partOne.PlayerGlobalsWatch();
       facts.own_global =
         std::find(own.begin(), own.end(), shape.subject) != own.end();
+      // a forwarded faction's relation for the acting player (wire-rules
+      // natives' act on a world form row): whether it names the players'
+      // faction by the master files, the one relation that is a player's own
+      facts.player_relation = at.record == 7 &&
+        NamesFunc(msg.cls, "Faction") &&
+        NamesPlayers(partOne, msg, shape.subject);
     }
   }
   if (msg.cause) {
@@ -8857,6 +8938,17 @@ void ActionListener::OnScriptCall(const RawMessageData& rawMsgData,
           NoteListen(subject->GetFormId(), player->GetFormId(),
                      LowerAscii(*name), listen);
         }
+      }
+      // a faction's relation to the players' faction a script made for the
+      // acting player (wire-rules player_relations): that player's own, kept
+      // on its record and run on its game alone; a write its record refuses
+      // goes nowhere
+      if (player && at.record == 7 &&
+          !KeepPlayerRelation(
+            partOne, *player, msg, shape.subject,
+            fmt::format("for it by {:x}'s script", reporter->GetFormId()),
+            stateRowRefusals)) {
+        return;
       }
       if (player) {
         ask.Serve(player, facts.acting);

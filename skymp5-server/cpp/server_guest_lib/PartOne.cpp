@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <limits>
 #include <map>
 #include <optional>
@@ -51,6 +53,7 @@
 #include "MessageSerializerFactory.h"
 #include "OpenSSLSigner.h"
 #include "PacketParser.h"
+#include "PlayerRelations.h"
 #include "SpSnippet.h"
 #include "libespm/ARMO.h"
 #include "libespm/AVIF.h"
@@ -291,6 +294,13 @@ struct PartOne::Impl
   // every crime faction of the load order (FACT's Track Crime flag), read
   // once at the first ask (CrimeFactions)
   std::optional<std::vector<uint32_t>> crimeFactions;
+  // each jail cell's doors that lead nowhere, read once from the files at
+  // the first reset (JailDoorsOf)
+  std::unordered_map<uint32_t, std::vector<uint32_t>> jailDoors;
+  // each dead player with a standing term: whether it died inside its
+  // jail's landing interior cell, noted at the death (NoteJailDeath) and
+  // read at the respawn
+  std::unordered_map<uint32_t, bool> jailDeaths;
 
   // every player actor's ground speed budget (the rule is Rust's, ADR-020)
   rust::Box<skymp::rules::MovementBudgets> movementBudgets =
@@ -1850,6 +1860,7 @@ void PartOne::Init()
   worldState.respawnPointOf = [this](MpActor& actor) {
     return JailRespawnPoint(actor);
   };
+  worldState.onDying = [this](MpActor& actor) { NoteJailDeath(actor); };
   worldState.onActorFate = [this](MpActor& actor) {
     ActorFateMessage msg;
     msg.fates.push_back(FateOf(worldState, actor));
@@ -3962,6 +3973,20 @@ void PartOne::OnCellLoaded(MpActor& player, uint32_t cell, bool loaded)
 
 void PartOne::OnDeathState(MpActor& actor, bool isDead)
 {
+  // a player serving its term: where it died was noted at its death
+  // (NoteJailDeath, through onDying) for its respawn (JailRespawnPoint, read
+  // before this call), and a respawn in its jail's cell stands it there as
+  // its arrest left it
+  if (actor.IsCreatedAsPlayer() && !isDead) {
+    if (const auto noted = pImpl->jailDeaths.find(actor.GetFormId());
+        noted != pImpl->jailDeaths.end()) {
+      const bool inJail = noted->second;
+      pImpl->jailDeaths.erase(noted);
+      if (inJail) {
+        OnJailRespawn(actor);
+      }
+    }
+  }
   // ADR-073 decision 6: an actor's death ends its claim, whatever it
   // held it for, and (ADR-060) a commanded actor's
   // death ends its commander's claim (the effect's end kills the thrall in
@@ -10626,6 +10651,38 @@ std::optional<PartOne::JailOfFaction> PartOne::JailOf(uint32_t faction)
   return jail;
 }
 
+namespace {
+// whether `actor` stands inside its jail's landing interior cell, by the
+// cell its record holds it in
+bool InJailCell(MpActor& actor, const PartOne::JailOfFaction& jail,
+                const EspmFileList& files)
+{
+  try {
+    return jail.landingInterior &&
+      actor.GetCellOrWorld().ToFormId(files) == jail.landingWorldOrCell;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+}
+
+void PartOne::NoteJailDeath(MpActor& actor)
+{
+  if (!actor.IsCreatedAsPlayer()) {
+    return;
+  }
+  const auto record = actor.GetCrimeRecord();
+  const auto jail = record.jail
+    ? JailOf(record.jail->faction.ToFormId(worldState.espmFiles))
+    : std::nullopt;
+  if (!jail) {
+    pImpl->jailDeaths.erase(actor.GetFormId());
+    return;
+  }
+  pImpl->jailDeaths[actor.GetFormId()] =
+    InJailCell(actor, *jail, worldState.espmFiles);
+}
+
 std::optional<LocationalData> PartOne::JailRespawnPoint(MpActor& actor)
 {
   if (!actor.IsCreatedAsPlayer()) {
@@ -10641,12 +10698,261 @@ std::optional<LocationalData> PartOne::JailRespawnPoint(MpActor& actor)
   if (!jail) {
     return std::nullopt;
   }
-  spdlog::info("[verb:jail] {:x} stands again serving its term by {:x}: at "
-               "its jail's landing in {:x}, the term kept",
+  // the cell at the death, as noted then; the record's cell for a death this
+  // process did not see
+  const auto noted = pImpl->jailDeaths.find(actor.GetFormId());
+  const bool inJail = noted != pImpl->jailDeaths.end()
+    ? noted->second
+    : InJailCell(actor, *jail, files);
+  if (!inJail) {
+    spdlog::info("[verb:jail] {:x} stands again serving its term by {:x}, "
+                 "killed outside its jail's cell {:x}: where any player "
+                 "respawns, the term kept",
+                 actor.GetFormId(), faction, jail->landingWorldOrCell);
+    return std::nullopt;
+  }
+  spdlog::info("[verb:jail] {:x} stands again serving its term by {:x}, "
+               "killed in its jail's cell: at its jail's landing in {:x}, "
+               "the term kept",
                actor.GetFormId(), faction, jail->landingWorldOrCell);
   return LocationalData{ jail->landingPos, jail->landingRot,
                          FormDesc::FromFormId(jail->landingWorldOrCell,
                                               files) };
+}
+
+void PartOne::OnJailRespawn(MpActor& prisoner)
+{
+  const auto record = prisoner.GetCrimeRecord();
+  const auto jail = record.jail
+    ? JailOf(record.jail->faction.ToFormId(worldState.espmFiles))
+    : std::nullopt;
+  if (!jail) {
+    return;
+  }
+  StopFightsWith(prisoner, "its respawn in its jail's cell");
+  // the escaping mark its engine set at the cell door (SetEscaping(1, 0),
+  // 40660) cleared as the engine's own StopCombatAndAlarmOnActor (41340)
+  // clears it, SetEscaping(0, 0): a prisoner standing again in its cell is
+  // serving its term
+  const std::vector<std::optional<
+    std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+    noArgs;
+  SpSnippet("TESModPlatform", "ClearPlayerEscaping", noArgs, 0)
+    .Serve(&prisoner);
+  UndoPlayerRelationsSinceArrest(prisoner);
+  if (jail->landingInterior) {
+    ResetJailDoors(jail->landingWorldOrCell, "its prisoner's respawn there");
+  }
+}
+
+void PartOne::StopFightsWith(MpActor& prisoner, const char* why)
+{
+  const std::vector<std::optional<
+    std::variant<bool, double, std::string, SpSnippetObjectArgument>>>
+    noArgs;
+  SpSnippet stop("Actor", "StopCombatAlarm", noArgs, prisoner.GetFormId());
+  size_t told = 0;
+  for (size_t i = 0, n = serverState.maxConnectedId; i <= n; ++i) {
+    if (MpActor* player =
+          serverState.ActorByUser(static_cast<Networking::UserId>(i))) {
+      stop.Serve(player);
+      ++told;
+    }
+  }
+  spdlog::info("[verb:jail] {:x}, {}: {} game(s) told Actor.StopCombatAlarm "
+               "on it, as the engine's arrest runs it on the prisoner's own "
+               "(41340)",
+               prisoner.GetFormId(), why, told);
+}
+
+std::vector<uint32_t> PartOne::JailDoorsOf(uint32_t cell)
+{
+  if (!HasEspm() || cell == 0) {
+    return {};
+  }
+  if (const auto it = pImpl->jailDoors.find(cell);
+      it != pImpl->jailDoors.end()) {
+    return it->second;
+  }
+  auto& doors = pImpl->jailDoors[cell];
+  auto& browser = GetEspm().GetBrowser();
+  auto& cache = worldState.GetEspmCache();
+  // an interior cell's references are indexed by the 4096-unit square of
+  // their position (espm Browser's cellOrWorldChildren); a jail's lie within
+  // a few squares of its origin
+  constexpr int16_t kReach = 8;
+  std::set<uint32_t> seen;
+  for (size_t i = 0; i < worldState.espmFiles.size(); ++i) {
+    const auto* combMapping = browser.GetCombMapping(i);
+    const auto* rawMapping = browser.GetRawMapping(i);
+    if (!combMapping || !rawMapping) {
+      continue;
+    }
+    const uint32_t mappedCell = espm::utils::GetMappedId(cell, *rawMapping);
+    for (int16_t x = -kReach; x <= kReach; ++x) {
+      for (int16_t y = -kReach; y <= kReach; ++y) {
+        const auto records = browser.GetRecordsAtPos(mappedCell, x, y);
+        if (i >= records.size() || !records[i]) {
+          continue;
+        }
+        for (const auto* rec : *records[i]) {
+          const auto* refr = espm::Convert<espm::REFR>(rec);
+          if (!refr) {
+            continue;
+          }
+          const uint32_t id =
+            espm::utils::GetMappedId(rec->GetId(), *combMapping);
+          if (!seen.insert(id).second) {
+            continue;
+          }
+          const auto lookup = browser.LookupById(id);
+          const auto* winning = espm::Convert<espm::REFR>(lookup.rec);
+          if (!winning) {
+            continue;
+          }
+          const auto data = winning->GetData(cache);
+          const auto* base =
+            browser.LookupById(lookup.ToGlobalId(data.baseId)).rec;
+          if (!base || !(base->GetType() == "DOOR") || data.teleport) {
+            continue;
+          }
+          doors.push_back(id);
+        }
+      }
+    }
+  }
+  std::sort(doors.begin(), doors.end());
+  spdlog::info("[verb:jail] the jail cell {:x}'s {} door(s) that lead "
+               "nowhere, read from the files: {}",
+               cell, doors.size(),
+               fmt::format("{:x}", fmt::join(doors, ", ")));
+  return doors;
+}
+
+size_t PartOne::ResetJailDoors(uint32_t cell, const char* why)
+{
+  size_t changed = 0;
+  std::vector<std::string> done;
+  for (const uint32_t id : JailDoorsOf(cell)) {
+    const auto& form = worldState.LookupFormById(id);
+    MpObjectReference* door = form ? form->AsObjectReference() : nullptr;
+    if (!door) {
+      continue;
+    }
+    const bool open = door->IsOpen();
+    const bool recorded = door->LockRecorded();
+    if (!open && !recorded) {
+      continue;
+    }
+    if (open) {
+      door->SetOpen(false);
+    }
+    if (recorded) {
+      door->ReturnLockToFiles();
+    }
+    ++changed;
+    done.push_back(fmt::format("{:x}{}{}", id, open ? " shut" : "",
+                               recorded ? " relocked" : ""));
+  }
+  spdlog::info("[verb:jail] the jail cell {:x}'s doors at {}: {} returned to "
+               "the game files' ({})",
+               cell, why, changed, fmt::join(done, ", "));
+  return changed;
+}
+
+void PartOne::ServePlayerRelations(MpActor& player)
+{
+  size_t served = 0;
+  for (const auto& relation : player.GetPlayerRelations()) {
+    const auto write = WorldFormIds(worldState, relation.write);
+    const auto [cls, fn] = WorldFormNative(relation.write.call);
+    if (!write || !cls) {
+      continue;
+    }
+    SpSnippet(cls, fn, WorldFormArgs(*write), write->form).Serve(&player);
+    ++served;
+  }
+  if (served > 0) {
+    spdlog::info("[verb:scripts] {:x}'s {} own relation(s) to the players' "
+                 "faction served to its own game",
+                 player.GetFormId(), served);
+  }
+}
+
+void PartOne::UndoPlayerRelationsSinceArrest(MpActor& player)
+{
+  const auto record = player.GetCrimeRecord();
+  if (!record.jail) {
+    return;
+  }
+  const double arrestedAt = record.jail->releaseAt - record.jail->days;
+  const auto relations = player.GetPlayerRelations();
+  std::vector<skymp::rules::PlayerRelationEntry> kept;
+  for (const auto& relation : relations) {
+    kept.push_back({ WorldFormIds(worldState, relation.write)
+                       .value_or(skymp::rules::WorldFormWrite{}),
+                     relation.day });
+  }
+  const auto undo = skymp::rules::player_relation_undo(
+    rust::Slice<const skymp::rules::PlayerRelationEntry>(kept.data(),
+                                                         kept.size()),
+    arrestedAt);
+  if (undo.drops.empty()) {
+    return;
+  }
+  const std::set<uint32_t> drops(undo.drops.begin(), undo.drops.end());
+  std::vector<MpChangeFormREFR::PlayerRelation> next;
+  for (size_t i = 0; i < relations.size(); ++i) {
+    if (drops.count(static_cast<uint32_t>(i)) == 0) {
+      next.push_back(relations[i]);
+    }
+  }
+  player.SetPlayerRelations(std::move(next));
+  for (const auto& run : undo.runs) {
+    const auto [cls, fn] = WorldFormNative(run.call);
+    if (cls) {
+      SpSnippet(cls, fn, WorldFormArgs(run), run.form).Serve(&player);
+    }
+  }
+  // a pair no write from before the arrest is about: the game files'
+  // relation, each way (FACT XNAM; none reads as neutral, 0)
+  for (const auto& pair : undo.files) {
+    for (const auto& [self, other] : { std::pair{ pair.form, pair.other },
+                                       std::pair{ pair.other, pair.form } }) {
+      skymp::rules::WorldFormWrite reaction{};
+      reaction.form = self;
+      reaction.call = 3;
+      reaction.other = other;
+      reaction.value = FilesReaction(self, other);
+      SpSnippet("Faction", "SetReaction", WorldFormArgs(reaction), self)
+        .Serve(&player);
+    }
+  }
+  spdlog::info("[verb:scripts] {:x}'s {} own relation write(s) since its "
+               "arrest at day {:.3f} undone on its own game: {} write(s) "
+               "from before it run again, {} pair(s) given the game files' "
+               "relation",
+               player.GetFormId(), drops.size(), arrestedAt, undo.runs.size(),
+               undo.files.size());
+}
+
+int32_t PartOne::FilesReaction(uint32_t faction, uint32_t other)
+{
+  if (!HasEspm()) {
+    return 0;
+  }
+  const auto lookup = GetEspm().GetBrowser().LookupById(faction);
+  const auto* fact = espm::Convert<espm::FACT>(lookup.rec);
+  if (!fact) {
+    return 0;
+  }
+  for (const auto& relation :
+       fact->GetData(worldState.GetEspmCache()).interfactionRelations) {
+    if (lookup.ToGlobalId(relation.factionFormId) == other) {
+      return static_cast<int32_t>(relation.combat);
+    }
+  }
+  return 0;
 }
 
 PartOne::ArrestCheck PartOne::OnArrest(
@@ -10712,6 +11018,14 @@ PartOne::ArrestCheck PartOne::OnArrest(
   AddArrestOutfit(prisoner, faction, jail->outfit, outfit,
                   jail->belongingsChest != 0);
   TellJailTerm(prisoner);
+  // the engine's arrest stops every fight with the prisoner on its own game
+  // (41340); every other game is told the same
+  StopFightsWith(prisoner, "its arrest");
+  // the cell's forced reset the arrest marks (40656) runs on the prisoner's
+  // game; its doors go back for every game, whichever game hosts the cell
+  if (jail->landingInterior) {
+    ResetJailDoors(jail->landingWorldOrCell, "an arrest into it");
+  }
   return ArrestCheck::Recorded;
 }
 

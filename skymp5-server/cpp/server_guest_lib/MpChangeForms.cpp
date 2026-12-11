@@ -753,6 +753,24 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm,
     }
     res["worldForms"] = { { "entries", std::move(entries) } };
   }
+  if (changeForm.playerRelations.has_value() &&
+      !changeForm.playerRelations->empty()) {
+    auto entries = nlohmann::json::array();
+    for (const auto& entry : *changeForm.playerRelations) {
+      const auto& write = entry.write;
+      nlohmann::json j{ { "formDesc", write.form.ToString() },
+                        { "call", write.call },
+                        { "first", write.first },
+                        { "second", write.second },
+                        { "value", write.value },
+                        { "day", entry.day } };
+      if (write.call != 4) {
+        j["other"] = write.other.ToString();
+      }
+      entries.push_back(std::move(j));
+    }
+    res["playerRelations"] = { { "entries", std::move(entries) } };
+  }
   if (changeForm.cellLeftHours.has_value() &&
       !changeForm.cellLeftHours->empty()) {
     auto entries = nlohmann::json::array();
@@ -1024,6 +1042,7 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
   static const JsonPointer aliasFills("aliasFills");
   static const JsonPointer worldGlobals("worldGlobals");
   static const JsonPointer worldForms("worldForms");
+  static const JsonPointer playerRelations("playerRelations");
   static const JsonPointer cellLeftHours("cellLeftHours");
   static const JsonPointer questRuns("questRuns");
   static const JsonPointer scriptVariables("scriptVariables");
@@ -1690,6 +1709,41 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element,
       writes.push_back(std::move(write));
     }
     res.worldForms = std::move(writes);
+  }
+
+  // read only where present: an older record reads as none
+  if (element.at_pointer(playerRelations.GetData()).error() ==
+      simdjson::error_code::SUCCESS) {
+    ReadEx(element, playerRelations, &jTmp);
+    static const JsonPointer entries("entries"), call("call"), other("other"),
+      first("first"), second("second"), value("value"), day("day");
+    std::vector<simdjson::dom::element> parsedEntries;
+    ReadVector(jTmp, entries, &parsedEntries);
+    std::vector<MpChangeFormREFR::PlayerRelation> relations;
+    for (auto& entry : parsedEntries) {
+      MpChangeFormREFR::PlayerRelation relation;
+      auto& write = relation.write;
+      const char* formTmp = "";
+      ReadEx(entry, formDesc, &formTmp);
+      write.form = FormDesc::FromString(formTmp);
+      int64_t callTmp = 0;
+      ReadEx(entry, call, &callTmp);
+      write.call = static_cast<uint8_t>(callTmp);
+      if (entry.at_pointer(other.GetData()).error() ==
+          simdjson::error_code::SUCCESS) {
+        const char* otherTmp = "";
+        ReadEx(entry, other, &otherTmp);
+        write.other = FormDesc::FromString(otherTmp);
+      }
+      ReadEx(entry, first, &write.first);
+      ReadEx(entry, second, &write.second);
+      int64_t valueTmp = 0;
+      ReadEx(entry, value, &valueTmp);
+      write.value = static_cast<int32_t>(valueTmp);
+      ReadEx(entry, day, &relation.day);
+      relations.push_back(std::move(relation));
+    }
+    res.playerRelations = std::move(relations);
   }
 
   // read only where present: an older record reads as none

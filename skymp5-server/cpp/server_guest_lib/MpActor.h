@@ -386,6 +386,12 @@ public:
                     uint32_t nonViolent);
   // Starts or ends the player's jail term
   void SetJailTerm(std::optional<JailTerm> term);
+  // A faction's relation to the players' faction is each player's own
+  // (wire-rules player_relations): the writes its record keeps, in their
+  // order, each with the shared clock's day it was made at
+  std::vector<MpChangeFormREFR::PlayerRelation> GetPlayerRelations() const;
+  void SetPlayerRelations(
+    std::vector<MpChangeFormREFR::PlayerRelation> relations);
   // Adds to the player's own stacks in its term's hold's prisoner-belongings
   // chest what its game's strip put there; false without a term
   bool AddJailBelonging(const Inventory::Entry& entry);

@@ -511,6 +511,31 @@ public:
   };
   std::optional<std::vector<WorldFormWrite>> worldForms;
 
+  // A faction's relation to the players' faction is each player's own
+  // (wire-rules player_relations): the writes naming it that the player's
+  // own game made, or that another game's script made for the player and
+  // forwarded, still standing, in the order they were made, each with the
+  // shared clock's day it was made at, on the player's own record and never
+  // the world's journal; absent in older records, read as none
+  struct PlayerRelation
+  {
+    WorldFormWrite write;
+    // the shared clock's day (days passed) at the write
+    double day = 0.0;
+
+    auto ToTuple() const { return std::make_tuple(write, day); }
+    friend bool operator==(const PlayerRelation& lhs,
+                           const PlayerRelation& rhs)
+    {
+      return lhs.ToTuple() == rhs.ToTuple();
+    }
+    friend bool operator<(const PlayerRelation& lhs, const PlayerRelation& rhs)
+    {
+      return lhs.ToTuple() < rhs.ToTuple();
+    }
+  };
+  std::optional<std::vector<PlayerRelation>> playerRelations;
+
   // The Calendar hour at which each unhosted cell's last host left it
   // (wire-rules clock::calendar_hour), kept until the cell's next grant
   // carries it (HostGrant's leftHour), on the world's journal
@@ -627,7 +652,7 @@ public:
       questStages, placedBySpell, lock, destruction, changeFormRecord,
       scriptState, refStateSeq, crimeFaction, relationships, placedByScript,
       aliasFills, worldGlobals, questRuns, scriptVariables, unresolved,
-      crimeRecord, aiVariables, worldForms, cellLeftHours);
+      crimeRecord, aiVariables, worldForms, cellLeftHours, playerRelations);
   }
 
   // The record boundary (ADR-043; the map

@@ -54,12 +54,17 @@ inline bool ReusesLipEntry(const Voice& voice)
 // a line cut in flight leaves its speaker's voice as the engine's END
 // leaves an ended one: the done bits set, the state byte idle and the timer
 // stopped, so the next say passes the busy test however long the cut line
-// had left on its timer
+// had left on its timer; and as the engine's own cut of a line in flight
+// leaves it (TESObjectREFR::PauseCurrentDialogue, 37741, the static read):
+// the voice handle slot stopped and released (39401) and the line's lip
+// entry released (39376), so the next say loads its own lip file and delay
 inline void Cut(Voice& voice)
 {
   voice.doneBits = true;
   voice.state = kCallbackIdle;
   voice.timer = kTimerStopped;
+  voice.lipEntry = false;
+  voice.soundHandle = false;
 }
 
 // repeat: the say is a relayed repeat of the item in progress (left to the

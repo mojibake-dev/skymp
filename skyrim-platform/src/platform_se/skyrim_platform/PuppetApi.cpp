@@ -3571,34 +3571,56 @@ Napi::Value PuppetApi::SayTopicInfo(const Napi::CallbackInfo& info)
         // line for the next, so this seat cuts the line in flight first
         // (SayCut.h): one on the sound descriptor path (its voice timer
         // running) or on SpeakSoundFunction's lip path (the state byte at
-        // 3, the timer not yet armed). It is stopped, its item cleared, and
-        // the voice state left as the engine's END leaves it: the done bits
-        // set, the state byte idle and the timer stopped. This line then
-        // starts through SpeakSoundFunction's lip branch, and a say that
-        // starts nothing leaves no state 3 for the puppet's voice pair
-        // (PuppetHooks.cpp DriveVoice) to run on a cleared item
-        bool precleared = false;
+        // 3, the timer not yet armed). It is cut by the engine's own cut,
+        // its item cleared, and the voice state left as the engine's END
+        // leaves it: the done bits set, the state byte idle and the timer
+        // stopped. This line then starts through SpeakSoundFunction's lip
+        // branch with its own lip entry, and a say that starts nothing
+        // leaves no state 3 for the puppet's voice pair (PuppetHooks.cpp
+        // DriveVoice) to run on a cleared item
+        std::string cutNote;
         if (SayCut::CutsLineInFlight(repeat, highBefore != nullptr,
                                      timerBefore, stateBefore)) {
           // the line in flight ends here, not by the
           // engine's END, so the spoken-line read gets a CUT row for its
-          // item (read before the stop and the clear)
+          // item (read before the cut and the clear)
           Frida::RecordSpokenLine(actor, highBefore->greetTopic.get(),
                                   Frida::kSpokenCut, false);
-          if (highBefore->soundHandles[0].IsValid()) {
-            highBefore->soundHandles[0].Stop();
-          }
+          // the engine's own cut of a speaker's line in flight, the call the
+          // dialogue menu makes on its speaker when the player picks a topic
+          // (TESObjectREFR::PauseCurrentDialogue, TESObjectREFR.h:275, slot
+          // 0x4F; 37741 in Actor's, Character's and PlayerCharacter's
+          // tables; this only, no other argument, by its disassembly). By
+          // the static read: with a sound in the voice slot or the timer
+          // running it stops and releases the slot (39401), drops the
+          // in-flight mark (HighProcessData.h:337),
+          // releases the line's lip entry (39376), ends the item or advances
+          // it to a response left, takes its subtitle down and resets the
+          // face; then releases the lip entry, sets the done bits through
+          // SetSpeakingDone and stops the timer. A cut that stops the sound
+          // alone leaves the lip entry, and the next say reuses it: no lip
+          // file of its own and the cut line's delay (SayCut.h
+          // ReusesLipEntry)
+          actor->PauseCurrentDialogue();
+          // an item with a response left is advanced by that cut, not
+          // cleared; the host has moved on to another line, so it is cleared
+          // here, as the cut itself clears an item with none left (39334)
           REL::Relocation<void (*)(RE::AIProcess*)> clearGreetBefore{
             Offsets::Voice::ClearGreetTopic
           };
           clearGreetBefore(runtime.currentProcess);
-          // the stopped line's END never runs either: its voice left as the
-          // END leaves it (SayCut.h Cut), so this say passes the busy test
-          // (the same reason as the inaudible branch below). A line on its
-          // timer keeps the timer running otherwise, and the say starts
-          // nothing until it runs out
-          SayCut::Voice voice{ (bitsBefore & 0x180) == 0x180, stateBefore,
-                               timerBefore };
+          // the voice as the cut left it, read back: the engine's cut leaves
+          // the state byte alone, so the stopped line's voice is completed
+          // here as the END leaves it (SayCut.h Cut); this say then passes
+          // the busy test (the same reason as the inaudible branch below)
+          auto* highCut = runtime.currentProcess->high;
+          SayCut::Voice voice{ (runtime.boolBits.underlying() & 0x180) ==
+                                 0x180,
+                               runtime.soundCallBackSet, runtime.voiceTimer,
+                               highCut && highCut->unk3B8 != nullptr,
+                               highCut && highCut->soundHandles[0].IsValid() };
+          const bool lipKept = SayCut::ReusesLipEntry(voice);
+          const bool handleKept = voice.soundHandle;
           SayCut::Cut(voice);
           if (voice.doneBits) {
             runtime.boolBits.set(RE::Actor::BOOL_BITS::kSoundFileDone,
@@ -3606,7 +3628,10 @@ Napi::Value PuppetApi::SayTopicInfo(const Napi::CallbackInfo& info)
           }
           runtime.soundCallBackSet = static_cast<std::int8_t>(voice.state);
           runtime.voiceTimer = voice.timer;
-          precleared = true;
+          cutNote = fmt::format("; the line in flight stopped first by the "
+                                "engine's cut (lip entry {}, handle {})",
+                                lipKept ? "kept" : "released",
+                                handleKept ? "kept" : "released");
         }
         // with no info resolved here the say carries the relayed topic
         // and a null info, Papyrus Say's shape (the engine's
@@ -3726,25 +3751,24 @@ Napi::Value PuppetApi::SayTopicInfo(const Napi::CallbackInfo& info)
           : fmt::format("; through {}, picked {:x}; {}", line.through,
                         picked ? picked->formID : 0u,
                         DescribeTopicHere(topic));
-        logger::info(
-          "[verb:npc-stream] sayTopicInfo on {:x}: info {:x} "
-          "topic {:x} -> {} (bits {:x}, timer {:.2f}, state {}, "
-          "lip {}, 3D {}, axis distance {:.0f} before; returned "
-          "{}, state {}, timer {:.2f}, handle {}, delay {:.2f}, in "
-          "flight {}, lip {} after{}{}{})",
-          actorFormId, infoFormId, topic->formID,
-          result == 1     ? "started"
-            : result == 3 ? "played"
-            : result == 5 ? "inaudible"
-            : result == 4 ? "deferred"
-            : result == 6 ? "unresolved"
-            : result == 7 ? "another info"
-                          : "refused",
-          bitsBefore, timerBefore, stateBefore, lipBefore, has3D, axisDistance,
-          returned, stateAfter, timerAfter, handleLive ? "live" : "none",
-          high ? high->soundDelay : -2.f, inFlight, lipAfter,
-          cleared ? ", item cleared" : "",
-          precleared ? "; the line in flight stopped first" : "", through);
+        logger::info("[verb:npc-stream] sayTopicInfo on {:x}: info {:x} "
+                     "topic {:x} -> {} (bits {:x}, timer {:.2f}, state {}, "
+                     "lip {}, 3D {}, axis distance {:.0f} before; returned "
+                     "{}, state {}, timer {:.2f}, handle {}, delay {:.2f}, in "
+                     "flight {}, lip {} after{}{}{})",
+                     actorFormId, infoFormId, topic->formID,
+                     result == 1     ? "started"
+                       : result == 3 ? "played"
+                       : result == 5 ? "inaudible"
+                       : result == 4 ? "deferred"
+                       : result == 6 ? "unresolved"
+                       : result == 7 ? "another info"
+                                     : "refused",
+                     bitsBefore, timerBefore, stateBefore, lipBefore, has3D,
+                     axisDistance, returned, stateAfter, timerAfter,
+                     handleLive ? "live" : "none",
+                     high ? high->soundDelay : -2.f, inFlight, lipAfter,
+                     cleared ? ", item cleared" : "", cutNote, through);
       }
     }
     std::lock_guard<std::mutex> lock(g_sayResultMutex);

@@ -3804,6 +3804,12 @@ mod ffi {
         /// simulator's engine: the claim waits (ADR-063), judged again in a
         /// ClaimWaited decision.
         fn claim_actor(self: &mut Cells, actor: u32, player: u32, cell: u32, purpose: u8, quest: u32, alias: u32, scene: u32, now_ms: u64) -> u8;
+        /// ADR-063: `player` claims `actor` in `cell` as a crime's witness
+        /// (3), the actor's last recorded combat target being `player`'s own
+        /// (its simulator's state report, the core's fact): another player's
+        /// row holding it for a crime's witness alone gives way, any other
+        /// holds. The same codes as claim_actor.
+        fn claim_fought(self: &mut Cells, actor: u32, player: u32, cell: u32, now_ms: u64) -> u8;
         /// `player` releases `purpose` of its claim on `actor` (0 a talk, 1
         /// the lead of `quest`, 2 the scene `scene`, 3 a crime's witness), `why` a lead's release's
         /// (the holder's own report: 0 a release, 1 its game
@@ -5791,6 +5797,10 @@ impl Cells {
             return 6;
         };
         claim_verdict_code(self.0.claim(actor, player, cell, purpose, now_ms))
+    }
+
+    fn claim_fought(&mut self, actor: u32, player: u32, cell: u32, now_ms: u64) -> u8 {
+        claim_verdict_code(self.0.claim_fought(actor, player, cell, now_ms))
     }
 
     fn claim_commanded(&mut self, actor: u32, player: u32, cell: u32, effect_s: u32, now_ms: u64) -> u8 {
@@ -8083,6 +8093,26 @@ mod tests {
         assert_eq!(c.claim_actor(guard, c2, street, 3, 0, 0, 0, 2_200), 1);
         assert_eq!(c.release_claim(guard, c1, 3, 0, 0, 0), 2);
         assert_eq!(c.simulator_of(guard, street), c2);
+    }
+
+    #[test]
+    fn a_fight_s_target_takes_the_witness_another_player_holds_as_a_code() {
+        // ADR-063: the thief's game holds the guard as its crime's witness on
+        // the street, and he fights the other player: that player's fight
+        // claim takes him (0), a plain witness claim of its is held (1), and
+        // its release hands him back to the street's host
+        let (c1, c2, street, guard) = (0xff00_0000, 0xff00_0001, 0x963a, 0x3707c);
+        let mut c = new_cells();
+        assert!(c.reach(c1, &[street], 0).is_empty());
+        assert!(c.reach(c2, &[street], 0).is_empty());
+        assert_eq!(c.loaded(c1, street, 1_000).len(), 1);
+        assert_eq!(c.claim_actor(guard, c1, street, 3, 0, 0, 0, 2_000), 0);
+        assert_eq!(c.claim_actor(guard, c2, street, 3, 0, 0, 0, 2_100), 1);
+        assert_eq!(c.claim_fought(guard, c2, street, 2_200), 0);
+        assert_eq!(c.simulator_of(guard, street), c2);
+        assert_eq!(c.claim_fought(guard, c2, street, 2_300), 3);
+        assert_eq!(c.release_claim(guard, c2, 3, 0, 0, 0), 2);
+        assert_eq!(c.simulator_of(guard, street), c1);
     }
 
     #[test]

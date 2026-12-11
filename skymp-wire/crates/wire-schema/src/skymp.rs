@@ -2438,7 +2438,9 @@ pub const CLAIM_FORCE_GREET: u8 = 3;
 /// An ActorClaim's purpose: a crime's witness, an actor this game holds a
 /// copy of that the crime of this game's player was handed to (its process's
 /// crime to react to), to react on the claimant's game against its own
-/// player.
+/// player; or an actor whose host's engine fights this game's player (the
+/// fight's target owns the fight, ADR-063), to fight on the claimant's game,
+/// whose engine alone runs its player's yield.
 pub const CLAIM_CRIME: u8 = 4;
 /// A lead's release `why` (SCHEMA_VERSION 49): the package
 /// the sender's engine started on the actor is not one of the lead's quest's
@@ -2483,7 +2485,11 @@ wire_struct! {
     /// to, to react on the claimant's game; the server grants it when the
     /// actor's host last reported a level above 0 of the claimant in its
     /// HostedActorState `detects`, in the claimant's cell or world, and
-    /// holds it as a talk. Reason codes besides: `E_VAL_RANGE` (a
+    /// holds it as a talk. The same purpose asks for an actor whose host's
+    /// last HostedActorState `combatTarget` is the claimant's player (ADR-063:
+    /// the fight's target owns the fight); the server then takes it from
+    /// another player's claim that holds it as a crime's witness alone, and
+    /// holds it as any other. Reason codes besides: `E_VAL_RANGE` (a
     /// purpose above 4; a lead without its quest or package, or with a
     /// scene; a scene without its quest or scene, or with a package; a
     /// force-greet without its package, or with a quest or a scene; a talk

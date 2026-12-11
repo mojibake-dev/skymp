@@ -29,6 +29,12 @@ const hex = (n: number) => n.toString(16);
 // crime, runs no warning or alarm package, fights nothing and is in no
 // dialogue with this player for 10 s (CrimeWitnessClaims.quietMs). A new connection forgets the claims (the
 // server ended them at the departure).
+//
+// ADR-063: the fight's target owns the fight, as a crime's owns its witnesses. A copy whose host's engine fights
+// this player (PuppetService.reconcileFight, from the host's relayed combat target) is claimed the same way and kept
+// by the same quiet rule: an engine yields, accepts a yield and walks the alarm's walk-up after it for its own player
+// alone, so the guard this player sheathes before must run here. The server grants it on the target its host last
+// reported, from another player's witness too (wire-rules Cells::claim_fought).
 export class CrimeWitnessService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
@@ -44,33 +50,51 @@ export class CrimeWitnessService extends ClientListener {
         this.lastPoll = now;
         const api = this.sp as unknown as Record<string, unknown>;
         const take = api["takeCrimeWitnesses"];
-        if (typeof take !== "function") {
-            return;
+        if (typeof take === "function") {
+            // the copies in high process, and every held witness at any process
+            // level: one walking after this player out of its loaded cells leaves
+            // high process here, and is read still
+            const held = this.claims.held();
+            const candidates = [...this.sp.getHighProcessActors().filter((id) => this.sp.isPuppet(id) && !held.includes(id)), ...held];
+            const scan = (take as (ids: number[]) => { claim: number[]; holding: number[] })(candidates);
+            this.ask(scan.claim, now, "this game's alarm handed it this player's crime");
+            const holding = new Set(scan.holding);
+            this.releaseQuiet(now, (id) => holding.has(id) || this.fightsOrTalks(id));
+        } else {
+            this.releaseQuiet(now, (id) => this.fightsOrTalks(id));
         }
-        // the copies in high process, and every held witness at any process
-        // level: one walking after this player out of its loaded cells leaves
-        // high process here, and is read still
-        const held = this.claims.held();
-        const candidates = [...this.sp.getHighProcessActors().filter((id) => this.sp.isPuppet(id) && !held.includes(id)), ...held];
-        const scan = (take as (ids: number[]) => { claim: number[]; holding: number[] })(candidates);
-        for (const localId of this.claims.claim(scan.claim, now)) {
+        for (const { message, line } of claimOutbox.drain(now)) {
+            this.controller.emitter.emit("sendMessageWithRefrId", { message, reliability: "reliable" });
+            logLab(TAG, line);
+        }
+    }
+
+    // a copy whose host's engine fights this player: claimed as a witness
+    // is, once (the claims' own dedup), sent at the next poll
+    claimFight(localId: number): void {
+        this.ask([localId], Date.now(), "its host's engine fights this player, whose yield only this engine runs");
+    }
+
+    // each of `actors` this game holds no claim on yet, claimed, `why` the
+    // line's
+    private ask(actors: number[], now: number, why: string): void {
+        for (const localId of this.claims.claim(actors, now)) {
             const remoteId = localIdToRemoteId(localId);
             if (!remoteId) {
                 continue;
             }
-            claimOutbox.push(claimMessage(remoteId, true, { purpose: CLAIM_CRIME }), `crime witness ${hex(remoteId)} (local ${hex(localId)}) claimed: this game's alarm handed it this player's crime`);
+            claimOutbox.push(claimMessage(remoteId, true, { purpose: CLAIM_CRIME }), `crime witness ${hex(remoteId)} (local ${hex(localId)}) claimed: ${why}`);
         }
-        const holding = new Set(scan.holding);
-        for (const localId of this.claims.release(now, (id) => holding.has(id) || this.fightsOrTalks(id))) {
+    }
+
+    // each claimed witness `reacting` has not kept for quietMs, released
+    private releaseQuiet(now: number, reacting: (localId: number) => boolean): void {
+        for (const localId of this.claims.release(now, reacting)) {
             const remoteId = localIdToRemoteId(localId);
             if (!remoteId) {
                 continue;
             }
             claimOutbox.push(claimMessage(remoteId, false, { purpose: CLAIM_CRIME }), `crime witness ${hex(remoteId)} (local ${hex(localId)}) released: its reaction is over (no crime held, no fight, no dialogue with this player for ${CrimeWitnessClaims.quietMs / 1000} s)`);
-        }
-        for (const { message, line } of claimOutbox.drain(now)) {
-            this.controller.emitter.emit("sendMessageWithRefrId", { message, reliability: "reliable" });
-            logLab(TAG, line);
         }
     }
 

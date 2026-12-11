@@ -12,7 +12,8 @@ import { MessageWithRefrId } from "../events/sendMessageWithRefrIdEvent";
 
 export const CLAIM_LEAD = 1;
 export const CLAIM_SCENE = 2;
-// since SCHEMA_VERSION 84: a crime's witness (CrimeWitnessService), no form
+// since SCHEMA_VERSION 84: a crime's witness, or an actor whose host's engine
+// fights this player (CrimeWitnessService, ADR-063), no form
 export const CLAIM_CRIME = 4;
 
 // a lead's release's why (a lead also ends when its holder's game

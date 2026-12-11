@@ -14,6 +14,7 @@ import { SEAT_WAIT_MS, seatVerdict, seated } from "../../sync/seatWait";
 import { RemoteServer } from "./remoteServer";
 import { levelFor } from "../../sync/detectionRelay";
 import { SceneClaimService } from "./sceneClaimService";
+import { CrimeWitnessService } from "./crimeWitnessService";
 
 // ADR-045: every NPC this game does not host
 // is a puppet, the engine's own placed reference (or a server-made copy) with
@@ -85,7 +86,7 @@ export class PuppetService extends ClientListener {
         this.controller.on("update", () => this.onUpdate());
         this.controller.emitter.on("hostedActorStateMessage", (e) => this.onHostedState(e));
         // the server's end of a fight between this seat's
-        // player and an NPC another game hosts (reconcileAggro)
+        // player and an NPC another game hosts (reconcileFight)
         this.controller.emitter.on("spSnippetMessage", (e) => this.onStopCombatAlarm(e));
         // a create word starts the actor's record over here: the server
         // serves its recorded effects right behind it when it holds any
@@ -97,7 +98,7 @@ export class PuppetService extends ClientListener {
                 // and its host's combat target with it: the
                 // host's next state names it again
                 this.relayedTargets.delete(e.message.refrId);
-                this.aggroHeldUntil.delete(e.message.refrId);
+                this.fightHeldUntil.delete(e.message.refrId);
             }
         });
     }
@@ -224,11 +225,8 @@ export class PuppetService extends ClientListener {
                 return;
             }
             if (flagged && now - since >= PuppetService.releaseGraceMs) {
-                // the release turns its AI on, so a combat this
-                // seat started on its player stops first (a
-                // release can now keep its 3D, a cell this engine detached and
-                // buffers, so the reason names which)
-                this.endAggro(localId, ac, has3D ? "its release, its cell detached here, its 3D in the buffer" : "its release, no 3D here");
+                // a release can keep its 3D (a cell this engine detached and
+                // buffers), so the reason names which
                 if (has3D) {
                     // a release that keeps its 3D (a cell this
                     // engine detached and buffers) undoes the puppet's imposed
@@ -257,10 +255,13 @@ export class PuppetService extends ClientListener {
         this.unloadedSince.delete(localId);
 
         if (word) {
-            // an actor this game hosts fights under its own
-            // engine, so a combat this seat started on it as a puppet stops
-            this.endAggro(localId, ac, flagged ? "its promote, this game hosts it now" : "this game hosts it");
-            // and the server relays its state to every listener but its host,
+            // ADR-063: an actor this game hosts fights under its own engine,
+            // and a promote carries the fight its host's engine had on this
+            // seat's player (carryFight), read before the relay is forgotten
+            if (flagged && this.fightsThisPlayer(localId)) {
+                this.fightCarry.set(localId, this.tick);
+            }
+            // the server relays its state to every listener but its host,
             // so the last one this seat heard is no truth any more: a later
             // demote waits for the next host's first state
             this.forgetRelay(localId);
@@ -288,6 +289,7 @@ export class PuppetService extends ClientListener {
                     this.standsAgain(localId, ac, true);
                 }
             }
+            this.carryFight(localId, ac);
             if (!flagged) {
                 return;
             }
@@ -367,9 +369,8 @@ export class PuppetService extends ClientListener {
             this.showEffectLooks(localId, ac);
         }
         if (ac.isDead()) {
-            // a body fights nobody, and the host's target from
-            // before its death is forgotten (seesDeath)
-            this.endAggro(localId, ac, "its death");
+            // the host's target from before its death is forgotten
+            // (seesDeath)
             this.seesDeath(localId);
             // a dead NPC body is never a puppet, on
             // any seat. A body that died flagged (the server's word killed a
@@ -473,9 +474,7 @@ export class PuppetService extends ClientListener {
                 return;
             }
             this.puppets.add(localId);
-            // the demote's native StopCombatAndAlarmOnActor lands
-            // after this tick, so no aggro start runs before two tick counts
-            this.demotedAt.set(localId, this.tick);
+            this.fightCarry.delete(localId);
             // the demote's side of the same read (the engine's place against the record's)
             {
                 const eCell = refr ? ObjectReferenceEx.getWorldOrCell(refr) : 0;
@@ -490,138 +489,98 @@ export class PuppetService extends ClientListener {
             logTrace(this, `puppet ${localId.toString(16)}`);
         }
         this.stopLocalScene(localId, ac);
-        this.reconcileAggro(localId, ac, host, mine === undefined);
+        this.reconcileFight(localId, host);
     }
 
-    // an NPC another game hosts that fights
-    // this seat's player drew no combat from this seat's engine, since its
-    // puppet here has its AI off and H6 undoes any combat it enters, so this
-    // player's compass showed no enemy and the wait menu opened beside it.
-    // The host's combat target is R2: the host's engine reads it
+    // ADR-063: the fight's target owns the fight, as a crime's owns its
+    // witnesses. An NPC another game hosts whose host's engine fights this
+    // seat's player is this game's to run: an engine yields, accepts a yield
+    // and walks the alarm's walk-up after it for its own player alone, so a
+    // guard another game runs fights on through this player's sheathe. The
+    // host's combat target is R2: the host's engine reads it
     // (HostedStateService), the server records it (SetHostedState) and
     // relays the state to the actor's other listeners
     // (ActionListener::OnHostedActorState). When that target is this seat's
     // own player, by its server id (RemoteServer.getMyRemoteRefrId: a seat
     // holds no view of its own player, so the view's id map never answers
-    // 0x14 for it), the puppet gets Papyrus StartCombat on the player and
-    // the aggro mark, and H6 leaves a marked puppet's combat alone.
-    // The mark comes off, with StopCombat on the puppet, when the host's
-    // target turns to anyone else or to none, at the puppet's death, its
-    // release or its promote, when no other game hosts it any more, and at
-    // the server's StopCombatAlarm for the pair (PartOne::TickFights' end,
-    // onStopCombatAlarm). It comes off with no stop when the puppet's engine
-    // ends the combat (the combat event) or holds none at a poll's pass:
-    // Papyrus StartCombat is a queued task that refuses a dead, processless
-    // or talking actor. A new start then waits
-    // aggroRetryMs. The server's end holds a new start for aggroHoldMs: its
-    // end stops the NPC's combat in its host's game as well, and that
-    // host's next state, not the target this seat heard before the end,
-    // says whether the NPC fights on. A start waits two tick counts after a
-    // demote, whose native StopCombatAndAlarmOnActor lands after the tick
-    // (the dead block's rule, blockDeadBody). The relay is unreliable unless
-    // it carries effects, and every state carries the target, so a lost
-    // change waits for the host's next state.
-    // The combat this seat's engine runs on the puppet is meant to be R3:
-    // this seat reports nothing of a puppet's combat. Assumed:
-    // its effects stay on this seat. Actors
-    // this seat hosts (its player's follower, summon or thrall, the
-    // puppet's allies in a cell this seat hosts) may answer that combat
-    // under their own AI, and then their hits reach the server as R1 hits
-    // and their new targets as R2 states, the channels any fight of theirs
-    // takes.
-    // Assumed: that
-    // StartCombat on a puppet with its AI off puts it on this seat's compass
-    // and gates the wait menu. Both read the combat
-    // groups that target the player (the engine's hostility checks
-    // for the wait gate and the compass), and Papyrus StartCombat
-    // makes no AI test, but the compass is proven
-    // only for a player's figure, whose AI runs.
-    private reconcileAggro(localId: number, ac: Actor, host: HostService, readEngine: boolean): void {
-        if (this.relayedTargets.size === 0 && this.aggro.size === 0) {
+    // 0x14 for it), the seat asks for the actor as a crime's witness is asked
+    // for (CrimeWitnessService.claimFight, ActorClaim purpose 4), and the
+    // server grants it on that recorded target, from another player's
+    // witness as well (wire-rules Cells::claim_fought). The puppet here never
+    // fights: a non-owner renders, and the combat it is drafted into is
+    // undone (onCombatState). No ask while no other game's state of it
+    // reaches this seat, or for fightHoldMs after the server's end of the
+    // pair's fight (PartOne::TickFights' StopCombatAlarm, onStopCombatAlarm),
+    // whose host's next state says whether the NPC fights on. The relay is
+    // unreliable unless it carries effects, and every state carries the
+    // target, so a lost change waits for the host's next state
+    private reconcileFight(localId: number, host: HostService): void {
+        if (this.relayedTargets.size === 0) {
             return;
         }
         const refrId = localIdToRemoteId(localId);
-        const target = refrId ? this.relayedTargets.get(refrId) ?? 0 : 0;
-        const started = this.aggro.get(localId);
-        if (!target && started === undefined) {
+        if (!refrId || !this.fightsThisPlayer(localId)) {
             return;
         }
-        const me = this.controller.lookupListener(RemoteServer).getMyRemoteRefrId();
-        let why = "";
-        if (me === 0 || target !== me) {
-            why = `its host's target is ${target ? target.toString(16) : "none"} now`;
-        } else if (!host.isOthersLocal(localId)) {
+        if (!host.isOthersLocal(localId)) {
             // no game's state of it reaches this seat now, so the last one is
             // forgotten: the next host's first state names the target again
             this.forgetRelay(localId);
-            why = "no other game hosts it now";
-        } else if (this.isAggroHeld(refrId)) {
-            why = `the server ended the fight (StopCombatAlarm); a new start held ${PuppetService.aggroHoldMs} ms for its host's next state`;
-        }
-        if (why) {
-            this.endAggro(localId, ac, why);
             return;
         }
-        if (started !== undefined) {
-            // the poll's pass reads the engine, two tick counts after the
-            // start at the least (its task lands after the start's tick):
-            // isInCombat, the read a trace took true on a puppet a hit drafted
-            if (readEngine && this.tick >= started + 2 && !ac.isInCombat()) {
-                this.endAggro(localId, null, "its engine holds no combat (the start refused, or ended with no event here)", true);
-            }
+        if (this.isFightHeld(refrId)) {
             return;
         }
-        const retryAt = this.aggroRetryAt.get(localId);
-        if (retryAt !== undefined) {
-            if (Date.now() < retryAt) {
-                return;
-            }
-            this.aggroRetryAt.delete(localId);
+        this.controller.lookupListener(CrimeWitnessService).claimFight(localId);
+    }
+
+    // whether the actor's host's last relayed combat target is this seat's
+    // player
+    private fightsThisPlayer(localId: number): boolean {
+        if (this.relayedTargets.size === 0) {
+            return false;
         }
-        const demoted = this.demotedAt.get(localId);
-        if (demoted !== undefined) {
-            if (this.tick < demoted + 2) {
-                return;
-            }
-            this.demotedAt.delete(localId);
+        const refrId = localIdToRemoteId(localId);
+        const target = refrId ? this.relayedTargets.get(refrId) ?? 0 : 0;
+        return target !== 0 && target === this.controller.lookupListener(RemoteServer).getMyRemoteRefrId();
+    }
+
+    // the fight a promote carries (ADR-063): the actor's host's engine fought
+    // this seat's player, so this engine starts that combat on its own
+    // player, as the host's engine had it, once the native promote has
+    // landed (two tick counts: its task runs after the tick that issued it,
+    // the dead block's rule, blockDeadBody); its yield, its walk-up and its
+    // end are this engine's from there. Assumed: Papyrus StartCombat on an
+    // actor whose AI runs makes the engine's own combat, whose group the
+    // sheathe's yield reads
+    private carryFight(localId: number, ac: Actor): void {
+        if (this.fightCarry.size === 0) {
+            return;
         }
+        const promoted = this.fightCarry.get(localId);
+        if (promoted === undefined || this.tick < promoted + 2) {
+            return;
+        }
+        this.fightCarry.delete(localId);
         const player = this.sp.Game.getPlayer();
-        if (!player) {
+        if (!player || ac.isDead()) {
             return;
         }
         ac.startCombat(player);
-        this.aggro.set(localId, this.tick);
-        logLab("verb:hostility-sync", `aggro: ${localId.toString(16)} starts combat on this seat's player: its host's target is ${me.toString(16)}, this seat's own`);
+        logLab("verb:hostility-sync", `fight: ${localId.toString(16)} carried over its promote: its host's engine fought this seat's player, and this engine starts that combat`);
     }
 
-    // the aggro mark off and the puppet's combat stopped, one
-    // line. Null for the actor stops nothing: no actor here, a caller whose
-    // own native stops the combat, or an engine that holds none. `retry`
-    // holds a new start for aggroRetryMs (an engine that dropped a start)
-    private endAggro(localId: number, ac: Actor | null, why: string, retry = false): void {
-        if (!this.aggro.delete(localId)) {
-            return;
-        }
-        if (ac) {
-            ac.stopCombat();
-        }
-        if (retry) {
-            this.aggroRetryAt.set(localId, Date.now() + PuppetService.aggroRetryMs);
-        }
-        logLab("verb:hostility-sync", `aggro: ${localId.toString(16)} stops its combat on this seat's player: ${why}${retry ? `; a new start no sooner than ${PuppetService.aggroRetryMs} ms on` : ""}`);
-    }
-
-    // whether a new start on the actor (by server id) is held
+    // whether a new ask for the actor (by server id) is held
     // after the server's end; a hold past its time is dropped
-    private isAggroHeld(refrId: number): boolean {
-        const until = this.aggroHeldUntil.get(refrId);
+    private isFightHeld(refrId: number): boolean {
+        const until = this.fightHeldUntil.get(refrId);
         if (until === undefined) {
             return false;
         }
         if (Date.now() < until) {
             return true;
         }
-        this.aggroHeldUntil.delete(refrId);
+        this.fightHeldUntil.delete(refrId);
         return false;
     }
 
@@ -629,13 +588,13 @@ export class PuppetService extends ClientListener {
     // (this game hosts it, no game does, its record died), so its host's
     // last target here is forgotten, and a hold with it
     private forgetRelay(localId: number): void {
-        if (this.relayedTargets.size === 0 && this.aggroHeldUntil.size === 0) {
+        if (this.relayedTargets.size === 0 && this.fightHeldUntil.size === 0) {
             return;
         }
         const refrId = localIdToRemoteId(localId);
         if (refrId) {
             this.relayedTargets.delete(refrId);
-            this.aggroHeldUntil.delete(refrId);
+            this.fightHeldUntil.delete(refrId);
         }
     }
 
@@ -657,8 +616,8 @@ export class PuppetService extends ClientListener {
     // and an actor (PartOne::TickFights: Actor.StopCombatAlarm on the actor,
     // sent to each player of the pair; the snippet itself runs through
     // SpSnippetService). While the host's target still names this player a
-    // new start is held for aggroHoldMs; a marked puppet's combat stops on
-    // the next update (this is the message's context, no natives here)
+    // new ask for the actor is held for fightHoldMs (this is the message's
+    // context, no natives here)
     private onStopCombatAlarm(event: ConnectionMessage<SpSnippetMessage>) {
         const msg = event.message;
         if (msg.class.toLowerCase() !== "actor" || msg.function.toLowerCase() !== "stopcombatalarm") {
@@ -671,14 +630,8 @@ export class PuppetService extends ClientListener {
         const refrId = localIdToRemoteId(localId);
         const me = this.controller.lookupListener(RemoteServer).getMyRemoteRefrId();
         if (refrId && me !== 0 && this.relayedTargets.get(refrId) === me) {
-            this.aggroHeldUntil.set(refrId, Date.now() + PuppetService.aggroHoldMs);
+            this.fightHeldUntil.set(refrId, Date.now() + PuppetService.fightHoldMs);
         }
-        if (!this.aggro.has(localId)) {
-            return;
-        }
-        this.controller.once("update", () => {
-            this.endAggro(localId, this.sp.Actor.from(this.sp.Game.getFormEx(localId)), `the server ended the fight (StopCombatAlarm); a new start held ${PuppetService.aggroHoldMs} ms for its host's next state`);
-        });
     }
 
     // The poll: every actor in the engine's high-process list (a named
@@ -1006,7 +959,6 @@ export class PuppetService extends ClientListener {
         if (localId === 0x14) {
             return;
         }
-        this.endAggro(localId, dying, "its death started here");
         this.seesDeath(localId);
         this.blockDeadBody(localId, dying, "its death started here");
     }
@@ -1072,7 +1024,8 @@ export class PuppetService extends ClientListener {
     // while it names anyone (pure JavaScript: this is the message's
     // context). Any change of it lifts a hold; a change to or from this
     // seat's player asks the actor's pass on the next update (the view's
-    // update and the poll ask too), which starts or stops the aggro
+    // update and the poll ask too), which asks for the actor
+    // (reconcileFight)
     private noteRelayedTarget(refrId: number, combatTarget: unknown, me: number): void {
         const target = typeof combatTarget === "number" && Number.isFinite(combatTarget) ? combatTarget : 0;
         const before = this.relayedTargets.get(refrId) ?? 0;
@@ -1084,7 +1037,7 @@ export class PuppetService extends ClientListener {
         } else {
             this.relayedTargets.delete(refrId);
         }
-        this.aggroHeldUntil.delete(refrId);
+        this.fightHeldUntil.delete(refrId);
         if (me === 0 || (target !== me && before !== me)) {
             return;
         }
@@ -1228,9 +1181,7 @@ export class PuppetService extends ClientListener {
     }
 
     private forget(localId: number) {
-        this.endAggro(localId, null, "no actor here");
-        this.aggroRetryAt.delete(localId);
-        this.demotedAt.delete(localId);
+        this.fightCarry.delete(localId);
         this.deadSeen.delete(localId);
         this.puppets.delete(localId);
         this.effectLooks.delete(localId);
@@ -1275,37 +1226,17 @@ export class PuppetService extends ClientListener {
     // A puppet drafted into combat (a hit, a script's StartCombat; the AI bit
     // gates neither): undone at the first event
     // by the demote again, which is idempotent and stops the combat natively.
-    // The exception: a puppet with the aggro mark keeps its
-    // combat whatever target its engine picks. Target selection runs with
-    // the AI off and the combat behavior does not,
-    // so a summon or a follower of this seat's that
-    // engages the puppet may draw its target; that it never swings is the
-    // code's assumption, and so is this: the puppet then
-    // stays on this seat's compass and keeps the wait gate shut,
-    // since both read every combat group with the player among its targets
-    // and not each member's own target.
-    // The end of a marked puppet's combat takes the mark off: its engine
-    // ended it, or the server's StopCombatAlarm did (reconcileAggro)
+    // A puppet never fights (ADR-063): one that fights this seat's player is
+    // asked for and runs here (reconcileFight)
     private onCombatState(e: CombatEvent) {
-        if (!e.actor) {
+        if (!e.actor || !(e.isCombat || e.isSearching)) {
             return;
         }
         const id = e.actor.getFormID();
-        if (!(e.isCombat || e.isSearching)) {
-            if (this.aggro.has(id)) {
-                // the server's end holds a new start itself; an end of the
-                // engine's own waits aggroRetryMs
-                const refrId = localIdToRemoteId(id);
-                const held = refrId !== 0 && this.isAggroHeld(refrId);
-                this.endAggro(id, null, held ? `the server's StopCombatAlarm ended it; a new start held ${PuppetService.aggroHoldMs} ms for its host's next state` : "its engine ended it", !held);
-            }
-            return;
-        }
-        if (!this.sp.isPuppet(id) || this.aggro.has(id)) {
+        if (!this.sp.isPuppet(id)) {
             return;
         }
         this.sp.setPuppet(id, true);
-        this.demotedAt.set(id, this.tick);
     }
 
     // A grant or a release reaches every actor as the server's word per actor
@@ -1321,16 +1252,12 @@ export class PuppetService extends ClientListener {
     // (reconcile): their promote places nothing (sync/hostPuppet.ts)
     private readonly heldForBody = new Set<number>();
     // the host's combat target per actor (by server id, none
-    // kept for none); the moment a held start is free again (by server id);
-    // the puppets this seat put in combat on its player (the aggro mark, by
-    // local id, with the tick of the start); the moment a puppet's next
-    // start is free after its engine dropped one; the tick of each puppet's
-    // last demote; the deaths this seat has seen (seesDeath)
+    // kept for none); the moment a held ask is free again (by server id);
+    // the tick of each promote that carries a fight on this seat's player
+    // (carryFight, by local id); the deaths this seat has seen (seesDeath)
     private readonly relayedTargets = new Map<number, number>();
-    private readonly aggroHeldUntil = new Map<number, number>();
-    private readonly aggro = new Map<number, number>();
-    private readonly aggroRetryAt = new Map<number, number>();
-    private readonly demotedAt = new Map<number, number>();
+    private readonly fightHeldUntil = new Map<number, number>();
+    private readonly fightCarry = new Map<number, number>();
     private readonly deadSeen = new Set<number>();
     // Ownership: the host's recorded effect set per actor, by server id, and
     // the looks playing on each actor this seat does not host, by local id
@@ -1366,13 +1293,10 @@ export class PuppetService extends ClientListener {
     // two polls: a 3D the late fate dropped comes back within it (train-47b
     // reloads it), and a walk out of reach is a release either way
     private static readonly releaseGraceMs = 4000;
-    // policies of this client's, not engine numbers: a start
-    // after the server's end waits one host poll (HostedStateService's
-    // 500 ms) and a second more for the host's own end to run and its state
-    // to come back; a start after the engine dropped one waits one poll
-    // here, the pass that reads the engine
-    private static readonly aggroHoldMs = 1500;
-    private static readonly aggroRetryMs = 2000;
+    // a policy of this client's, not an engine number: an ask after the
+    // server's end waits one host poll (HostedStateService's 500 ms) and a
+    // second more for the host's own end to run and its state to come back
+    private static readonly fightHoldMs = 1500;
     private readonly enabled: boolean;
     private readonly engineDeaths: boolean;
     private readonly effectLooksOn: boolean;

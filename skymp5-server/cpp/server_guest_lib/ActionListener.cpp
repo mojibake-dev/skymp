@@ -3406,6 +3406,19 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
   // actor no engine has dressed yet
 }
 
+namespace {
+// a reported stack named by the player's base is the reporting game's own
+// (a game's view names its own stacks so, PartOne::BelongingsChestView, and
+// its engine's move may keep the name): recorded with no owner, since every
+// game would read the name as its own player
+void DropOwnPlayerName(Inventory::Entry& entry)
+{
+  if (entry.ownerId == Inventory::ExtraData::kOwnPlayer) {
+    entry.ownerId.reset();
+  }
+}
+}
+
 void ActionListener::OnPutItem(const RawMessageData& rawMsgData,
                                const PutItemMessage& msg)
 {
@@ -3427,6 +3440,7 @@ void ActionListener::OnPutItem(const RawMessageData& rawMsgData,
   static_cast<Inventory::ExtraData&>(entry) =
     static_cast<const Inventory::ExtraData&>(msg);
   entry.SetWorn(Inventory::Worn::None);
+  DropOwnPlayerName(entry);
 
   // an arrest's strip, the prisoner's own game's, reported as its engine's
   // moves into the faction's chests, each as its own container event named
@@ -3486,6 +3500,7 @@ void ActionListener::OnTakeItem(const RawMessageData& rawMsgData,
   // row matches by every extra but the count, and the taker's worn flag is
   // its own engine's, never the container's
   entry.SetWorn(Inventory::Worn::None);
+  DropOwnPlayerName(entry);
 
   if (!ContainerMoveWithinReach(*actor, ref, "take")) {
     return;

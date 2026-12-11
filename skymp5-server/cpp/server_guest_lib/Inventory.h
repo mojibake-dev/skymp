@@ -77,6 +77,14 @@ public:
     // (EqualExceptCount), as ExtraOwnership::IsNotEqual keeps it apart in the
     // engine. An older record has none
     std::optional<uint32_t> ownerId;
+
+    // the player's base (Skyrim.esm's Player NPC_), the owner every game
+    // reads as its own player, whose stacks its engine shows free to take: a
+    // record never holds it, since every game would read a stack so named
+    // as its own. A game's view of a container names that game's own stacks
+    // by it (PartOne::BelongingsChestView), and a reported stack naming it
+    // is recorded with no owner (ActionListener's moves)
+    static constexpr uint32_t kOwnPlayer = 0x7;
   };
 
   class Entry : public ExtraData

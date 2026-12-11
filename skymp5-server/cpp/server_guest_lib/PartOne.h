@@ -797,7 +797,9 @@ public:
   // other players' whose belongings the chest keeps, a term standing or not,
   // the serving prisoners' earliest term first: a take by a player whose
   // stack it was not makes the stack the taker's. The engine's stolen mark
-  // of the take (16059, the chest's faction) is no part of the match
+  // of the take (16059, the chest's faction) is no part of the match; the
+  // part off the taker's own lands in its inventory with no mark, and a
+  // part off another's keeps the mark its engine gave it (the theft)
   void OnJailChestTake(MpActor& taker, const MpObjectReference& container,
                        const Inventory::Entry& taken);
   // The escape the prisoner's own game ran (PlayerCharacter::SetEscaping
@@ -851,6 +853,18 @@ public:
   // The crime faction whose prisoner-belongings chest (FACT's PLCN) this
   // container is; 0 for any other container
   uint32_t CrimeFactionOfBelongingsChest(uint32_t container);
+  // A hold's prisoner-belongings chest as `viewer`'s game is sent it
+  // (WorldState::containerViewFor): the viewer's own stacks in it, those its
+  // crime record keeps for the hold whose chest this is (each as far as the
+  // chest still holds it), named by the player's base
+  // (Inventory::ExtraData::kOwnPlayer), which that game's engine reads as
+  // its own player's, so it shows them free to take; every other stack as
+  // recorded, unnamed, which the engine reads as the chest's owner's, the
+  // hold's crime faction, to steal. None for any other container, and for a
+  // viewer with no stack in it: that game hears the record itself. The
+  // record never holds the name (every game would read it as its own)
+  std::optional<Inventory> BelongingsChestView(
+    const MpObjectReference& container, const MpActor& viewer);
   // The engine's confiscation (its walk 16120, at a fine paid with
   // removeStolen as at an arrest's strip): every stack its game marks with
   // an owner moves into the faction's evidence chest, from wherever the

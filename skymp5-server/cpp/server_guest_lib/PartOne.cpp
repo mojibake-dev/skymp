@@ -1760,6 +1760,12 @@ void PartOne::Init()
       TakeThrallsThroughDoor(commander, door, fromWorldOrCell, fromPos,
                              destWorldOrCell, destPos, destRot);
     };
+  // and a container's record as one game is sent it: a hold's
+  // belongings chest names that game's own stacks as its own player's
+  worldState.containerViewFor = [this](const MpObjectReference& container,
+                                       const MpActor& viewer) {
+    return BelongingsChestView(container, viewer);
+  };
   // ADR-068 rung 4 (amendment B, read 8): the quest aliases' created
   // items a reference holds, put in at its attach, before its create word
   worldState.onAttach = [this](MpObjectReference& refr) {
@@ -1981,6 +1987,15 @@ void PartOne::Init()
     }
 
     emitter->VisitProperties(message, mode);
+    // a container's record as this listener's game is sent it
+    // (MpObjectReference::InventoryFor): a hold's belongings chest names
+    // the listener's own stacks as its own player's
+    if (message.props.inventory && worldState.containerViewFor) {
+      if (auto view =
+            worldState.containerViewFor(*emitter, *listenerAsActor)) {
+        message.props.inventory = std::move(*view);
+      }
+    }
 
     auto isFilteredOut = [&](const CustomPropsEntry& customPropsEntry) {
       auto it = pImpl->gamemodeApiState.createdProperties.find(
@@ -10910,6 +10925,56 @@ uint32_t PartOne::CrimeFactionOfBelongingsChest(uint32_t container)
   return it == pImpl->belongingsChests->end() ? 0 : it->second;
 }
 
+std::optional<Inventory> PartOne::BelongingsChestView(
+  const MpObjectReference& container, const MpActor& viewer)
+{
+  if (CrimeFactionOfBelongingsChest(container.GetFormId()) == 0) {
+    return std::nullopt;
+  }
+  // the viewer's own stacks in this chest, by every hold whose chest it is
+  // (OnJailChestTake's match)
+  std::vector<Inventory::Entry> own;
+  for (const auto& held : viewer.GetCrimeRecord().belongings) {
+    const auto jail = JailOf(held.faction.ToFormId(worldState.espmFiles));
+    if (jail && jail->belongingsChest == container.GetFormId()) {
+      own.insert(own.end(), held.entries.entries.begin(),
+                 held.entries.entries.end());
+    }
+  }
+  if (own.empty()) {
+    return std::nullopt;
+  }
+  // each recorded row's part that is the viewer's own named by the player's
+  // base, as far as its own count goes; a row of another's, or one with a
+  // stolen mark, stays as recorded
+  Inventory view;
+  std::vector<Inventory::Entry> named;
+  for (Inventory::Entry row : container.GetInventory().entries) {
+    for (auto& mine : own) {
+      if (row.count == 0) {
+        break;
+      }
+      if (row.ownerId || mine.count == 0 || !mine.EqualExceptCount(row)) {
+        continue;
+      }
+      Inventory::Entry ownRow = row;
+      ownRow.count = std::min(row.count, mine.count);
+      ownRow.ownerId = Inventory::ExtraData::kOwnPlayer;
+      row.count -= ownRow.count;
+      mine.count -= ownRow.count;
+      named.push_back(ownRow);
+    }
+    if (row.count > 0) {
+      view.entries.push_back(row);
+    }
+  }
+  if (named.empty()) {
+    return std::nullopt;
+  }
+  view.AddItems(named);
+  return view;
+}
+
 bool PartOne::OnConfiscation(MpActor& player, MpObjectReference& chest,
                              const Inventory::Entry& entry)
 {
@@ -11270,6 +11335,31 @@ void PartOne::OnJailChestTake(MpActor& taker,
                  "chest {:x}: {} off its own belongings",
                  taker.GetFormId(), taken.count, taken.baseId,
                  container.GetFormId(), off);
+    // its own back is its own again: the part off its own belongings
+    // lands with no mark, whatever mark its engine's take reported (the
+    // chest's owner's, 16059 with kSteal), so no guard's walk (16120)
+    // takes it for stolen; its game's apply lays the record's unmarked
+    // stack once the take's hold lapses (the client's keepOwners)
+    if (off > 0 && taken.ownerId) {
+      Inventory::Entry marked = taken;
+      marked.count = off;
+      Inventory::Entry plain = stack;
+      plain.ownerId.reset();
+      plain.count = off;
+      try {
+        taker.RemoveItems({ marked });
+        taker.AddItems({ plain });
+        spdlog::info("[verb:jail] {:x}'s own {} of {:x} from {:x} recorded "
+                     "with no mark (its take reported owner {:x})",
+                     taker.GetFormId(), off, taken.baseId,
+                     container.GetFormId(), *taken.ownerId);
+      } catch (std::exception& e) {
+        spdlog::warn("[verb:jail] {:x}'s own {} of {:x} from {:x} keeps its "
+                     "take's mark ({})",
+                     taker.GetFormId(), off, taken.baseId,
+                     container.GetFormId(), e.what());
+      }
+    }
   }
   if (left == 0) {
     return;

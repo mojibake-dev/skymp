@@ -825,10 +825,7 @@ void MpObjectReference::SetOpen(bool open)
     // (HasRecordedInventory), else a script's shut would blank the copies.
     const bool synced = container && !open && ChangeForm().baseContainerAdded;
     if (synced) {
-      SendMessageToActorListeners(
-        CreatePropertyMessage_(this, "inventory",
-                               GetInventory().ToJson().dump()),
-        true);
+      SendInventoryToActorListeners();
     }
     // a fate the server's removal held while the body
     // was open goes to every game at its shut, after the record above
@@ -1337,9 +1334,45 @@ void MpObjectReference::ResyncAfterRefusedMove(MpActor& ac)
   if (baseType != "CONT" && !IsCorpse()) {
     return;
   }
-  ac.GetActorToSendTo().SendToUser(
-    CreatePropertyMessage_(this, "inventory", GetInventory().ToJson().dump()),
-    true);
+  SendInventoryTo(ac.GetActorToSendTo());
+}
+
+Inventory MpObjectReference::InventoryFor(const MpActor& viewer) const
+{
+  auto* world = GetParent();
+  if (world && world->containerViewFor) {
+    if (auto view = world->containerViewFor(*this, viewer)) {
+      return std::move(*view);
+    }
+  }
+  return GetInventory();
+}
+
+void MpObjectReference::SendInventoryTo(MpActor& to)
+{
+  to.SendToUser(CreatePropertyMessage_(this, "inventory",
+                                       InventoryFor(to).ToJson().dump()),
+                true);
+}
+
+void MpObjectReference::SendInventoryToActorListeners()
+{
+  auto* world = GetParent();
+  std::optional<std::string> recordDump;
+  for (auto listener : GetActorListeners()) {
+    MpActor& to = listener->GetActorToSendTo();
+    std::optional<Inventory> view;
+    if (world && world->containerViewFor) {
+      view = world->containerViewFor(*this, to);
+    }
+    if (!view && !recordDump) {
+      recordDump = GetInventory().ToJson().dump();
+    }
+    to.SendToUser(
+      CreatePropertyMessage_(this, "inventory",
+                             view ? view->ToJson().dump() : *recordDump),
+      true);
+  }
 }
 
 // ADR-067 decision 6: a container or a corpse holds the one
@@ -1452,9 +1485,7 @@ void MpObjectReference::RecordContents(const Inventory& contents)
   EditChangeForm(
     [&](MpChangeFormREFR& changeForm) { changeForm.nextRelootDatetime = 0; });
   SetInventory(contents);
-  SendMessageToActorListeners(
-    CreatePropertyMessage_(this, "inventory", GetInventory().ToJson().dump()),
-    true);
+  SendInventoryToActorListeners();
 }
 
 void MpObjectReference::RecordRestock(const Inventory& contents, uint32_t day)
@@ -3642,10 +3673,7 @@ void MpObjectReference::ProcessActivateNormal(
     SetOpen(true);
     // the record to the opener; an unrecorded container's own copy stands
     if (!isContainer || HasRecordedInventory()) {
-      actorActivator->GetActorToSendTo().SendToUser(
-        CreatePropertyMessage_(this, "inventory",
-                               GetInventory().ToJson().dump()),
-        true);
+      SendInventoryTo(actorActivator->GetActorToSendTo());
     }
     activationSource.SendOpenContainer(GetFormId());
   } else if (t == espm::ACTI::kType && actorActivator) {

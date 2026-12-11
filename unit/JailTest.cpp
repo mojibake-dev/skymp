@@ -625,6 +625,105 @@ TEST_CASE("A prisoner's own game's escape report ends its standing term in "
   Leave(p);
 }
 
+TEST_CASE("An escape ends the term, not the prisoner's ownership of what "
+          "its strip put in the hold's belongings chest: its own take after "
+          "the escape comes off its own, and a later served term in that hold "
+          "gives back the rest at its release, though its own strip put "
+          "nothing",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 30.f);
+  auto& prisoner = Arrive(p);
+  prisoner.AddItem(kDagger, 3);
+  const uint32_t held = prisoner.GetInventory().GetItemCount(kDagger);
+  const auto jail = p.JailOf(kFalkreath);
+  REQUIRE(jail.has_value());
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  const uint32_t inChestBefore = chest.GetInventory().GetItemCount(kDagger);
+
+  // the first arrest strips three daggers into the chest; the prisoner
+  // escapes, its term ended
+  Arrest(p, kFalkreath, 3);
+  Put(p, kDagger, 3, kBelongings);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held - 3);
+  CloseWindow(prisoner);
+  ReportInJail(p, prisoner, kFalkreath);
+  Escape(p, kFalkreath);
+  REQUIRE(!prisoner.GetCrimeRecord().jail);
+
+  // free, it opens the chest and takes one of its daggers back
+  const auto oldLock = chest.GetLock();
+  chest.SetLock(MpChangeFormREFR::Lock{});
+  Report(p, prisoner, jail->landingWorldOrCell,
+         chest.GetPos() + NiPoint3{ 50.f, 0.f, 0.f });
+  chest.Activate(prisoner);
+  REQUIRE(chest.IsContainerOccupant(&prisoner));
+  Take(p, kDagger, 1, kBelongings);
+  chest.Activate(prisoner);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held - 2);
+
+  // arrested again by the same hold with nothing on it to strip, served and
+  // moved out by its own game: the two daggers still its own come back
+  clock.Set(31.f);
+  Arrest(p, kFalkreath, 1);
+  ServeInCell(p, prisoner, *jail);
+  clock.Set(32.01f);
+  REQUIRE(p.ReleaseIfServed(prisoner));
+  Report(p, prisoner, jail->releaseWorldOrCell,
+         jail->releasePos + NiPoint3{ 40.f, 0.f, 0.f });
+  REQUIRE(p.ReleaseIfServed(prisoner));
+  REQUIRE(!prisoner.GetCrimeRecord().jail);
+  REQUIRE(prisoner.GetInventory().GetItemCount(kDagger) == held);
+  REQUIRE(chest.GetInventory().GetItemCount(kDagger) == inChestBefore);
+
+  if (oldLock) {
+    chest.SetLock(*oldLock);
+  }
+  Leave(p);
+}
+
+TEST_CASE("A crime record keeps a player's stacks in a hold's belongings "
+          "chest apart from its term, with no term standing too, and a "
+          "record stored with them on the term loads them as the player's in "
+          "that hold",
+          "[Jail]")
+{
+  simdjson::dom::parser parser;
+  const auto reload = [&](const nlohmann::json& in) {
+    const std::string dump = in.dump();
+    auto element = parser.parse(dump).value();
+    return MpChangeForm::ToJson(MpChangeForm::JsonToChangeForm(element));
+  };
+  nlohmann::json older = MpChangeForm::ToJson(MpChangeForm());
+  older["crimeRecord"] = {
+    { "crimeGold", nlohmann::json::array() },
+    { "jail",
+      { { "faction", "28170:Skyrim.esm" },
+        { "days", 3 },
+        { "releaseAt", 33.0 },
+        { "belongings",
+          Inventory().AddItems({ Inventory::Entry(kDagger, 2) }).ToJson() } } }
+  };
+  const nlohmann::json loaded = reload(older);
+  REQUIRE(loaded.contains("crimeRecord"));
+  const auto& crime = loaded["crimeRecord"];
+  REQUIRE(crime["jail"]["faction"] == "28170:Skyrim.esm");
+  REQUIRE(!crime["jail"].contains("belongings"));
+  REQUIRE(crime["belongings"].size() == 1);
+  REQUIRE(crime["belongings"][0]["faction"] == "28170:Skyrim.esm");
+  REQUIRE(crime["belongings"][0]["entries"] ==
+          Inventory().AddItems({ Inventory::Entry(kDagger, 2) }).ToJson());
+
+  // the term ended (an escape), the stacks still the player's
+  nlohmann::json escaped = loaded;
+  escaped["crimeRecord"].erase("jail");
+  const nlohmann::json kept = reload(escaped);
+  REQUIRE(kept.contains("crimeRecord"));
+  REQUIRE(!kept["crimeRecord"].contains("jail"));
+  REQUIRE(kept["crimeRecord"]["belongings"] == crime["belongings"]);
+}
+
 TEST_CASE("A prisoner out of its jail's cell before its end with no escape "
           "reported keeps its term: only its own game's escape ends it",
           "[Jail][espm]")

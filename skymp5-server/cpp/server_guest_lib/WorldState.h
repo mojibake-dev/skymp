@@ -424,6 +424,16 @@ public:
                      uint32_t destWorldOrCell, const NiPoint3& destPos,
                      const NiPoint3& destRot)>
     commanderDoor;
+  // a container's record as one game is sent it
+  // (MpObjectReference::InventoryFor): a hold's prisoner-belongings chest
+  // shows `viewer`'s own stacks in it named by the player's base, which that
+  // game reads as its own player, and every other stack as recorded, the
+  // chest's own (PartOne::BelongingsChestView); none for a record every game
+  // hears alike. Installed by PartOne; none installed, every game hears the
+  // record
+  std::function<std::optional<Inventory>(const MpObjectReference& container,
+                                         const MpActor& viewer)>
+    containerViewFor;
   // the experience a skill's step from `level`
   // costs, from the AVIF table PartOne loads at AttachEspm; installed by
   // PartOne. A server set of a skill's base (the console's SetAV, a script's

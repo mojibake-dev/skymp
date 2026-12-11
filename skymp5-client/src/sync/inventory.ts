@@ -569,15 +569,29 @@ export const addItemExEntry = (refr: ObjectReference, f: Form, e: Entry, count: 
 // the retries an inventory has left while its created forms are made
 const createdTriesLeft = new WeakMap<Inventory, number>();
 
-// The stolen mark is this game's own (R2, the server records it and never
-// clears it): a stack the record holds unmarked where this game holds it
-// marked (a pickup's, whose owner the record never heard) keeps the game's
-// mark, as many as the record holds, rather than being swapped for a clean
-// copy (a remove and an add the player would see)
-const keepOwners = (record: Inventory, game: Inventory, ignoreWorn: boolean): Inventory => {
+// The stolen mark is this game's own (R2, the server records it from this
+// game's reports): a stack the record holds unmarked where this game holds
+// it marked keeps the game's mark, as many as the record holds, while a
+// move of its base is held (`keep`: the report that carries the mark is on
+// its way, and a swap then would add the clean copy while the hold kept the
+// marked one). Once none is held the record's word on the mark lands, a
+// remove and an add together, as for every other extra: the server drops a
+// mark where the stack is the player's own, a prisoner's stack taken back
+// from its hold's belongings chest (whatever mark the engine's take gave
+// it), and a container's view stops naming a stack this game's own
+// player's once it is not
+const keepOwners = (
+  record: Inventory,
+  game: Inventory,
+  ignoreWorn: boolean,
+  keep?: ReadonlyMap<number, number>
+): Inventory => {
   const out: Inventory = JSON.parse(JSON.stringify(record));
   game.entries.forEach((g) => {
-    if (!g.ownerId || out.entries.some((r) => r.baseId === g.baseId && extrasEqual(r, g, ignoreWorn))) {
+    if (!g.ownerId || !keep?.has(g.baseId)) {
+      return;
+    }
+    if (out.entries.some((r) => r.baseId === g.baseId && extrasEqual(r, g, ignoreWorn))) {
       return;
     }
     const unmarked: Entry = { ...g, ownerId: undefined };
@@ -642,7 +656,7 @@ export const applyInventory = (
   }
   const createdHeld = (e: Entry) => isSessionId(e.baseId) || isSessionId(e.enchantmentId) || isSessionId(e.poisonId);
   const current = getInventory(refr);
-  const diff = getDiff(keepOwners(local.inventory, current, ignoreWorn), current, ignoreWorn).entries
+  const diff = getDiff(keepOwners(local.inventory, current, ignoreWorn, keep), current, ignoreWorn).entries
     .filter((e) => keep === undefined || !keptBy(e, keep))
     .filter((e) => !local.pending || e.count > 0 || !createdHeld(e));
 

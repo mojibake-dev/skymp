@@ -338,6 +338,16 @@ public:
   // refused (a reach, a missing item, no hold on the container) hears both
   // inventories again
   void ResyncAfterRefusedMove(MpActor& ac);
+  // The container's record as `viewer`'s game is sent it: the record, or the
+  // view WorldState::containerViewFor gives that game (a hold's
+  // prisoner-belongings chest names the viewer's own stacks as its own
+  // player's). Every send of a container's record goes through these: to
+  // one game (`to`, the actor whose user hears it), or to each listener's
+  // game, each its own view, one dump shared by every game a view leaves as
+  // the record
+  Inventory InventoryFor(const MpActor& viewer) const;
+  void SendInventoryTo(MpActor& to);
+  void SendInventoryToActorListeners();
   // the container's holder (ADR-067 decision 6: one at a time; the live view's
   // set kept), read by the tests and released by a player's disconnect
   // (PartOne)

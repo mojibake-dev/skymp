@@ -41,3 +41,25 @@ TEST_CASE("The player's press of a load door while it holds a sentence asks "
   // a free player, or one whose term is served and released, walks out
   REQUIRE_FALSE(JailEscape::AtDoor(true, true, 0));
 }
+
+TEST_CASE("The player's press of an unlocked door that teleports nowhere "
+          "while it holds a sentence asks the engine's escaping mark; a "
+          "locked door, a load door, another actor's press and a player "
+          "serving no sentence ask none",
+          "[JailEscape]")
+{
+  // a one-day sentence, as an arrest for a small bounty gives
+  constexpr std::int32_t kSentence = 1;
+  // the cell's own door, picked and pressed by the jailed player: the mark the
+  // door's own activation sets, which the server's open of the door never runs
+  REQUIRE(JailEscape::MarkAtDoor(true, false, false, kSentence));
+  // the same door still locked: the activation opens the lockpicking menu and
+  // returns before the mark
+  REQUIRE_FALSE(JailEscape::MarkAtDoor(true, false, true, kSentence));
+  // a load door is the escape itself (AtDoor), never the mark alone
+  REQUIRE_FALSE(JailEscape::MarkAtDoor(true, true, false, kSentence));
+  // a guard's press of the cell door marks nobody
+  REQUIRE_FALSE(JailEscape::MarkAtDoor(false, false, false, kSentence));
+  // a free player, or one whose term is served and released, opens any door
+  REQUIRE_FALSE(JailEscape::MarkAtDoor(true, false, false, 0));
+}

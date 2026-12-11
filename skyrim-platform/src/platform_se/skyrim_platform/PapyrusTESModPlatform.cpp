@@ -1681,16 +1681,18 @@ bool TESModPlatform::PlayPickUpSound(IVM* vm, StackID stackId,
   return false;
 }
 
-// The engine's own escape at a press of a door (JailEscape::AtDoor): the
-// door's activation block sends a player's press of a load door to the
-// server's teleport (ADR-060), so TESObjectDOOR::Activate (17922), which
-// calls PlayerCharacter::SetEscaping (40660) with its escape set for the
-// player at a door that teleports while it holds a sentence, never runs
-// there. The same test on the same data: the activator is the player, the
-// door carries ExtraTeleport's link (as 17922 reads it) and the sentence
-// (PLAYER_RUNTIME_DATA::jailSentence) is not 0. SetEscaping runs its escape
-// only with a prison faction and its escape bounty (fn 40660's body), and
-// the hook on it reports what ran (JailEscape::Reports). Queued on the game
+// The engine's own escape at a press of a door (JailEscape::AtDoor and
+// MarkAtDoor): the door's activation block sends a player's press of a door
+// to the server, whose teleport (ADR-060) or open the client applies, so
+// TESObjectDOOR::Activate (17922) never runs for the player there. Its two
+// calls of PlayerCharacter::SetEscaping (40660) are made here on the same
+// data: the activator is the player and the sentence
+// (PLAYER_RUNTIME_DATA::jailSentence) is not 0; a door carrying
+// ExtraTeleport's link (as 17922 reads it) asks the escape (false, true),
+// which SetEscaping runs only with a prison faction and its escape bounty (fn
+// 40660's body) and the hook on it reports (JailEscape::Reports); an unlocked
+// door that teleports nowhere (the lock's flag, as 17922 reads it before
+// either call) asks the escaping mark alone (true, false). Queued on the game
 // thread, where the door's activation calls it
 bool TESModPlatform::EscapeAtDoor(IVM* vm, StackID stackId,
                                   RE::StaticFunctionTag*,
@@ -1703,25 +1705,38 @@ bool TESModPlatform::EscapeAtDoor(IVM* vm, StackID stackId,
   }
   auto* teleport = door->extraList.GetByType<RE::ExtraTeleport>();
   const bool teleports = teleport && teleport->teleportData;
+  auto* lock = door->GetLock();
+  const bool locked = lock && lock->IsLocked();
   const std::int32_t sentence = player->GetPlayerRuntimeData().jailSentence;
-  if (!JailEscape::AtDoor(activator == player, teleports, sentence)) {
+  const bool byPlayer = activator == player;
+  const bool escape = JailEscape::AtDoor(byPlayer, teleports, sentence);
+  if (!escape &&
+      !JailEscape::MarkAtDoor(byPlayer, teleports, locked, sentence)) {
     return false;
   }
   if (!g_nativeCallRequirements.gameThrQ) {
     return false;
   }
   const uint32_t doorId = door->formID;
-  g_nativeCallRequirements.gameThrQ->AddTask([doorId](Viet::Void) {
+  g_nativeCallRequirements.gameThrQ->AddTask([escape](Viet::Void) {
     auto* pc = RE::PlayerCharacter::GetSingleton();
     if (!pc || pc->GetPlayerRuntimeData().jailSentence == 0) {
       return;
     }
-    pc->SetEscaping(false, true);
+    pc->SetEscaping(!escape, escape);
   });
-  logger::info("[verb:jail] the player's press of load door {:x} with a "
-               "sentence of {} day(s): the engine's own escape asked "
-               "(SetEscaping, as the door's activation runs it)",
-               doorId, sentence);
+  if (escape) {
+    logger::info("[verb:jail] the player's press of load door {:x} with a "
+                 "sentence of {} day(s): the engine's own escape asked "
+                 "(SetEscaping, as the door's activation runs it)",
+                 doorId, sentence);
+  } else {
+    logger::info("[verb:jail] the player's press of door {:x}, unlocked and "
+                 "teleporting nowhere, with a sentence of {} day(s): the "
+                 "engine's escaping mark asked (SetEscaping(true, false), as "
+                 "the door's activation sets it)",
+                 doorId, sentence);
+  }
   return true;
 }
 

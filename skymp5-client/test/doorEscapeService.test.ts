@@ -10,6 +10,8 @@ import type { ActivationService as ActivationServiceClass } from "../src/service
 
 // Whiterun jail's way out and a guard who walks through it
 const WAY_OUT = 0x9dc81;
+// the loose grate in a prisoner's cell there, a door that teleports nowhere
+const GRATE = 0xa577d;
 const WAY_OUT_FAR = 0x9dc82;
 const GUARD = 0x39fe4;
 const PLAYER = 0x14;
@@ -24,7 +26,12 @@ const anything: any = new Proxy(function () {
   apply: () => anything,
   construct: () => anything,
 });
-const platform = new Proxy({ storage: {} }, { get: (t, k) => (k in t ? (t as any)[k] : anything) });
+// the console lines the platform's printConsole takes (logLab's)
+const lines: string[] = [];
+const platform = new Proxy(
+  { storage: {}, printConsole: (...a: unknown[]) => lines.push(a.join(" ")) },
+  { get: (t, k) => (k in t ? (t as any)[k] : anything) },
+);
 const Module = require("module");
 const resolve = Module._resolveFilename;
 const PLATFORM_NAMES = ["skyrimPlatform", "@skyrim-platform/skyrim-platform"];
@@ -118,4 +125,22 @@ test("a guard's press of the way out and the player's press of a chest ask no es
   const chest = service(() => true);
   chest.activate(PLAYER, 0x267e8, CONTAINER_TYPE);
   assert.deepEqual(chest.asked, []);
+});
+
+test("the player's press of its cell's grate asks the platform too, and the escaping mark it asked is logged as the mark, never as a load door's escape", () => {
+  const { activate, asked, order } = service(() => true);
+  lines.length = 0;
+  activate(PLAYER, GRATE);
+  assert.deepEqual(asked, [["TESModPlatform", "EscapeAtDoor", GRATE, PLAYER]]);
+  assert.deepEqual(order, ["escape", "activate"]);
+  assert.equal(lines.filter((l) => l.includes("escaping mark asked at door a577d:")).length, 1);
+  assert.equal(lines.filter((l) => l.includes("escape asked at load door a577d")).length, 0);
+});
+
+test("the player's press of the way out is logged as the escape at a load door", () => {
+  const { activate } = service(() => true);
+  lines.length = 0;
+  activate(PLAYER, WAY_OUT);
+  assert.equal(lines.filter((l) => l.includes("escape asked at load door 9dc81:")).length, 1);
+  assert.equal(lines.filter((l) => l.includes("escaping mark asked")).length, 0);
 });

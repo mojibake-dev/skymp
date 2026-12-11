@@ -22,12 +22,17 @@ constexpr float kTimerStopped = -1.f;
 
 // a speaker's voice as a say finds it: whether both done bits are set
 // (Actor's kSoundFileDone and kVoiceFileDone, Actor.h:166-167), the sound
-// callback's state byte and the voice timer
+// callback's state byte and the voice timer; whether the high process still
+// holds a line's lip-sync entry (HighProcessData's +0x3B8, unk3B8 in
+// HighProcessData.h:315) and a sound in its voice handle slot
+// (soundHandles[0], HighProcessData.h:282)
 struct Voice
 {
   bool doneBits;
   int state;
   float timer;
+  bool lipEntry = false;
+  bool soundHandle = false;
 };
 
 // the engine's busy test (37266, the static read): a say starts nothing
@@ -37,15 +42,29 @@ inline bool Busy(const Voice& voice)
   return !voice.doneBits || voice.timer > 0.f;
 }
 
+// whether the next say takes the lip entry left in place (the static reads
+// of 37542 and 39772): its lip lookup (39373) finds the entry, so no lip
+// file loads (16256) and the voice start writes the soundDelay from the
+// held entry, the old line's
+inline bool ReusesLipEntry(const Voice& voice)
+{
+  return voice.lipEntry;
+}
+
 // a line cut in flight leaves its speaker's voice as the engine's END
 // leaves an ended one: the done bits set, the state byte idle and the timer
 // stopped, so the next say passes the busy test however long the cut line
-// had left on its timer
+// had left on its timer; and as the engine's own cut of a line in flight
+// leaves it (TESObjectREFR::PauseCurrentDialogue, 37741, the static read):
+// the voice handle slot stopped and released (39401) and the line's lip
+// entry released (39376), so the next say loads its own lip file and delay
 inline void Cut(Voice& voice)
 {
   voice.doneBits = true;
   voice.state = kCallbackIdle;
   voice.timer = kTimerStopped;
+  voice.lipEntry = false;
+  voice.soundHandle = false;
 }
 
 // repeat: the say is a relayed repeat of the item in progress (left to the

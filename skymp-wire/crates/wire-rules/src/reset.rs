@@ -116,11 +116,10 @@ pub struct Judged {
     pub reroll: bool,
     /// The script record dropped.
     pub forget: bool,
-    /// The lock record dropped: the game files' lock stands until an
-    /// owner's engine reports its own.
-    pub unlock: bool,
     /// The lock record returned to the game files' lock and sent to every
-    /// game: a guest's report, whose cell's owner's game takes the lock from
+    /// game that holds the reference: an owner's report, whose engine's pass
+    /// relocked it and to which a record served at its grant can come after
+    /// the pass, and a guest's, whose cell's owner's game takes the lock from
     /// the record.
     pub relock: bool,
     /// The door's open record shut: the reset shut the door on its owner's
@@ -179,7 +178,7 @@ pub fn judge(held: Held, report: Report) -> Judged {
         judged.regrow = held.harvested;
         judged.reroll = held.leveled_pick;
         judged.forget = held.scripted;
-        judged.unlock = held.locked;
+        judged.relock = held.locked;
         judged.shut = held.open;
         judged.stamp_epoch = grant_parts || ordinary_contents;
     }
@@ -274,31 +273,47 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_lock_is_dropped_once_per_grant_and_at_no_epoch_every_time() {
+    fn a_recorded_lock_is_returned_once_per_grant_and_at_no_epoch_every_time() {
         // the jail's cell door a prisoner picked: its lock record goes back to
         // the game files' at the cell's reset
         let door = Held { locked: true, ..Held::default() };
-        assert_eq!(judge(door, at(false, 0)), Judged { contents: Contents::NoContainer, unlock: true, stamp_epoch: true, day: 4, ..Judged::default() });
+        assert_eq!(judge(door, at(false, 0)), Judged { contents: Contents::NoContainer, relock: true, stamp_epoch: true, day: 4, ..Judged::default() });
         // the same grant: the record stands
         assert_eq!(judge(door, at(false, 3)), Judged { contents: Contents::NoContainer, grant_done: true, day: 4, ..Judged::default() });
         // a prisoner's game, which hosts no cell there, reports at epoch 0:
         // never a grant's second report
         let prisoner = Report { epoch: 0, ..at(false, 0) };
-        assert!(judge(door, prisoner).unlock);
-        assert!(judge(door, Report { reset_at: 3, ..prisoner }).unlock);
-        // no lock recorded: nothing dropped
-        assert!(!judge(Held::default(), at(false, 0)).unlock);
+        assert!(judge(door, prisoner).relock);
+        assert!(judge(door, Report { reset_at: 3, ..prisoner }).relock);
+        // no lock recorded: nothing returned
+        assert!(!judge(Held::default(), at(false, 0)).relock);
+    }
+
+    #[test]
+    fn an_owners_report_returns_a_recorded_lock_to_the_files_and_sends_it() {
+        // a jail cell's door or grate a prisoner picked, reset by the cell's
+        // own host's engine: the record served at the grant can reach that
+        // engine after its pass relocked the door, so the game files' lock
+        // goes back to every game, the owner's among them
+        let door = Held { locked: true, ..Held::default() };
+        assert!(judge(door, at(false, 0)).relock);
+        // a pass that ran before the grant reports at epoch 0
+        assert!(judge(door, Report { epoch: 0, ..at(false, 0) }).relock);
+        // the same grant's second report: the record stands
+        assert!(!judge(door, at(false, 3)).relock);
+        // no lock recorded: nothing returned
+        assert!(!judge(Held::default(), at(false, 0)).relock);
     }
 
     #[test]
     fn a_door_recorded_open_is_shut_with_its_lock_once_per_grant() {
         // a cell door a prisoner picked and opened: the reset shuts it on its owner's game
         let door = Held { locked: true, open: true, ..Held::default() };
-        assert_eq!(judge(door, at(false, 0)), Judged { contents: Contents::NoContainer, unlock: true, shut: true, stamp_epoch: true, day: 4, ..Judged::default() });
+        assert_eq!(judge(door, at(false, 0)), Judged { contents: Contents::NoContainer, relock: true, shut: true, stamp_epoch: true, day: 4, ..Judged::default() });
         assert_eq!(judge(door, at(false, 3)), Judged { contents: Contents::NoContainer, grant_done: true, day: 4, ..Judged::default() });
         // a door a guard opened with his key, its lock never recorded: shut all the same
         let opened = judge(Held { open: true, ..Held::default() }, at(false, 0));
-        assert!(opened.shut && !opened.unlock && opened.stamp_epoch);
+        assert!(opened.shut && !opened.relock && opened.stamp_epoch);
         // nothing open: nothing shut
         assert!(!judge(Held { locked: true, ..Held::default() }, at(false, 0)).shut);
     }

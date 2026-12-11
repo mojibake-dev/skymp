@@ -711,12 +711,10 @@ mod ffi {
         reroll: bool,
         /// The script record dropped.
         forget: bool,
-        /// The lock record dropped: the game files' lock stands until an
-        /// owner's engine reports its own.
-        unlock: bool,
         /// The door's open record shut.
         shut: bool,
-        /// The lock record returned to the game files' lock and sent.
+        /// The lock record returned to the game files' lock and sent to every
+        /// game that holds the reference.
         relock: bool,
         /// Reset at this grant already: the record stands.
         grant_done: bool,
@@ -5309,7 +5307,6 @@ fn reference_reset(held: &ResetHeld, report: &ResetReport) -> ResetVerdict {
         regrow: judged.regrow,
         reroll: judged.reroll,
         forget: judged.forget,
-        unlock: judged.unlock,
         shut: judged.shut,
         relock: judged.relock,
         grant_done: judged.grant_done,
@@ -8794,7 +8791,7 @@ mod tests {
     fn the_bridge_judges_an_owners_reset_of_a_reference() {
         // grant 3, day 4 of the shared clock
         let report = |landed: bool, reset_at: u32| ResetReport { landed, reset_at, epoch: 3, days_passed: 4.5, guest: false };
-        let verdict = |contents: u8| ResetVerdict { contents, stand: false, regrow: false, reroll: false, forget: false, unlock: false, shut: false, relock: false, grant_done: false, stamp_epoch: false, day: 4, stamp_day: false };
+        let verdict = |contents: u8| ResetVerdict { contents, stand: false, regrow: false, reroll: false, forget: false, shut: false, relock: false, grant_done: false, stamp_epoch: false, day: 4, stamp_day: false };
         // an ordinary container (the bandit chest): never rolled, its
         // reported contents its record once per grant
         let chest = ResetHeld { container: true, ..ResetHeld::default() };
@@ -8817,15 +8814,15 @@ mod tests {
         let helmet = ResetHeld { leveled_pick: true, ..ResetHeld::default() };
         assert_eq!(reference_reset(&helmet, &report(false, 0)), ResetVerdict { reroll: true, stamp_epoch: true, ..verdict(0) });
         assert_eq!(reference_reset(&helmet, &report(false, 3)), ResetVerdict { grant_done: true, ..verdict(0) });
-        // a door's recorded lock: dropped once per grant, and at epoch 0 (a
-        // prisoner's game, which hosts no cell there) every time
+        // a door's recorded lock: returned to the game files' and sent once
+        // per grant, and at epoch 0 (a pass before any grant) every time
         let door = ResetHeld { locked: true, ..ResetHeld::default() };
-        assert_eq!(reference_reset(&door, &report(false, 0)), ResetVerdict { unlock: true, stamp_epoch: true, ..verdict(0) });
+        assert_eq!(reference_reset(&door, &report(false, 0)), ResetVerdict { relock: true, stamp_epoch: true, ..verdict(0) });
         assert_eq!(reference_reset(&door, &report(false, 3)), ResetVerdict { grant_done: true, ..verdict(0) });
-        assert!(reference_reset(&door, &ResetReport { epoch: 0, ..report(false, 3) }).unlock);
+        assert!(reference_reset(&door, &ResetReport { epoch: 0, ..report(false, 3) }).relock);
         // a door recorded open is shut with it
         let ajar = ResetHeld { open: true, ..door };
-        assert_eq!(reference_reset(&ajar, &report(false, 0)), ResetVerdict { unlock: true, shut: true, stamp_epoch: true, ..verdict(0) });
+        assert_eq!(reference_reset(&ajar, &report(false, 0)), ResetVerdict { relock: true, shut: true, stamp_epoch: true, ..verdict(0) });
         // a guest's report (a prisoner's pass in a jail another game runs): shut and relocked, nothing stamped
         assert_eq!(reference_reset(&ajar, &ResetReport { guest: true, epoch: 0, ..report(false, 0) }), ResetVerdict { shut: true, relock: true, ..verdict(0) });
     }

@@ -6374,11 +6374,6 @@ void RecordReset(PartOne& partOne, MpActor& reporter,
     done.push_back("its lock returned to the game files', sent to every "
                    "game that holds it");
   }
-  if (judged.unlock) {
-    subject->ForgetLock();
-    done.push_back("its lock record dropped: the game files' lock stands "
-                   "until an owner's engine reports its own");
-  }
   if (judged.grant_done && judged.contents != 3) {
     done.push_back("reset at this grant already; its record stands");
   }

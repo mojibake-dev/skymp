@@ -490,8 +490,9 @@ void Arrested(PartOne& p, Networking::UserId user, uint32_t faction)
 }
 
 TEST_CASE("An arrested player's game's reset of a door in its jail cell, "
-          "which nobody hosts, drops the door's lock record inside its "
-          "arrest's window; another player's report of it is refused",
+          "which nobody hosts, returns the door's lock to the game files' "
+          "lock inside its arrest's window; another player's report of it is "
+          "refused",
           "[ReferenceReset][Jail][espm]")
 {
   PartOne& p = GetPartOne();
@@ -531,7 +532,11 @@ TEST_CASE("An arrested player's game's reset of a door in its jail cell, "
     LogCapture log;
     Reset(p, 0, 0, kCellDoor);
     INFO(log.Text());
-    REQUIRE_FALSE(door.LockRecorded());
+    // the game files' lock (XLOC: level 50, its key), locked, on the record
+    const auto lock = door.GetChangeForm().lock;
+    REQUIRE(lock.has_value());
+    REQUIRE(lock->locked);
+    REQUIRE(lock->level == 50);
   }
 
   Leave(p);

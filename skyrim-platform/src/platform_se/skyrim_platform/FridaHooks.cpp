@@ -4,6 +4,7 @@
 #include "AdmittedScripts.h"
 #include "CauseOwner.h"
 #include "ChangeForm.h"
+#include "CrimeWitness.h"
 #include "EventHandler.h"
 #include "EventsApi.h"
 #include "Fates.h"
@@ -4224,11 +4225,106 @@ using HighestDetectionFn = std::int32_t (*)(RE::ProcessLists* self,
                                             std::uintptr_t passed);
 HighestDetectionFn g_highestDetectionOriginal = nullptr;
 
+// how deep this thread is inside the lockpicking menu's caught roll (51981),
+// whose one call to this scan decides whether a broken pick is caught
+thread_local int t_caughtRoll = 0;
+std::atomic<std::uint64_t> g_caughtRollWalks{ 0 };
+
+// the scan as the engine walks it (the decompile of 41408): each high actor
+// that is alive, not in the temporary change list, loaded, processed and with
+// a process, for this game's player not shown off the stealth meter, not a
+// teammate and not the commanded actor whose barter is open, read through its
+// detection state toward the target (37758 at level 3), with another player's
+// figure left out: no figure catches a broken pick (CrimeWitness.h)
+CrimeWitness::Highest CaughtRollWalk(RE::ProcessLists* self, RE::Actor* target,
+                                     std::uintptr_t passed,
+                                     std::uint32_t& figures)
+{
+  using DetectionStateOfFn =
+    RE::DetectionState* (*)(RE::Actor*, RE::Actor*, std::int32_t,
+                            std::uintptr_t);
+  using CommandedHandleFn = std::uint32_t* (*)(RE::Actor*, std::uint32_t*);
+  REL::Relocation<DetectionStateOfFn> stateOf{
+    Offsets::Hooks::DetectionStateOf
+  };
+  REL::Relocation<CommandedHandleFn> commanded{
+    Offsets::Hooks::CommandedHandle
+  };
+  std::vector<CrimeWitness::Seen> seen;
+  figures = 0;
+  for (auto& handle : self->highActorHandles) {
+    const auto pointer = handle.get();
+    RE::Actor* actor = pointer.get();
+    if (!actor || actor->IsDead(false)) {
+      continue;
+    }
+    auto& runtime = actor->GetActorRuntimeData();
+    if (runtime.boolBits.all(RE::Actor::BOOL_BITS::kInTempChangeList) ||
+        (actor->GetFormFlags() & RE::TESForm::RecordFlags::kStillLoading) !=
+          0 ||
+        runtime.boolBits.none(RE::Actor::BOOL_BITS::kProcessMe) ||
+        !runtime.currentProcess) {
+      continue;
+    }
+    if (runtime.boolFlags.all(
+          RE::Actor::BOOL_FLAGS::kDoNotShowOnStealthMeter) ||
+        runtime.boolBits.all(RE::Actor::BOOL_BITS::kPlayerTeammate)) {
+      continue;
+    }
+    if (runtime.boolFlags.all(RE::Actor::BOOL_FLAGS::kIsCommandedActor)) {
+      std::uint32_t slot = 0;
+      const std::uint32_t* commander = commanded(actor, &slot);
+      if (commander && *commander == RE::BarterMenu::GetTargetRefHandle()) {
+        continue;
+      }
+    }
+    const RE::DetectionState* state = stateOf(actor, target, 3, passed);
+    if (!state) {
+      continue;
+    }
+    const bool figure = IsPlayerFigure(*actor);
+    if (figure) {
+      ++figures;
+    }
+    seen.push_back({ state->level, state->unk15 != 0, figure });
+  }
+  return CrimeWitness::CaughtRollHighest(seen);
+}
+
+void OnCaughtRollEnter(GumInvocationContext*)
+{
+  ++t_caughtRoll;
+}
+
+void OnCaughtRollLeave(GumInvocationContext*)
+{
+  --t_caughtRoll;
+}
+
 std::int32_t HighestDetectionReplacement(RE::ProcessLists* self,
                                          RE::Actor* target,
                                          std::uint32_t* losCount,
                                          std::uintptr_t passed)
 {
+  if (t_caughtRoll > 0 && self && target &&
+      target == RE::PlayerCharacter::GetSingleton()) {
+    std::uint32_t figures = 0;
+    const auto walk = CaughtRollWalk(self, target, passed, figures);
+    if (losCount) {
+      *losCount = walk.lineOfSight;
+    }
+    const auto relayed = Puppets::RelayedLevels();
+    const std::int32_t answer = PuppetDetection::HighestWithRelayed(
+      walk.level, relayed.data(), relayed.size());
+    const std::uint64_t n = ++g_caughtRollWalks;
+    if (n <= 5 || n % 100 == 0) {
+      logger::info("[verb:guest-witness] caught roll: highest detection {} "
+                   "with {} figure(s) left out (the walk {}, line of sight "
+                   "{}) (roll {})",
+                   answer, figures, walk.level, walk.lineOfSight, n);
+    }
+    return answer;
+  }
   const std::int32_t engine = g_highestDetectionOriginal
     ? g_highestDetectionOriginal(self, target, losCount, passed)
     : PuppetDetection::kUndetected;
@@ -4399,6 +4495,9 @@ void InstallGuestWitnessHook()
   const bool standIn = Frida::HookHandler::GetSingleton()->Replace(
     REL::ID(44804).address(), reinterpret_cast<void*>(&StandInPassReplacement),
     reinterpret_cast<void**>(&g_standInPassOriginal));
+  Frida::HookHandler::GetSingleton()->Install(
+    Frida::HookID::HOOK_CAUGHT_ROLL, Offsets::Hooks::CaughtRoll.address(),
+    std::make_shared<Frida::Hook>(OnCaughtRollEnter, OnCaughtRollLeave));
   logger::info("[verb:guest-witness] combat group stand-in hook (44804) {}",
                standIn ? "installed: a puppet's combat group holds this "
                          "game's player at its host's relayed level"
@@ -4406,7 +4505,8 @@ void InstallGuestWitnessHook()
                          "player lapses as its AI is off");
   logger::info("[verb:guest-witness] stealth eye hook (41408) {}",
                eye ? "installed: this game's player's highest detection level "
-                     "folds in its puppets' relayed levels"
+                     "folds in its puppets' relayed levels, and the caught "
+                     "roll's (51981) leaves the figures out"
                    : "NOT installed: the eye reads this game's own actors "
                      "alone");
   logger::info("[verb:guest-witness] detection hook (37764) {}",

@@ -33,11 +33,15 @@ struct Highest
 };
 
 // the caught roll's highest detection of this game's player over the actors
-// the engine's walk counts
+// the engine's walk counts, another player's figure left out: no figure
+// catches a broken pick
 inline Highest CaughtRollHighest(const std::vector<Seen>& seen)
 {
   Highest out;
   for (const auto& s : seen) {
+    if (s.figure) {
+      continue;
+    }
     if (s.lineOfSight) {
       ++out.lineOfSight;
     }
@@ -48,10 +52,10 @@ inline Highest CaughtRollHighest(const std::vector<Seen>& seen)
   return out;
 }
 
-// whether an actor takes a crime handed to it, or reacts to one
+// whether an actor takes a crime handed to it, or reacts to one: never
+// another player's figure
 inline bool TakesCrime(bool isFigure)
 {
-  (void)isFigure;
-  return true;
+  return !isFigure;
 }
 }

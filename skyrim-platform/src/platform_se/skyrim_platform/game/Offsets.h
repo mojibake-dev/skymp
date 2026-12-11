@@ -48,6 +48,17 @@ inline REL::Relocation<std::uintptr_t> StealAlarm{ REL::ID(37422) };
 inline REL::Relocation<std::uintptr_t> StealWarning{ REL::ID(37556) };
 inline REL::Relocation<std::uintptr_t> CrimeReaction{ REL::ID(37554) };
 inline REL::Relocation<std::uintptr_t> ReactToCrime{ REL::ID(39557) };
+// the lockpicking menu's caught roll (51981, 0x939a60: one call to
+// RequestHighestDetectionLevelAgainstActor, 41408, rolling only above 0), the
+// per-actor detection state that 41408's walk reads (37758, 0x68f7d0: the
+// detector, the target, the level 3, the walk's fourth argument; its answer a
+// DetectionState, CommonLibSSE-NG include/RE/D/DetectionState.h) and the
+// handle 41408 compares with the barter's target for a commanded actor (37658,
+// 0x689600: the actor, an out slot), read from Ghidra's decompiles of 41408
+// and 51981. AE only: the SE ids are unread.
+inline REL::Relocation<std::uintptr_t> CaughtRoll{ REL::ID(51981) };
+inline REL::ID DetectionStateOf(37758);
+inline REL::ID CommandedHandle(37658);
 // the barter's merchant inventory (13770, 0x1bcd40 on 1.6.1170, by `just
 // addr`): called beside BarterMenu's own functions as a barter opens, it
 // copies the merchant's inventory into the menu's offer and, when the

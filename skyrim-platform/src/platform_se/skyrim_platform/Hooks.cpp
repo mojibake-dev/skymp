@@ -1,6 +1,7 @@
 #include "Hooks.h"
 #include "BarkTarget.h"
 #include "CrimeClaim.h"
+#include "CrimeWitness.h"
 #include "DetectionReach.h"
 #include "EventHandler.h"
 #include "EventsApi.h"
@@ -1975,42 +1976,77 @@ void OnStealWarningEnter(GumInvocationContext* ic)
     "the steal warning");
 }
 
-void OnCrimeReactionEnter(GumInvocationContext* ic)
+// no figure ever witnesses a crime (CrimeWitness.h): the crime reaction
+// (37554) and the crime handed to a process (39557) are replaced, so another
+// player's figure never takes a crime or reacts to one, while every other
+// actor runs the engine's own; the claim's bookkeeping runs as it did when
+// they were attached
+using CrimeReactionFn = void (*)(RE::Actor* actor, void* crime,
+                                 std::uint32_t arg3, char arg4,
+                                 RE::Actor* criminal);
+CrimeReactionFn g_crimeReactionOriginal = nullptr;
+using ReactToCrimeFn = void (*)(RE::AIProcess* process, void* crime);
+ReactToCrimeFn g_reactToCrimeOriginal = nullptr;
+std::atomic<std::uint64_t> g_figureCrimesRefused{ 0 };
+
+void NoteFigureRefused(std::uint32_t formId, const char* what)
 {
+  const std::uint64_t n = ++g_figureCrimesRefused;
+  if (n <= 5 || n % 100 == 0) {
+    logger::info("[verb:guest-witness] figure {:x}: {} refused, no figure "
+                 "witnesses a crime ({})",
+                 formId, what, n);
+  }
+}
+
+void CrimeReactionReplacement(RE::Actor* actor, void* crime,
+                              std::uint32_t arg3, char arg4,
+                              RE::Actor* criminal)
+{
+  if (actor && !CrimeWitness::TakesCrime(IsPlayerFigure(*actor))) {
+    NoteFigureRefused(actor->formID, "the crime reaction");
+    return;
+  }
   ++t_crimePathDepth;
-  auto* actor =
-    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 0));
-  const void* crime = gum_invocation_context_get_nth_argument(ic, 1);
-  auto* criminal =
-    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 4));
   const bool ours =
     (criminal && criminal == RE::PlayerCharacter::GetSingleton()) ||
     CrimeIsThisPlayers(crime);
   if (ours) {
     NoteAlarmReaction(actor, "the crime reaction");
   }
+  g_crimeReactionOriginal(actor, crime, arg3, arg4, criminal);
+  --t_crimePathDepth;
 }
 
-void OnReactToCrimeEnter(GumInvocationContext* ic)
+// the actor whose process this is, among the high-process actors
+RE::Actor* ActorOfProcess(RE::AIProcess* process)
 {
-  ++t_crimePathDepth;
-  auto* process = static_cast<RE::AIProcess*>(
-    gum_invocation_context_get_nth_argument(ic, 0));
-  const void* crime = gum_invocation_context_get_nth_argument(ic, 1);
-  if (!process || !CrimeIsThisPlayers(crime)) {
-    return;
-  }
   auto* lists = RE::ProcessLists::GetSingleton();
-  if (!lists) {
-    return;
+  if (!process || !lists) {
+    return nullptr;
   }
   for (auto& handle : lists->highActorHandles) {
     auto actor = handle.get();
     if (actor && actor->GetActorRuntimeData().currentProcess == process) {
-      NoteAlarmReaction(actor.get(), "the crime handed to it");
-      return;
+      return actor.get();
     }
   }
+  return nullptr;
+}
+
+void ReactToCrimeReplacement(RE::AIProcess* process, void* crime)
+{
+  RE::Actor* actor = crime ? ActorOfProcess(process) : nullptr;
+  if (actor && !CrimeWitness::TakesCrime(IsPlayerFigure(*actor))) {
+    NoteFigureRefused(actor->formID, "a crime handed to it");
+    return;
+  }
+  ++t_crimePathDepth;
+  if (actor && CrimeIsThisPlayers(crime)) {
+    NoteAlarmReaction(actor, "the crime handed to it");
+  }
+  g_reactToCrimeOriginal(process, crime);
+  --t_crimePathDepth;
 }
 
 void EndInterruptPackageReplacement(RE::Actor* a_actor, bool a_skipDialogue)
@@ -2046,21 +2082,23 @@ void InstallCrimeAlarmHooks()
   handler->Install(
     Frida::HookID::HOOK_CRIME_WARNING, Offsets::Hooks::StealWarning.address(),
     std::make_shared<Frida::Hook>(OnStealWarningEnter, OnCrimePathLeave));
-  handler->Install(
-    Frida::HookID::HOOK_CRIME_REACTION,
-    Offsets::Hooks::CrimeReaction.address(),
-    std::make_shared<Frida::Hook>(OnCrimeReactionEnter, OnCrimePathLeave));
-  handler->Install(
-    Frida::HookID::HOOK_CRIME_REACT_TO, Offsets::Hooks::ReactToCrime.address(),
-    std::make_shared<Frida::Hook>(OnReactToCrimeEnter, OnCrimePathLeave));
+  const bool reaction =
+    handler->Replace(Offsets::Hooks::CrimeReaction.address(),
+                     reinterpret_cast<void*>(&CrimeReactionReplacement),
+                     reinterpret_cast<void**>(&g_crimeReactionOriginal));
+  const bool handed =
+    handler->Replace(Offsets::Hooks::ReactToCrime.address(),
+                     reinterpret_cast<void*>(&ReactToCrimeReplacement),
+                     reinterpret_cast<void**>(&g_reactToCrimeOriginal));
   const bool replaced =
     handler->Replace(Offsets::Hooks::EndInterruptPackage.address(),
                      reinterpret_cast<void*>(&EndInterruptPackageReplacement),
                      reinterpret_cast<void**>(&g_endInterruptOriginal));
   logger::info("[verb:guest-witness] the crime alarm's claim installed: "
-               "StealAlarm, the warning, the reaction and the crime handed "
-               "attached; EndInterruptPackage replaced {}",
-               replaced);
+               "StealAlarm and the warning attached; the reaction replaced "
+               "{}, the crime handed replaced {} (no figure takes one); "
+               "EndInterruptPackage replaced {}",
+               reaction, handed, replaced);
 }
 
 std::vector<std::uint32_t> Hooks::TakeAlarmCrimeClaims()

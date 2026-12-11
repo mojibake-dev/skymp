@@ -48,9 +48,16 @@ inline bool Reaches(std::uint32_t criminalSpace, const Point& criminal,
                     std::uint32_t actorSpace, const Point& actor,
                     const std::vector<Door>& doors)
 {
-  (void)criminal;
-  (void)actor;
-  (void)doors;
-  return criminalSpace == actorSpace;
+  if (criminalSpace == actorSpace) {
+    return true;
+  }
+  for (const auto& door : doors) {
+    if (door.farSpace == actorSpace &&
+        Distance(door.at, criminal) <= kAlarmReach &&
+        Distance(door.farAt, actor) <= kDoorReach) {
+      return true;
+    }
+  }
+  return false;
 }
 }

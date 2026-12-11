@@ -91,25 +91,30 @@ export class FormView {
     return FormView.npcHandoff;
   }
   private static npcHandoff: boolean | undefined = undefined;
-  // the record cell an engine reference was last moved into, the asks made
-  // into it and when the last was made (moveAskDue; the engine's own cell
-  // says whether another is due)
+  // the record cell an engine reference was last asked about (moved into,
+  // or sighted to the server against), the asks made for it and when the
+  // last was made (moveAskDue; the engine's own cell says whether another
+  // is due)
   private movedInto = 0;
   private moveAsks = 0;
   private movedAt = 0;
 
-  // whether the gate may ask the move into the record's `cell` now: the
-  // first ask into a record cell at once, then another every
-  // HostService.reaskAfterMs up to HostService.maxAsks, the hold's own
-  // cadence. TESModPlatform.moveRefrToPosition does nothing while a login's
-  // load blocks it (PapyrusTESModPlatform.cpp's moveRefrBlocked; LoadGame.cpp
-  // sets it before the load and lifts it 50 Papyrus updates after), so a
-  // single ask made then leaves the reference in the other world for good;
-  // the caller asks only while the engine still holds it elsewhere
+  // whether the gate may ask about the record's `cell` now: the first ask
+  // for a record cell at once, then another every HostService.reaskAfterMs
+  // up to HostService.maxAsks, the hold's own cadence, then one every
+  // askAgainMs. A move, the gate's own at a promotion or the server's
+  // answer to a sighting, is TESModPlatform.moveRefrToPosition, which does
+  // nothing while a login's load blocks it (PapyrusTESModPlatform.cpp's
+  // moveRefrBlocked; LoadGame.cpp sets it before the load and lifts it 50
+  // Papyrus updates after), so a single ask made then leaves the reference
+  // in the other world for good; and the server holds a sighting in a cell
+  // nobody hosts for that cell's grant 30 s alone (PartOne::kHeldSightingMs).
+  // The caller asks only while the engine still holds it elsewhere
   private moveAskDue(cell: number, now: number): boolean {
     return this.movedInto !== cell ||
-      (this.moveAsks < HostService.maxAsks && now - this.movedAt >= HostService.reaskAfterMs);
+      now - this.movedAt >= (this.moveAsks < HostService.maxAsks ? HostService.reaskAfterMs : FormView.askAgainMs);
   }
+  private static readonly askAgainMs = 60_000;
 
   private noteMoveAsk(cell: number, now: number): void {
     this.moveAsks = this.movedInto === cell ? this.moveAsks + 1 : 1;
@@ -161,15 +166,20 @@ export class FormView {
       if (!this.lastWorldOrCell)
         this.lastWorldOrCell = model.movement.worldOrCell;
       if (this.refrId !== 0 && this.refrId < 0xff000000) {
-        // an engine reference whose record stands in another cell than this
-        // engine has it (a resident through a door under its host's follow; or
-        // a view created after the
-        // record went indoors): the
-        // reference is moved into the record's cell as the player's own
-        // cross-cell move is (remoteServer's moveRefrToPosition), asked again
-        // while the engine still holds it elsewhere (moveAskDue), never
-        // destroyed; the npcHandoff switch leaves it
-        // standing where the engine put it
+        // an engine reference whose record stands in another world space or
+        // cell than this engine has it (a resident through a door under its
+        // host's follow; a view created after the record went indoors; a
+        // record served at its file placement while this engine has the actor
+        // at its post): a copy this game runs from this moment, at its
+        // promotion, is moved into the record's cell as the player's own
+        // cross-cell move is (remoteServer's moveRefrToPosition); a copy it
+        // does not run is never moved here, and where this engine holds it
+        // goes to the server as a sighting (HostService.sightCopy), whose
+        // rules move it to a record another game runs, take the engine's spot
+        // for the record in a cell this game hosts, or hold it for that
+        // cell's grant (PartOne::OnActorSighting, ADR-063). Asked again while
+        // the engine still holds it elsewhere (moveAskDue), never destroyed;
+        // the npcHandoff switch leaves it standing where the engine put it
         this.lastWorldOrCell = model.movement.worldOrCell;
         // the view's gate at the word's flip,
         // logged whatever it decides (the instrumented run on the parent):
@@ -221,17 +231,27 @@ export class FormView {
           // the dead read (a native) only when every cheaper condition holds
           if (refr && target && (!mine || promotedNow) && !held && engineCell !== 0 && engineCell !== model.movement.worldOrCell &&
               model.isDead !== true && !(Actor.from(refr)?.isDead() ?? false)) {
-            const pos = model.movement.pos;
-            const rot = model.movement.rot;
-            TESModPlatform.moveRefrToPosition(
-              refr,
-              Cell.from(target),
-              WorldSpace.from(target),
-              pos[0], pos[1], pos[2],
-              rot[0] * Math.PI / 180, rot[1] * Math.PI / 180, rot[2] * Math.PI / 180,
-            );
-            this.noteMoveAsk(model.movement.worldOrCell, now);
-            logLab("verb:npc-handoff", `moved ${this.refrId.toString(16)} into ${model.movement.worldOrCell.toString(16)} (the engine had it in ${engineCell.toString(16)}${promotedNow ? ", at its promotion" : ""}${this.moveAsks > 1 ? `, ask ${this.moveAsks} of ${HostService.maxAsks}` : ""})`);
+            if (promotedNow) {
+              const pos = model.movement.pos;
+              const rot = model.movement.rot;
+              TESModPlatform.moveRefrToPosition(
+                refr,
+                Cell.from(target),
+                WorldSpace.from(target),
+                pos[0], pos[1], pos[2],
+                rot[0] * Math.PI / 180, rot[1] * Math.PI / 180, rot[2] * Math.PI / 180,
+              );
+              this.noteMoveAsk(model.movement.worldOrCell, now);
+              logLab("verb:npc-handoff", `moved ${this.refrId.toString(16)} into ${model.movement.worldOrCell.toString(16)} (the engine had it in ${engineCell.toString(16)}, at its promotion)`);
+            } else {
+              // a copy this game does not run: where its engine holds it is
+              // this game's to report and the record's place the server's to
+              // judge (ADR-063); moved here into a record world nobody runs,
+              // it would stand there an AI-off copy for good
+              const sent = SpApiInteractor.getControllerInstance().lookupListener(HostService).sightCopy(refr);
+              this.noteMoveAsk(model.movement.worldOrCell, now);
+              logLab("verb:npc-handoff", `sighted ${this.refrId.toString(16)} in ${engineCell.toString(16)} for its record in ${model.movement.worldOrCell.toString(16)}${sent ? "" : ", not sent"} (ask ${this.moveAsks}${this.moveAsks <= HostService.maxAsks ? ` of ${HostService.maxAsks}` : ", a minute on"})`);
+            }
           }
         }
         this.hostedBefore = model.isHostedByOther;

@@ -62,11 +62,43 @@ TEST_CASE("A copy the thief's alarm hands its own player's crime to is "
           "[CrimeClaim]")
 {
   // a puppet here, the crime its own player's: claimed at the alarm's call
-  REQUIRE(CrimeClaim::ClaimsAtAlarm(true, true));
+  REQUIRE(CrimeClaim::ClaimsAtAlarm(true, false, false, true));
   // an actor this game runs reacts on its own engine; another's crime is
   // not this game's
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, true));
-  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(true, false));
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, true, false, true));
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(true, false, false, false));
+}
+
+TEST_CASE("A copy another game runs that the alarm hands its player's crime "
+          "to is claimed whether a puppet or a released copy, and a figure "
+          "never is",
+          "[CrimeClaim]")
+{
+  // a released copy (its AI on, not a puppet) another game runs: the guard
+  // outside a house whose alarm reached him through its door
+  REQUIRE(CrimeClaim::ClaimsAtAlarm(false, false, false, true));
+  // another player's figure is never claimed for a crime
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, false, true, true));
+  // an actor this game runs reacts on its own engine
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtAlarm(false, true, false, true));
+}
+
+TEST_CASE("An owner another game runs that takes this game's player's "
+          "trespass package is claimed, and one that declines it, one this "
+          "game runs or a figure is not",
+          "[CrimeClaim]")
+{
+  // a resident of a house another game hosts, a puppet here, takes the
+  // package: claimed, so this game's engine runs its warnings to the alarm
+  REQUIRE(CrimeClaim::ClaimsAtTrespass(true, true, false, false));
+  // a released copy another game runs takes it: claimed alike
+  REQUIRE(CrimeClaim::ClaimsAtTrespass(true, false, false, false));
+  // the engine's own pick declined it (at most two takers)
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(false, true, false, false));
+  // an owner this game runs warns on its own engine
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(true, false, true, false));
+  // another player's figure witnesses no crime
+  REQUIRE_FALSE(CrimeClaim::ClaimsAtTrespass(true, false, false, true));
 }
 
 TEST_CASE("An interrupt package's end on a puppet pending a crime claim is "

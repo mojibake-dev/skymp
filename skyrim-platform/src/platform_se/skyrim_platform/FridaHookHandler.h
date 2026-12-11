@@ -86,7 +86,8 @@ enum HookID
   // the lockpicking menu's caught roll (51981): its thread marked while it
   // runs, so its one call to the highest detection (41408) leaves another
   // player's figure out (CrimeWitness.h, FridaHooks.cpp)
-  HOOK_CAUGHT_ROLL
+  HOOK_CAUGHT_ROLL,
+  HOOK_TRESPASS_PACKAGE
 };
 
 struct Hook

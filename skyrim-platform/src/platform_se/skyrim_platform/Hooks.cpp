@@ -1917,7 +1917,8 @@ void NoteAlarmReaction(RE::Actor* actor, const char* what)
     return;
   }
   const std::uint32_t id = actor->formID;
-  if (!CrimeClaim::ClaimsAtAlarm(Puppets::Is(id), true)) {
+  if (!CrimeClaim::ClaimsAtAlarm(Puppets::Is(id), Hosted::SimulatedHere(id),
+                                 IsPlayerFigure(*actor), true)) {
     return;
   }
   bool fresh = false;
@@ -1974,6 +1975,40 @@ void OnStealWarningEnter(GumInvocationContext* ic)
   NoteAlarmReaction(
     static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 0)),
     "the steal warning");
+}
+
+// an owner's taking of the trespass package (40257) is a step of this game's
+// crime path, so the EndInterruptPackage it makes on the owner runs
+// (RefusesInterruptEnd); an owner that took it and that another game runs is
+// claimed (CrimeClaim::ClaimsAtTrespass)
+thread_local std::vector<RE::Actor*> t_trespassOwners;
+
+void OnTrespassPackageEnter(GumInvocationContext* ic)
+{
+  ++t_crimePathDepth;
+  t_trespassOwners.push_back(
+    static_cast<RE::Actor*>(gum_invocation_context_get_nth_argument(ic, 0)));
+}
+
+void OnTrespassPackageLeave(GumInvocationContext* ic)
+{
+  RE::Actor* owner = nullptr;
+  if (!t_trespassOwners.empty()) {
+    owner = t_trespassOwners.back();
+    t_trespassOwners.pop_back();
+  }
+  const bool took = (reinterpret_cast<std::uintptr_t>(
+                       gum_invocation_context_get_return_value(ic)) &
+                     0xff) != 0;
+  if (owner) {
+    const std::uint32_t id = owner->formID;
+    if (CrimeClaim::ClaimsAtTrespass(took, Puppets::Is(id),
+                                     Hosted::SimulatedHere(id),
+                                     IsPlayerFigure(*owner))) {
+      NoteAlarmReaction(owner, "the trespass package");
+    }
+  }
+  --t_crimePathDepth;
 }
 
 // no figure ever witnesses a crime (CrimeWitness.h): the crime reaction
@@ -2082,6 +2117,10 @@ void InstallCrimeAlarmHooks()
   handler->Install(
     Frida::HookID::HOOK_CRIME_WARNING, Offsets::Hooks::StealWarning.address(),
     std::make_shared<Frida::Hook>(OnStealWarningEnter, OnCrimePathLeave));
+  handler->Install(Frida::HookID::HOOK_TRESPASS_PACKAGE,
+                   Offsets::Hooks::TrespassPackage.address(),
+                   std::make_shared<Frida::Hook>(OnTrespassPackageEnter,
+                                                 OnTrespassPackageLeave));
   const bool reaction =
     handler->Replace(Offsets::Hooks::CrimeReaction.address(),
                      reinterpret_cast<void*>(&CrimeReactionReplacement),
@@ -2094,11 +2133,13 @@ void InstallCrimeAlarmHooks()
     handler->Replace(Offsets::Hooks::EndInterruptPackage.address(),
                      reinterpret_cast<void*>(&EndInterruptPackageReplacement),
                      reinterpret_cast<void**>(&g_endInterruptOriginal));
-  logger::info("[verb:guest-witness] the crime alarm's claim installed: "
-               "StealAlarm and the warning attached; the reaction replaced "
-               "{}, the crime handed replaced {} (no figure takes one); "
-               "EndInterruptPackage replaced {}",
-               reaction, handed, replaced);
+  logger::info(
+    "[verb:guest-witness] the crime alarm's claim installed: "
+    "StealAlarm, the warning and the trespass package attached; the "
+    "reaction replaced {}, the crime handed replaced {} (no figure takes "
+    "one); "
+    "EndInterruptPackage replaced {}",
+    reaction, handed, replaced);
 }
 
 std::vector<std::uint32_t> Hooks::TakeAlarmCrimeClaims()

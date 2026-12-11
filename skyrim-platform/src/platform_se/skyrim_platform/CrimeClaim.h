@@ -36,12 +36,34 @@ inline bool Holds(bool holdsCrime, bool runsStealWarning, bool runsAlarm)
 
 // whether this game claims a copy at its own alarm's call on it: the thief's
 // alarm hands the copy its own player's crime (the steal warning, Address
-// Library 37556; the owner's reaction, 37554; the crime handed, 39557), and a
-// copy's AI is off, so only the game that takes it can run the reaction. The
+// Library 37556; the owner's reaction, 37554; the crime handed, 39557), and
+// another game runs the copy, so only the game that takes it can run the
+// reaction: a puppet (its AI off here) or a released copy (its AI on here,
+// left to its schedule, but its record the other game's), never another
+// player's figure, which witnesses no crime. The
 // alarm's own detection test decided who saw (ADR-094), so no detection gate
-inline bool ClaimsAtAlarm(bool isPuppet, bool criminalIsThisPlayer)
+// isPuppet: a puppet here; simulatedHere: this game runs the actor (the
+// server's word, Hosted::SimulatedHere); isFigure: another player's figure
+inline bool ClaimsAtAlarm(bool isPuppet, bool simulatedHere, bool isFigure,
+                          bool criminalIsThisPlayer)
 {
-  return isPuppet && criminalIsThisPlayer;
+  // a puppet or a released copy alike: what counts is that another game
+  // runs it, so this game's alarm reached a guard whose engine never hears it
+  (void)isPuppet;
+  return !simulatedHere && !isFigure && criminalIsThisPlayer;
+}
+
+// whether this game claims an owner at its taking of the trespass package
+// (Character::InitiateTresPassPackage, Address Library 40257, CommonLibSSE-NG
+// include/RE/C/Character.h:47; took: its answer). A trespass is this game's
+// own player's: the trespass mark (37578) marks the player alone, and the
+// trespass alarm (37427) raises none for any other criminal. So an owner
+// another game runs that takes the package is claimed as the alarm's copies
+// are, and this game's engine runs its warnings to the alarm (40076, 37427)
+inline bool ClaimsAtTrespass(bool took, bool isPuppet, bool simulatedHere,
+                             bool isFigure)
+{
+  return took && ClaimsAtAlarm(isPuppet, simulatedHere, isFigure, true);
 }
 
 // whether an EndInterruptPackage (Address Library 37474) on an actor is

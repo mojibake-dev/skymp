@@ -1713,6 +1713,264 @@ TEST_CASE("Another player's take from a hold's belongings chest comes off the "
 }
 
 namespace {
+// Skyrim.esm's Player, the player's base: the owner each game reads as its
+// own player
+constexpr uint32_t kPlayerBase = 0x7;
+
+// the chest's record as `user`'s game last heard it (its inventory property)
+Inventory HeardContents(PartOne& p, Networking::UserId user,
+                        MpObjectReference& chest)
+{
+  std::string heard;
+  for (const auto& m : p.Messages()) {
+    if (m.userId == user && m.j.is_object() && m.j.contains("t") &&
+        m.j["t"] == MsgType::UpdateProperty && m.j["idx"] == chest.GetIdx() &&
+        m.j["propName"] == "inventory") {
+      heard = m.j["dataDump"].get<std::string>();
+    }
+  }
+  REQUIRE(!heard.empty());
+  return Inventory::FromJson(nlohmann::json::parse(heard));
+}
+
+// how many of the base the inventory holds under the owner (none for
+// unmarked)
+uint32_t CountOwned(const Inventory& inventory, uint32_t baseId,
+                    std::optional<uint32_t> owner)
+{
+  uint32_t n = 0;
+  for (const auto& e : inventory.entries) {
+    if (e.baseId == baseId && e.ownerId == owner) {
+      n += e.count;
+    }
+  }
+  return n;
+}
+
+// a take a player's game reports of a tempered stack, marked as its engine
+// marked it
+void TakeTemperedAs(PartOne& p, Networking::UserId user, uint32_t baseId,
+                    uint32_t target, float health, uint32_t owner)
+{
+  DoMessage(p, user,
+            nlohmann::json{ { "t", MsgType::TakeItem },
+                            { "baseId", baseId },
+                            { "count", 1 },
+                            { "target", target },
+                            { "health", health },
+                            { "ownerId", owner } });
+}
+
+// both prisoners given their stacks, arrested by Falkreath and stripped of
+// them into its belongings chest (the first's game is user 0, the second's
+// user 1), both serving in its cell, the chest's lock open; the lock it had
+std::optional<MpChangeFormREFR::Lock> StripBoth(
+  PartOne& p, MpActor& first, MpActor& second,
+  const PartOne::JailOfFaction& jail,
+  const std::vector<Inventory::Entry>& firstStacks,
+  const std::vector<Inventory::Entry>& secondStacks)
+{
+  first.AddItems(firstStacks);
+  second.AddItems(secondStacks);
+  REQUIRE(p.OnCrimeGold(first, kFalkreath, 100, 0));
+  REQUIRE(p.OnCrimeGold(second, kFalkreath, 100, 0));
+  Arrest(p, kFalkreath, 1);
+  DoMessage(p, 1,
+            nlohmann::json{ { "t", MsgType::Arrest },
+                            { "faction", kFalkreath },
+                            { "days", 1 } });
+  for (const auto& e : firstStacks) {
+    PutAs(p, 0, e.baseId, e.count, kBelongings, e.health);
+  }
+  for (const auto& e : secondStacks) {
+    PutAs(p, 1, e.baseId, e.count, kBelongings, e.health);
+  }
+  ServeInCell(p, first, jail);
+  ReportAs(p, 1, second, jail.landingWorldOrCell, jail.landingPos);
+  CloseWindow(second);
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  const auto oldLock = chest.GetLock();
+  chest.SetLock(MpChangeFormREFR::Lock{});
+  return oldLock;
+}
+
+void SecondLeaves(PartOne& p, MpObjectReference& chest,
+                  const std::optional<MpChangeFormREFR::Lock>& oldLock)
+{
+  if (oldLock) {
+    chest.SetLock(*oldLock);
+  }
+  DoDisconnect(p, 1);
+  p.DestroyActor(kSecondPrisoner);
+  Leave(p);
+}
+}
+
+// A hold's belongings chest: a player takes its own things back freely, and
+// another player's things are the chest's, a theft to take. The engine marks
+// a stack to steal when its owner is not its own player (the Container
+// Menu's steal test), so each game hears the chest with its own stacks named
+// by the player's base and the rest as the chest's.
+TEST_CASE("Each prisoner opening its hold's belongings chest hears its own "
+          "stacks there named as its own player's and the other prisoner's "
+          "as the chest's, and the record names none",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 20.f);
+  auto& first = Arrive(p);
+  DoConnect(p, 1);
+  p.CreateActor(kSecondPrisoner, kInFalkreath, 0, kTamriel);
+  p.SetUserActor(1, kSecondPrisoner);
+  auto& second = p.worldState.GetFormAt<MpActor>(kSecondPrisoner);
+  p.Messages().clear();
+  const auto jail = p.JailOf(kFalkreath);
+  REQUIRE(jail.has_value());
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  const uint32_t inChestBefore =
+    CountOwned(chest.GetInventory(), kDagger, std::nullopt);
+
+  const auto oldLock =
+    StripBoth(p, first, second, *jail, { Inventory::Entry(kDagger, 2) },
+              { Inventory::Entry(kDagger, 3) });
+  REQUIRE(OwnBelongings(first).GetItemCount(kDagger) == 2);
+  REQUIRE(OwnBelongings(second).GetItemCount(kDagger) == 3);
+  const NiPoint3 byChest = chest.GetPos() + NiPoint3{ 50.f, 0.f, 0.f };
+
+  // the first opens it: its two named as its own player's, the rest plain
+  Report(p, first, jail->landingWorldOrCell, byChest);
+  chest.Activate(first);
+  REQUIRE(chest.IsContainerOccupant(&first));
+  const Inventory firstHears = HeardContents(p, 0, chest);
+  REQUIRE(CountOwned(firstHears, kDagger, kPlayerBase) == 2);
+  REQUIRE(CountOwned(firstHears, kDagger, std::nullopt) == inChestBefore + 3);
+  chest.Activate(first, false, true);
+
+  // the second opens it: its three its own, the first's two plain
+  ReportAs(p, 1, second, jail->landingWorldOrCell, byChest);
+  chest.Activate(second);
+  REQUIRE(chest.IsContainerOccupant(&second));
+  const Inventory secondHears = HeardContents(p, 1, chest);
+  REQUIRE(CountOwned(secondHears, kDagger, kPlayerBase) == 3);
+  REQUIRE(CountOwned(secondHears, kDagger, std::nullopt) == inChestBefore + 2);
+  chest.Activate(second, false, true);
+
+  // the record itself names nobody's player
+  REQUIRE(CountOwned(chest.GetInventory(), kDagger, kPlayerBase) == 0);
+  REQUIRE(CountOwned(chest.GetInventory(), kDagger, std::nullopt) ==
+          inChestBefore + 5);
+
+  SecondLeaves(p, chest, oldLock);
+}
+
+TEST_CASE("A prisoner's own stack taken back from its hold's belongings chest "
+          "lands in its inventory with no mark, under the name the chest's "
+          "view gave it or the hold's mark its engine's take gave it",
+          "[Jail][espm]")
+{
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 20.f);
+  auto& first = Arrive(p);
+  DoConnect(p, 1);
+  p.CreateActor(kSecondPrisoner, kInFalkreath, 0, kTamriel);
+  p.SetUserActor(1, kSecondPrisoner);
+  auto& second = p.worldState.GetFormAt<MpActor>(kSecondPrisoner);
+  p.Messages().clear();
+  const auto jail = p.JailOf(kFalkreath);
+  REQUIRE(jail.has_value());
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+
+  // the first also strips a tempered dagger, which the second has none of
+  Inventory::Entry tempered(kDagger, 1);
+  tempered.health = 1.1f;
+  const auto oldLock = StripBoth(p, first, second, *jail,
+                                 { Inventory::Entry(kDagger, 2), tempered },
+                                 { Inventory::Entry(kDagger, 3) });
+  REQUIRE(OwnBelongings(first).GetItemCount(kDagger) == 3);
+  const uint32_t firstHeld = first.GetInventory().GetItemCount(kDagger);
+
+  Report(p, first, jail->landingWorldOrCell,
+         chest.GetPos() + NiPoint3{ 50.f, 0.f, 0.f });
+  chest.Activate(first);
+  REQUIRE(chest.IsContainerOccupant(&first));
+
+  // a plain one, its engine's move keeping the view's name: no mark
+  TakeAs(p, 0, kDagger, 1, kBelongings, kPlayerBase);
+  // the tempered one, marked with the chest's owner by its engine's take:
+  // no mark either
+  TakeTemperedAs(p, 0, kDagger, kBelongings, 1.1f, kFalkreath);
+  chest.Activate(first, false, true);
+
+  REQUIRE(first.GetInventory().GetItemCount(kDagger) == firstHeld + 2);
+  for (const auto& e : first.GetInventory().entries) {
+    REQUIRE(!e.ownerId);
+  }
+  bool temperedBack = false;
+  for (const auto& e : first.GetInventory().entries) {
+    temperedBack |= e.EqualExceptCount(tempered);
+  }
+  REQUIRE(temperedBack);
+  // both off its own belongings, none off the other's
+  REQUIRE(OwnBelongings(first).GetItemCount(kDagger) == 1);
+  REQUIRE(OwnBelongings(second).GetItemCount(kDagger) == 3);
+
+  SecondLeaves(p, chest, oldLock);
+}
+
+TEST_CASE("Another prisoner's stack taken from a hold's belongings chest "
+          "moves to the taker with the hold's mark, its engine's theft, and "
+          "the owner's next look names its remaining stacks its own still",
+          "[Jail][espm]")
+{
+  constexpr uint32_t kArrow = 0x1397d;
+  PartOne& p = GetPartOne();
+  PinnedClock clock(p, 20.f);
+  auto& first = Arrive(p);
+  DoConnect(p, 1);
+  p.CreateActor(kSecondPrisoner, kInFalkreath, 0, kTamriel);
+  p.SetUserActor(1, kSecondPrisoner);
+  auto& second = p.worldState.GetFormAt<MpActor>(kSecondPrisoner);
+  p.Messages().clear();
+  const auto jail = p.JailOf(kFalkreath);
+  REQUIRE(jail.has_value());
+  auto& chest = p.worldState.GetFormAt<MpObjectReference>(kBelongings);
+  const uint32_t daggersBefore =
+    CountOwned(chest.GetInventory(), kDagger, std::nullopt);
+
+  const auto oldLock =
+    StripBoth(p, first, second, *jail, { Inventory::Entry(kDagger, 2) },
+              { Inventory::Entry(kDagger, 3), Inventory::Entry(kArrow, 10) });
+  const uint32_t stolenBefore =
+    CountOwned(first.GetInventory(), kArrow, kFalkreath);
+  const NiPoint3 byChest = chest.GetPos() + NiPoint3{ 50.f, 0.f, 0.f };
+
+  // the first takes the second's ten arrows, which its view showed as the
+  // chest's: its engine marks them with the chest's owner
+  Report(p, first, jail->landingWorldOrCell, byChest);
+  chest.Activate(first);
+  REQUIRE(chest.IsContainerOccupant(&first));
+  TakeAs(p, 0, kArrow, 10, kBelongings, kFalkreath);
+  chest.Activate(first, false, true);
+  REQUIRE(CountOwned(first.GetInventory(), kArrow, kFalkreath) ==
+          stolenBefore + 10);
+  REQUIRE(OwnBelongings(second).GetItemCount(kArrow) == 0);
+  REQUIRE(OwnBelongings(first).GetItemCount(kDagger) == 2);
+  REQUIRE(OwnBelongings(second).GetItemCount(kDagger) == 3);
+
+  // the second's next look: its three daggers its own, the first's two
+  // plain
+  ReportAs(p, 1, second, jail->landingWorldOrCell, byChest);
+  chest.Activate(second);
+  REQUIRE(chest.IsContainerOccupant(&second));
+  const Inventory secondHears = HeardContents(p, 1, chest);
+  REQUIRE(CountOwned(secondHears, kDagger, kPlayerBase) == 3);
+  REQUIRE(CountOwned(secondHears, kDagger, std::nullopt) == daggersBefore + 2);
+  chest.Activate(second, false, true);
+
+  SecondLeaves(p, chest, oldLock);
+}
+
+namespace {
 // Skyrim.esm's CrimeFactionRift, a hold's crime faction no test above gives
 // a bounty (PartOne::JailOf's comment names its jail)
 constexpr uint32_t kRift = 0x2816b;

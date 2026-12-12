@@ -69,6 +69,13 @@ const CELL = 0x165a3;
 const SPOT: [number, number, number] = [1024.5, -2048.25, 64];
 const XMARKER = 0x3b;
 const PLACED = 0xff000abc;
+// a made reference whose place this game's read fails on, a cell of the load order this game has not loaded, and a
+// topic this game does not hold
+const UNREAD = 0xff000125;
+const AWAY = 0x165a4;
+const UNHELD_TOPIC = 0xb64a3;
+// the engine places no marker while this is set
+let placeRefused = false;
 
 // this game's forms: the marker, the topic, the made reference and its cell, the XMarker base and the player; the
 // platform's calls made
@@ -96,11 +103,22 @@ const forms: Record<number, Held> = {
     getPositionZ: () => SPOT[2],
   },
   [XMARKER]: { id: XMARKER },
+  [UNREAD]: {
+    id: UNREAD,
+    say: sayer,
+    getParentCell: () => {
+      throw new Error("the read failed");
+    },
+  },
+  [AWAY]: { id: AWAY, getFormID: () => AWAY, isAttached: () => false },
 };
 const player: Held = {
   id: 0x14,
   placeAtMe: (base: Held | null, count: number, persist: boolean, disabled: boolean) => {
     platformCalls.push(`place ${base ? base.id.toString(16) : "none"} ${count} ${persist} ${disabled}`);
+    if (placeRefused) {
+      return null;
+    }
     const marker: Held = {
       id: PLACED,
       say: sayer,
@@ -247,4 +265,33 @@ test("a relayed line spoken at a place is said on an XMarker this game places th
     Date.now = now;
   }
   assert.deepEqual(platformCalls, [`delete ${PLACED.toString(16)}`]);
+});
+
+test("a relayed line spoken at a place says nothing where it cannot: a cell not loaded here places no marker, a marker the engine does not place says nothing, and a topic this game does not hold deletes its marker at once; a made reference whose place read fails keeps its line", async () => {
+  const { sent, fire } = game();
+  said.length = 0;
+  platformCalls.length = 0;
+  const at = (cell: number, topic: number) => ({ message: { t: 54, idx: 0xffffffff, topic, info: INFO, cell, pos: SPOT } });
+  fire("actorSpeechMessage", at(AWAY, TOPIC));
+  fire("update", {});
+  assert.deepEqual(platformCalls, []);
+  assert.equal(said.filter((line) => line.includes(`cell ${AWAY.toString(16)}`) && line.includes("skipped")).length, 1);
+  placeRefused = true;
+  try {
+    fire("actorSpeechMessage", at(CELL, TOPIC));
+    fire("update", {});
+  } finally {
+    placeRefused = false;
+  }
+  assert.deepEqual(platformCalls, ["place 3b 1 false false"]);
+  assert.equal(said.filter((line) => line.includes("no marker placed")).length, 1);
+  platformCalls.length = 0;
+  fire("actorSpeechMessage", at(CELL, UNHELD_TOPIC));
+  fire("update", {});
+  await settle();
+  assert.deepEqual(platformCalls, ["place 3b 1 false false", `position ${SPOT.join(" ")}`, `delete ${PLACED.toString(16)}`]);
+  fire("topicInfo", { speakerId: UNREAD, topicInfo: INFO, topic: TOPIC });
+  fire("update", {});
+  assert.equal(sent.filter((s) => s.message && s.message.t === 54).length, 0);
+  assert.equal(said.filter((line) => line.includes("ff000125") && line.includes("not sent")).length, 1);
 });

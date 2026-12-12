@@ -3400,6 +3400,31 @@ StagedRoot StagedRootOf(const RE::BSScript::Stack* stack,
   return kRootNone;
 }
 
+// whether a stack's root frame is a quest stage's fragment
+// (QuestCause::Classify's kStageFragment, ActRoute.h's stageFragment), read
+// as StagedRootOf reads a root frame: its script's and function's names
+// without a copy and its self's form type through the handle policy
+// (SelfKindOfObject), never the form table. Inside a press's acting scope
+// it is a stage the press set, its fragment's stack joined to the scope
+// (the quest stage sink's chained arm, FridaHooks.cpp)
+bool RootIsStageFragment(const RE::BSScript::Stack* stack)
+{
+  const RE::BSScript::StackFrame* root = stack ? RootFrameOf(stack) : nullptr;
+  if (!root) {
+    return false;
+  }
+  const RE::BSScript::ObjectTypeInfo* type = root->owningObjectType.get();
+  const RE::BSScript::IFunction* function = root->owningFunction.get();
+  const char* script = type ? type->GetName() : nullptr;
+  const char* name = function ? function->GetName().c_str() : nullptr;
+  auto* vm = VM::GetSingleton();
+  return QuestCause::Classify(
+           script ? script : "", name ? name : "",
+           SelfKindOfObject(vm ? vm->GetObjectHandlePolicy() : nullptr,
+                            ObjectOf(root->self))) ==
+    QuestCause::Root::kStageFragment;
+}
+
 // what started a forwarded call, by its stack's root frame: a quest stage's
 // fragment (kind 1, its quest and the fragment's number, one per stage), a
 // world root by its self's kind (2 a topic info's fragment, 3 a scene's, 4 a
@@ -3894,6 +3919,8 @@ Marks OnStaged(std::size_t row, const RowInfo& info,
     native.columns.scoped == SKYMP_NATIVE_SCOPED_ACTING_SEAT_ALONE;
   actFacts.otherPlayerActs = scope && ActingScope::Swaps(*scope);
   actFacts.pressRoot = scope && scope->root == ActingScope::RootKind::kTrigger;
+  actFacts.stageFragment = actFacts.otherPlayerActs && actFacts.pressRoot &&
+    RootIsStageFragment(stack);
   const ActRoute::Route actRoute = ActRoute::Of(actFacts);
   const bool actingSeatAlone = actRoute != ActRoute::Route::kRun;
   if (info.actingLook && scope && ActingScope::Swaps(*scope) &&
@@ -4347,6 +4374,7 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
       native.subject == NativeSubject::Self;
     absent.otherPlayerActs = true;
     absent.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+    absent.stageFragment = absent.pressRoot && RootIsStageFragment(stack);
     if (const ActRoute::Route route = ActRoute::Of(absent);
         route != ActRoute::Route::kRun) {
       return OnAct(row, info, stack, stack->top, scope, route, 0x14, 0x14,
@@ -4516,6 +4544,8 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
            IsPlayersFaction(other.formId));
         relation.otherPlayerActs = true;
         relation.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+        relation.stageFragment =
+          relation.pressRoot && RootIsStageFragment(stack);
         if (const ActRoute::Route route = ActRoute::Of(relation);
             route != ActRoute::Route::kRun) {
           if (ActingScope::LineDue(scope->seq, ActingScope::Line::kSkip)) {
@@ -4557,6 +4587,8 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
       ownGlobal.ownGlobal = true;
       ownGlobal.otherPlayerActs = true;
       ownGlobal.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+      ownGlobal.stageFragment =
+        ownGlobal.pressRoot && RootIsStageFragment(stack);
       const ActRoute::Route route = ActRoute::Of(ownGlobal);
       if (ActingScope::LineDue(scope->seq, ActingScope::Line::kSkip)) {
         logger::info("[verb:quests] GlobalVariable.SetValue on {:x}, a "
@@ -4639,6 +4671,8 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     onPlayer.onActingPlayer = true;
     onPlayer.otherPlayerActs = ActingScope::Swaps(*scope);
     onPlayer.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+    onPlayer.stageFragment = onPlayer.otherPlayerActs && onPlayer.pressRoot &&
+      RootIsStageFragment(stack);
     if (const ActRoute::Route route = ActRoute::Of(onPlayer);
         route != ActRoute::Route::kRun) {
       return OnAct(row, info, stack, top, scope, route, 0x14, ref->formID,
@@ -4656,6 +4690,8 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     use.usesAsActingPlayer = true;
     use.otherPlayerActs = ActingScope::Swaps(*scope);
     use.pressRoot = scope->root == ActingScope::RootKind::kTrigger;
+    use.stageFragment =
+      use.otherPlayerActs && use.pressRoot && RootIsStageFragment(stack);
     if (const ActRoute::Route route = ActRoute::Of(use);
         route != ActRoute::Route::kRun) {
       return OnAct(row, info, stack, top, scope, route, ref->formID,

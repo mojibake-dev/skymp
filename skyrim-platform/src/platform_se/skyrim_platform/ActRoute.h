@@ -12,7 +12,15 @@
 // ran the script, so the call is forwarded for the server to run there
 // (wire-rules natives' Audience::Acting). From a stage or a word another
 // game set (the root kRelayed), that game ran the same script and made the
-// act itself, so the call is skipped here and sent nowhere. Outside such a
+// act itself, so the call is skipped here and sent nowhere. A quest stage's
+// fragment that such a press chained (the stage set inside the scope, its
+// fragment's stack the scope's) is a shared step, the world's and no one
+// player's (ADR-063): its call on the acting seat alone (a lock, a fade, a
+// message) runs here, on this game's own player, as it runs on every game in
+// the step's place, while its act on the acting player (any route below:
+// an item given, a seat used, a global, a relation) is skipped and sent
+// nowhere, since the acting player's own game gets the stage stamped with
+// its own player and runs its own copy of the fragment. Outside such a
 // scope, or for any other row, the call runs here. A native the scoped
 // column puts on the acting player (an item given, an idle played, a move:
 // any state or action row whose owner is asked) takes the same route when
@@ -64,14 +72,20 @@ struct Facts
   // base lists: the acting player's own relation, which that player's own
   // game holds
   bool playerRelation = false;
+  // the call's stack's root frame is a quest stage's fragment (QuestCause's
+  // kStageFragment): inside a press's scope, a stage the press set
+  bool stageFragment = false;
 };
 
 inline Route Of(const Facts& f)
 {
-  if ((!f.actingSeatAlone && !f.onActingPlayer && !f.usesAsActingPlayer &&
-       !f.ownGlobal && !f.playerRelation) ||
-      !f.otherPlayerActs) {
+  const bool onActingPlayer = f.onActingPlayer || f.usesAsActingPlayer ||
+    f.ownGlobal || f.playerRelation;
+  if ((!f.actingSeatAlone && !onActingPlayer) || !f.otherPlayerActs) {
     return Route::kRun;
+  }
+  if (f.pressRoot && f.stageFragment) {
+    return onActingPlayer ? Route::kSkip : Route::kRun;
   }
   return f.pressRoot ? Route::kForward : Route::kSkip;
 }

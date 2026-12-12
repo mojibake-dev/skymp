@@ -1807,13 +1807,14 @@ void SecondLeaves(PartOne& p, MpObjectReference& chest,
 }
 
 // A hold's belongings chest: a player takes its own things back freely, and
-// another player's things are the chest's, a theft to take. The engine marks
+// another player's things are the hold's, a theft to take. The engine marks
 // a stack to steal when its owner is not its own player (the Container
 // Menu's steal test), so each game hears the chest with its own stacks named
-// by the player's base and the rest as the chest's.
+// by the player's base and every other stack named by the hold's crime
+// faction: a stack with no owner would read as free.
 TEST_CASE("Each prisoner opening its hold's belongings chest hears its own "
-          "stacks there named as its own player's and the other prisoner's "
-          "as the chest's, and the record names none",
+          "stacks there named as its own player's and every other stack "
+          "named as the hold's, to steal, and the record names none",
           "[Jail][espm]")
 {
   PartOne& p = GetPartOne();
@@ -1837,22 +1838,25 @@ TEST_CASE("Each prisoner opening its hold's belongings chest hears its own "
   REQUIRE(OwnBelongings(second).GetItemCount(kDagger) == 3);
   const NiPoint3 byChest = chest.GetPos() + NiPoint3{ 50.f, 0.f, 0.f };
 
-  // the first opens it: its two named as its own player's, the rest plain
+  // the first opens it: its two named as its own player's, the rest the
+  // hold's
   Report(p, first, jail->landingWorldOrCell, byChest);
   chest.Activate(first);
   REQUIRE(chest.IsContainerOccupant(&first));
   const Inventory firstHears = HeardContents(p, 0, chest);
   REQUIRE(CountOwned(firstHears, kDagger, kPlayerBase) == 2);
-  REQUIRE(CountOwned(firstHears, kDagger, std::nullopt) == inChestBefore + 3);
+  REQUIRE(CountOwned(firstHears, kDagger, kFalkreath) == inChestBefore + 3);
+  REQUIRE(CountOwned(firstHears, kDagger, std::nullopt) == 0);
   chest.Activate(first, false, true);
 
-  // the second opens it: its three its own, the first's two plain
+  // the second opens it: its three its own, the first's two the hold's
   ReportAs(p, 1, second, jail->landingWorldOrCell, byChest);
   chest.Activate(second);
   REQUIRE(chest.IsContainerOccupant(&second));
   const Inventory secondHears = HeardContents(p, 1, chest);
   REQUIRE(CountOwned(secondHears, kDagger, kPlayerBase) == 3);
-  REQUIRE(CountOwned(secondHears, kDagger, std::nullopt) == inChestBefore + 2);
+  REQUIRE(CountOwned(secondHears, kDagger, kFalkreath) == inChestBefore + 2);
+  REQUIRE(CountOwned(secondHears, kDagger, std::nullopt) == 0);
   chest.Activate(second, false, true);
 
   // the record itself names nobody's player

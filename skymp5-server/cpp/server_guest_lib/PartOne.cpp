@@ -11296,7 +11296,8 @@ uint32_t PartOne::CrimeFactionOfBelongingsChest(uint32_t container)
 std::optional<Inventory> PartOne::BelongingsChestView(
   const MpObjectReference& container, const MpActor& viewer)
 {
-  if (CrimeFactionOfBelongingsChest(container.GetFormId()) == 0) {
+  const uint32_t hold = CrimeFactionOfBelongingsChest(container.GetFormId());
+  if (hold == 0) {
     return std::nullopt;
   }
   // the viewer's own stacks in this chest, by every hold whose chest it is
@@ -11309,12 +11310,11 @@ std::optional<Inventory> PartOne::BelongingsChestView(
                  held.entries.entries.end());
     }
   }
-  if (own.empty()) {
-    return std::nullopt;
-  }
   // each recorded row's part that is the viewer's own named by the player's
-  // base, as far as its own count goes; a row of another's, or one with a
-  // stolen mark, stays as recorded
+  // base, as far as its own count goes; every other part with no owner named
+  // by the hold's crime faction, the chest's to steal (a stack with no owner
+  // reads as free to the engine's steal test); a row with a stolen mark
+  // stays as recorded
   Inventory view;
   std::vector<Inventory::Entry> named;
   for (Inventory::Entry row : container.GetInventory().entries) {
@@ -11333,11 +11333,11 @@ std::optional<Inventory> PartOne::BelongingsChestView(
       named.push_back(ownRow);
     }
     if (row.count > 0) {
+      if (!row.ownerId) {
+        row.ownerId = hold;
+      }
       view.entries.push_back(row);
     }
-  }
-  if (named.empty()) {
-    return std::nullopt;
   }
   view.AddItems(named);
   return view;

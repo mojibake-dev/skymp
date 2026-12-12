@@ -1962,13 +1962,14 @@ TEST_CASE("Another prisoner's stack taken from a hold's belongings chest "
   REQUIRE(OwnBelongings(second).GetItemCount(kDagger) == 3);
 
   // the second's next look: its three daggers its own, the first's two
-  // plain
+  // the hold's
   ReportAs(p, 1, second, jail->landingWorldOrCell, byChest);
   chest.Activate(second);
   REQUIRE(chest.IsContainerOccupant(&second));
   const Inventory secondHears = HeardContents(p, 1, chest);
   REQUIRE(CountOwned(secondHears, kDagger, kPlayerBase) == 3);
-  REQUIRE(CountOwned(secondHears, kDagger, std::nullopt) == daggersBefore + 2);
+  REQUIRE(CountOwned(secondHears, kDagger, kFalkreath) == daggersBefore + 2);
+  REQUIRE(CountOwned(secondHears, kDagger, std::nullopt) == 0);
   chest.Activate(second, false, true);
 
   SecondLeaves(p, chest, oldLock);

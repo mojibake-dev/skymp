@@ -576,11 +576,8 @@ const isHandRow = (e: Entry): boolean => {
   if (e.wornLeft) {
     return true;
   }
-  if (!e.worn) {
-    return false;
-  }
   const type = Game.getFormEx(e.baseId)?.getType() ?? 0;
-  return type === 41 || type === 42;
+  return !!e.worn && (type === 41 || type === 42);
 };
 
 // the hands' rows with the ammunition after the weapons, so a bow is held

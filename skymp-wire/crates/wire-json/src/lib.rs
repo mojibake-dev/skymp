@@ -944,6 +944,63 @@ mod tests {
         assert_eq!(edited(&[("speaker", None)]), Err(Reject::Range));
     }
 
+    /// ADR-063, SCHEMA_VERSION 96: a line a reference made in play speaks
+    /// (an XMarker a quest's alias creates), whose form id names nothing on
+    /// another game, names its place. 54-ActorSpeech-3 is a host's line
+    /// spoken at (1024.5, -2048.25, 64) in cell 0x165a3 (Skyrim.esm), INFO
+    /// 0xb646a of topic 0xb6469: its idx is u32::MAX, its cell a load-order
+    /// form and its position in the world, and it names no speaker. A line
+    /// names exactly one of an actor, a speaker or a place; the lines 54-0 to
+    /// 54-2 carry no place and render none.
+    #[test]
+    fn a_made_references_line_names_its_place_validates_and_renders_only_when_present() {
+        use wire_validate::{validate, validate_server, ClientGuard, Reject};
+        let read = |name: &str| std::fs::read_to_string(fixtures_dir().join(name)).unwrap_or_default();
+        let fixture = read("54-ActorSpeech-3.json");
+        let m = recognize(&fixture).unwrap_or_else(|e| panic!("54-ActorSpeech-3.json: {e}"));
+        assert_eq!(validate(&m, &mut ClientGuard::default(), 0), Ok(()));
+        assert_eq!(validate_server(&m), Ok(()));
+        let rendered: Value = serde_json::from_str(&render(&m).unwrap_or_default()).unwrap_or(Value::Null);
+        assert_eq!(rendered.get("cell"), Some(&Value::from(0x165a3u32)));
+        assert_eq!(rendered.get("pos"), Some(&serde_json::json!([1024.5, -2048.25, 64.0])));
+        assert_eq!(rendered.get("speaker"), None);
+        for n in 0..=2 {
+            let name = format!("54-ActorSpeech-{n}.json");
+            let text = render(&recognize(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default();
+            assert!(!text.contains("\"cell\"") && !text.contains("\"pos\""), "{name}: a line naming an actor or a reference names no place");
+        }
+        // the fixture's line with its keys edited: Some sets a key, None
+        // removes it
+        let edited = |keys: &[(&str, Option<Value>)]| {
+            let mut o: serde_json::Map<String, Value> = serde_json::from_str(&fixture).unwrap_or_default();
+            for (key, value) in keys {
+                match value {
+                    Some(value) => o.insert((*key).to_owned(), value.clone()),
+                    None => o.remove(*key),
+                };
+            }
+            let text = Value::Object(o).to_string();
+            let m = recognize(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            validate(&m, &mut ClientGuard::default(), 0)
+        };
+        // the last load-order cell
+        assert_eq!(edited(&[("cell", Some(Value::from(0xfeff_ffffu32)))]), Ok(()));
+        // no cell, a cell made in play
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(edited(&[("cell", Some(Value::from(bad)))]), Err(Reject::Range), "{bad:x}");
+        }
+        // half a place: a cell with no position, a position with no cell
+        assert_eq!(edited(&[("pos", None)]), Err(Reject::Range));
+        assert_eq!(edited(&[("cell", None)]), Err(Reject::Range));
+        // a place beside a speaker, beside an actor's idx, and neither a
+        // place nor a speaker nor an actor
+        assert_eq!(edited(&[("speaker", Some(Value::from(0xb649eu32)))]), Err(Reject::Range));
+        assert_eq!(edited(&[("idx", Some(Value::from(7u32)))]), Err(Reject::Range));
+        assert_eq!(edited(&[("cell", None), ("pos", None)]), Err(Reject::Range));
+        // a position past the world's bounds
+        assert_eq!(edited(&[("pos", Some(serde_json::json!([0.0, 0.0, 2.0e6])))]), Err(Reject::OutOfWorld));
+    }
+
     /// ADR-097 decision 2: a visit's record and the serve of a one-time
     /// record. 76-ScriptState-4 is the Sanctum's wall 0x709d2 (461266) at
     /// the end of a guest's teaching visit, its player 0xff000f7b and the

@@ -1927,15 +1927,28 @@ fn check_hosted_state(m: &skymp::HostedActorState) -> Result<(), Reject> {
 /// index below u32::MAX, a topic and an info that are forms. Since
 /// SCHEMA_VERSION 92 (ADR-063) a line a reference that is no actor speaks
 /// names that reference (`speaker`), a form of the load order (never 0 nor
-/// 0xff000000 and up), and no actor (`idx` u32::MAX). Whether the sender
-/// hosts the actor, or the reference's cell, is the server's rule.
+/// 0xff000000 and up), and no actor (`idx` u32::MAX). Since SCHEMA_VERSION
+/// 96 a line a reference made in play speaks names its place instead, a
+/// cell of the load order (`cell`) and a position in the world (`pos`, every
+/// float finite and within [`WORLD_ABS_MAX`]), the two together, and no actor
+/// and no speaker: a line names exactly one of an actor, a speaker or a
+/// place. Whether the sender hosts the actor, or the reference's cell, or the
+/// place's, is the server's rule.
 fn check_actor_speech(m: &skymp::ActorSpeech) -> Result<(), Reject> {
     if m.topic == 0 || m.info == 0 {
         return Err(Reject::Range);
     }
-    let shaped = match m.speaker {
-        None => m.idx != u32::MAX,
-        Some(speaker) => m.idx == u32::MAX && speaker != 0 && speaker < PLAYER_FORMS,
+    if let Some(pos) = &m.pos {
+        if pos.iter().any(|v| !v.is_finite()) {
+            return Err(Reject::NonFinite);
+        }
+        check_pos(pos)?;
+    }
+    let shaped = match (m.speaker, m.cell, m.pos.is_some()) {
+        (None, None, false) => m.idx != u32::MAX,
+        (Some(speaker), None, false) => m.idx == u32::MAX && speaker != 0 && speaker < PLAYER_FORMS,
+        (None, Some(cell), true) => m.idx == u32::MAX && cell != 0 && cell < PLAYER_FORMS,
+        _ => false,
     };
     if !shaped {
         return Err(Reject::Range);
@@ -4392,6 +4405,35 @@ mod tests {
         assert_eq!(validate(&by(u32::MAX, Some(0xb649e)), &mut ClientGuard::default(), 0), Ok(()));
     }
 
+    // SCHEMA_VERSION 96 (ADR-063): a line a reference made in play speaks
+    // names its place, a load-order cell and a position in the world, and no
+    // actor and no speaker; exactly one of an actor, a speaker or a place
+    #[test]
+    fn a_spoken_line_names_a_made_references_place_and_nothing_else() {
+        let at = |idx: u32, speaker: Option<u32>, cell: Option<u32>, pos: Option<[f32; 3]>| {
+            Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic: 0xb6469, info: 0xb646a, speaker, cell, pos, ..Default::default() })
+        };
+        let spot = Some([1024.5, -2048.25, 64.0]);
+        assert_eq!(validate_server(&at(u32::MAX, None, Some(0x165a3), spot)), Ok(()));
+        assert_eq!(validate_server(&at(u32::MAX, None, Some(0xfeff_ffff), spot)), Ok(()));
+        assert_eq!(validate(&at(u32::MAX, None, Some(0x165a3), spot), &mut ClientGuard::default(), 0), Ok(()));
+        // a cell that is no load-order form
+        for bad in [0u32, 0xff00_0000, u32::MAX] {
+            assert_eq!(validate_server(&at(u32::MAX, None, Some(bad), spot)), Err(Reject::Range), "{bad:x}");
+        }
+        // half a place, a place beside a speaker or an actor, and neither
+        assert_eq!(validate_server(&at(u32::MAX, None, Some(0x165a3), None)), Err(Reject::Range));
+        assert_eq!(validate_server(&at(u32::MAX, None, None, spot)), Err(Reject::Range));
+        assert_eq!(validate_server(&at(u32::MAX, Some(0xb649e), Some(0x165a3), spot)), Err(Reject::Range));
+        assert_eq!(validate_server(&at(7, None, Some(0x165a3), spot)), Err(Reject::Range));
+        assert_eq!(validate_server(&at(u32::MAX, None, None, None)), Err(Reject::Range));
+        // a position that is not a number, or past the world
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(validate_server(&at(u32::MAX, None, Some(0x165a3), Some([0.0, bad, 0.0]))), Err(Reject::NonFinite), "{bad}");
+        }
+        assert_eq!(validate_server(&at(u32::MAX, None, Some(0x165a3), Some([0.0, 0.0, WORLD_ABS_MAX * 2.0]))), Err(Reject::OutOfWorld));
+    }
+
     // ADR-049: the server's fates name
     // game-file placements; a base of 0 is a roll of none; a worn id is a form
     fn fates(entries: &[(u32, u32, u16, &[u32])]) -> Message {
@@ -5750,19 +5792,26 @@ mod tests {
         }
 
         // and since SCHEMA_VERSION 92 its speaker, a load-order reference
-        // or not, judged by its shape both ways
+        // or not, and since SCHEMA_VERSION 96 its place, a load-order cell
+        // or not and a position finite or not, in the world or past it,
+        // judged by their shape both ways
         #[test]
         fn speech_never_panics(
             idx in prop_oneof![Just(u32::MAX), any::<u32>()],
             topic in any::<u32>(),
             info in any::<u32>(),
             speaker in proptest::option::of(prop_oneof![Just(0u32), Just(0xb649eu32), Just(0xfeff_ffffu32), Just(0xff00_0000u32), any::<u32>()]),
+            cell in proptest::option::of(prop_oneof![Just(0u32), Just(0x165a3u32), Just(0xfeff_ffffu32), Just(0xff00_0000u32), any::<u32>()]),
+            pos in proptest::option::of(proptest::array::uniform3(prop_oneof![Just(f32::NAN), Just(f32::INFINITY), -2.0e6f32..2.0e6f32, any::<f32>()])),
             now in any::<u64>(),
         ) {
-            let m = Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic, info, speaker, ..Default::default() });
-            let shaped = topic != 0 && info != 0 && match speaker {
-                None => idx != u32::MAX,
-                Some(s) => idx == u32::MAX && s != 0 && s < 0xff00_0000,
+            let m = Message::ActorSpeech(wire_schema::skymp::ActorSpeech { idx, topic, info, speaker, cell, pos, ..Default::default() });
+            let in_world = pos.is_none_or(|p| p.iter().all(|v| v.is_finite() && v.abs() <= WORLD_ABS_MAX));
+            let shaped = topic != 0 && info != 0 && in_world && match (speaker, cell, pos.is_some()) {
+                (None, None, false) => idx != u32::MAX,
+                (Some(s), None, false) => idx == u32::MAX && s != 0 && s < 0xff00_0000,
+                (None, Some(c), true) => idx == u32::MAX && c != 0 && c < 0xff00_0000,
+                _ => false,
             };
             prop_assert_eq!(validate_server(&m).is_ok(), shaped);
             let mut g = ClientGuard::default();

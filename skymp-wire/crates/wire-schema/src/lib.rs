@@ -443,7 +443,13 @@ use bounded::{String, Vec};
 /// (a crime state put back to clean): the player's game drops the term it
 /// keeps and runs the engine's own clear. A 94 peer would misread every
 /// JailTerm.
-pub const SCHEMA_VERSION: u16 = 95;
+/// 96: ActorSpeech's optional `cell` and `pos`, the place of a line a
+/// reference made in play speaks (an XMarker a quest's alias creates), whose
+/// form id names nothing on another game, so the host of that cell relays the
+/// line its engine voiced to every other game that has the cell loaded, each
+/// saying it on a marker it places there (ADR-063). A 95 peer would misread
+/// every ActorSpeech.
+pub const SCHEMA_VERSION: u16 = 96;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.
@@ -1183,7 +1189,11 @@ const TABLE: [Row; 99] = [
     // length and 32 ids of five bytes (198 at the caps, pinned by
     // a_hosted_state_with_its_effects_at_the_cap_fits_its_byte_cap, Ownership)
     row("HostedActorState", 53, 512, Both),
-    row("ActorSpeech", 54, 32, Both),
+    // the tag, the idx, the topic, the info and since SCHEMA_VERSION 92 a
+    // speaker at five-byte varints, and since SCHEMA_VERSION 96 a cell and
+    // three floats, each optional with its presence byte (41 bytes at the
+    // widest)
+    row("ActorSpeech", 54, 48, Both),
     row("DamageCause", 55, 32, S2C),
     // an idx, the flag and since SCHEMA_VERSION 47 a purpose, three form ids
     // and a release's why, each with its presence byte: 29 bytes at the caps
@@ -2005,7 +2015,7 @@ mod tests {
                 effects: (0..cap::MAGIC_EFFECTS).map(|_| u32::MAX).collect::<alloc::vec::Vec<_>>().try_into().ok(),
                 ..Default::default()
             }),
-            Message::ActorSpeech(skymp::ActorSpeech { idx: u32::MAX, topic: u32::MAX, info: u32::MAX, speaker: Some(u32::MAX), ..Default::default() }),
+            Message::ActorSpeech(skymp::ActorSpeech { idx: u32::MAX, topic: u32::MAX, info: u32::MAX, speaker: Some(u32::MAX), cell: Some(u32::MAX), pos: Some([f32::MAX; 3]), ..Default::default() }),
             // a prop's sample, claim and owner word at their longest: every id
             // a five-byte varint, every float carried (ADR-058)
             Message::PropTransform(prop_sample_at_its_longest()),

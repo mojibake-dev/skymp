@@ -58,6 +58,7 @@
 #include <random>
 #include <set>
 #include <spdlog/spdlog.h>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -820,7 +821,8 @@ void ActionListener::OnUpdateAction(const RawMessageData& rawMsgData,
 
 namespace {
 // defined with the record placements below (ADR-063): a line a reference
-// that is no actor speaks, taken from the host of the reference's cell
+// that is no actor speaks, named by the reference or, for one made in play,
+// by its place, taken from the host of the reference's cell
 void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
                           const ActorSpeechMessage& msg);
 }
@@ -832,8 +834,8 @@ void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
 // lost line is a lost line, TES3MP's shape), to every listener with a user
 // but the host, whose puppet says the same info through the engine's own
 // say. Nothing is recorded; one info line a minute per actor with the count.
-// A line a reference that is no actor speaks (`speaker`, ADR-063) is
-// RelayReferenceSpeech's.
+// A line a reference that is no actor speaks (`speaker`, or `cell` and `pos`
+// for a reference made in play, ADR-063) is RelayReferenceSpeech's.
 void ActionListener::OnActorSpeech(const RawMessageData& rawMsgData,
                                    const ActorSpeechMessage& msg)
 {
@@ -841,7 +843,7 @@ void ActionListener::OnActorSpeech(const RawMessageData& rawMsgData,
   if (!myActor) {
     return;
   }
-  if (msg.speaker) {
+  if (msg.speaker || msg.cell || msg.pos) {
     return RelayReferenceSpeech(partOne, *myActor, msg);
   }
   const auto now = std::chrono::steady_clock::now();
@@ -5663,51 +5665,70 @@ std::optional<RecordPlacement> PlacementOfRecord(WorldState& worldState,
 // Reliably: a scene's line is spoken once, where an actor's ambient lines
 // take the unreliable channel. Nothing is recorded. The reference is placed
 // by the server's own reference when it holds one, else by its REFR record
-// (PlacementOfRecord); an actor speaks by its idx. The line is noted for
-// the script calls' fold: its fragment ran on the host's engine, so a state
-// call that fragment forwards from another game is folded (FOLD_LINE). A
-// refusal is one line a minute per reporter and code: E_SPEECH_SPEAKER, an
-// actor or a reference the server can place nowhere; E_SPEECH_HOST, a cell
-// another game or nobody hosts
+// (PlacementOfRecord); an actor speaks by its idx. A reference made in play
+// (an XMarker a quest's alias creates) has a form id its own game made, which
+// names nothing on another game, so its line names its place, the cell and
+// the position (SCHEMA_VERSION 96): the cell is the one the line names, and
+// the relay names the same place, at which each receiving game places a
+// marker to say it on. The line is noted for the script calls' fold: its
+// fragment ran on the host's engine, so a state call that fragment forwards
+// from another game is folded (FOLD_LINE). A refusal is one line a minute
+// per reporter, code and naming (a reference or a place): E_SPEECH_SPEAKER,
+// an actor, a reference the server can place nowhere, or half a place;
+// E_SPEECH_HOST, a cell another game or nobody hosts
 void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
                           const ActorSpeechMessage& msg)
 {
-  const uint32_t speaker = *msg.speaker;
+  const bool byPlace = !msg.speaker;
+  // what speaks, as the lab's lines name it
+  const std::string what = !byPlace
+    ? fmt::format("reference {:x}", *msg.speaker)
+    : msg.pos ? fmt::format("the reference at ({:.0f}, {:.0f}, {:.0f})",
+                            (*msg.pos)[0], (*msg.pos)[1], (*msg.pos)[2])
+              : std::string("a reference with no position");
   const auto refuse = [&](const std::string& code, const std::string& why) {
-    static std::map<std::pair<uint32_t, std::string>,
+    static std::map<std::tuple<uint32_t, std::string, bool>,
                     std::chrono::steady_clock::time_point>
       said;
     const auto now = std::chrono::steady_clock::now();
-    auto& last = said[{ reporter.GetFormId(), code }];
+    auto& last = said[{ reporter.GetFormId(), code, byPlace }];
     if (last == std::chrono::steady_clock::time_point() ||
         now - last >= std::chrono::minutes(1)) {
-      spdlog::warn("[verb:npc-stream] {}: {:x} sent a line spoken by "
-                   "reference {:x}{}: dropped",
-                   code, reporter.GetFormId(), speaker, why);
+      spdlog::warn("[verb:npc-stream] {}: {:x} sent a line spoken by {}{}: "
+                   "dropped",
+                   code, reporter.GetFormId(), what, why);
       last = now;
     }
   };
-  std::optional<std::pair<uint32_t, NiPoint3>> place;
-  const auto& form = partOne.worldState.LookupFormByIdNoLoad(speaker);
-  MpObjectReference* held = form ? form->AsObjectReference() : nullptr;
-  if (held && held->AsActor()) {
-    return refuse("E_SPEECH_SPEAKER", ", an actor, which speaks by its idx");
-  }
-  if (held) {
-    place.emplace(
-      held->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
-      held->GetPos());
-  } else if (const auto record =
-               PlacementOfRecord(partOne.worldState, speaker)) {
-    place.emplace(record->worldOrCell, record->pos);
-  }
-  const std::optional<uint32_t> cell = place
-    ? partOne.worldState.CellOf(place->first, place->second)
-    : std::nullopt;
-  if (!cell) {
-    return refuse("E_SPEECH_SPEAKER",
-                  ", which the server neither holds nor reads a placement "
-                  "for");
+  std::optional<uint32_t> cell;
+  if (byPlace) {
+    if (!msg.cell || !msg.pos) {
+      return refuse("E_SPEECH_SPEAKER", ", which names half a place");
+    }
+    cell = *msg.cell;
+  } else {
+    const uint32_t speaker = *msg.speaker;
+    std::optional<std::pair<uint32_t, NiPoint3>> place;
+    const auto& form = partOne.worldState.LookupFormByIdNoLoad(speaker);
+    MpObjectReference* held = form ? form->AsObjectReference() : nullptr;
+    if (held && held->AsActor()) {
+      return refuse("E_SPEECH_SPEAKER", ", an actor, which speaks by its idx");
+    }
+    if (held) {
+      place.emplace(
+        held->GetCellOrWorld().ToFormId(partOne.worldState.espmFiles),
+        held->GetPos());
+    } else if (const auto record =
+                 PlacementOfRecord(partOne.worldState, speaker)) {
+      place.emplace(record->worldOrCell, record->pos);
+    }
+    cell = place ? partOne.worldState.CellOf(place->first, place->second)
+                 : std::nullopt;
+    if (!cell) {
+      return refuse("E_SPEECH_SPEAKER",
+                    ", which the server neither holds nor reads a placement "
+                    "for");
+    }
   }
   const auto host = partOne.GetCellHost(*cell);
   if (!host.hosted || host.player != reporter.GetFormId()) {
@@ -5725,7 +5746,12 @@ void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
   relay.idx = std::numeric_limits<uint32_t>::max();
   relay.topic = msg.topic;
   relay.info = msg.info;
-  relay.speaker = speaker;
+  if (byPlace) {
+    relay.cell = *cell;
+    relay.pos = msg.pos;
+  } else {
+    relay.speaker = msg.speaker;
+  }
   size_t sent = 0;
   for (const uint32_t loader : partOne.GetCellLoaders(*cell)) {
     if (loader == reporter.GetFormId()) {
@@ -5741,11 +5767,9 @@ void RelayReferenceSpeech(PartOne& partOne, MpActor& reporter,
     partOne.GetSendTarget().Send(user, relay, true);
     ++sent;
   }
-  spdlog::info("[verb:npc-stream] speech by reference {:x} in cell {:x} "
-               "from {:x}: topic {:x} info {:x} to {} game(s) with the cell "
-               "loaded",
-               speaker, *cell, reporter.GetFormId(), msg.topic, msg.info,
-               sent);
+  spdlog::info("[verb:npc-stream] speech by {} in cell {:x} from {:x}: "
+               "topic {:x} info {:x} to {} game(s) with the cell loaded",
+               what, *cell, reporter.GetFormId(), msg.topic, msg.info, sent);
 }
 }
 

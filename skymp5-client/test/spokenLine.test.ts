@@ -2,9 +2,11 @@
 // host, which raises the line's begin naming the reference (ADR-063). The host's VoiceService sends it as ActorSpeech
 // naming the reference by its form id, and every other game with the cell loaded says the same topic on its own copy
 // of the reference through Papyrus Say, inside a relayed scope over the line's info, so the info's fragments, which
-// run here too at the line's begin and end, are rooted at the relay (src/sync/spokenLine.ts sayRelayedLine). The
-// platform module is a stand-in loaded under its name; the forms, the calls made and what was sent are this file's,
-// and the event handlers and the update pass are the service's own.
+// run here too at the line's begin and end, are rooted at the relay (src/sync/spokenLine.ts sayRelayedLine). A
+// reference made in play has a form id its own game made, which names nothing on another game, so its line goes out
+// named by its place, its parent cell and its position, and every other game says it on an XMarker it places there
+// for the scope's length. The platform module is a stand-in loaded under its name; the forms, the calls made and what
+// was sent are this file's, and the event handlers and the update pass are the service's own.
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { sayRelayedLine } from "../src/sync/spokenLine";
@@ -58,18 +60,64 @@ const anything: any = new Proxy(
     construct: () => anything,
   },
 );
-// this game's forms: the marker and the topic; the platform's calls made
-type Held = { id: number; say?: (topic: unknown, as: unknown, inHead: boolean) => void };
+// A reference made in play here (an XMarker a quest's alias creates, as DA09's xMarkerVoice) stands in cell 0x165a3
+// (Dragonsreach, Skyrim.esm) at SPOT; another made reference this game no longer holds; the XMarker base, Skyrim.esm's
+// STAT 0x3b; the marker this game places for a line spoken at a place
+const MADE = 0xff000123;
+const GONE = 0xff000124;
+const CELL = 0x165a3;
+const SPOT: [number, number, number] = [1024.5, -2048.25, 64];
+const XMARKER = 0x3b;
+const PLACED = 0xff000abc;
+
+// this game's forms: the marker, the topic, the made reference and its cell, the XMarker base and the player; the
+// platform's calls made
+type Held = {
+  id: number;
+  say?: (topic: unknown, as: unknown, inHead: boolean) => void;
+  [read: string]: unknown;
+};
 const said: string[] = [];
 const platformCalls: string[] = [];
+const sayer = (topic: unknown, as: unknown, inHead: boolean) => {
+  platformCalls.push(`say ${(topic as Held).id.toString(16)} ${as === null ? "none" : "someone"} ${inHead}`);
+};
 const forms: Record<number, Held> = {
-  [MARKER]: {
-    id: MARKER,
-    say: (topic, as, inHead) => {
-      platformCalls.push(`say ${(topic as Held).id.toString(16)} ${as === null ? "none" : "someone"} ${inHead}`);
-    },
-  },
+  [MARKER]: { id: MARKER, say: sayer },
   [TOPIC]: { id: TOPIC },
+  [CELL]: { id: CELL, getFormID: () => CELL, isAttached: () => true },
+  [MADE]: {
+    id: MADE,
+    say: sayer,
+    getFormID: () => MADE,
+    getParentCell: () => forms[CELL],
+    getPositionX: () => SPOT[0],
+    getPositionY: () => SPOT[1],
+    getPositionZ: () => SPOT[2],
+  },
+  [XMARKER]: { id: XMARKER },
+};
+const player: Held = {
+  id: 0x14,
+  placeAtMe: (base: Held | null, count: number, persist: boolean, disabled: boolean) => {
+    platformCalls.push(`place ${base ? base.id.toString(16) : "none"} ${count} ${persist} ${disabled}`);
+    const marker: Held = {
+      id: PLACED,
+      say: sayer,
+      getFormID: () => PLACED,
+      setPosition: (x: number, y: number, z: number) => {
+        platformCalls.push(`position ${x} ${y} ${z}`);
+        return Promise.resolve();
+      },
+      delete: () => {
+        platformCalls.push(`delete ${PLACED.toString(16)}`);
+        delete forms[PLACED];
+        return Promise.resolve();
+      },
+    };
+    forms[PLACED] = marker;
+    return marker;
+  },
 };
 const platform = new Proxy(
   {
@@ -81,13 +129,16 @@ const platform = new Proxy(
       platformCalls.push(`scope ${subject.toString(16)} ${stage} ${ttlMs > 0}`);
       return true;
     },
-    Game: { getFormEx: (id: number) => forms[id] ?? null },
+    Game: { getFormEx: (id: number) => forms[id] ?? null, getPlayer: () => player },
     ObjectReference: { from: (form: Held | null) => (form && form.say ? form : null) },
     Topic: { from: (form: Held | null) => (form && !form.say ? form : null) },
+    Cell: { from: (form: Held | null) => (form && form.isAttached ? form : null) },
     Actor: { from: () => null },
   },
   { get: (t, k) => (k in t ? (t as any)[k] : anything) },
 );
+// the promises the platform's latent calls answer, settled
+const settle = () => new Promise((done) => setImmediate(done));
 const Module = require("module");
 const resolve = Module._resolveFilename;
 const PLATFORM_NAMES = ["skyrimPlatform", "@skyrim-platform/skyrim-platform"];
@@ -113,7 +164,8 @@ const game = () => {
       on: (name: string, cb: (e: any) => void) => (on[name] = on[name] ?? []).push(cb),
       emit: (name: string, e: any) => sent.push({ name, message: e.message }),
     },
-    lookupListener: () => anything,
+    // the services it asks: a world model holding no actor, every other answer the stand-in's
+    lookupListener: () => new Proxy({ getWorldModel: () => ({ forms: [] }) }, { get: (t, k) => (k in t ? (t as any)[k] : anything) }),
   };
   new VoiceService(platform as any, controller);
   const fire = (name: string, e: unknown) => {
@@ -152,11 +204,39 @@ test("a relayed line a reference speaks is said here on that reference inside a 
   assert.equal(said.filter((line) => line.includes("b64a2") && line.includes("skipped")).length, 1);
 });
 
-test("a line a reference made in play here speaks stays here: such a reference names nothing on another game", () => {
+test("a line a reference made in play here speaks goes out named by its place, its parent cell and its position, no reference named; one whose place this game cannot read stays here, said", () => {
   const { sent, fire } = game();
   said.length = 0;
-  fire("topicInfo", { speakerId: 0xff000123, topicInfo: INFO, topic: TOPIC });
+  fire("topicInfo", { speakerId: MADE, topicInfo: INFO, topic: TOPIC });
   fire("update", {});
-  assert.equal(sent.filter((s) => s.message && s.message.t === 54).length, 0);
-  assert.equal(said.filter((line) => line.includes("ff000123") && line.includes("not sent")).length, 1);
+  const lines = () => sent.filter((s) => s.message && s.message.t === 54);
+  assert.equal(lines().length, 1);
+  assert.equal(lines()[0].name, "sendMessage");
+  assert.deepEqual(lines()[0].message, { t: 54, idx: 0xffffffff, topic: TOPIC, info: INFO, cell: CELL, pos: SPOT });
+  fire("topicInfo", { speakerId: GONE, topicInfo: INFO, topic: TOPIC });
+  fire("update", {});
+  assert.equal(lines().length, 1);
+  assert.equal(said.filter((line) => line.includes("ff000124") && line.includes("not sent")).length, 1);
+});
+
+test("a relayed line spoken at a place is said on an XMarker this game places there, inside a relayed scope over its info, and the marker is deleted once the scope ends", async () => {
+  const { fire } = game();
+  platformCalls.length = 0;
+  fire("actorSpeechMessage", { message: { t: 54, idx: 0xffffffff, topic: TOPIC, info: INFO, cell: CELL, pos: SPOT } });
+  fire("update", {});
+  await settle();
+  assert.deepEqual(platformCalls, ["place 3b 1 false false", `position ${SPOT.join(" ")}`, "scope b646a -5 true", "say b6469 none false"]);
+  // inside the scope the marker stands; past it, it is deleted, once
+  platformCalls.length = 0;
+  fire("update", {});
+  assert.deepEqual(platformCalls, []);
+  const now = Date.now;
+  Date.now = () => now() + 30_001;
+  try {
+    fire("update", {});
+    fire("update", {});
+  } finally {
+    Date.now = now;
+  }
+  assert.deepEqual(platformCalls, [`delete ${PLACED.toString(16)}`]);
 });

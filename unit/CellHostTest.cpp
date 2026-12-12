@@ -25,6 +25,7 @@
 #include "libespm/WEAP.h"
 #include "wire_bridge_cxx/rules.h"
 #include <algorithm>
+#include <array>
 #include <catch2/catch_all.hpp>
 #include <chrono>
 #include <cmath>
@@ -3418,6 +3419,113 @@ TEST_CASE("A line named as a reference's that the server cannot place, or "
   REQUIRE(log.Count("E_SPEECH_SPEAKER: ff000c02 sent a line spoken by "
                     "reference b646a, which the server neither holds nor "
                     "reads a placement for: dropped") == 1);
+  LeaveMarkerCell(p);
+}
+
+// ADR-063: a reference made in play (an XMarker a quest's alias creates when
+// the quest starts, as DA09's xMarkerVoice) has a form id its own game made,
+// which names nothing on another game, so its line names where it speaks:
+// the cell and the position. The cell's host sends it; every other game that
+// has the cell loaded gets it as the server's own ActorSpeech naming the same
+// place and no reference, and says the topic on a marker it places there
+namespace {
+// `user`'s line spoken at `spot` in `cell`, no actor and no reference named
+void SpeakAtPlace(PartOne& p, Networking::UserId user, uint32_t cell,
+                  const NiPoint3& spot)
+{
+  DoMessage(p, user,
+            nlohmann::json{ { "t", static_cast<int>(MsgType::ActorSpeech) },
+                            { "idx", kNoActor },
+                            { "topic", kLineTopic },
+                            { "info", kLineInfo },
+                            { "cell", cell },
+                            { "pos", { spot.x, spot.y, spot.z } } });
+}
+
+// the spoken lines `user` got that name a place, each as its idx, cell,
+// position, topic and info, and whether it names a reference besides
+using PlaceLine = std::tuple<uint32_t, uint32_t, std::array<float, 3>,
+                             uint32_t, uint32_t, bool>;
+std::vector<PlaceLine> PlaceLinesTo(PartOne& p, Networking::UserId user)
+{
+  std::vector<PlaceLine> lines;
+  for (auto& m : p.Messages()) {
+    if (m.userId == user && m.j.is_object() &&
+        m.j.value("t", -1) == static_cast<int>(MsgType::ActorSpeech) &&
+        m.j.contains("pos")) {
+      lines.emplace_back(m.j.value("idx", 0u), m.j.value("cell", 0u),
+                         m.j.at("pos").get<std::array<float, 3>>(),
+                         m.j.value("topic", 0u), m.j.value("info", 0u),
+                         m.j.contains("speaker"));
+    }
+  }
+  return lines;
+}
+
+// where a made marker stands, beside the marker's record, and that place as
+// the lab's lines print it
+NiPoint3 MadeMarkerSpot(PartOne& p)
+{
+  return MarkerPlace(p).second + NiPoint3{ 128.f, -64.f, 16.f };
+}
+
+std::string SpotText(const NiPoint3& spot)
+{
+  return fmt::format("({:.0f}, {:.0f}, {:.0f})", spot.x, spot.y, spot.z);
+}
+}
+
+TEST_CASE("A line a reference made in play speaks, named by its cell and "
+          "position, goes from that cell's host to every other game that "
+          "has the cell loaded, naming the same place",
+          "[CellHost][Speech]")
+{
+  auto& p = GetPartOne();
+  const uint32_t cell = EnterMarkerCell(p);
+  const NiPoint3 spot = MadeMarkerSpot(p);
+  LogCapture log;
+
+  // the host's engine voiced the made marker's line: the watcher's game, with
+  // the cell loaded, gets the place and no reference; the game outside gets
+  // nothing, and nothing goes back to the host
+  SpeakAtPlace(p, 0, cell, spot);
+  CHECK(PlaceLinesTo(p, 1) ==
+        std::vector<PlaceLine>{
+          { kNoActor, cell, std::array<float, 3>{ spot.x, spot.y, spot.z },
+            kLineTopic, kLineInfo, false } });
+  CHECK(LinesTo(p, 2).empty());
+  CHECK(LinesTo(p, 0).empty());
+  CHECK(log.Count(fmt::format("[verb:npc-stream] speech by the reference at "
+                              "{} in cell {:x} from ff000c01: topic b6469 "
+                              "info b646a to 1 game(s) with the cell loaded",
+                              SpotText(spot), cell)) == 1);
+  LeaveMarkerCell(p);
+}
+
+TEST_CASE("A line spoken at a place in a cell the sender does not host is "
+          "refused (E_SPEECH_HOST) and goes nowhere",
+          "[CellHost][Speech]")
+{
+  auto& p = GetPartOne();
+  const uint32_t cell = EnterMarkerCell(p);
+  const NiPoint3 spot = MadeMarkerSpot(p);
+  LogCapture log;
+
+  // the watcher's game has the cell loaded and hosts it not; the game
+  // outside has not even loaded it
+  SpeakAtPlace(p, 1, cell, spot);
+  SpeakAtPlace(p, 2, cell, spot);
+  for (Networking::UserId user = 0; user <= 2; ++user) {
+    CHECK(LinesTo(p, user).empty());
+  }
+  CHECK(log.Count(fmt::format("E_SPEECH_HOST: ff000c02 sent a line spoken by "
+                              "the reference at {} in cell {:x}, which "
+                              "ff000c01 hosts: dropped",
+                              SpotText(spot), cell)) == 1);
+  CHECK(log.Count(fmt::format("E_SPEECH_HOST: ff000c03 sent a line spoken by "
+                              "the reference at {} in cell {:x}, which "
+                              "ff000c01 hosts: dropped",
+                              SpotText(spot), cell)) == 1);
   LeaveMarkerCell(p);
 }
 

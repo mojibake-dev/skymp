@@ -73,11 +73,12 @@ const PACKAGE = 0xb64a1;
 const BROKEN = 0xb64a0;
 const UNHELD = 0xb64a2;
 // another player's figure as this game holds it, that player's server id, and the cell the figure stands in here,
-// illustrative; a second player whose figure this game does not hold
+// illustrative; a second player whose figure this game does not hold, and a third whose figure's read fails
 const FIGURE = 0xff000a12;
 const FIGURE_PLAYER = 0xff000bd1;
 const FIGURE_CELL = 0x9733;
 const UNSEEN_PLAYER = 0xff000bd2;
+const BROKEN_PLAYER = 0xff000bd3;
 type Form = { placedIn?: number; getType: () => number };
 const form = (type: FormType, placedIn?: number): Form => ({ placedIn, getType: () => type });
 // this game's forms: the trigger placed in its cell; the scene, the topic info, the perk, the package and the quest
@@ -98,7 +99,7 @@ let playerCell: () => { getFormID: () => number } | null = () => cell(PLAYER_CEL
 // server id to its figure here
 let actingPlayer = 0;
 const storage: Record<string, unknown> = {
-  view: { getLocalRefrId: (id: number) => (id === FIGURE_PLAYER ? FIGURE : 0) },
+  view: { getLocalRefrId: (id: number) => (id === FIGURE_PLAYER ? FIGURE : id === BROKEN_PLAYER ? BROKEN : 0) },
 };
 const platform = new Proxy(
   {
@@ -224,7 +225,7 @@ test("a world-caused report whose root names no self, a self this game does not 
   );
 });
 
-test("a world-caused stage set inside another player's acting scope names the cell that player's figure stands in here, not this game's player's; a figure this game does not hold names none; a placed self still names its own cell", () => {
+test("a world-caused stage set inside another player's acting scope names the cell that player's figure stands in here, not this game's player's; a figure this game does not hold, or whose read fails, names none; a placed self still names its own cell", () => {
   const { sent, stage } = game();
   actingPlayer = FIGURE_PLAYER;
   stage(5, "world", INFO);
@@ -233,8 +234,10 @@ test("a world-caused stage set inside another player's acting scope names the ce
   stage(30, "seat", INFO);
   actingPlayer = UNSEEN_PLAYER;
   stage(40, "world", INFO);
+  actingPlayer = BROKEN_PLAYER;
+  stage(50, "world", INFO);
   actingPlayer = 0;
-  assert.equal(sent.length, 5);
+  assert.equal(sent.length, 6);
   assert.deepEqual(
     sent.map((report) => [report.acting, report.cell]),
     [
@@ -243,6 +246,7 @@ test("a world-caused stage set inside another player's acting scope names the ce
       [FIGURE_PLAYER, TRIGGER_CELL],
       [FIGURE_PLAYER, undefined],
       [UNSEEN_PLAYER, undefined],
+      [BROKEN_PLAYER, undefined],
     ],
   );
 });

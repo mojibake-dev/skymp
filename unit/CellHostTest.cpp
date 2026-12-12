@@ -3522,10 +3522,10 @@ TEST_CASE("A line spoken at a place in a cell the sender does not host is "
                               "the reference at {} in cell {:x}, which "
                               "ff000c01 hosts: dropped",
                               SpotText(spot), cell)) == 1);
-  CHECK(log.Count(fmt::format("E_SPEECH_HOST: ff000c03 sent a line spoken by "
+  CHECK(log.Count(fmt::format("E_SPEECH_HOST: {:x} sent a line spoken by "
                               "the reference at {} in cell {:x}, which "
                               "ff000c01 hosts: dropped",
-                              SpotText(spot), cell)) == 1);
+                              kC3, SpotText(spot), cell)) == 1);
   LeaveMarkerCell(p);
 }
 

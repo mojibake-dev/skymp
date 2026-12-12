@@ -695,10 +695,11 @@ export class ScriptCallService extends ClientListener {
         // a scene's own fragment's call of a row that renders on this game's
         // player's screen (ADR-063): its place by the rule a world-caused
         // stage report names its place by (sync/questActing reportPlace over
-        // sync/placeReads: the scene's fragment, this game's player's cell),
+        // sync/placeReads: a scene is no placed self, so this game's
+        // player's cell),
         // at the epoch this game hosts that cell at, 0 for none (the server
         // takes the place from its host at the epoch alone, R1)
-        const place = call.kind === "place" ? reportPlace(true, () => rootSelfRead(this.sp, call.cause?.form ?? 0, false), () => playerCellRead(this.sp)) : undefined;
+        const place = call.kind === "place" ? reportPlace(true, () => rootSelfRead(this.sp, call.cause?.form ?? 0), () => playerCellRead(this.sp)) : undefined;
         const epoch = call.kind === "place" ? (place !== undefined ? host.hostedCells().get(place) ?? 0 : 0) : refr ? host.epochForActor(refr) : 0;
         // a leveled AddItem's roll as the
         // platform read it landing on this seat's own player goes with it,

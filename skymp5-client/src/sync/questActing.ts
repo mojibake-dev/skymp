@@ -7,8 +7,6 @@
 // and only that player's own game has that player as its player. JS state
 // alone.
 
-import { FormType } from "skyrimPlatform";
-
 export type QuestSeat = "here" | "other" | "unknown";
 
 // how this seat saw a scene: a start with no acting player, a start inside
@@ -96,28 +94,23 @@ export const relayScope = (acting: number | undefined, me: boolean): "acting" | 
 const LAST_LOAD_ORDER_FORM = 0xfeffffff;
 
 // the root frame's self as this game holds it: whether it is a placed
-// reference and the cell it stands in (0 for none), and its form type
-// (FormType's numbers, Form.getType's); whether the platform named it a
-// scene's line (a topic info whose topic is a scene's)
-export type RootSelfRead = { placed: boolean; cell: number; formType: number; sceneLine?: boolean };
-
-// the fragments whose act is the world's and whose self stands in no cell: a
-// scene's and a package's, run by the game that runs their actors. A topic
-// info's fragment is its talker's act and a perk's its owner's, so neither
-// is here, nor a quest's; a scene's line is the scene's (reportPlace)
-const PLAYER_CELL_KINDS: readonly number[] = [FormType.Scene, FormType.Package];
+// reference and the cell it stands in (0 for none)
+export type RootSelfRead = { placed: boolean; cell: number };
 
 // the place a stage report names (QuestStage `cell`, ADR-063): for a world
-// cause, the cell its root ran in on this game, read by the root frame's
-// self's form type: a placed reference's own cell; this game's own player's
-// cell for a scene's or a package's fragment, and for a scene's line's (a
-// topic info the platform names a scene's); none for any other self (a
-// topic info's or a perk's fragment, a player's act, the talker's or the
-// perk owner's; a quest's), for no self, for the seat's own cause (nothing
-// read), and when the read names no load-order form. The server takes it
-// from that cell's host alone (R1) and relays a stage naming no acting player
-// with no acting player to the games that have the cell loaded, where the
-// fragment's acts on the player run on each game's own. A scene's own
+// cause, the cell its root ran in on this game. A world-caused stage is a
+// shared step, no one player's act, whoever set it: the place is the root
+// frame's self's own cell when that self is a placed reference, else the cell
+// of the player whose act set it, `playerCell` (sync/placeReads
+// actingPlayerCellRead: another player's figure's under that player's acting
+// scope, else this game's own player's), for every other root (a scene's, a
+// package's, a topic info's, a perk's or a quest's fragment or event, or no
+// self, or a self this game does not hold). None for the seat's own cause
+// (nothing read) and when the read names no load-order form. The server takes
+// it when the reporter's game hosts that cell (R1) or when it is the cell its
+// own record puts that player in, and relays the stage with no acting player
+// to the games that have the cell loaded (but the acting player's own), where
+// the fragment's acts on the player run on each game's own. A scene's own
 // fragment's call of a row that renders on its player's screen names its
 // place by the same rule (ScriptCallService's place call)
 export const reportPlace = (world: boolean, self: () => RootSelfRead | undefined, playerCell: () => number): number | undefined => {
@@ -125,7 +118,6 @@ export const reportPlace = (world: boolean, self: () => RootSelfRead | undefined
     return undefined;
   }
   const read = self();
-  const playersCell = read !== undefined && !read.placed && (PLAYER_CELL_KINDS.indexOf(read.formType) >= 0 || read.sceneLine === true);
-  const cell = read === undefined ? 0 : read.placed ? read.cell : playersCell ? playerCell() : 0;
+  const cell = read !== undefined && read.placed ? read.cell : playerCell();
   return Number.isInteger(cell) && cell > 0 && cell <= LAST_LOAD_ORDER_FORM ? cell : undefined;
 };

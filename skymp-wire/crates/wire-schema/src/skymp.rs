@@ -1345,14 +1345,18 @@ wire_struct! {
     ///
     /// Since SCHEMA_VERSION 91 (ADR-063) a seat's world-caused stage report
     /// names its place, `cell`, the cell its root ran in. A world-caused
-    /// stage that names no acting player is no player's act: from the cell's
-    /// host the server relays it with no acting player to the games that
-    /// have the cell loaded, so its fragment's rows on the acting seat alone
-    /// run there as each player's own, and stamped with the reporter to every
-    /// other game. A place the reporter does not host is ignored, the stage
-    /// stamped as before (`E_QUEST_PLACE`, logged by name). Reason codes
-    /// besides: `E_VAL_RANGE` (a cell of 0 or of 0xff000000 and up, a cell
-    /// beside no world cause, a cell on a run word).
+    /// stage is a shared step, no one player's act, whoever set it: the
+    /// server takes the place when the reporter's game hosts that cell (R1)
+    /// or when it is the cell the server's own position record puts the
+    /// place's player in (the acting player when `acting` names one, else
+    /// the reporter), and relays the stage with no acting player to the
+    /// games that have the cell loaded, so its fragment's rows on the acting
+    /// seat alone run there as each player's own; the acting player's own
+    /// game keeps its stamp, as does every game outside the place. Any other
+    /// place is ignored, the stage stamped as before (`E_QUEST_PLACE`,
+    /// logged by name). A served stage and a seat cause never read it.
+    /// Reason codes besides: `E_VAL_RANGE` (a cell of 0 or of 0xff000000 and
+    /// up, a cell beside no world cause, a cell on a run word).
     pub struct QuestStage {
         /// `"t": 57`.
         #[serde(default)]
@@ -1419,15 +1423,19 @@ wire_struct! {
         /// world-caused stage report alone (client to server, beside `cause`
         /// [`QUEST_CAUSE_WORLD`], never on a run word), its place: the cell
         /// its root ran in on the seat's game, a load-order form (1 to
-        /// 0xfeffffff), read by the root frame's self's form type: a placed
-        /// reference's own cell, the seat's own player's cell for a scene's or
-        /// a package's fragment, and none for a topic info's or a perk's
-        /// fragment (a player's act, the talker's or the perk owner's). Absent
-        /// from an older client and from the server. The server takes it from
-        /// that cell's host alone (R1) and relays a stage that names no
-        /// acting player with no acting player to the games that have the
-        /// cell loaded, stamped with the reporter to the others; a place the
-        /// reporter does not host is ignored and logged (`E_QUEST_PLACE`).
+        /// 0xfeffffff): the root frame's self's own cell when that self is a
+        /// placed reference, else the cell of the player whose act set the
+        /// stage as the seat's game reads it, the acting player's figure's
+        /// beside `acting`, else the seat's own player's, for every other
+        /// root (a scene's, a package's, a topic info's, a perk's or a
+        /// quest's, or none). Absent from an older client and from the
+        /// server. The server takes it when the reporter's game hosts that
+        /// cell (R1) or when it is the cell the server's record puts the
+        /// acting player in (the reporter when `acting` is absent), with
+        /// `acting` or without, and relays the stage with no acting player to
+        /// the games that have the cell loaded but the acting player's own,
+        /// stamped to the others; any other place is ignored and logged
+        /// (`E_QUEST_PLACE`). A served stage never reads it.
         pub cell: Option<u32>,
     }
 }

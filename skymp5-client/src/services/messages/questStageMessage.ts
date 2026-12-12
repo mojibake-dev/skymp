@@ -21,9 +21,11 @@ import { MsgType } from "../../messages";
 // stack that made it ("<Script>.<Function>", absent when no script call did);
 // both the seat's own word (R2), the server judging a report it reads as a
 // start by them. SCHEMA_VERSION 91 (ADR-063): a world-caused stage report
-// names its place, `cell`, the cell its root ran in here; from that cell's
-// host the server relays a stage naming no acting player with no acting
-// player to the games that have the cell loaded (R1)
+// names its place, `cell`, the cell its root ran in here (its placed self's,
+// else the cell of the player whose act set it); the server takes it from
+// that cell's host (R1) or when its record puts that player there, and
+// relays the stage with no acting player to the games that have the cell
+// loaded, the acting player's own game keeping its stamp
 export interface QuestStageMessage {
     t: MsgType.QuestStage;
     quest: number;

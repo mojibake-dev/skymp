@@ -1165,21 +1165,27 @@ TEST_CASE("Under questPlayerAliasCause seat a world-caused run word rooted at "
   Leave(p);
 }
 
-// ADR-063, ADR-073: a world-caused stage that names no acting player is no
-// player's act. Its report names its place, the cell its root ran in, and
-// from that cell's host the stage is relayed with no acting player to the
-// games that have the cell loaded, so the fragment's rows on the acting seat
-// alone (a screen effect, a rumble) run there as each player's own; every
-// other game gets it stamped with the reporter and skips them. A place the
-// reporter does not host is ignored and named (E_QUEST_PLACE); a seat cause
-// and a named acting player keep the stamp. The reporter and the watcher
-// stand at Tamriel's origin, whose cell the reporter's game hosts and the
-// watcher's has loaded; the far player stands outside both games' reach
+// ADR-063, ADR-073: a world-caused stage is a shared step, no one player's
+// act, whoever set it. Its report names its place, the cell its root ran in
+// (a placed self's, else the cell of the player whose act set it), taken
+// when the reporter's game hosts that cell or when it is the cell the
+// server's record puts that player in (the acting player when the report
+// names one, else the reporter). The stage is relayed with no acting player
+// to the games that have the place loaded, so the fragment's rows on the
+// acting seat alone (a screen effect, a rumble, a lock) run there as each
+// player's own, but for the acting player's own game, which keeps its stamp;
+// every game outside the place gets it stamped and skips them. A place that
+// is neither is ignored and named (E_QUEST_PLACE); a served stage and a seat
+// cause keep the stamp. The reporter and the watcher stand at Tamriel's
+// origin, whose cell the reporter's game hosts and the watcher's has loaded;
+// the far player stands outside both games' reach
 namespace {
 // the next server-made actor id after the watcher's
 constexpr uint32_t kFar = kWatcher + 1;
 const NiPoint3 kFarAway{ 123000.f, -80000.f, 10705.f };
 const char* const kTriggerRoot = "defaultSetStageTrigScript.OnTriggerEnter";
+// a topic line's fragment, a stage set in dialogue (illustrative)
+const char* const kTopicRoot = "TIF__000B646A.Fragment_0";
 
 uint64_t PlaceNowMs()
 {
@@ -1228,7 +1234,8 @@ uint32_t EnterPlaced(PartOne& p, const char* sharedQuests)
 // player when named
 void ReportPlaced(PartOne& p, Networking::UserId user, uint32_t quest,
                   int stage, uint32_t cause, uint32_t cell,
-                  std::optional<uint32_t> acting = std::nullopt)
+                  std::optional<uint32_t> acting = std::nullopt,
+                  const char* root = kTriggerRoot)
 {
   nlohmann::json j{ { "t", static_cast<int>(MsgType::QuestStage) },
                     { "quest", quest },
@@ -1236,7 +1243,7 @@ void ReportPlaced(PartOne& p, Networking::UserId user, uint32_t quest,
                     { "shared", nlohmann::json::array() },
                     { "mode", 0 },
                     { "cause", cause },
-                    { "root", kTriggerRoot },
+                    { "root", root },
                     { "cell", cell } };
   if (acting) {
     j["acting"] = *acting;
@@ -1310,50 +1317,145 @@ TEST_CASE("A world-caused stage naming no acting player is relayed with no "
   LeavePlaced(p);
 }
 
-TEST_CASE("A place the reporter does not host is ignored and named "
-          "(E_QUEST_PLACE), every game getting the reporter's stamp; a seat "
-          "cause and a named acting player keep the stamp",
+TEST_CASE("A world-caused stage a guest's dialogue set, naming the cell the "
+          "server's record puts the guest in, is relayed with no acting "
+          "player to the games that have that cell loaded and stamped with "
+          "the guest to the others",
           "[QuestStage][espm]")
 {
+  PartOne& p = GetPartOne();
+  const uint32_t cell = EnterPlaced(p, kSharedQuests);
+  QuestLog log;
+
+  // the watcher's game ran a topic line's fragment: its player stands in the
+  // origin's cell, which the reporter's game hosts and the far game has not
+  // loaded
+  ReportPlaced(p, 1, kMs13, 10, 1, cell, std::nullopt, kTopicRoot);
+  REQUIRE(WordsTo(p, 0) == std::vector<Word>{ W(kMs13, 10, 0, 0) });
+  REQUIRE(NoActingKeyTo(p, 0));
+  REQUIRE(WordsTo(p, 2) == std::vector<Word>{ W(kMs13, 10, 0, kWatcher) });
+  REQUIRE(WordsTo(p, 1).empty());
+  REQUIRE(log.Count(fmt::format(
+            "[verb:quest-stage] ff000bd1 set 39645:Skyrim.esm stage 10: "
+            "recorded, relayed to 2 (cause world, root "
+            "TIF__000B646A.Fragment_0, R2); its place, cell {:x}: 1 with no "
+            "acting player",
+            cell)) == 1);
+  REQUIRE(log.Count("E_QUEST_") == 0);
+  LeavePlaced(p);
+}
+
+TEST_CASE("A world-caused stage the host set inside a guest's acting scope, "
+          "naming the cell the host's game hosts, is relayed with no acting "
+          "player to a third game with that cell loaded and keeps its stamp "
+          "on the guest's own game",
+          "[QuestStage][espm]")
+{
+  PartOne& p = GetPartOne();
+  const uint32_t cell = EnterPlaced(p, kSharedQuests);
+  // the far player's game loads the origin's cell too; the reporter's game
+  // still hosts it
+  LoadCell(p, 2, cell);
+  REQUIRE(p.GetCellHost(cell).player == kReporter);
+  p.Messages().clear();
+  QuestLog log;
+
+  // the watcher walked into the host's trigger: the host's game ran the
+  // trigger's script for the watcher and set the stage inside its scope
+  ReportPlaced(p, 0, kMs13, 10, 1, cell, kWatcher);
+  REQUIRE(WordsTo(p, 1) == std::vector<Word>{ W(kMs13, 10, 0, kWatcher) });
+  REQUIRE(WordsTo(p, 2) == std::vector<Word>{ W(kMs13, 10, 0, 0) });
+  REQUIRE(NoActingKeyTo(p, 2));
+  REQUIRE(log.Count(fmt::format(
+            "[verb:quest-stage] ff000bd0 set 39645:Skyrim.esm stage 10: "
+            "recorded, relayed to 2 (cause world, root "
+            "defaultSetStageTrigScript.OnTriggerEnter, R2); its place, cell "
+            "{:x}: 1 with no acting player; acting player ff000bd1's own "
+            "game keeps its stamp",
+            cell)) == 1);
+
+  // the third game leaves the cell: the next stage there reaches it stamped
+  p.Messages().clear();
+  LoadCell(p, 2, cell, false);
+  ReportPlaced(p, 0, kMs13, 20, 1, cell, kWatcher);
+  REQUIRE(WordsTo(p, 1) == std::vector<Word>{ W(kMs13, 20, 0, kWatcher) });
+  REQUIRE(WordsTo(p, 2) == std::vector<Word>{ W(kMs13, 20, 0, kWatcher) });
+  REQUIRE(log.Count("E_QUEST_") == 0);
+  LeavePlaced(p);
+}
+
+TEST_CASE("A place that is neither a cell the reporter's game hosts nor the "
+          "cell the server's record puts the place's player in is ignored "
+          "and named (E_QUEST_PLACE), with an acting player or without; a "
+          "seat cause and a served stage never read their place",
+          "[QuestStage][espm]")
+{
+  constexpr uint32_t kVc01 = 0x5c625; // VC01, whose fragment cures
   PartOne& p = GetPartOne();
   const uint32_t cell = EnterPlaced(p, kDeniedQuests);
   const auto farCell = p.worldState.CellOf(0x3c, kFarAway);
   REQUIRE(farCell.has_value());
+  REQUIRE(*farCell != cell);
   REQUIRE_FALSE(p.GetCellHost(*farCell).hosted);
   QuestLog log;
 
-  // the watcher names the cell the reporter's game hosts
-  ReportPlaced(p, 1, kMs13, 10, 1, cell);
+  // the watcher names the far cell, which nobody hosts and where the
+  // server's record does not put the watcher
+  ReportPlaced(p, 1, kMs13, 10, 1, *farCell);
   REQUIRE(WordsTo(p, 0) == std::vector<Word>{ W(kMs13, 10, 0, kWatcher) });
   REQUIRE(WordsTo(p, 2) == std::vector<Word>{ W(kMs13, 10, 0, kWatcher) });
   REQUIRE(log.Count(fmt::format(
             "E_QUEST_PLACE: user 1 actor ff000bd1 reported stage 10 of "
-            "39645:Skyrim.esm in cell {:x}, a cell ff000bd0 hosts: its place "
-            "ignored, stamped as the reporter",
-            cell)) == 1);
+            "39645:Skyrim.esm in cell {:x}, a cell nobody hosts, and the "
+            "server's record puts its player ff000bd1 in cell {:x}: its "
+            "place ignored, stamped as the reporter",
+            *farCell, cell)) == 1);
 
-  // the far player names its own cell, which nobody hosts
+  // the host names it inside the watcher's acting scope: the host's game
+  // does not host it, and the watcher stands in the origin's cell
   p.Messages().clear();
-  ReportPlaced(p, 2, kMs13, 20, 1, *farCell);
-  REQUIRE(WordsTo(p, 0) == std::vector<Word>{ W(kMs13, 20, 0, kFar) });
-  REQUIRE(WordsTo(p, 1) == std::vector<Word>{ W(kMs13, 20, 0, kFar) });
+  ReportPlaced(p, 0, kMs13, 20, 1, *farCell, kWatcher);
+  REQUIRE(WordsTo(p, 1) == std::vector<Word>{ W(kMs13, 20, 0, kWatcher) });
+  REQUIRE(WordsTo(p, 2) == std::vector<Word>{ W(kMs13, 20, 0, kWatcher) });
   REQUIRE(log.Count(fmt::format(
-            "E_QUEST_PLACE: user 2 actor ff000bd2 reported stage 20 of "
-            "39645:Skyrim.esm in cell {:x}, a cell nobody hosts: its place "
-            "ignored, stamped as the reporter",
-            *farCell)) == 1);
+            "E_QUEST_PLACE: user 0 actor ff000bd0 reported stage 20 of "
+            "39645:Skyrim.esm in cell {:x}, a cell nobody hosts, and the "
+            "server's record puts its player ff000bd1 in cell {:x}: its "
+            "place ignored, stamped as acting player ff000bd1",
+            *farCell, cell)) == 1);
 
-  // the host's own seat cause, and its world cause inside the far player's
-  // acting scope: stamped to every game as before, the place never read
+  // the host's own seat cause naming the cell it hosts: stamped to every
+  // game, the place never read
   p.Messages().clear();
   ReportPlaced(p, 0, kEmbershard, 40, 2, cell);
-  ReportPlaced(p, 0, kHeartwoodMill, 20, 1, cell, kFar);
   REQUIRE(WordsTo(p, 1) ==
-          std::vector<Word>{ W(kEmbershard, 40, 0, kReporter),
-                             W(kHeartwoodMill, 20, 0, kFar) });
+          std::vector<Word>{ W(kEmbershard, 40, 0, kReporter) });
   REQUIRE(WordsTo(p, 2) ==
-          std::vector<Word>{ W(kEmbershard, 40, 0, kReporter),
-                             W(kHeartwoodMill, 20, 0, kFar) });
+          std::vector<Word>{ W(kEmbershard, 40, 0, kReporter) });
+
+  // VC01's cure stage, relayed served (the quest scope the player-class
+  // case sets), from the watcher naming the cell it stands in: stamped to
+  // every game, the place never read
+  const auto vc01 =
+    espm::Convert<espm::QUST>(p.GetEspm().GetBrowser().LookupById(kVc01).rec);
+  REQUIRE(vc01);
+  int cure = -1;
+  for (const auto& stage : vc01->GetQuestStages(p.worldState.GetEspmCache())) {
+    if (stage.journalIndex && stage.journalIndex->index > 0) {
+      cure = stage.journalIndex->index;
+      break;
+    }
+  }
+  REQUIRE(cure > 0);
+  p.SetPlayerQuestSettings(
+    "{}", "{}", fmt::format(R"({{"5c625:Skyrim.esm": [{}]}})", cure));
+  p.SetQuestScopeSettings(R"("derived")", R"(["eafd5:Skyrim.esm"])", "[]");
+  p.Messages().clear();
+  ReportPlaced(p, 1, kVc01, cure, 1, cell);
+  REQUIRE(WordsTo(p, 0) ==
+          std::vector<Word>{ W(kVc01, cure, 0, kWatcher, true) });
+  REQUIRE(WordsTo(p, 2) ==
+          std::vector<Word>{ W(kVc01, cure, 0, kWatcher, true) });
   REQUIRE(log.Count("; its place, cell") == 0);
   REQUIRE(log.Count("E_QUEST_") == 2);
   LeavePlaced(p);

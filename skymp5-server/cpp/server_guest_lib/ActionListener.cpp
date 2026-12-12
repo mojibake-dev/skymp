@@ -4715,11 +4715,13 @@ std::vector<MpChangeFormREFR::QuestRun> QuestRunsOf(
 // crosses whatever its cause. Under
 // questPlayerAliasCause "seat", the default, a world cause rooted at a
 // player alias's OnLocationChange is judged the seat's own, its line naming
-// the re-judgment. SCHEMA_VERSION 91 (ADR-063): a world-caused stage that
-// names no acting player, from the host of the cell it names as its place, is
-// relayed with no acting player to the games that have that cell loaded and
-// stamped with the reporter to the others; a place the reporter does not host
-// is ignored (E_QUEST_PLACE).
+// the re-judgment. SCHEMA_VERSION 91 (ADR-063): a world-caused stage is a
+// shared step whoever set it. Its place is taken when the reporter's game
+// hosts that cell or when it is the cell the server's record puts the
+// place's player in (the acting player, else the reporter); the stage is
+// relayed with no acting player to the games that have that cell loaded but
+// the acting player's own, and stamped to the others; any other place is
+// ignored (E_QUEST_PLACE).
 void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
                                   const QuestStageMessage& msg)
 {
@@ -4813,9 +4815,11 @@ void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
   // the acting player: the report's when it names a connected player (a
   // relayed fragment's chained set on this seat, read 7), else the reporter
   uint32_t acting = actor->GetFormId();
+  MpActor* actingActor = actor;
   if (msg.acting && *msg.acting != actor->GetFormId()) {
     if (MpActor* scoped = ConnectedPlayer(partOne, *msg.acting)) {
       acting = scoped->GetFormId();
+      actingActor = scoped;
     } else {
       uint32_t since = 0;
       if (QuestLineDue(questLines, actor->GetFormId(), "E_QUEST_ACTING",
@@ -5085,48 +5089,71 @@ void ActionListener::OnQuestStage(const RawMessageData& rawMsgData,
   if (partOne.IsServedStage(quest, msg.stage)) {
     relay.served = true;
   }
-  // ADR-063, ADR-073: a world-caused stage that names no acting player is no
-  // player's act. Its place, the cell its root ran in, is taken from that
-  // cell's host alone (R1): the games that have the cell loaded get the relay
-  // with no acting player, so the fragment's rows on the acting seat alone
-  // (a screen effect, a rumble) run there as each player's own under the
-  // relayed scope, and every other game gets the reporter's stamp and skips
-  // them. A place the reporter does not host is ignored, one line a minute
-  // per seat (E_QUEST_PLACE). A served stage runs no fragment where it lands
-  // and keeps the stamp; a seat cause, a cause re-judged the seat's own and a
-  // named acting player never read the place
+  // ADR-063, ADR-073: a world-caused stage is a shared step, no one
+  // player's act, whoever set it. Its place, the cell its root ran in (a
+  // placed self's cell, else the cell of the player whose act set it), is
+  // taken when the reporter's game hosts that cell (R1) or when it is the
+  // cell the server's own position record puts that player in, the acting
+  // player when the report names one, else the reporter (a consistency
+  // check, never the reporter's word). The games that have the place loaded
+  // get
+  // the relay with no acting player, so the fragment's rows on the acting
+  // seat alone (a screen effect, a lock, a reward) run there as each player's
+  // own under the relayed scope; the acting player's own game keeps its
+  // stamp (the act is its own, and its fragment's scenes start there), and
+  // every game outside the place gets the stamp and skips them. Any other
+  // place is ignored, one line a minute per seat (E_QUEST_PLACE). A served
+  // stage runs no fragment where it lands and keeps the stamp; a seat cause
+  // and a cause re-judged the seat's own never read the place
   std::vector<uint32_t> inPlace;
   std::optional<uint32_t> place;
-  if (cause == 1 && !msg.acting && msg.cell && !relay.served.value_or(false)) {
+  if (cause == 1 && msg.cell && !relay.served.value_or(false)) {
     const auto host = partOne.GetCellHost(*msg.cell);
-    if (host.hosted && host.player == actor->GetFormId()) {
+    const std::optional<uint32_t> playerCell =
+      partOne.worldState.CellOf(*actingActor);
+    if ((host.hosted && host.player == actor->GetFormId()) ||
+        playerCell == msg.cell) {
       place = *msg.cell;
       inPlace = partOne.GetCellLoaders(*msg.cell);
+      inPlace.erase(std::remove(inPlace.begin(), inPlace.end(), acting),
+                    inPlace.end());
     } else {
       uint32_t since = 0;
       if (QuestLineDue(questLines, actor->GetFormId(), "E_QUEST_PLACE",
                        since)) {
         spdlog::info(
           "E_QUEST_PLACE: user {} actor {:x} reported stage {} of {} in cell "
-          "{:x}, {}: its place ignored, stamped as the reporter; {} such "
-          "report(s) since the last line",
+          "{:x}, {}, and the server's record puts its player {:x} in {}: its "
+          "place ignored, stamped as {}; {} such report(s) since the last "
+          "line",
           rawMsgData.userId, actor->GetFormId(), msg.stage, quest.ToString(),
           *msg.cell,
           host.hosted ? fmt::format("a cell {:x} hosts", host.player)
                       : std::string("a cell nobody hosts"),
+          acting,
+          playerCell ? fmt::format("cell {:x}", *playerCell)
+                     : std::string("no cell it knows"),
+          acting == actor->GetFormId()
+            ? std::string("the reporter")
+            : fmt::format("acting player {:x}", acting),
           since);
       }
     }
   }
   const auto [relayed, bare] = relayToOthers(relay, inPlace);
-  spdlog::info("[verb:quest-stage] {:x} set {} stage {}: recorded, relayed "
-               "to {}{}{}",
-               actor->GetFormId(), quest.ToString(), msg.stage, relayed,
-               causeText,
-               place ? fmt::format("; its place, cell {:x}: {} with no acting "
-                                   "player",
-                                   *place, bare)
-                     : std::string());
+  spdlog::info(
+    "[verb:quest-stage] {:x} set {} stage {}: recorded, relayed "
+    "to {}{}{}",
+    actor->GetFormId(), quest.ToString(), msg.stage, relayed, causeText,
+    place ? fmt::format("; its place, cell {:x}: {} with no acting "
+                        "player{}",
+                        *place, bare,
+                        acting == actor->GetFormId()
+                          ? std::string()
+                          : fmt::format("; acting player {:x}'s own "
+                                        "game keeps its stamp",
+                                        acting))
+          : std::string());
 }
 
 namespace {

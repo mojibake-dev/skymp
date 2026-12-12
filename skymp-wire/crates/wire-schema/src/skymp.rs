@@ -2365,10 +2365,17 @@ wire_struct! {
     /// spoken by a reference that is no actor (`speaker`, `idx` then
     /// u32::MAX): a marker a scene's alias forces, which the engine of the
     /// reference's cell's host voices through its say for a non-actor
-    /// speaker. Reason codes: `E_VAL_RANGE` (an idx of u32::MAX with no
-    /// speaker, a speaker beside an actor's idx, a speaker of 0 or of
-    /// 0xff000000 and up, a topic or info of 0), `E_VAL_RATE` (the budget);
-    /// the server logs `E_SPEECH_SPEAKER` and `E_SPEECH_HOST` by name.
+    /// speaker. Since SCHEMA_VERSION 96 (ADR-063) a reference made in play,
+    /// whose form id names nothing on another game, is named by its place
+    /// instead (`cell` and `pos`, `idx` then u32::MAX). Reason codes:
+    /// `E_VAL_RANGE` (an idx of u32::MAX with neither a speaker nor a
+    /// place, a speaker or a place beside an actor's idx, a speaker beside a
+    /// place, a cell without a position or a position without a cell, a
+    /// speaker or a cell of 0 or of 0xff000000 and up, a topic or info of
+    /// 0), `E_VAL_NONFINITE` (a position that is not a number),
+    /// `E_VAL_OUT_OF_WORLD` (a position past the world's bounds),
+    /// `E_VAL_RATE` (the budget); the server logs `E_SPEECH_SPEAKER` and
+    /// `E_SPEECH_HOST` by name.
     pub struct ActorSpeech {
         /// `"t": 54`.
         #[serde(default)]
@@ -2391,6 +2398,22 @@ wire_struct! {
         /// says the topic on its own copy of the reference. Nothing is
         /// recorded; a line received twice is said twice.
         pub speaker: Option<u32>,
+        /// Since SCHEMA_VERSION 96 (ADR-063): a line a reference made in
+        /// play speaks (an XMarker a quest's alias creates), whose form id is
+        /// its own game's and names nothing on another game: the cell the
+        /// reference stands in, a load-order form (1 to 0xfeffffff), with
+        /// `pos`, `idx` u32::MAX and no `speaker`. The server takes it from
+        /// that cell's host alone (R1; another sender `E_SPEECH_HOST`) and
+        /// relays it as its own ActorSpeech, the same shape, to every other
+        /// game that has the cell loaded, which places a marker at `pos`,
+        /// says the topic on it and deletes it when the line's scope ends.
+        /// Nothing is recorded; a line received twice is said twice, on two
+        /// markers.
+        pub cell: Option<u32>,
+        /// Since SCHEMA_VERSION 96 (ADR-063): beside `cell` alone, the
+        /// position the reference made in play stands at in that cell, its
+        /// game's engine units, finite and within the world's bounds.
+        pub pos: Option<Vec3>,
     }
 }
 

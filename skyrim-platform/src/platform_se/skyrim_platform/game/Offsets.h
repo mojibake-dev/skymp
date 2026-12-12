@@ -53,6 +53,14 @@ inline REL::Relocation<std::uintptr_t> ReactToCrime{ REL::ID(39557) };
 // include/RE/C/Character.h:47, the owner in rcx, the TrespassPackage in rdx,
 // its answer a bool). AE only: the SE id is unread.
 inline REL::Relocation<std::uintptr_t> TrespassPackage{ REL::ID(40257) };
+// a package's target resolved to a reference handle for the actor running
+// the package (Address Library 29846, 0x49e500 on 1.6.1170, by `just addr`):
+// the PackageTarget in rcx (CommonLibSSE-NG include/RE/T/TESPackage.h:158,
+// targType at +0), the handle's u32 written through rdx, and in r8 a block
+// whose +0 is the actor running the package and whose +8 is the package's
+// quest (none for a package with no quest), as its calls on 1.6.1170 pass
+// them. AE only: the SE id is unread.
+inline REL::Relocation<std::uintptr_t> PackageTargetResolve{ REL::ID(29846) };
 // the lockpicking menu's caught roll (51981, 0x939a60: one call to
 // RequestHighestDetectionLevelAgainstActor, 41408, rolling only above 0), the
 // per-actor detection state that 41408's walk reads (37758, 0x68f7d0: the

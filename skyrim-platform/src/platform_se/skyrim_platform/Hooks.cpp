@@ -14,6 +14,7 @@
 #include "Hosted.h"
 #include "JsUtils.h"
 #include "MpClientPluginApi.h"
+#include "PackageTargetRoute.h"
 #include "PapyrusTESModPlatform.h"
 #include "PlayerContext.h"
 #include "Puppets.h"
@@ -25,6 +26,7 @@
 #include <RE/D/DelayFunctor.h>
 #include <RE/G/GameSettingCollection.h>
 #include <RE/P/PerkEntryVisitor.h>
+#include <RE/T/TESPackage.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -2749,6 +2751,145 @@ void Hooks::HoldFigurePerks(std::uint32_t formId,
   g_figurePerks.held[formId] = std::move(list);
 }
 
+/**
+ * The package target hook (PackageTargetRoute.h; ADR-063). Address Library
+ * 29846 resolves a package's target to a reference handle for the actor
+ * running the package (game/Offsets.h PackageTargetResolve). At its entry the
+ * target, the output's address and the context block are kept on this
+ * thread; at its return, for a target naming one reference that resolved to
+ * this game's player, in a package an actor no player is runs for a quest
+ * whose acting player is another player (the table skymp5-client writes
+ * through setQuestActingFigure), the handle written becomes that player's
+ * figure's (Puppets::FigureHandle: the figures' handles as of the last
+ * "Actor animation" stage, taken on the game thread), so the package follows
+ * or faces the player whose act moved the quest. The resolve runs many times
+ * a second on the AI threads: while the table is empty its return reads one
+ * atomic, and the table's lock and this game's player's handle are read only
+ * for a quest the table holds
+ */
+namespace {
+struct PackageTargetCall
+{
+  const RE::PackageTarget* target = nullptr;
+  std::uint32_t* out = nullptr;
+  void* const* context = nullptr;
+};
+// the resolves this thread is inside, innermost last
+thread_local std::vector<PackageTargetCall> t_packageTargets;
+std::mutex g_actingFiguresMutex;
+PackageTargetRoute::ActingFigures g_actingFigures;
+// the table's size, for the return's read that takes no lock
+std::atomic<std::size_t> g_actingFiguresCount{ 0 };
+std::atomic<std::uint64_t> g_packageTargetsSwapped{ 0 };
+std::atomic<std::uint64_t> g_packageTargetsUnheld{ 0 };
+
+std::uint32_t ActingFigureOf(std::uint32_t quest)
+{
+  std::lock_guard lock(g_actingFiguresMutex);
+  return g_actingFigures.Of(quest);
+}
+
+void OnPackageTargetEnter(GumInvocationContext* ic)
+{
+  t_packageTargets.push_back(
+    PackageTargetCall{ static_cast<const RE::PackageTarget*>(
+                         gum_invocation_context_get_nth_argument(ic, 0)),
+                       static_cast<std::uint32_t*>(
+                         gum_invocation_context_get_nth_argument(ic, 1)),
+                       static_cast<void* const*>(
+                         gum_invocation_context_get_nth_argument(ic, 2)) });
+}
+
+void OnPackageTargetLeave(GumInvocationContext*)
+{
+  if (t_packageTargets.empty()) {
+    return;
+  }
+  const PackageTargetCall call = t_packageTargets.back();
+  t_packageTargets.pop_back();
+  if (g_actingFiguresCount.load(std::memory_order_relaxed) == 0 ||
+      !call.target || !call.out || !call.context) {
+    return;
+  }
+  // the context's +8, the package's quest, and +0, the actor running it
+  auto* quest = static_cast<RE::TESForm*>(call.context[1]);
+  if (!quest || quest->GetFormType() != RE::FormType::Quest) {
+    return;
+  }
+  PackageTargetRoute::Facts f;
+  f.targetType = call.target->targType;
+  f.actingFigure = ActingFigureOf(quest->GetFormID());
+  if (f.actingFigure == 0) {
+    return;
+  }
+  auto* actor = static_cast<RE::TESObjectREFR*>(call.context[0]);
+  RE::PlayerCharacter* player = RE::PlayerCharacter::GetSingleton();
+  if (!actor || !player ||
+      actor->GetFormType() != RE::FormType::ActorCharacter) {
+    return;
+  }
+  f.written = *call.out;
+  // this game's player's handle as IsThisPlayersHandle reads it
+  f.playerHandle = player->CreateRefHandle().native_handle();
+  f.actorIsPlayer = actor == player;
+  f.actorIsFigure = IsPlayerFigure(*actor);
+  if (!PackageTargetRoute::Swaps(f)) {
+    return;
+  }
+  const std::uint32_t target =
+    PackageTargetRoute::Target(f, Puppets::FigureHandle(f.actingFigure));
+  if (target == f.written) {
+    const std::uint64_t n = ++g_packageTargetsUnheld;
+    if (n <= 5 || n % 1000 == 0) {
+      logger::info("[verb:the-player] a package of quest {:x} run by {:x} "
+                   "names the player, but figure {:x}, the quest's acting "
+                   "player, is not among the high-process actors here: "
+                   "this game's player kept ({})",
+                   quest->GetFormID(), actor->GetFormID(), f.actingFigure, n);
+    }
+    return;
+  }
+  *call.out = target;
+  const std::uint64_t n = ++g_packageTargetsSwapped;
+  if (n <= 5 || n % 1000 == 0) {
+    logger::info("[verb:the-player] a package of quest {:x} run by {:x} "
+                 "names the player: resolved to figure {:x}, the quest's "
+                 "acting player ({})",
+                 quest->GetFormID(), actor->GetFormID(), f.actingFigure, n);
+  }
+}
+
+void InstallPackageTargetHook()
+{
+  if (!REL::Module::IsAE()) {
+    logger::info("[verb:the-player] the package target hook installs on AE "
+                 "only");
+    return;
+  }
+  Frida::HookHandler::GetSingleton()->Install(
+    Frida::HookID::HOOK_PACKAGE_TARGET,
+    Offsets::Hooks::PackageTargetResolve.address(),
+    std::make_shared<Frida::Hook>(OnPackageTargetEnter, OnPackageTargetLeave));
+  logger::info("[verb:the-player] package target hook on the target's "
+               "resolve (29846): a quest's package that names the player "
+               "resolves to the quest's acting player's figure");
+}
+}
+
+bool Hooks::SetQuestActingFigure(std::uint32_t quest, std::uint32_t figure)
+{
+  std::lock_guard lock(g_actingFiguresMutex);
+  const bool stored = g_actingFigures.Set(quest, figure);
+  g_actingFiguresCount.store(g_actingFigures.Size(),
+                             std::memory_order_relaxed);
+  return stored;
+}
+
+std::size_t Hooks::QuestActingFigures()
+{
+  return g_actingFiguresCount.load(std::memory_order_relaxed);
+}
+
 void Hooks::Install()
 {
   // InstallOnFrameUpdateHook();
@@ -2775,6 +2916,7 @@ void Hooks::Install()
   InstallCrimeAlarmHooks();
   InstallBarterFillHook();
   InstallFigurePerksHook();
+  InstallPackageTargetHook();
 
   logger::info("CommonLib hooks installed.");
 }

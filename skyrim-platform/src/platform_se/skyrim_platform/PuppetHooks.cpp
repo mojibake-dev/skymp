@@ -242,8 +242,8 @@ void QueueActorAnimationReplacement(RE::ProcessLists* lists, void* jobs)
         ids.push_back(actor->formID);
         if (IsPlayerFigure(*actor)) {
           const RE::NiPoint3 at = actor->GetPosition();
-          figures.push_back(
-            Puppets::FigureAt{ handle.native_handle(), at.x, at.y, at.z });
+          figures.push_back(Puppets::FigureAt{ handle.native_handle(), at.x,
+                                               at.y, at.z, actor->formID });
         }
         auto cells = PackageCellsOf(*actor);
         if (!cells.empty()) {

@@ -52,17 +52,23 @@ struct Facts
 };
 
 // whether the resolve is the acting player's figure's in place of this
-// game's player's
-inline bool Swaps(const Facts&)
+// game's player's: a target naming one reference, resolved to this game's
+// player, for an actor no player is, in a quest whose acting player is
+// another player
+inline bool Swaps(const Facts& f)
 {
-  return false;
+  const bool namesOne =
+    f.targetType == kReference || f.targetType == kQuestAlias;
+  return namesOne && f.written != 0 && f.written == f.playerHandle &&
+    !f.actorIsPlayer && !f.actorIsFigure && f.actingFigure != 0 &&
+    f.actingFigure != kPlayer;
 }
 
 // the handle the target resolves to: the figure's when Swaps and its handle
 // is held here, the engine's own otherwise
-inline std::uint32_t Target(const Facts& f, std::uint32_t)
+inline std::uint32_t Target(const Facts& f, std::uint32_t figureHandle)
 {
-  return f.written;
+  return Swaps(f) && figureHandle != 0 ? figureHandle : f.written;
 }
 
 // each quest's acting player's figure here, by the quest's form id
@@ -72,8 +78,26 @@ public:
   // the quest's figure held (0 lets it go); false, nothing stored, for a
   // quest of 0, this game's own player as the figure, and a new quest past
   // kMaxQuests
-  bool Set(std::uint32_t, std::uint32_t) { return false; }
-  std::uint32_t Of(std::uint32_t) const { return 0; }
+  bool Set(std::uint32_t quest, std::uint32_t figure)
+  {
+    if (quest == 0 || figure == kPlayer) {
+      return false;
+    }
+    if (figure == 0) {
+      figures.erase(quest);
+      return true;
+    }
+    if (figures.count(quest) == 0 && figures.size() >= kMaxQuests) {
+      return false;
+    }
+    figures[quest] = figure;
+    return true;
+  }
+  std::uint32_t Of(std::uint32_t quest) const
+  {
+    const auto it = figures.find(quest);
+    return it == figures.end() ? 0 : it->second;
+  }
   std::size_t Size() const { return figures.size(); }
 
 private:

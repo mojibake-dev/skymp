@@ -392,6 +392,13 @@ declare module "skyrimPlatform" {
     // presser's recorded inventory as [baseId, count, ...], which the scope
     // answers GetItemCount on the figure from
     function setActingPlayer(questId: number, stage: number, figureLocalId: number, serverId: number, ttlMs: number, items?: number[]): boolean;
+    // a quest's acting player's figure here (Definitions.txt): the platform's
+    // package target hook resolves a package of the quest that names the
+    // player, on an NPC this game runs, to that figure; 0 lets it go; false,
+    // nothing stored, for a quest 0, the player's own id as the figure and a
+    // new quest past the table's bound. A plain table write, safe from a
+    // message handler. An older platform has none, and its use is guarded
+    function setQuestActingFigure(questId: number, figureLocalId: number): boolean;
     // the turns owed to this game's graph on an object it owns, lowered by the ones
     // settled with a jump (Definitions.txt); the turns still owed
     function settleOwedTurns(formId: number, turns: number): number;

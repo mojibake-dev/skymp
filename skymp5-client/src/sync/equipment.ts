@@ -562,14 +562,30 @@ const figureSpawnDress = new Map<number, number>();
 
 // A hand's row, as applyWorn reads the hands: the worn weapon (a WEAP record,
 // FormType 41) for the right hand, the wornLeft row (a weapon, a shield, a
-// torch) for the left. The spawn's dress leaves these to the figure's first
+// torch) for the left, and the worn ammunition (an AMMO record, FormType 42),
+// which a bow nocks from. The spawn's dress leaves these to the figure's first
 // dress on the enabled copy: an equip onto the disabled copy, which has no
 // process (TESObjectREFR::Disable 19801 frees it), leaves a two-handed weapon
 // in the right hand alone once the copy enables (assumed from the figure's
 // graph reading iLeftHandType 0 where its player's reads the bow's 7), while
-// the same equip on the enabled copy holds it in both
-const isHandRow = (e: Entry): boolean =>
-  !!e.wornLeft || (!!e.worn && (Game.getFormEx(e.baseId)?.getType() ?? 0) === 41);
+// the same equip on the enabled copy holds it in both; and arrows laid before
+// their bow go into the right hand's slot (setInventory equips every worn
+// entry there, InventoryApi.cpp), which the bow then takes, so the figure's
+// first draw had no arrow until a later dress laid both at once
+const isHandRow = (e: Entry): boolean => {
+  if (e.wornLeft) {
+    return true;
+  }
+  const type = Game.getFormEx(e.baseId)?.getType() ?? 0;
+  return !!e.worn && (type === 41 || type === 42);
+};
+
+// the hands' rows with the ammunition after the weapons, so a bow is held
+// before the arrows it nocks are equipped
+const ammoLast = (rows: Entry[]): Entry[] => {
+  const isAmmo = (e: Entry) => (Game.getFormEx(e.baseId)?.getType() ?? 0) === 42;
+  return [...rows.filter((e) => !isAmmo(e)), ...rows.filter(isAmmo)];
+};
 
 // A figure's first dress, laid before its spawn enables it (view/spawnProcess.ts), so the figure is never shown
 // bare: the plain worn rows through setInventory alone, onto the copy placeAtMe just made disabled, which holds
@@ -653,7 +669,7 @@ export const applyEquipment = (ac: Actor, eq: Equipment, keepAlso: readonly numb
   // tempered one with its health
   const plain = newInventory.entries.filter((e) => !hasLastingExtras(e));
   const extras = newInventory.entries.filter((e) => hasLastingExtras(e));
-  const toLay = laid ? plain.filter((e) => isHandRow(e)) : plain;
+  const toLay = laid ? ammoLast(plain.filter((e) => isHandRow(e))) : plain;
   if (toLay.length > 0) {
     setInventory(ac.getFormID(), { entries: toLay });
   }

@@ -1,10 +1,11 @@
-// A world-caused stage is no player's act (ADR-063, ADR-073). This game's report of it names its place, the cell its
-// root ran in here (src/sync/questActing.ts reportPlace), read by the root frame's self's form type: a placed
-// reference's own cell (a trigger's OnTriggerEnter), this game's own player's cell for a scene's or a package's
-// fragment, and none for a topic info's or a perk's fragment, which is a player's act, the talker's or the perk
-// owner's; a report of the seat's own cause names none. The server relays such a stage with no acting player to
-// the games that have that cell loaded, and each of them arms a relayed scope with no swap, so the fragment's rows on
-// the acting seat alone (a screen effect, a rumble) run on that game's own player. The platform module is a stand-in
+// A world-caused stage is a shared step, no one player's act, whoever set it (ADR-063, ADR-073). This game's report
+// of it names its place (src/sync/questActing.ts reportPlace): its root frame's self's own cell when that self is a
+// placed reference (a trigger's OnTriggerEnter), else the cell of the player whose act set it, read here: another
+// player's figure's under that player's acting scope (the report's `acting`), else this game's own player's, for
+// every other root (a scene's, a package's, a topic info's, a perk's or a quest's fragment or event, or no self); a
+// report of the seat's own cause names none. The server relays such a stage with no acting player to the games that
+// have that cell loaded, and each of them arms a relayed scope with no swap, so the fragment's rows on the acting
+// seat alone (a screen effect, a rumble, a lock) run on that game's own player. The platform module is a stand-in
 // loaded under its name; the forms, the cells and what was sent are this file's, and the quest event's handler is the
 // service's own.
 import { test } from "node:test";
@@ -22,7 +23,7 @@ const TRIGGER_CELL = 0x133c8;
 const PLAYER_CELL = 0x9732;
 const ROOT = "defaultSetStageTrigScript.OnTriggerEnter";
 
-test("by its root's self's form type, a world cause names a placed reference's cell, this game's player's cell for a scene or a package, and none for a topic info, a perk, a quest or no self; the seat's own cause none", () => {
+test("a world cause names its root's placed self's cell, else the cell its player-cell read answers, for a scene, a package, a topic info, a perk, a quest or no self alike; the seat's own cause none", () => {
   // a read the case never makes
   const unread = () => {
     throw new Error("read");
@@ -30,21 +31,20 @@ test("by its root's self's form type, a world cause names a placed reference's c
   const placed = (at: number) => () => ({ placed: true, cell: at, formType: FormType.Reference });
   const unplaced = (formType: FormType) => () => ({ placed: false, cell: 0, formType });
   assert.equal(reportPlace(true, placed(TRIGGER_CELL), unread), TRIGGER_CELL);
-  assert.equal(reportPlace(true, unplaced(FormType.Scene), () => PLAYER_CELL), PLAYER_CELL);
-  assert.equal(reportPlace(true, unplaced(FormType.Package), () => PLAYER_CELL), PLAYER_CELL);
-  for (const kind of [FormType.TopicInfo, FormType.Perk, FormType.Quest]) {
-    assert.equal(reportPlace(true, unplaced(kind), unread), undefined, `form type ${kind}`);
+  for (const kind of [FormType.Scene, FormType.Package, FormType.TopicInfo, FormType.Perk, FormType.Quest]) {
+    assert.equal(reportPlace(true, unplaced(kind), () => PLAYER_CELL), PLAYER_CELL, `form type ${kind}`);
   }
-  // a scene's line: a topic info whose topic is a scene's (the platform's
-  // read of its topic's type) names this game's player's cell, as the scene's
-  // own fragment does
+  // a topic info the platform names a scene's line or no scene's: the same
   assert.equal(reportPlace(true, () => ({ placed: false, cell: 0, formType: FormType.TopicInfo, sceneLine: true }), () => PLAYER_CELL), PLAYER_CELL);
-  assert.equal(reportPlace(true, () => ({ placed: false, cell: 0, formType: FormType.TopicInfo, sceneLine: false }), unread), undefined);
-  assert.equal(reportPlace(true, () => undefined, unread), undefined);
+  assert.equal(reportPlace(true, () => ({ placed: false, cell: 0, formType: FormType.TopicInfo, sceneLine: false }), () => PLAYER_CELL), PLAYER_CELL);
+  // no self, or a self this game does not hold or cannot read
+  assert.equal(reportPlace(true, () => undefined, () => PLAYER_CELL), PLAYER_CELL);
   // a placed reference in no cell, a player in none, a form no load order holds
   assert.equal(reportPlace(true, placed(0), unread), undefined);
-  assert.equal(reportPlace(true, unplaced(FormType.Scene), () => 0), undefined);
+  assert.equal(reportPlace(true, unplaced(FormType.TopicInfo), () => 0), undefined);
+  assert.equal(reportPlace(true, () => undefined, () => 0), undefined);
   assert.equal(reportPlace(true, placed(0xff000001), unread), undefined);
+  assert.equal(reportPlace(true, unplaced(FormType.Perk), () => 0xff000001), undefined);
   // the seat's own cause, or no cause named: no place, and nothing read
   assert.equal(reportPlace(false, unread, unread), undefined);
 });
@@ -72,9 +72,16 @@ const PERK = 0xbe126;
 const PACKAGE = 0xb64a1;
 const BROKEN = 0xb64a0;
 const UNHELD = 0xb64a2;
+// another player's figure as this game holds it, that player's server id, and the cell the figure stands in here,
+// illustrative; a second player whose figure this game does not hold
+const FIGURE = 0xff000a12;
+const FIGURE_PLAYER = 0xff000bd1;
+const FIGURE_CELL = 0x9733;
+const UNSEEN_PLAYER = 0xff000bd2;
 type Form = { placedIn?: number; getType: () => number };
 const form = (type: FormType, placedIn?: number): Form => ({ placedIn, getType: () => type });
-// this game's forms: the trigger placed in its cell; the scene, the topic info, the perk and the package placed nowhere
+// this game's forms: the trigger placed in its cell; the scene, the topic info, the perk, the package and the quest
+// placed nowhere; the figure placed in its cell
 const forms: Record<number, Form> = {
   [TRIGGER]: form(FormType.Reference, TRIGGER_CELL),
   [SCENE]: form(FormType.Scene),
@@ -82,16 +89,24 @@ const forms: Record<number, Form> = {
   [SCENE_LINE]: form(FormType.TopicInfo),
   [PERK]: form(FormType.Perk),
   [PACKAGE]: form(FormType.Package),
+  [QUEST]: form(FormType.Quest),
+  [FIGURE]: form(FormType.Character, FIGURE_CELL),
 };
 // this game's player's cell as its read answers
 let playerCell: () => { getFormID: () => number } | null = () => cell(PLAYER_CELL);
+// the acting player the platform names for a reported stage (0 for none), and this game's view, which maps a player's
+// server id to its figure here
+let actingPlayer = 0;
+const storage: Record<string, unknown> = {
+  view: { getLocalRefrId: (id: number) => (id === FIGURE_PLAYER ? FIGURE : 0) },
+};
 const platform = new Proxy(
   {
     printConsole: () => undefined,
     writeLogs: () => undefined,
     settings: {},
-    storage: {},
-    getActingPlayer: () => 0,
+    storage,
+    getActingPlayer: () => actingPlayer,
     Game: {
       getFormEx: (id: number) => {
         if (id === BROKEN) {
@@ -163,35 +178,31 @@ test("a scene's or a package's fragment's world-caused stage report names this g
   assert.equal("cell" in sent[2], false);
 });
 
-test("a dialogue fragment's world-caused report names no place, so its stage keeps the reporter's stamp", () => {
+test("a dialogue fragment's, a perk fragment's and a quest script's world-caused stage reports name this game's player's cell, a step everyone there shares", () => {
   const { sent, stage } = game();
   stage(5, "world", INFO);
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].cause, 1);
-  assert.equal("cell" in sent[0], false);
+  stage(10, "world", PERK);
+  stage(20, "world", QUEST);
+  assert.equal(sent.length, 3);
+  for (const report of sent) {
+    assert.equal(report.cause, 1);
+    assert.equal(report.cell, PLAYER_CELL);
+  }
 });
 
-test("MQ105's scene line's world-caused report of stage 280 names this game's player's cell, as the scene's own fragment's does; the same topic info named no scene's names none", () => {
+test("MQ105's line's world-caused report of stage 280 names this game's player's cell whether or not the platform names it a scene's line", () => {
   const { sent, stage } = game();
   stage(280, "world", SCENE_LINE, true);
   stage(282, "world", SCENE_LINE, false);
   stage(284, "world", SCENE_LINE);
   assert.equal(sent.length, 3);
-  assert.equal(sent[0].cause, 1);
-  assert.equal(sent[0].cell, PLAYER_CELL);
-  assert.equal("cell" in sent[1], false);
-  assert.equal("cell" in sent[2], false);
+  for (const report of sent) {
+    assert.equal(report.cause, 1);
+    assert.equal(report.cell, PLAYER_CELL);
+  }
 });
 
-test("a perk fragment's world-caused report names no place", () => {
-  const { sent, stage } = game();
-  stage(5, "world", PERK);
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].cause, 1);
-  assert.equal("cell" in sent[0], false);
-});
-
-test("a world-caused report whose root names no self, or a self this game does not hold, names no place; one whose reads fail still goes, with no place", () => {
+test("a world-caused report whose root names no self, a self this game does not hold or one whose read fails names this game's player's cell; one whose player stands in no cell, or whose player's read fails, still goes, with no place", () => {
   const { sent, stage } = game();
   stage(5, "world", 0);
   stage(10, "world", UNHELD);
@@ -201,11 +212,37 @@ test("a world-caused report whose root names no self, or a self this game does n
   };
   stage(30, "world", SCENE);
   playerCell = () => null;
-  stage(40, "world", PACKAGE);
+  stage(40, "world", INFO);
   playerCell = () => cell(PLAYER_CELL);
   assert.equal(sent.length, 5);
   for (const report of sent) {
     assert.equal(report.cause, 1);
-    assert.equal("cell" in report, false);
   }
+  assert.deepEqual(
+    sent.map((report) => report.cell),
+    [PLAYER_CELL, PLAYER_CELL, PLAYER_CELL, undefined, undefined],
+  );
+});
+
+test("a world-caused stage set inside another player's acting scope names the cell that player's figure stands in here, not this game's player's; a figure this game does not hold names none; a placed self still names its own cell", () => {
+  const { sent, stage } = game();
+  actingPlayer = FIGURE_PLAYER;
+  stage(5, "world", INFO);
+  stage(10, "world", 0);
+  stage(20, "world", TRIGGER);
+  stage(30, "seat", INFO);
+  actingPlayer = UNSEEN_PLAYER;
+  stage(40, "world", INFO);
+  actingPlayer = 0;
+  assert.equal(sent.length, 5);
+  assert.deepEqual(
+    sent.map((report) => [report.acting, report.cell]),
+    [
+      [FIGURE_PLAYER, FIGURE_CELL],
+      [FIGURE_PLAYER, FIGURE_CELL],
+      [FIGURE_PLAYER, TRIGGER_CELL],
+      [FIGURE_PLAYER, undefined],
+      [UNSEEN_PLAYER, undefined],
+    ],
+  );
 });

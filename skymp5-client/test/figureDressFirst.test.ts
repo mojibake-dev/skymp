@@ -285,13 +285,13 @@ const guard: Equipment = {
   numChanges: 9,
 };
 
-test("the dress before the enable leaves the hands to the figure's first dress: a bow equipped onto the disabled copy holds its right hand alone once the copy enables", () => {
+test("the dress before the enable leaves the hands and the bow's arrows to the figure's first dress, which lays the bow and then its arrows: arrows equipped before their bow fill the right hand's slot it cannot nock from", () => {
   calls.length = 0;
   assert.equal(dressBeforeEnable(figure, archer), true);
-  assert.deepEqual([...calls], [`setInventory ${FIGURE.toString(16)} ${CUIRASS.toString(16)},${ARROWS.toString(16)}`]);
+  assert.deepEqual([...calls], [`setInventory ${FIGURE.toString(16)} ${CUIRASS.toString(16)}`]);
   calls.length = 0;
   assert.equal(equipment.applyEquipment(figure, archer), true);
-  assert.deepEqual(dressed(), [`setInventory ${FIGURE.toString(16)} ${BOW.toString(16)}`]);
+  assert.deepEqual(dressed(), [`setInventory ${FIGURE.toString(16)} ${BOW.toString(16)},${ARROWS.toString(16)}`]);
 });
 
 test("the figure's first dress lays both hands the spawn's dress left out, the right hand's weapon and the left hand's row", () => {

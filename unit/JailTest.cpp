@@ -1812,9 +1812,9 @@ void SecondLeaves(PartOne& p, MpObjectReference& chest,
 // Menu's steal test), so each game hears the chest with its own stacks named
 // by the player's base and every other stack named by the hold's crime
 // faction: a stack with no owner would read as free.
-TEST_CASE("Each prisoner opening its hold's belongings chest hears its own "
-          "stacks there named as its own player's and every other stack "
-          "named as the hold's, to steal, and the record names none",
+TEST_CASE("A hold's belongings chest as each prisoner's game hears it names "
+          "its own stacks as its own player's and every other stack as the "
+          "hold's, to steal, and the record names none",
           "[Jail][espm]")
 {
   PartOne& p = GetPartOne();

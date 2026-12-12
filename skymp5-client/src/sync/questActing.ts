@@ -16,10 +16,24 @@ export type SceneSeen = "start" | "start-acting" | "action-mine" | "action-puppe
 
 export const QUEST_ACTING_MAX = 512;
 
+// the platform's table of each quest's acting player's figure here, which its
+// package target hook reads (PackageTargetRoute.h): on the game that runs a
+// quest's NPC, a package of the quest that follows or faces "the player"
+// follows or faces the quest's acting player. figureOf is that player's
+// figure's local form id (0 when this game holds none); cross the native
+// write (setQuestActingFigure), true when the platform stored it
+export type ActingFigureSink = {
+  figureOf: (acting: number) => number;
+  cross: (quest: number, figure: number) => boolean;
+};
+
 export class QuestActing {
   private readonly seats = new Map<number, { here: boolean; acting: number | undefined }>();
 
   constructor(private readonly max = QUEST_ACTING_MAX) {}
+
+  // where each quest's acting player's figure crosses to; none crosses nothing
+  crossTo(_sink: ActingFigureSink | undefined): void {}
 
   // this seat's own report of a start or a stage: the acting player the
   // platform named, none for this seat's own player; `me` when that player

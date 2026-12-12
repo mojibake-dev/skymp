@@ -1,4 +1,5 @@
 import { isPuppet } from "skyrimPlatform";
+import type { ObjectReference, Topic } from "skyrimPlatform";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { MsgType } from "../../messages";
 import { ActorSpeechMessage } from "../messages/actorSpeechMessage";
@@ -8,7 +9,7 @@ import { HostService } from "./hostService";
 import { RemoteServer } from "./remoteServer";
 import { localIdToRemoteId, remoteIdToLocalId } from "../../view/worldViewMisc";
 import { logTrace } from "../../logging";
-import { LAST_LOAD_ORDER_FORM, NO_ACTOR, SCOPE_SPOKEN, SpokenLine, sayRelayedLine } from "../../sync/spokenLine";
+import { NO_ACTOR, PlacedLine, ReferencePlace, SCOPE_SPOKEN, SpokenLine, XMARKER, referenceLineNaming, sayRelayedLine } from "../../sync/spokenLine";
 
 // the voice slice, ADR-050: the lines the
 // actors this game simulates speak (greetings, idle chatter, scenes: every
@@ -24,7 +25,9 @@ import { LAST_LOAD_ORDER_FORM, NO_ACTOR, SCOPE_SPOKEN, SpokenLine, sayRelayedLin
 // that is no actor speaks (a marker a scene's alias forces) is its cell's
 // host's; the platform passes its begin from a cell this game hosts, it goes
 // out naming the reference by its form id, and a relayed one is said on this
-// game's own copy of the reference (sync/spokenLine).
+// game's own copy of the reference (sync/spokenLine). A reference made in
+// play names nothing on another game, so its line goes out naming its place,
+// and a relayed one is said on a marker placed there.
 export class VoiceService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
@@ -82,18 +85,43 @@ export class VoiceService extends ClientListener {
     }
 
     // a line a reference that is no actor speaks in a cell this game hosts
-    // (ADR-063): named by its form id, no actor named, reliably as an actor's
-    // line goes. A reference made in play is this game's own, named nowhere
-    // else, so its line stays here
+    // (ADR-063): no actor named, reliably as an actor's line goes, the
+    // reference named by its form id. A reference made in play is this
+    // game's own, its form id named nowhere else, so its line names its place
+    // instead, its parent cell and its position (sync/spokenLine
+    // referenceLineNaming); one whose place this game cannot read stays here,
+    // and so does a line said on a marker placed here for a relayed line,
+    // which another game voiced first
     private sendReferenceLine(e: { speakerId: number; topicInfo: number; topic: number }) {
         const what = `speech by reference ${e.speakerId.toString(16)}: info ${e.topicInfo.toString(16)} topic ${e.topic.toString(16)}`;
-        if (!(e.speakerId > 0 && e.speakerId <= LAST_LOAD_ORDER_FORM)) {
-            logTrace(this, `${what} not sent: a reference made in play here`);
+        if (this.placedMarkers.has(e.speakerId)) {
+            logTrace(this, `${what} not sent: the marker a relayed line is said on here`);
             return;
         }
-        const message: ActorSpeechMessage = { t: MsgType.ActorSpeech, idx: NO_ACTOR, topic: e.topic, info: e.topicInfo, speaker: e.speakerId };
+        const naming = referenceLineNaming(e.speakerId, (id) => this.placeOf(id));
+        if (naming === null) {
+            logTrace(this, `${what} not sent: a reference made in play here whose place this game cannot read`);
+            return;
+        }
+        const message: ActorSpeechMessage = { t: MsgType.ActorSpeech, idx: NO_ACTOR, topic: e.topic, info: e.topicInfo, ...naming };
         this.controller.emitter.emit("sendMessage", { message, reliability: "reliable" });
-        logTrace(this, what);
+        logTrace(this, "speaker" in naming ? what : `${what}, made in play here: sent by its place, ${VoiceService.placeText(naming)}`);
+    }
+
+    // a reference's place as this game holds it: its parent cell's form id
+    // and its position; none for a reference this game does not hold, one in
+    // no cell, or a failed read
+    private placeOf(formId: number): ReferencePlace | null {
+        try {
+            const ref = this.sp.ObjectReference.from(this.sp.Game.getFormEx(formId));
+            const cell = ref ? ref.getParentCell() : null;
+            if (!ref || !cell) {
+                return null;
+            }
+            return { cell: cell.getFormID() >>> 0, pos: [ref.getPositionX(), ref.getPositionY(), ref.getPositionZ()] };
+        } catch (err) {
+            return null;
+        }
     }
 
     // a relayed line: the puppet of that actor says it (never an actor this
@@ -107,6 +135,11 @@ export class VoiceService extends ClientListener {
         if (msg.speaker !== undefined) {
             const line: SpokenLine = { speaker: msg.speaker, topic: msg.topic, info: msg.info };
             this.controller.once("update", () => this.sayReferenceLine(line));
+            return;
+        }
+        if (msg.cell !== undefined && msg.pos !== undefined) {
+            const line: PlacedLine = { cell: msg.cell, pos: msg.pos, topic: msg.topic, info: msg.info };
+            this.controller.once("update", () => this.sayPlacedLine(line));
             return;
         }
         this.controller.once("update", () => {
@@ -143,14 +176,69 @@ export class VoiceService extends ClientListener {
     // relayed scope over the line's info (sync/spokenLine); a reference this
     // game does not hold is skipped, said
     private sayReferenceLine(line: SpokenLine) {
-        const verdict = sayRelayedLine(line, {
-            reference: (id) => this.sp.ObjectReference.from(this.sp.Game.getFormEx(id)),
-            topic: (id) => this.sp.Topic.from(this.sp.Game.getFormEx(id)),
-            scope: (info) => typeof this.sp.setRelayedScope === "function" && this.sp.setRelayedScope(info, SCOPE_SPOKEN, VoiceService.lineScopeMs) === true,
-            say: (ref, topic) => ref.say(topic, null, false),
-        });
+        const verdict = sayRelayedLine(line, this.relayedLineCalls());
         const what = `speech by reference ${line.speaker.toString(16)}: info ${line.info.toString(16)} topic ${line.topic.toString(16)}`;
         logTrace(this, verdict === "said" ? `${what} said here` : verdict === "no reference" ? `${what} skipped: this game holds no such reference` : `${what} not said: ${verdict}`);
+    }
+
+    // a relayed line a reference made in play speaks (ADR-063), named by its
+    // place: said on a marker this game places there, the engine's own
+    // XMarker, placed at this game's player (the cell is loaded here, so the
+    // player stands in it, or in its worldspace) and set to the position
+    // (Papyrus SetPosition, latent), then said as a reference's line is,
+    // inside the relayed scope over its info (sayRelayedLine). The marker is
+    // deleted once that scope ends (onUpdate), or at once when the line is not
+    // said; a cell this game has not loaded places nothing, said
+    private sayPlacedLine(line: PlacedLine) {
+        const what = `speech at ${VoiceService.placeText(line)}: info ${line.info.toString(16)} topic ${line.topic.toString(16)}`;
+        const cell = this.sp.Cell.from(this.sp.Game.getFormEx(line.cell));
+        if (!cell || !cell.isAttached()) {
+            logTrace(this, `${what} skipped: the cell is not loaded here`);
+            return;
+        }
+        const player = this.sp.Game.getPlayer();
+        const marker = player ? player.placeAtMe(this.sp.Game.getFormEx(XMARKER), 1, false, false) : null;
+        if (!marker) {
+            logTrace(this, `${what} not said: no marker placed`);
+            return;
+        }
+        const markerId = marker.getFormID();
+        this.placedMarkers.set(markerId, Date.now());
+        marker.setPosition(line.pos[0], line.pos[1], line.pos[2]).then(() => {
+            const verdict = sayRelayedLine({ speaker: markerId, topic: line.topic, info: line.info }, this.relayedLineCalls());
+            if (verdict === "said") {
+                this.placedMarkers.set(markerId, Date.now());
+            } else {
+                this.removeMarker(markerId);
+            }
+            logTrace(this, verdict === "said" ? `${what} said here on marker ${markerId.toString(16)}` : `${what} not said: ${verdict}`);
+        });
+    }
+
+    // the reads and calls a relayed line makes here: this game's reference
+    // by its id, the topic, the relayed scope over the info for the line's
+    // length, and Papyrus Say with akActorToSpeakAs None (the reference
+    // speaks; the info's own output model)
+    private relayedLineCalls() {
+        return {
+            reference: (id: number) => this.sp.ObjectReference.from(this.sp.Game.getFormEx(id)),
+            topic: (id: number) => this.sp.Topic.from(this.sp.Game.getFormEx(id)),
+            scope: (info: number) => typeof this.sp.setRelayedScope === "function" && this.sp.setRelayedScope(info, SCOPE_SPOKEN, VoiceService.lineScopeMs) === true,
+            say: (ref: ObjectReference, topic: Topic) => ref.say(topic, null, false),
+        };
+    }
+
+    // a marker placed for a line spoken at a place, deleted
+    private removeMarker(markerId: number) {
+        this.placedMarkers.delete(markerId);
+        const marker = this.sp.ObjectReference.from(this.sp.Game.getFormEx(markerId));
+        if (marker) {
+            marker.delete();
+        }
+    }
+
+    private static placeText(place: ReferencePlace): string {
+        return `(${place.pos.map((v) => v.toFixed(0)).join(", ")}) in cell ${place.cell.toString(16)}`;
     }
 
     // the guest's engine resolved none of the
@@ -191,6 +279,15 @@ export class VoiceService extends ClientListener {
                 }
             }
         }
+        // the markers placed for lines spoken at a place, past their scope
+        if (this.placedMarkers.size > 0) {
+            const now = Date.now();
+            for (const [markerId, since] of Array.from(this.placedMarkers.entries())) {
+                if (now - since > VoiceService.lineScopeMs) {
+                    this.removeMarker(markerId);
+                }
+            }
+        }
         if (this.pending.size === 0) {
             return;
         }
@@ -217,6 +314,9 @@ export class VoiceService extends ClientListener {
     private readonly pending = new Map<number, { info: number; since: number }>();
     // lines that arrived before their speaker was a puppet here (a cell still loading)
     private readonly arrivals = new Map<number, { info: number; topic: number; since: number }>();
+    // the markers placed for lines spoken at a place, by form id, with when
+    // their line was said (when placed, until it is)
+    private readonly placedMarkers = new Map<number, number>();
     // the native's answers by code (PuppetApi.h's SayTopicInfo); 0, or an
     // older platform's 0 for an info it did not resolve, is the default word
     private static readonly verdicts: Record<number, string> = {

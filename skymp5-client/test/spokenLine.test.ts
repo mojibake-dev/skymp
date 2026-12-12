@@ -105,6 +105,10 @@ const player: Held = {
       id: PLACED,
       say: sayer,
       getFormID: () => PLACED,
+      getParentCell: () => forms[CELL],
+      getPositionX: () => SPOT[0],
+      getPositionY: () => SPOT[1],
+      getPositionZ: () => SPOT[2],
       setPosition: (x: number, y: number, z: number) => {
         platformCalls.push(`position ${x} ${y} ${z}`);
         return Promise.resolve();
@@ -220,12 +224,16 @@ test("a line a reference made in play here speaks goes out named by its place, i
 });
 
 test("a relayed line spoken at a place is said on an XMarker this game places there, inside a relayed scope over its info, and the marker is deleted once the scope ends", async () => {
-  const { fire } = game();
+  const { sent, fire } = game();
   platformCalls.length = 0;
   fire("actorSpeechMessage", { message: { t: 54, idx: 0xffffffff, topic: TOPIC, info: INFO, cell: CELL, pos: SPOT } });
   fire("update", {});
   await settle();
   assert.deepEqual(platformCalls, ["place 3b 1 false false", `position ${SPOT.join(" ")}`, "scope b646a -5 true", "say b6469 none false"]);
+  // the line's begin on the placed marker, as this game's engine raises it, goes out nowhere: another game voiced it
+  fire("topicInfo", { speakerId: PLACED, topicInfo: INFO, topic: TOPIC });
+  fire("update", {});
+  assert.equal(sent.filter((s) => s.message && s.message.t === 54).length, 0);
   // inside the scope the marker stands; past it, it is deleted, once
   platformCalls.length = 0;
   fire("update", {});

@@ -858,11 +858,11 @@ public:
   // crime record keeps for the hold whose chest this is (each as far as the
   // chest still holds it), named by the player's base
   // (Inventory::ExtraData::kOwnPlayer), which that game's engine reads as
-  // its own player's, so it shows them free to take; every other stack as
-  // recorded, unnamed, which the engine reads as the chest's owner's, the
-  // hold's crime faction, to steal. None for any other container, and for a
-  // viewer with no stack in it: that game hears the record itself. The
-  // record never holds the name (every game would read it as its own)
+  // its own player's, so it shows them free to take; every other stack with
+  // no owner named by the hold's crime faction, which the engine reads as
+  // another's, to steal (a stack with no owner reads as free); a stack with
+  // a stolen mark as recorded. None for any other container. The record
+  // never holds either name (every game would read the player's as its own)
   std::optional<Inventory> BelongingsChestView(
     const MpObjectReference& container, const MpActor& viewer);
   // The engine's confiscation (its walk 16120, at a fine paid with

@@ -82,6 +82,7 @@ struct QuestStageMessage : public MessageBase<QuestStageMessage>
   std::optional<std::string> root;
   // since SCHEMA_VERSION 91 (ADR-063): on a seat's world-caused stage report
   // alone, its place, the cell its root ran in on the seat's game (a
-  // load-order form); the server takes it from that cell's host alone (R1)
+  // load-order form); the server takes it from that cell's host (R1) or when
+  // it is the cell the server's record puts the place's player in
   std::optional<uint32_t> cell;
 };

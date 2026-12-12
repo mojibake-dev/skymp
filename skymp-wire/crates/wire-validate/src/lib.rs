@@ -1257,9 +1257,10 @@ fn check_player_globals(m: &skymp::PlayerGlobals) -> Result<(), Reject> {
 /// SCHEMA_VERSION 91 (ADR-063): a world-caused stage's place, `cell`, is a
 /// form of the load order (never 0 nor 0xff000000 and up), on a stage beside
 /// a world cause alone, never on a run word. The mode's
-/// membership, the class, the records and whether the reporter hosts the
-/// place are the server's rules (wire-rules `quest_stages`, `quest_scope` and
-/// `quest_runs`; the cell host table).
+/// membership, the class, the records and whether the server takes the
+/// place (the reporter's hosted cell, or the cell its record puts the
+/// place's player in) are the server's rules (wire-rules `quest_stages`,
+/// `quest_scope` and `quest_runs`; the cell host table; the position record).
 fn check_quest_stage(m: &skymp::QuestStage) -> Result<(), Reject> {
     if m.mode > 1 {
         return Err(Reject::Range);
@@ -1314,8 +1315,8 @@ fn check_quest_stage(m: &skymp::QuestStage) -> Result<(), Reject> {
         }
     }
     // SCHEMA_VERSION 91 (ADR-063): a world-caused stage's place is a cell of
-    // the load order, on a stage beside a world cause alone. Whether the
-    // reporter hosts it is the server's rule (R1)
+    // the load order, on a stage beside a world cause alone, with `acting` or
+    // without. Whether the server takes it is the server's rule (R1)
     if let Some(cell) = m.cell {
         if cell == 0 || cell >= PLAYER_FORMS || m.cause != Some(skymp::QUEST_CAUSE_WORLD) || m.word.is_some() {
             return Err(Reject::Range);

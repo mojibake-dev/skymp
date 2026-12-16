@@ -4472,8 +4472,8 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     // answers it once the original returns (SwapCount), counted
     // " (acting)". Any other self, or a scope that carried no record, runs
     // as before
-    if (forOther && info.itemCount &&
-        scope->player.items && scope->player.figure != 0 && info.params > 0) {
+    if (forOther && info.itemCount && scope->player.items &&
+        scope->player.figure != 0 && info.params > 0) {
       const RE::BSScript::Object* self = ObjectOf(top->self);
       const RE::VMHandle handle = self ? self->GetHandle() : 0;
       if (self && IsPlainFormHandle(handle) &&

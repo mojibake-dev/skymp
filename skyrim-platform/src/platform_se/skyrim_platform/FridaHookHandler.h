@@ -87,7 +87,12 @@ enum HookID
   // runs, so its one call to the highest detection (41408) leaves another
   // player's figure out (CrimeWitness.h, FridaHooks.cpp)
   HOOK_CAUGHT_ROLL,
-  HOOK_TRESPASS_PACKAGE
+  HOOK_TRESPASS_PACKAGE,
+  // ADR-063: a package's target resolved to a handle (Address Library
+  // 29846): a quest's package that names the player resolves, on an NPC
+  // this game runs, to the quest's acting player's figure when that player
+  // is another (PackageTargetRoute.h, Hooks.cpp)
+  HOOK_PACKAGE_TARGET
 };
 
 struct Hook

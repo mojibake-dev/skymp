@@ -105,6 +105,14 @@ Napi::Value SetActingPlayer(const Napi::CallbackInfo& info);
 // False, nothing stored, for a player below 0xff000000 or a target of 0 or
 // 0xff000000 and up; no game call
 Napi::Value SetPlayerLook(const Napi::CallbackInfo& info);
+// ADR-063 (PackageTargetRoute.h): setQuestActingFigure(questId,
+// figureLocalId), a quest's acting player's figure here, which the package
+// target hook resolves a package of the quest that names the player to, on
+// an NPC this game runs; 0 lets the quest go. Written on the JS thread with
+// no game call, once per change (skymp5-client's questActing). False,
+// nothing stored, for a quest 0, the player's own id as the figure, or a new
+// quest past PackageTargetRoute::kMaxQuests
+Napi::Value SetQuestActingFigure(const Napi::CallbackInfo& info);
 // ADR-073: setRelayedScope(questId, stage,
 // ttlMs), a relayed stage (0 to 65535), start (-1) or stop (-2) whose cause
 // seat is elsewhere and whose acting player is this seat's own or unnamed:
@@ -554,6 +562,9 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "setPlayerLook",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetPlayerLook)));
+  exports.Set("setQuestActingFigure",
+              Napi::Function::New(
+                env, NapiHelper::WrapCppExceptions(SetQuestActingFigure)));
   exports.Set(
     "setRelayedScope",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetRelayedScope)));

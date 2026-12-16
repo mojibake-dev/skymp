@@ -428,6 +428,9 @@ export class QuestStageService extends ClientListener {
         this.controller.emitter.on("createActorMessage", (e) => this.onCreateActor(e));
         this.controller.emitter.on("connectionAccepted", () => this.onConnectionAccepted());
         this.controller.emitter.on("puppetSceneStopped", (e) => this.onPuppetSceneStopped(e));
+        // each quest's acting player's figure crosses to the platform's
+        // package target hook (sync/questActing ActingFigureSink)
+        questActing.crossTo({ figureOf: remoteIdToLocalId, cross: (quest, figure) => this.crossActingFigure(quest, figure) });
         this.resume();
         this.sayRetiredSetting();
     }
@@ -1484,6 +1487,32 @@ export class QuestStageService extends ClientListener {
         }
     }
 
+    // a quest's acting player's figure here written to the platform's table
+    // (setQuestActingFigure, 0 lets it go), which its package target hook
+    // reads: a package of the quest that names the player, on the NPC this
+    // game runs, resolves to that figure. True when the platform stored it;
+    // an older platform without the export stores nothing, said once
+    private crossActingFigure(quest: number, figure: number): boolean {
+        if (typeof this.sp.setQuestActingFigure !== "function") {
+            if (!this.actingFigureMissing) {
+                this.actingFigureMissing = true;
+                logLab(TAG, "setQuestActingFigure unavailable on this platform; a quest's package that names the player follows this game's own");
+            }
+            return false;
+        }
+        try {
+            if (this.sp.setQuestActingFigure(quest, figure) !== true) {
+                logError(this, "setQuestActingFigure refused quest", quest.toString(16), "figure", figure.toString(16));
+                return false;
+            }
+        } catch (err) {
+            logError(this, "setQuestActingFigure threw for quest", quest.toString(16), err);
+            return false;
+        }
+        logTrace(this, "quest", quest.toString(16) + "'s package target that names the player:", figure === 0 ? "this game's own" : "figure " + figure.toString(16));
+        return true;
+    }
+
     // the scope's player the platform names for a reported pair, a server id;
     // undefined for none (the sender is the acting player)
     private reportedActing(questId: number, scopeStage: number): number | undefined {
@@ -2029,6 +2058,8 @@ export class QuestStageService extends ClientListener {
     private actingExportsMissing = false;
     // an older platform without setRelayedScope
     private relayedScopeMissing = false;
+    // an older platform without setQuestActingFigure
+    private actingFigureMissing = false;
     // note 7: the start-up stages each quest's last start word named
     private startUpStages = new Map<number, number[]>();
     // the player-class quests the login named (each seat runs its own

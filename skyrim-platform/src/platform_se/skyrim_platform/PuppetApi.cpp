@@ -393,6 +393,20 @@ std::vector<Puppets::FigureAt> Puppets::GetFigures()
   return g_puppets.figures;
 }
 
+uint32_t Puppets::FigureHandle(uint32_t formId)
+{
+  if (formId == 0) {
+    return 0;
+  }
+  std::lock_guard l(g_puppets.m);
+  for (const FigureAt& f : g_puppets.figures) {
+    if (f.formId == formId) {
+      return f.handle;
+    }
+  }
+  return 0;
+}
+
 void Puppets::SetPackageCells(
   std::unordered_map<uint32_t, std::vector<uint32_t>> cells)
 {
@@ -995,6 +1009,21 @@ Napi::Value PuppetApi::SetPlayerLook(const Napi::CallbackInfo& info)
   }
   ActingScope::Looks::Set(player, target, los);
   return Napi::Boolean::New(info.Env(), true);
+}
+
+// ADR-063: the quest's acting player's figure for the package target hook
+// (Hooks::SetQuestActingFigure); an export, not a TESModPlatform native, so a
+// relay's handler can write it, as setActingPlayer. Logged for the lab
+Napi::Value PuppetApi::SetQuestActingFigure(const Napi::CallbackInfo& info)
+{
+  const auto questId = NapiHelper::ExtractUInt32(info[0], "questId");
+  const auto figure = NapiHelper::ExtractUInt32(info[1], "figureLocalId");
+  const bool stored = Hooks::SetQuestActingFigure(questId, figure);
+  logger::info("[verb:the-player] setQuestActingFigure({:x}, {:x}): {}, {} "
+               "quest(s) held",
+               questId, figure, stored ? "stored" : "not stored",
+               Hooks::QuestActingFigures());
+  return Napi::Boolean::New(info.Env(), stored);
 }
 
 Napi::Value PuppetApi::SetActingPlayer(const Napi::CallbackInfo& info)

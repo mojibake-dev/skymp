@@ -84,16 +84,22 @@ std::vector<uint32_t> GetHighActors();
 // each by its reference handle and where it stood, snapshotted beside the
 // high-process list on the game thread and read by the bark hook
 // (BarkTarget.h) on whatever thread speaks the bark: a handle, never a
-// pointer, so a reader resolves it and finds nothing for a figure gone
+// pointer, so a reader resolves it and finds nothing for a figure gone. The
+// figure's form id names it for the package target hook
+// (PackageTargetRoute.h), which asks for one figure's handle by it
 struct FigureAt
 {
   uint32_t handle = 0;
   float x = 0.0f;
   float y = 0.0f;
   float z = 0.0f;
+  uint32_t formId = 0;
 };
 void SetFigures(std::vector<FigureAt> figures);
 std::vector<FigureAt> GetFigures();
+// the handle of the figure at formId as of the last snapshot, 0 when it is
+// not among the high-process actors; no game call, any thread
+uint32_t FigureHandle(uint32_t formId);
 
 // ADR-035 point 8 as amended:
 // the cells

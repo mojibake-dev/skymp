@@ -16,16 +16,38 @@ export type SceneSeen = "start" | "start-acting" | "action-mine" | "action-puppe
 
 export const QUEST_ACTING_MAX = 512;
 
+// the platform's table of each quest's acting player's figure here, which its
+// package target hook reads (PackageTargetRoute.h): on the game that runs a
+// quest's NPC, a package of the quest that follows or faces "the player"
+// follows or faces the quest's acting player. figureOf is that player's
+// figure's local form id (0 when this game holds none); cross the native
+// write (setQuestActingFigure), true when the platform stored it
+export type ActingFigureSink = {
+  figureOf: (acting: number) => number;
+  cross: (quest: number, figure: number) => boolean;
+};
+
 export class QuestActing {
   private readonly seats = new Map<number, { here: boolean; acting: number | undefined }>();
+  private sink: ActingFigureSink | undefined;
+  // each quest's figure as the platform last stored it, none held for 0: a
+  // quest's figure crosses only when it differs, and never more quests than
+  // the seats hold
+  private readonly crossed = new Map<number, number>();
 
   constructor(private readonly max = QUEST_ACTING_MAX) {}
+
+  // where each quest's acting player's figure crosses to; none crosses nothing
+  crossTo(sink: ActingFigureSink | undefined): void {
+    this.sink = sink;
+  }
 
   // this seat's own report of a start or a stage: the acting player the
   // platform named, none for this seat's own player; `me` when that player
   // is this seat's own
   noteReport(quest: number, acting: number | undefined, me: boolean): void {
     this.set(quest, acting === undefined || me, acting);
+    this.cross(quest);
   }
 
   // a relayed start or stage: the server's stamp, `me` when it names this
@@ -33,9 +55,10 @@ export class QuestActing {
   noteRelay(quest: number, acting: number | undefined, me: boolean): void {
     if (acting === undefined) {
       this.seats.delete(quest);
-      return;
+    } else {
+      this.set(quest, me, acting);
     }
-    this.set(quest, me, acting);
+    this.cross(quest);
   }
 
   seatOf(quest: number): QuestSeat {
@@ -47,8 +70,12 @@ export class QuestActing {
     return this.seats.get(quest)?.acting;
   }
 
+  // the platform's figures go with the seats
   clear(): void {
     this.seats.clear();
+    const quests: number[] = [];
+    this.crossed.forEach((_figure, quest) => quests.push(quest));
+    quests.forEach((quest) => this.cross(quest));
   }
 
   // the latest note last in order, so the one noted longest ago goes past
@@ -59,9 +86,31 @@ export class QuestActing {
       const oldest = this.seats.keys().next();
       if (!oldest.done) {
         this.seats.delete(oldest.value);
+        this.cross(oldest.value);
       }
     }
     this.seats.set(quest, { here, acting });
+  }
+
+  // the quest's acting player's figure to the platform when it changed: that
+  // player's figure here for another player, 0 (none held) for this seat's
+  // own player, an unknown seat or a figure this game does not hold. A
+  // crossing the platform did not store is noted as not made, so the quest's
+  // next note crosses it again
+  private cross(quest: number): void {
+    if (this.sink === undefined) {
+      return;
+    }
+    const seat = this.seats.get(quest);
+    const figure = seat === undefined || seat.here || seat.acting === undefined ? 0 : this.sink.figureOf(seat.acting);
+    if ((this.crossed.get(quest) ?? 0) === figure || !this.sink.cross(quest, figure)) {
+      return;
+    }
+    if (figure === 0) {
+      this.crossed.delete(quest);
+    } else {
+      this.crossed.set(quest, figure);
+    }
   }
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "FigurePerks.h"
 #include "HitNumber.h"
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -97,5 +98,14 @@ bool TakeDeferredForceGreet(std::uint32_t formId);
 
 // the actor became a puppet here: a refusal kept for it is dropped
 void DropDeferredForceGreet(std::uint32_t formId);
+
+// ADR-063: a quest's acting player's figure here, which the package target
+// hook (PackageTargetRoute.h) resolves a package of the quest that names the
+// player to; 0 lets the quest go. False, nothing stored, for a quest of 0,
+// the player's own id as the figure, or a new quest past the table's bound
+// (PackageTargetRoute::kMaxQuests). The JS thread, no game call
+bool SetQuestActingFigure(std::uint32_t quest, std::uint32_t figure);
+// the quests whose acting figure is held, for the lab
+std::size_t QuestActingFigures();
 
 }

@@ -3425,6 +3425,19 @@ bool RootIsStageFragment(const RE::BSScript::Stack* stack)
     QuestCause::Root::kStageFragment;
 }
 
+// whether a call this game runs in `scope` acts for its acting player
+// (ActRoute::ActsForOther): another player's scope, but for a quest stage's
+// fragment a press or an entry set, a shared step that acts on this game's
+// own player. The root frame is read only inside another player's press
+bool ActsForOther(const ActingScope::Scope& scope,
+                  const RE::BSScript::Stack* stack)
+{
+  const bool other = ActingScope::Swaps(scope);
+  const bool press = scope.root == ActingScope::RootKind::kTrigger;
+  return ActRoute::ActsForOther(other, press,
+                                other && press && RootIsStageFragment(stack));
+}
+
 // what started a forwarded call, by its stack's root frame: a quest stage's
 // fragment (kind 1, its quest and the fragment's number, one per stage), a
 // world root by its self's kind (2 a topic info's fragment, 3 a scene's, 4 a
@@ -3761,7 +3774,7 @@ bool OnActingGlobal(std::size_t row, const RowInfo& info,
   }
   const std::uint32_t global = EveryoneSelfId(top->self);
   if (!ActRoute::ReadsActingPlayers(
-        ActingScope::Swaps(scope),
+        ActsForOther(scope, stack),
         global != 0 && ActingScope::PlayerGlobals::Is(global))) {
     return false;
   }
@@ -4285,13 +4298,14 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   const std::optional<ActingScope::Scope> scope = ScopeOfCall(fn, stack);
   bool absentSelf = false;
   // (a relayed scope with no acting player, setRelayedScope's, swaps
-  // nothing: ActingScope::Swaps)
-  const std::uint32_t swapped = scope && ActingScope::Swaps(*scope)
-    ? SwapPlayer(fn, stack, *scope, absentSelf)
-    : 0;
+  // nothing: ActingScope::Swaps; nor does a shared step's fragment, which
+  // acts on this game's own player: ActsForOther)
+  const bool forOther = scope && ActsForOther(*scope, stack);
+  const std::uint32_t swapped =
+    forOther ? SwapPlayer(fn, stack, *scope, absentSelf) : 0;
   // a condition the native's body evaluates on the player is about the
   // acting player too (the conditions hook, PlayerContext.h)
-  if (scope && ActingScope::Swaps(*scope)) {
+  if (forOther) {
     marks.conditionFigure = FigureOf(scope->player);
   }
   // a self naming the player with the figure absent here: the frame left
@@ -4458,7 +4472,7 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
     // answers it once the original returns (SwapCount), counted
     // " (acting)". Any other self, or a scope that carried no record, runs
     // as before
-    if (scope && ActingScope::Swaps(*scope) && info.itemCount &&
+    if (forOther && info.itemCount &&
         scope->player.items && scope->player.figure != 0 && info.params > 0) {
       const RE::BSScript::Object* self = ObjectOf(top->self);
       const RE::VMHandle handle = self ? self->GetHandle() : 0;
@@ -4483,7 +4497,7 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
         return marks;
       }
     }
-    if (scope && ActingScope::Swaps(*scope) && info.getPlayer) {
+    if (forOther && info.getPlayer) {
       marks.swapReturn = true;
       marks.scope = *scope;
       marks.line =
@@ -4633,8 +4647,7 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   // act: no subject to read, the seat's own player its self (OwnRow.h)
   const OwnRow::Path ownPath = OwnRow::PathOf(
     native.subject == NativeSubject::None, info.record == RecordRow::PlayerOwn,
-    scope && ActingScope::Swaps(*scope),
-    scope && scope->root == ActingScope::RootKind::kTrigger);
+    forOther, scope && scope->root == ActingScope::RootKind::kTrigger);
   if (ownPath == OwnRow::Path::kOwnPlayer) {
     std::optional<QueuedCall> call =
       CallFromFrame(row, info, stack, top, page, OwnRow::kPlayer);
@@ -6002,8 +6015,10 @@ RE::BSScript::IFunction::CallResult NativeCallReplacement(
 // (Offsets::Hooks::ObjectCompare) with no native call between, so the
 // seam's swap of the player for the acting player's figure never reaches
 // `akActionRef == triggerActor`: the figure is another object and the
-// compare is unequal. Inside a stack joined to a scope that swaps, the
-// player's object and that scope's figure compare equal: the original
+// compare is unequal. Inside a stack joined to a scope that acts for its
+// acting player (ActsForOther: not a shared step's fragment, whose player is
+// this game's own), the player's object and that scope's figure compare
+// equal: the original
 // answers first, and only its unequal answer on that one pair, both plain
 // form handles, becomes equal. The ordering compares never reach here with
 // objects, and an array's Find inside the scope finds the figure where the
@@ -6045,7 +6060,8 @@ std::int32_t ActingObjectCompare(RE::BSScript::Internal::CodeTasklet* tasklet,
   }
   const RE::BSScript::Stack* stack = tasklet->stack;
   const auto scope = ScopeOfStack(stack);
-  if (!scope || !ActingScope::Swaps(*scope) || scope->player.figure != other) {
+  if (!scope || !ActsForOther(*scope, stack) ||
+      scope->player.figure != other) {
     return result;
   }
   const std::uint64_t n =

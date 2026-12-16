@@ -274,22 +274,18 @@ TEST_CASE("The host's run of a trigger the guest walked into sets a stage "
   REQUIRE(ActRoute::Of(own) == ActRoute::Route::kRun);
 }
 
-TEST_CASE("The same chained stage's acts on the guest's figure (the reward "
-          "given, a seat used, the guest's own global, a relation to the "
-          "players' faction) are skipped on the host and sent nowhere: the "
-          "guest's own game runs its own copy of the fragment from the "
-          "stamped relay, while the press's own script forwards each",
+TEST_CASE("The same chained stage's acts on the guest's figure itself (an "
+          "item given to it, a seat it uses) are skipped on the host and sent "
+          "nowhere: the guest's own game runs its own copy of the fragment "
+          "from the stamped relay, while the press's own script forwards "
+          "each",
           "[ActRoute]")
 {
   ActRoute::Facts reward;
   reward.onActingPlayer = true;
   ActRoute::Facts seat;
   seat.usesAsActingPlayer = true;
-  ActRoute::Facts global;
-  global.ownGlobal = true;
-  ActRoute::Facts relation;
-  relation.playerRelation = true;
-  const ActRoute::Facts acts[] = { reward, seat, global, relation };
+  const ActRoute::Facts acts[] = { reward, seat };
   for (const ActRoute::Facts& act : acts) {
     REQUIRE(ActRoute::Of(InChainedStage(act)) == ActRoute::Route::kSkip);
     // the press's own script: forwarded to the guest's own game

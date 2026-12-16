@@ -2696,10 +2696,16 @@ std::optional<ActingScope::Scope> ScopeOfStack(
 // instead (SetEmptyResult, the native's declared return's empty result,
 // kCompleted; a latent native's skip rests on SetEmptyResult's assumption,
 // as the lever's does).
+// With `ownSubject`, a shared step's fragment (ActsForOther false), the
+// player the call acts on, its self or a static's argument, stays this
+// game's own player: only a method on another object (an NPC's target, an
+// alias's fill) has its arguments naming the player swapped, a world write
+// that names the player who acted.
 // The count of values rewritten or skipped, its first lines per scope logged
 std::uint32_t SwapPlayer(const RE::BSScript::IFunction* fn,
                          RE::BSScript::Stack* stack,
-                         const ActingScope::Scope& scope, bool& skip)
+                         const ActingScope::Scope& scope, bool ownSubject,
+                         bool& skip)
 {
   RE::BSScript::StackFrame* top = stack->top;
   RE::Actor* figure = nullptr;
@@ -2712,6 +2718,9 @@ std::uint32_t SwapPlayer(const RE::BSScript::IFunction* fn,
     return figure;
   };
   std::uint32_t swapped = 0;
+  if (ownSubject && (IsPlayersOwn(top->self) || !ObjectOf(top->self))) {
+    return 0;
+  }
   if (IsPlayersOwn(top->self)) {
     if (!figureOnce()) {
       skip = true;
@@ -3427,8 +3436,9 @@ bool RootIsStageFragment(const RE::BSScript::Stack* stack)
 
 // whether a call this game runs in `scope` acts for its acting player
 // (ActRoute::ActsForOther): another player's scope, but for a quest stage's
-// fragment a press or an entry set, a shared step that acts on this game's
-// own player. The root frame is read only inside another player's press
+// fragment a press or an entry set, a shared step whose acts on the player
+// are this game's own player's. The root frame is read only inside another
+// player's press
 bool ActsForOther(const ActingScope::Scope& scope,
                   const RE::BSScript::Stack* stack)
 {
@@ -4298,11 +4308,13 @@ Marks OnCall(const RE::BSScript::IFunction* fn, RE::BSScript::Stack* stack)
   const std::optional<ActingScope::Scope> scope = ScopeOfCall(fn, stack);
   bool absentSelf = false;
   // (a relayed scope with no acting player, setRelayedScope's, swaps
-  // nothing: ActingScope::Swaps; nor does a shared step's fragment, which
-  // acts on this game's own player: ActsForOther)
-  const bool forOther = scope && ActsForOther(*scope, stack);
+  // nothing: ActingScope::Swaps; a shared step's fragment, which acts on
+  // this game's own player, swaps only another object's argument:
+  // ActsForOther)
+  const bool otherScope = scope && ActingScope::Swaps(*scope);
+  const bool forOther = otherScope && ActsForOther(*scope, stack);
   const std::uint32_t swapped =
-    forOther ? SwapPlayer(fn, stack, *scope, absentSelf) : 0;
+    otherScope ? SwapPlayer(fn, stack, *scope, !forOther, absentSelf) : 0;
   // a condition the native's body evaluates on the player is about the
   // acting player too (the conditions hook, PlayerContext.h)
   if (forOther) {
@@ -6015,10 +6027,8 @@ RE::BSScript::IFunction::CallResult NativeCallReplacement(
 // (Offsets::Hooks::ObjectCompare) with no native call between, so the
 // seam's swap of the player for the acting player's figure never reaches
 // `akActionRef == triggerActor`: the figure is another object and the
-// compare is unequal. Inside a stack joined to a scope that acts for its
-// acting player (ActsForOther: not a shared step's fragment, whose player is
-// this game's own), the player's object and that scope's figure compare
-// equal: the original
+// compare is unequal. Inside a stack joined to a scope that swaps, the
+// player's object and that scope's figure compare equal: the original
 // answers first, and only its unequal answer on that one pair, both plain
 // form handles, becomes equal. The ordering compares never reach here with
 // objects, and an array's Find inside the scope finds the figure where the
@@ -6060,8 +6070,7 @@ std::int32_t ActingObjectCompare(RE::BSScript::Internal::CodeTasklet* tasklet,
   }
   const RE::BSScript::Stack* stack = tasklet->stack;
   const auto scope = ScopeOfStack(stack);
-  if (!scope || !ActsForOther(*scope, stack) ||
-      scope->player.figure != other) {
+  if (!scope || !ActingScope::Swaps(*scope) || scope->player.figure != other) {
     return result;
   }
   const std::uint64_t n =

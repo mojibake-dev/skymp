@@ -16,15 +16,15 @@
 // fragment that such a press chained (the stage set inside the scope, its
 // fragment's stack the scope's) is a shared step, the world's and no one
 // player's (ADR-063), which acts on each game's own player in the step's
-// place: the player such a fragment names here is this game's own
+// place: the player such a fragment acts on is this game's own
 // (ActsForOther), so its call on the acting seat alone (a lock, a fade, a
 // message, a word taught), its reward, its player's own global and its
 // relation to the players' faction run here, on this game's own player, as
 // they run on every game in the place, while an act on the acting player's
-// figure itself (a reference the press put in an alias, that figure's use of
-// a seat) is skipped and sent nowhere, since the acting player's own game
-// gets the stage stamped with its own player and runs its own copy of the
-// fragment. Outside such a
+// figure itself (a reference the press put in an alias, the player named
+// as another object's argument, that figure's use of a seat) is skipped and
+// sent nowhere, since the acting player's own game gets the stage stamped
+// with its own player and runs its own copy of the fragment. Outside such a
 // scope, or for any other row, the call runs here. A native the scoped
 // column puts on the acting player (an item given, an idle played, a move:
 // any state or action row whose owner is asked) takes the same route when
@@ -82,12 +82,15 @@ struct Facts
 };
 
 // Whether a call this game runs inside another player's acting scope acts
-// for that player: its values naming the player are that player's figure
-// (ScriptNatives.cpp SwapPlayer, Game.GetPlayer's return), its reads of a
-// player's own value that player's (ReadsActingPlayers) and a player's own
-// row (OwnRow.h) that player's. Every such call does but one in a quest
-// stage's fragment a press or an entry set, a shared step, which acts on
-// this game's own player as it does on every game in the step's place
+// for that player: the player it acts on, its own self or Game.GetPlayer's
+// answer, is that player's figure (ScriptNatives.cpp SwapPlayer, the return
+// swap), its reads of a player's own value are that player's
+// (ReadsActingPlayers) and a player's own row (OwnRow.h) is that player's.
+// Every such call does but one in a quest stage's fragment a press or an
+// entry set, a shared step, which acts on this game's own player as it does
+// on every game in the step's place. There the player named as another
+// object's argument (an NPC's target, an alias's fill) is still the acting
+// player's figure: a world write names the player who acted
 inline bool ActsForOther(bool otherPlayerActs, bool pressRoot,
                          bool stageFragment)
 {

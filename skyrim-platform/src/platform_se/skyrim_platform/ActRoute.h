@@ -77,6 +77,17 @@ struct Facts
   bool stageFragment = false;
 };
 
+// Whether a call this game runs inside another player's acting scope acts
+// for that player: its values naming the player are that player's figure,
+// its reads of a player's own value that player's
+inline bool ActsForOther(bool otherPlayerActs, bool pressRoot,
+                         bool stageFragment)
+{
+  (void)pressRoot;
+  (void)stageFragment;
+  return otherPlayerActs;
+}
+
 inline Route Of(const Facts& f)
 {
   const bool onActingPlayer = f.onActingPlayer || f.usesAsActingPlayer ||

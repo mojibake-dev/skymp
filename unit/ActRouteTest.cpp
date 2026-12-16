@@ -306,3 +306,52 @@ TEST_CASE("The same chained stage's acts on the guest's figure (the reward "
   REQUIRE(ActRoute::Of(InChainedStage(ActRoute::Facts{})) ==
           ActRoute::Route::kRun);
 }
+
+TEST_CASE("The host's run of a stage a guest's walk-in set gives the "
+          "fragment's reward to the host's own player: inside the shared step "
+          "the player the script names is this game's own, never the guest's "
+          "figure, while the press's own script and a stage the guest's game "
+          "relayed act for the guest",
+          "[ActRoute]")
+{
+  // Game.GetPlayer().AddPerk in the chained stage's fragment: the player it
+  // names is the host's own
+  REQUIRE(!ActRoute::ActsForOther(true, true, true));
+  // the trigger's own script, no stage between: the guest's figure
+  REQUIRE(ActRoute::ActsForOther(true, true, false));
+  // the fragment from a stage the guest's game set and relayed here
+  REQUIRE(ActRoute::ActsForOther(true, false, true));
+  // the host's own player's walk-in: no other player acts
+  REQUIRE(!ActRoute::ActsForOther(false, true, true));
+  REQUIRE(!ActRoute::ActsForOther(false, false, false));
+}
+
+TEST_CASE("The shared step's write of a player's own global and its relation "
+          "to the players' faction are the host's own player's, run on the "
+          "host as on every game in the place, while the same write from the "
+          "press's own script is forwarded to the guest's own game",
+          "[ActRoute]")
+{
+  ActRoute::Facts global;
+  global.ownGlobal = true;
+  ActRoute::Facts relation;
+  relation.playerRelation = true;
+  const ActRoute::Facts acts[] = { global, relation };
+  for (const ActRoute::Facts& act : acts) {
+    REQUIRE(ActRoute::Of(InChainedStage(act)) == ActRoute::Route::kRun);
+    ActRoute::Facts press = act;
+    press.otherPlayerActs = true;
+    press.pressRoot = true;
+    REQUIRE(ActRoute::Of(press) == ActRoute::Route::kForward);
+  }
+}
+
+TEST_CASE("The shared step's read of a player's own global answers the "
+          "host's own player's value, the press's own script the guest's",
+          "[ActRoute]")
+{
+  REQUIRE(!ActRoute::ReadsActingPlayers(
+    ActRoute::ActsForOther(true, true, true), true));
+  REQUIRE(ActRoute::ReadsActingPlayers(
+    ActRoute::ActsForOther(true, true, false), true));
+}

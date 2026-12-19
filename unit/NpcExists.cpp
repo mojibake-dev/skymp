@@ -386,3 +386,64 @@ TEST_CASE("A placement that starts dead whose ChangeForm the save holds "
   REQUIRE(body.IsDead());
   p.DestroyActor(kFloorBody);
 }
+
+// the save holds the same floor body's ChangeForm alive (its health at the one
+// point a host's dead samples are floored to on a living record): the mark the
+// attach set holds through ApplyChangeForm, so the record loads as the
+// server's corpse and its word agrees with every seat's engine, whose
+// Resurrect refuses a reference that starts dead; the record's own inventory
+// and position stand
+TEST_CASE("A placement that starts dead whose ChangeForm the save holds "
+          "alive loads dead with its saved loot",
+          "[NpcExists][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  constexpr uint32_t kFloorBody = 0x3b9ea;
+  constexpr uint32_t kBarrow = 0x371de;
+  constexpr uint32_t kGold = 0xf;
+  const NiPoint3 kAt{ 300.f, 400.f, 0.f };
+  REQUIRE(p.worldState.LookupFormByIdNoLoad(kFloorBody) == nullptr);
+
+  auto lookupRes = p.GetEspm().GetBrowser().LookupById(kFloorBody);
+  REQUIRE(lookupRes.rec);
+  REQUIRE(lookupRes.rec->GetType() == espm::ACHR::kType);
+  auto* refrRecord = reinterpret_cast<const espm::REFR*>(lookupRes.rec);
+  espm::CompressedFieldsCache cache;
+  const uint32_t baseId =
+    lookupRes.ToGlobalId(refrRecord->GetData(cache).baseId);
+  REQUIRE(baseId != 0);
+
+  MpChangeForm saved;
+  saved.recType = MpChangeForm::ACHR;
+  saved.formDesc = FormDesc::FromFormId(kFloorBody, p.worldState.espmFiles);
+  saved.baseDesc = FormDesc::FromFormId(baseId, p.worldState.espmFiles);
+  saved.worldOrCellDesc =
+    FormDesc::FromFormId(kBarrow, p.worldState.espmFiles);
+  saved.position = kAt;
+  saved.angle = { 0.f, 0.f, 0.f };
+  saved.isDead = false;
+  saved.actorValues.healthPercentage = 0.02f;
+  saved.actorValues.magickaPercentage = 1.f;
+  saved.actorValues.staminaPercentage = 1.f;
+  saved.baseContainerAdded = true;
+  saved.inv.entries.push_back(Inventory::Entry(kGold, 7));
+
+  p.worldState.LoadChangeForm(saved, p.CreateFormCallbacks());
+  p.worldState.LoadDeferredActors();
+  REQUIRE(p.worldState.LookupFormByIdNoLoad(kFloorBody) != nullptr);
+  auto& body = p.worldState.GetFormAt<MpActor>(kFloorBody);
+  REQUIRE(body.IsPlacedDead());
+  REQUIRE(body.IsDead());
+  REQUIRE_FALSE(body.IsRespawning());
+  REQUIRE(body.GetChangeForm().actorValues.healthPercentage == 0.f);
+  REQUIRE(body.GetChangeForm().actorValues.magickaPercentage == 0.f);
+  REQUIRE(body.GetChangeForm().actorValues.staminaPercentage == 0.f);
+  REQUIRE(body.GetInventory().GetItemCount(kGold) == 7);
+  REQUIRE(body.GetPos().x == Catch::Approx(kAt.x));
+  REQUIRE(body.GetPos().y == Catch::Approx(kAt.y));
+  body.RespawnWithDelay();
+  REQUIRE_FALSE(body.IsRespawning());
+  REQUIRE(body.IsDead());
+  p.DestroyActor(kFloorBody);
+}

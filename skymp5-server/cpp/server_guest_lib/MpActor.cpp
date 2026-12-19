@@ -1528,6 +1528,19 @@ void MpActor::ApplyChangeForm(const MpChangeForm& newChangeForm)
         changeForm.actorValues.magickaPercentage = recorded.magickaPercentage;
         changeForm.actorValues.staminaPercentage = recorded.staminaPercentage;
       }
+
+      // A placement that starts dead stays the server's corpse through a
+      // load: a record saved alive (its health floored at one point by a
+      // host's dead samples) yields to the mark the attach set
+      // (MarkPlacedDead), as the engine's Resurrect refuses such a reference
+      // on every seat. A reanimation does not outlive a restart. The record's
+      // inventory and position stand.
+      if (pImpl->placedDead) {
+        changeForm.isDead = true;
+        changeForm.actorValues.healthPercentage = 0.f;
+        changeForm.actorValues.magickaPercentage = 0.f;
+        changeForm.actorValues.staminaPercentage = 0.f;
+      }
     },
     Mode::NoRequestSave);
   ReapplyMagicEffects();

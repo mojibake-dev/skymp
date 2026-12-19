@@ -27,6 +27,7 @@
 #include "TextApi.h"
 #include "ThreadPoolWrapper.h"
 #include "Win32Api.h"
+#include "WorkerQueue.h"
 
 #include "NapiHelper.h"
 
@@ -411,8 +412,6 @@ private:
 };
 }
 
-typedef asio::executor_work_guard<asio::io_context::executor_type> SPWorkGuard;
-
 struct SkyrimPlatform::Impl
 {
   std::shared_ptr<CommonExecutionListener> commonExecutionListener;
@@ -426,15 +425,15 @@ struct SkyrimPlatform::Impl
   // complete flag lives under its lock
   HandOff::Desk handOffs;
 
-  // Stuff needed to push functions from js to game thread
-  asio::io_context ioContext;
+  // the JavaScript thread's native calls, run by the Papyrus thread inside
+  // the update (WorkerQueue.h)
+  WorkerQueue worker;
   bool complete;
-  std::shared_ptr<SPWorkGuard> workGuard;
-  void RunInIOContext(RE::BSTSmartPointer<RE::BSScript::IFunction> fPtr,
-                      const RE::BSTSmartPointer<RE::BSScript::Stack>& stack,
-                      RE::BSScript::ErrorLogger* logger,
-                      RE::BSScript::Internal::VirtualMachine* vm,
-                      RE::BSScript::IFunction::CallResult* ret)
+  void RunOnWorker(RE::BSTSmartPointer<RE::BSScript::IFunction> fPtr,
+                   const RE::BSTSmartPointer<RE::BSScript::Stack>& stack,
+                   RE::BSScript::ErrorLogger* logger,
+                   RE::BSScript::Internal::VirtualMachine* vm,
+                   RE::BSScript::IFunction::CallResult* ret)
   {
     {
       // the platform's own call, marked for the seam (ScriptNatives.cpp;
@@ -586,9 +585,8 @@ void SkyrimPlatform::PushToWorkerAndWait(
   RE::BSScript::IFunction::CallResult* ret)
 {
   pImpl->handOffs.Signal([this] { pImpl->complete = false; });
-  asio::post(
-    pImpl->ioContext.get_executor(),
-    std::bind(&Impl::RunInIOContext, pImpl, fPtr, stack, logger, vm, ret));
+  pImpl->worker.Post(
+    std::bind(&Impl::RunOnWorker, pImpl, fPtr, stack, logger, vm, ret));
   // the asks are the JavaScript thread's to run: every caller today is a
   // Napi callback (CallNative.cpp, from callNative and the typed bindings),
   // but a C++ caller on another thread would run the hooks' JavaScript
@@ -623,19 +621,15 @@ void SkyrimPlatform::PushToWorkerAndWait(
 
 void SkyrimPlatform::PrepareWorker()
 {
-  if (pImpl->ioContext.stopped()) {
-    pImpl->ioContext.restart();
-  }
-  pImpl->workGuard =
-    std::make_shared<SPWorkGuard>(pImpl->ioContext.get_executor());
+  pImpl->worker.Prepare();
 }
 
 void SkyrimPlatform::StartWorker()
 {
-  pImpl->ioContext.run();
+  pImpl->worker.Run();
 }
 
 void SkyrimPlatform::StopWorker()
 {
-  pImpl->ioContext.stop();
+  pImpl->worker.Stop();
 }

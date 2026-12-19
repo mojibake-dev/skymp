@@ -21,17 +21,17 @@
 //
 // The platform already breaks the mirror of this cycle: the worker waits on
 // the JavaScript thread for the whole update (main.cpp's OnUpdate runs the
-// io_context until the update stops it) and serves the JavaScript thread's
-// native calls while it waits. This desk is the same shape the other way:
-// an engine thread that must wait on the JavaScript thread asks here and
-// waits; the JavaScript thread's own queue serves the ask in its turn
+// worker's queue, WorkerQueue.h, until the update stops it) and serves the
+// JavaScript thread's native calls while it waits. This desk is the same shape
+// the other way: an engine thread that must wait on the JavaScript thread asks
+// here and waits; the JavaScript thread's own queue serves the ask in its turn
 // (ServeOne), and the JavaScript thread, while it waits on the worker
-// (WaitServing), serves every ask queued meanwhile. So no engine thread
-// waits on the JavaScript thread while the JavaScript thread waits on the
-// worker: the waiting JavaScript thread runs the ask. The other half of the
-// rule is the platform's (SkyrimPlatform.cpp): a task an engine thread
-// waits on calls no native (Serving() below), so a served task never waits
-// on the engine itself.
+// (WaitServing), serves every ask queued meanwhile. So no engine thread waits
+// on the JavaScript thread while the JavaScript thread waits on the worker:
+// the waiting JavaScript thread runs the ask. The other half of the rule is
+// the platform's (SkyrimPlatform.cpp): a task an engine thread waits on calls
+// no native (Serving() below), so a served task never waits on the engine
+// itself.
 //
 // Two waits of the JavaScript thread on the engine stay outside the desk.
 // (a) An engine call made on the JavaScript thread itself: callNative's

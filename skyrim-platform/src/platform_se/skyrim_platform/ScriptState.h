@@ -29,7 +29,7 @@ class TESObjectREFR;
 // CommonLibSSE-NG does not state is an assumption ScriptState.cpp lists.
 // Each native runs inside
 // TESModPlatform.Add's Call on the OnUpdate thread (callNative's direct path,
-// SkyrimPlatform.cpp RunInIOContext), and no C++ exception leaves one: past
+// SkyrimPlatform.cpp RunOnWorker), and no C++ exception leaves one: past
 // Add, a throw would freeze the seat (ChangeForm.cpp's note on the public
 // natives).
 namespace ScriptState {

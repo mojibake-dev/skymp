@@ -1111,7 +1111,7 @@ bool EveryonePasses(VM* vm, RE::BSScript::IObjectHandlePolicy* policy,
 // platform's own call passes the gate (OnSendEventEnter), told by the seam's
 // one mark, PlatformCall::Active() (PlatformCall.h), a thread-local depth
 // raised only on the thread that runs the call: the worker's Scope around a
-// native's body (SkyrimPlatform.cpp, RunInIOContext), callNative's Scope
+// native's body (SkyrimPlatform.cpp, RunOnWorker), callNative's Scope
 // around a direct addItem or removeItem on the JavaScript thread
 // (CallNativeApi.cpp), a latent call's extent on its Papyrus thread
 // (ScriptNatives.cpp's Call hook) and ScriptState's sends. It replaces
@@ -2556,7 +2556,7 @@ void InstallDrawSheatheWeaponActorHook()
  * on the puller's seat alone, synchronously inside the client's own
  * `activate(player, true)` (remoteServer.ts), a non-latent callNative whose
  * body runs on the worker under the platform's mark (PlatformCall::Scope,
- * SkyrimPlatform.cpp's RunInIOContext). The handlers cannot take it
+ * SkyrimPlatform.cpp's RunOnWorker). The handlers cannot take it
  * there: the hook reaches them through Hook.cpp's PushAndWait to the
  * JavaScript pool thread, the very thread that waits on that call
  * (SkyrimPlatform.cpp's PushToWorkerAndWait), so it would never return, the

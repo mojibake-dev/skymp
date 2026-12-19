@@ -1543,9 +1543,9 @@ std::string ApplyImpl(RE::TESObjectREFR* refr, std::string_view bodyHex,
 
 // The public natives: the bodies above under a catch. The dispatch between
 // callNative and TESModPlatform::Add has none (SkyrimPlatform.cpp's
-// RunInIOContext calls the function bare and StartWorker is a bare
-// ioContext.run()), so a throw out of a native lands in Add's catch with the
-// worker's completion never set and the JS pool thread waits forever in
+// RunOnWorker calls the function bare and StartWorker is a bare
+// WorkerQueue::Run()), so a throw out of a native lands in Add's catch with
+// the worker's completion never set and the JS pool thread waits forever in
 // PushToWorkerAndWait: a frozen seat. The realistic throws here are few
 // (nlohmann's dump on a non-UTF-8 byte in a refusal text, bad_alloc); a
 // throw inside the serialize's recipe window leaks the scratch buffer's data

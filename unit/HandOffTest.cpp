@@ -58,7 +58,7 @@ TEST_CASE("A JavaScript thread waiting on the engine serves the ask an engine "
     });
     std::thread worker([cycle] {
       // the cell load polls until the loader's task is through, then the
-      // native returns (RunInIOContext's Signal)
+      // native returns (RunOnWorker's Signal)
       while (!cycle->loaderAnswered) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }

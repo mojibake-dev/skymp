@@ -443,7 +443,11 @@ use bounded::{String, Vec};
 /// (a crime state put back to clean): the player's game drops the term it
 /// keeps and runs the engine's own clear. A 94 peer would misread every
 /// JailTerm.
-pub const SCHEMA_VERSION: u16 = 95;
+/// 96: ActorClaim's `purpose` 5 (CLAIM_MOUNT), a mount's rider: the player
+/// whose game mounted the horse claims it with no form, and releases it at
+/// the dismount (ADR-073 decision 6). A 95 peer is
+/// refused the purpose by the validator, so an old client mounts nothing.
+pub const SCHEMA_VERSION: u16 = 96;
 
 /// Capacities. Strings are in UTF-8 bytes, sequences in elements. Named so
 /// the reason for each number is greppable.

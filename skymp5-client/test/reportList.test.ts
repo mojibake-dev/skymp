@@ -57,12 +57,21 @@ const { HostService } = require('../src/services/services/hostService') as {
 
 type Place = { cell: number; interior: boolean; world: number | null; x: number; y: number };
 
-const cellOf = (id: number, interior: boolean) => ({
-  getFormID: () => id,
-  isInterior: () => interior,
-  isAttached: () => false,
+// each engine read of a reference's place, counted by the reference whose place it is ("1a6a4 getParentCell", "1a6a4
+// cell.isInterior"): a read is a call through the platform to the game, the report list's cost each frame
+type Reads = Map<string, number>;
+const counted = <T>(reads: Reads, owner: number, what: string, value: () => T): T => {
+  const key = `${owner.toString(16)} ${what}`;
+  reads.set(key, (reads.get(key) ?? 0) + 1);
+  return value();
+};
+const cellOf = (id: number, interior: boolean, reads: Reads, owner: number) => ({
+  getFormID: () => counted(reads, owner, 'cell.getFormID', () => id),
+  isInterior: () => counted(reads, owner, 'cell.isInterior', () => interior),
+  isAttached: () => counted(reads, owner, 'cell.isAttached', () => false),
 });
-const worldOf = (id: number | null) => (id === null ? null : { getFormID: () => id });
+const worldOf = (id: number | null, reads: Reads, owner: number) =>
+  id === null ? null : { getFormID: () => counted(reads, owner, 'world.getFormID', () => id) };
 
 // the player outside the gate, or in the inn
 const OUTSIDE: Place = { cell: GATE_CELL, interior: false, world: TAMRIEL, x: 19000, y: -7300 };
@@ -80,12 +89,13 @@ const service = (playerAt: Place, walkerAt: Place) => {
     [WALKER, walkerAt],
     [STAYER, AT_THE_GATE],
   ]);
+  const reads: Reads = new Map();
   const refAt = (id: number) => ({
     getFormID: () => id,
-    getParentCell: () => cellOf(at.get(id)!.cell, at.get(id)!.interior),
-    getWorldSpace: () => worldOf(at.get(id)!.world),
-    getPositionX: () => at.get(id)!.x,
-    getPositionY: () => at.get(id)!.y,
+    getParentCell: () => counted(reads, id, 'getParentCell', () => cellOf(at.get(id)!.cell, at.get(id)!.interior, reads, id)),
+    getWorldSpace: () => counted(reads, id, 'getWorldSpace', () => worldOf(at.get(id)!.world, reads, id)),
+    getPositionX: () => counted(reads, id, 'getPositionX', () => at.get(id)!.x),
+    getPositionY: () => counted(reads, id, 'getPositionY', () => at.get(id)!.y),
   });
   const refs = new Map(Array.from(at.keys(), (id) => [id, refAt(id)]));
   const grids = new Map([[GATE_CELL, { world: TAMRIEL, x: 4, y: -2 }]]);
@@ -130,7 +140,7 @@ const service = (playerAt: Place, walkerAt: Place) => {
     at.set(WALKER, p);
     tick();
   };
-  return { s, walkerTo };
+  return { s, walkerTo, reads, ref: (id: number) => refs.get(id) };
 };
 
 test("an actor this game's word names, walked by its engine through a load door into a worldspace the player is not in, is reported in the first square it stands in there and not once it walks on to another", () => {
@@ -173,6 +183,28 @@ test("an actor this game's word names walking into a square of the player's worl
   assert.deepEqual(s.hostedActorRemoteIds(), [WALKER, STAYER]);
   walkerTo(DOWN_THE_ROAD);
   assert.deepEqual(s.hostedActorRemoteIds(), [WALKER, STAYER]);
+});
+
+test("one report list reads each actor's place from its engine at most once, however many of its questions ask, and an actor in a cell this game hosts no further than its cell", () => {
+  // the host outside the gate, hosting the gate's cell; one resident up a street of the city, a worldspace the
+  // host has not loaded (hostsRef, cellAttachedFor and the first square's key each ask its place), the other at
+  // the gate, in the hosted cell (hostsRef's cell answers it)
+  const { s, reads, walkerTo, ref } = service(OUTSIDE, UP_THE_STREET);
+  s.loaded.add(GATE_CELL);
+  s.hosted.set(GATE_CELL, 3);
+  reads.clear();
+  assert.deepEqual(s.hostedActorRemoteIds(), [WALKER, STAYER]);
+  const again = Array.from(reads).filter(([, n]) => n > 1).map(([k, n]) => `${k} x${n}`);
+  assert.deepEqual(again, [], 'every read once');
+  const stayer = Array.from(reads.keys()).filter((k) => k.startsWith(`${STAYER.toString(16)} `)).sort();
+  assert.deepEqual(stayer, [`${STAYER.toString(16)} cell.getFormID`, `${STAYER.toString(16)} getParentCell`]);
+  // the walker on into the inn, an interior neither hosted nor attached here: its square is the inn's, another
+  // than its first, so it is left out; the questions asked of one reference alone answer as the list's do
+  walkerTo(IN_THE_INN);
+  assert.deepEqual(s.hostedActorRemoteIds(), [STAYER], 'walked on into an interior this game has not loaded');
+  assert.equal(s.hostsRef(ref(STAYER)), true);
+  assert.equal(s.hostsRef(ref(WALKER)), false);
+  assert.equal(s.cellAttachedFor(ref(WALKER)), false);
 });
 
 test("an exterior actor in a square this game hosts is reported while the player stands in an interior, wherever it walks in that square", () => {

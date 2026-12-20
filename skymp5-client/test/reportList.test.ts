@@ -140,7 +140,7 @@ const service = (playerAt: Place, walkerAt: Place) => {
     at.set(WALKER, p);
     tick();
   };
-  return { s, walkerTo, reads };
+  return { s, walkerTo, reads, ref: (id: number) => refs.get(id) };
 };
 
 test("an actor this game's word names, walked by its engine through a load door into a worldspace the player is not in, is reported in the first square it stands in there and not once it walks on to another", () => {
@@ -189,7 +189,7 @@ test("one report list reads each actor's place from its engine at most once, how
   // the host outside the gate, hosting the gate's cell; one resident up a street of the city, a worldspace the
   // host has not loaded (hostsRef, cellAttachedFor and the first square's key each ask its place), the other at
   // the gate, in the hosted cell (hostsRef's cell answers it)
-  const { s, reads } = service(OUTSIDE, UP_THE_STREET);
+  const { s, reads, walkerTo, ref } = service(OUTSIDE, UP_THE_STREET);
   s.loaded.add(GATE_CELL);
   s.hosted.set(GATE_CELL, 3);
   reads.clear();
@@ -198,6 +198,13 @@ test("one report list reads each actor's place from its engine at most once, how
   assert.deepEqual(again, [], 'every read once');
   const stayer = Array.from(reads.keys()).filter((k) => k.startsWith(`${STAYER.toString(16)} `)).sort();
   assert.deepEqual(stayer, [`${STAYER.toString(16)} cell.getFormID`, `${STAYER.toString(16)} getParentCell`]);
+  // the walker on into the inn, an interior neither hosted nor attached here: its square is the inn's, another
+  // than its first, so it is left out; the questions asked of one reference alone answer as the list's do
+  walkerTo(IN_THE_INN);
+  assert.deepEqual(s.hostedActorRemoteIds(), [STAYER], 'walked on into an interior this game has not loaded');
+  assert.equal(s.hostsRef(ref(STAYER)), true);
+  assert.equal(s.hostsRef(ref(WALKER)), false);
+  assert.equal(s.cellAttachedFor(ref(WALKER)), false);
 });
 
 test("an exterior actor in a square this game hosts is reported while the player stands in an interior, wherever it walks in that square", () => {

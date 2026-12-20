@@ -186,7 +186,9 @@ export class HostService extends ClientListener {
     // is reported as before: a crossing into another host's square passes
     // on that report
     private keepsReporting(remoteId: number, refr: ObjectReference): boolean {
-        if (this.hostsRef(refr) || this.cellAttachedFor(refr) !== false) {
+        // its place read once for the three questions (PlaceRead)
+        const place = new PlaceRead(refr);
+        if (this.hostsPlace(place) || this.cellAttachedAt(place) !== false) {
             if (this.unwatchedLeft.has(remoteId)) {
                 logLab("verb:npc-handoff", `report list: ${remoteId.toString(16)} stands in a cell this game hosts or has loaded again; its reports resume`);
             }
@@ -194,7 +196,7 @@ export class HostService extends ClientListener {
             this.unwatchedLeft.delete(remoteId);
             return true;
         }
-        const here = HostService.squareKey(refr);
+        const here = HostService.squareKey(place);
         const first = this.unwatchedFirst.get(remoteId);
         if (first === undefined) {
             this.unwatchedFirst.set(remoteId, here);
@@ -212,14 +214,13 @@ export class HostService extends ClientListener {
 
     // the square a reference stands in: an interior by its cell, an exterior
     // by its worldspace and 4096-unit grid square
-    private static squareKey(refr: ObjectReference): string {
-        const cell = refr.getParentCell();
-        if (cell && cell.isInterior()) {
-            return `interior ${cell.getFormID().toString(16)}`;
+    private static squareKey(place: PlaceRead): string {
+        if (place.interior()) {
+            return `interior ${place.cellId().toString(16)}`;
         }
-        const world = refr.getWorldSpace();
-        const w = world ? world.getFormID().toString(16) : "0";
-        return `${w} (${Math.floor(refr.getPositionX() / 4096)}, ${Math.floor(refr.getPositionY() / 4096)})`;
+        const world = place.worldId();
+        const w = world !== null ? world.toString(16) : "0";
+        return `${w} (${Math.floor(place.x() / 4096)}, ${Math.floor(place.y() / 4096)})`;
     }
 
     // the report list's first square for each actor standing where its cell
@@ -488,12 +489,15 @@ export class HostService extends ClientListener {
     // platform's cellGridOf, read on the game thread at the grant; a square
     // not read yet is asked for and counts as not hosted until it answers)
     hostsRef(ref: ObjectReference): boolean {
-        const cell = ref.getParentCell();
-        if (cell && this.hostsCell(cell.getFormID())) {
+        return this.hostsPlace(new PlaceRead(ref));
+    }
+
+    private hostsPlace(place: PlaceRead): boolean {
+        if (place.cell() && this.hostsCell(place.cellId())) {
             return true;
         }
-        const world = ref.getWorldSpace();
-        return !!world && this.hostsPosition(world.getFormID(), ref.getPositionX(), ref.getPositionY());
+        const world = place.worldId();
+        return world !== null && this.hostsPosition(world, place.x(), place.y());
     }
 
     hostsPosition(world: number, x: number, y: number): boolean {
@@ -617,19 +621,22 @@ export class HostService extends ClientListener {
     // tick (playerPlace), since reconcile asks this for every NPC with a 3D
     // on every view update
     cellAttachedFor(ref: ObjectReference): boolean | undefined {
-        const place = this.playerPlace();
-        if (place === null) {
+        return this.cellAttachedAt(new PlaceRead(ref));
+    }
+
+    private cellAttachedAt(place: PlaceRead): boolean | undefined {
+        const player = this.playerPlace();
+        if (player === null) {
             return undefined;
         }
-        const cell = ref.getParentCell();
-        if (cell && cell.isInterior()) {
-            return cell.getFormID() === place.cell || cell.isAttached();
+        if (place.interior()) {
+            return place.cellId() === player.cell || place.cell()!.isAttached();
         }
-        const world = ref.getWorldSpace();
-        if (!world) {
+        const world = place.worldId();
+        if (world === null) {
             return undefined;
         }
-        return place.world !== 0 && place.world === world.getFormID() ? undefined : false;
+        return player.world !== 0 && player.world === world ? undefined : false;
     }
 
     // the player's parent cell and worldspace (0 for none, as in an
@@ -1399,4 +1406,69 @@ export class HostService extends ClientListener {
     private readonly attached = new Map<number, true>();
     // the held entries' count (ownerFlips)
     private ownerFlipCount = 0;
+}
+
+// One reference's place as several of HostService's questions read it in one
+// pass (keepsReporting asks hostsRef's, cellAttachedFor's and the first
+// square's): each engine read is made once, and only when a question needs
+// it, so a reference in a hosted cell still costs its cell alone. Each read is
+// a call through the platform to the game's thread, and the report list asks
+// these of every actor this game's word names, each frame.
+class PlaceRead {
+    private cellRead: Cell | null | undefined = undefined;
+    private cellIdRead: number | undefined = undefined;
+    private interiorRead: boolean | undefined = undefined;
+    private worldIdRead: number | null | undefined = undefined;
+    private xRead: number | undefined = undefined;
+    private yRead: number | undefined = undefined;
+
+    constructor(private readonly ref: ObjectReference) {}
+
+    // its parent cell, null for none
+    cell(): Cell | null {
+        if (this.cellRead === undefined) {
+            this.cellRead = this.ref.getParentCell() ?? null;
+        }
+        return this.cellRead;
+    }
+
+    // the parent cell's form id, asked only of a reference with one
+    cellId(): number {
+        if (this.cellIdRead === undefined) {
+            this.cellIdRead = this.cell()!.getFormID();
+        }
+        return this.cellIdRead;
+    }
+
+    // whether its parent cell is an interior, false with none
+    interior(): boolean {
+        if (this.interiorRead === undefined) {
+            const cell = this.cell();
+            this.interiorRead = !!cell && cell.isInterior();
+        }
+        return this.interiorRead;
+    }
+
+    // its worldspace's form id, null for none
+    worldId(): number | null {
+        if (this.worldIdRead === undefined) {
+            const world = this.ref.getWorldSpace();
+            this.worldIdRead = world ? world.getFormID() : null;
+        }
+        return this.worldIdRead;
+    }
+
+    x(): number {
+        if (this.xRead === undefined) {
+            this.xRead = this.ref.getPositionX();
+        }
+        return this.xRead;
+    }
+
+    y(): number {
+        if (this.yRead === undefined) {
+            this.yRead = this.ref.getPositionY();
+        }
+        return this.yRead;
+    }
 }

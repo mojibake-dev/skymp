@@ -5412,6 +5412,118 @@ TEST_CASE("A guest's theft in full view of an NPC the host's game runs "
   }
 }
 
+// A mount (ActorClaim purpose 5, ADR-073 decision 6): the player whose game
+// mounted the horse simulates it for the ride, wherever the ride goes, and
+// every game that hears the horse is told who rides it, so each seats the
+// rider's figure on its copy and none places a body inside the horse. The
+// dismount, and the rider's departure, end it and tell the same games nobody
+// rides it.
+TEST_CASE("A mount claims the horse for its rider and tells every game "
+          "that hears it who rides",
+          "[CellHost][Mount][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor& horse = p.worldState.GetFormAt<MpActor>(kCow);
+  const NiPoint3 kAt = horse.GetPos();
+  const auto cell = p.worldState.CellOf(horse);
+  REQUIRE(cell.has_value());
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 100.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 2000.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  auto& c1 = p.worldState.GetFormAt<MpActor>(kC1);
+  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
+  // c2's game loads the cell first and hosts it; c1's has it loaded too,
+  // beside the horse
+  CellLoaded(p, 1, *cell);
+  CellLoaded(p, 0, *cell);
+  p.TickCellHosts(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count()));
+  REQUIRE(p.SimulatorOf(horse) == kC2);
+
+  // the last word on the horse that names its rider, as each game heard it
+  const auto riderWord = [&](Networking::UserId user) {
+    std::string word;
+    for (const auto& m : SentTo<UpdatePropertyMessage>(p, user)) {
+      if (m.propName == "riddenBy" && m.refrId == horse.GetFormId()) {
+        word = m.dataDump;
+      }
+    }
+    return word;
+  };
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  RawMessageData raw;
+  raw.userId = 0;
+  raw.unparsed = unparsed;
+  raw.unparsedLength = sizeof(unparsed);
+  ActorClaimMessage msg;
+  msg.idx = horse.GetIdx();
+  msg.claim = true;
+  msg.purpose = 5;
+
+  // the mount: c1's game simulates the horse, and both games are told that
+  // c1's idx rides it
+  p.Messages().clear();
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+  REQUIRE(p.worldState.HostOf(horse) == &c1);
+  REQUIRE(riderWord(1) == std::to_string(c1.GetIdx()));
+  REQUIRE(riderWord(0) == std::to_string(c1.GetIdx()));
+
+  // the same claim again: nothing moves and no second word
+  p.Messages().clear();
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+  REQUIRE(riderWord(1).empty());
+
+  // the ride: the cell's host's own talk claim on the horse is refused
+  ActorClaimMessage talk;
+  talk.idx = horse.GetIdx();
+  talk.claim = true;
+  raw.userId = 1;
+  p.GetActionListener().OnActorClaim(raw, talk);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+  // a game that has not loaded the cell cannot mount
+  DoConnect(p, 2);
+  p.CreateActor(kC3, kAt + NiPoint3{ 3000.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(2, kC3);
+  ActorClaimMessage far = msg;
+  raw.userId = 2;
+  p.GetActionListener().OnActorClaim(raw, far);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+
+  // the dismount: the cell's host simulates the horse again, and both games
+  // hear that nobody rides it
+  p.Messages().clear();
+  msg.claim = false;
+  raw.userId = 0;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(horse) == kC2);
+  REQUIRE(riderWord(1) == "0");
+  REQUIRE(riderWord(0) == "0");
+
+  // mounted again, then the rider leaves: the same end and the same word
+  msg.claim = true;
+  raw.userId = 0;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+  p.Messages().clear();
+  DoDisconnect(p, 0);
+  REQUIRE(p.SimulatorOf(horse) == kC2);
+  REQUIRE(riderWord(1) == "0");
+
+  DoDisconnect(p, 2);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+  p.DestroyActor(kC3);
+}
+
 // a crime's witness (ActorClaim purpose 4): the claimant's own alarm handed
 // its player's crime to its copy of the actor, and who saw is that alarm's
 // test (ADR-094); granted, the claimant's game simulates the actor while it

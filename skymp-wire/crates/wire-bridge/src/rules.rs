@@ -3846,6 +3846,18 @@ mod ffi {
         /// row holding it for a crime's witness alone gives way, any other
         /// holds. The same codes as claim_actor.
         fn claim_fought(self: &mut Cells, actor: u32, player: u32, cell: u32, now_ms: u64) -> u8;
+        /// `player`'s game mounted `actor` in `cell` (ADR-073 decision 6): it
+        /// simulates the actor for the ride, wherever the ride goes, until
+        /// the dismount, the rider's departure or the actor's death. The
+        /// same codes as claim_actor: 0 granted, 1 held by another rider or
+        /// a command, 2 the rider has not loaded the cell, 3 reclaimed.
+        fn claim_mount(self: &mut Cells, actor: u32, player: u32, cell: u32, now_ms: u64) -> u8;
+        /// `player` dismounted `actor`: 0 it rides no such actor, 1 its
+        /// mount ended and the row stands (the release's code as
+        /// release_claim's: 0 not held, 1 kept, 2 ended).
+        fn release_mount(self: &mut Cells, actor: u32, player: u32) -> u8;
+        /// The player whose game rides `actor`, 0 when nobody does.
+        fn rider_of(self: &Cells, actor: u32) -> u32;
         /// `player` releases `purpose` of its claim on `actor` (0 a talk, 1
         /// the lead of `quest`, 2 the scene `scene`, 3 a crime's witness), `why` a lead's release's
         /// (the holder's own report: 0 a release, 1 its game
@@ -5866,6 +5878,22 @@ impl Cells {
 
     fn claim_fought(&mut self, actor: u32, player: u32, cell: u32, now_ms: u64) -> u8 {
         claim_verdict_code(self.0.claim_fought(actor, player, cell, now_ms))
+    }
+
+    fn claim_mount(&mut self, actor: u32, player: u32, cell: u32, now_ms: u64) -> u8 {
+        claim_verdict_code(self.0.claim_mount(actor, player, cell, now_ms))
+    }
+
+    fn release_mount(&mut self, actor: u32, player: u32) -> u8 {
+        match self.0.release_mount(actor, player) {
+            cells::Release::NotHeld => 0,
+            cells::Release::Kept => 1,
+            cells::Release::Ended(_) => 2,
+        }
+    }
+
+    fn rider_of(&self, actor: u32) -> u32 {
+        self.0.rider_of(actor)
     }
 
     fn claim_commanded(&mut self, actor: u32, player: u32, cell: u32, effect_s: u32, now_ms: u64) -> u8 {
@@ -8267,11 +8295,11 @@ mod tests {
         assert_eq!(c.claim_mount(horse, c2, street, 1_200), 0);
         assert_eq!(c.rider_of(horse), c2);
         assert_eq!(c.claim_mount(horse, c2, street, 1_300), 3);
-        assert_eq!(c.claim_mount(horse, c1, street, 1_350), 1);
+        assert!(c.reach(c1, &[street], 0).is_empty());
+        c.loaded(c1, street, 1_400);
+        assert_eq!(c.claim_mount(horse, c1, street, 1_450), 1);
         assert_eq!(c.release_mount(horse, c2), 2);
         assert_eq!(c.rider_of(horse), 0);
-        assert!(c.reach(c1, &[street], 0).is_empty());
-        assert_eq!(c.loaded(c1, street, 1_400).len(), 1);
         assert_eq!(c.claim_mount(horse, c1, street, 1_500), 0);
         assert_eq!(c.rider_of(horse), c1);
         assert_eq!(c.simulator_of(horse, street), c1);

@@ -1,106 +1,69 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { mountPlacement, riderIndexFromWord } from "../src/sync/mountPose";
+import { MOUNT_CLEAR_RADIUS, clearLanding, figureMountAction, riderIndexFromWord, setRidden, wantsHorse } from "../src/sync/mountPose";
 
-// A copy's move to its record against a horse that is being ridden in this
-// game (src/sync/mountPose.ts mountPlacement): the pair is one body, and no
-// game places a figure or a copy of the horse inside a ridden horse.
-type Ctx = Parameters<typeof mountPlacement>[2];
-
-const place = (x: number, y: number, z: number): [number, number, number] => [x, y, z];
-
-// the placement as one kind, or the test fails
-const as = <K extends import("../src/sync/mountPose").MountPlacement["kind"]>(
-  p: import("../src/sync/mountPose").MountPlacement,
-  kind: K,
-): Extract<import("../src/sync/mountPose").MountPlacement, { kind: K }> => {
-  if (p.kind !== kind) {
-    assert.fail(`a ${kind} placement, got ${p.kind}`);
-  }
-  return p as Extract<import("../src/sync/mountPose").MountPlacement, { kind: K }>;
-};
+// A mount in a game that does not simulate the horse (src/sync/mountPose.ts):
+// the server's word names the rider of a horse, so this game mounts that
+// rider's figure on its copy of the horse through the engine and dismounts it
+// when the word says nobody rides; a placement our client makes (a settle, a
+// teleport landing, a create) never lands a figure inside a ridden horse.
+type Place = [number, number, number];
+const place = (x: number, y: number, z: number): Place => [x, y, z];
 
 // c1's horse 68d74, c1's figure on c2's game 0xff000b63 (the server's copy of
-// c1), a third player's figure 0xff000c07
+// c1), a third player's figure 0xff000c07, this seat's own player 0x14
 const HORSE = 0x68d74;
 const RIDER = 0xff000b63;
 const THIRD = 0xff000c07;
 const LOCAL = 0x14;
-
-// the records as a game holds them: the rider's is about 130 above the
-// horse's root; the horse's copy in this engine stands a little behind its
-// record, as a streamed copy does
-const horseRecord = place(18458, -11034, -4600);
-const riderRecord = place(18450, -11040, -4470);
 const horsePlace = place(18400, -11080, -4610);
 
-const ctx = (over: Partial<Ctx> = {}): Ctx => ({
-  radius: 180,
-  riderOf: () => undefined,
-  horseOf: () => undefined,
-  horsePlace: () => null,
-  horseRecord: () => null,
-  riddenHorses: () => [],
-  ...over,
+test("the word names a figure here: mount it on this game's horse copy, once", () => {
+  setRidden(HORSE, RIDER);
+  assert.equal(wantsHorse(RIDER), HORSE);
+  assert.equal(wantsHorse(THIRD), 0);
+  // not mounted here yet: mount; the engine has it mounted: nothing
+  assert.equal(figureMountAction(HORSE, false, 0), "mount");
+  assert.equal(figureMountAction(HORSE, true, 0), "none");
+  // the engine refused it three times: the seat stops asking and says so in
+  // its log; the word still names the rider
+  assert.equal(figureMountAction(HORSE, false, 3), "none");
+  assert.equal(wantsHorse(RIDER), HORSE);
 });
 
-const ridden: Ctx = ctx({
-  riderOf: (id) => (id === HORSE ? RIDER : undefined),
-  horseOf: (id) => (id === RIDER ? HORSE : undefined),
-  horsePlace: (id) => (id === HORSE ? horsePlace : null),
-  horseRecord: (id) => (id === HORSE ? horseRecord : null),
-  riddenHorses: () => [HORSE],
+test("the word says nobody rides it: dismount the figure the engine mounted here", () => {
+  setRidden(HORSE, RIDER);
+  setRidden(HORSE, 0);
+  assert.equal(wantsHorse(RIDER), 0);
+  assert.equal(figureMountAction(0, true, 0), "dismount");
+  // never mounted, or already off: nothing
+  assert.equal(figureMountAction(0, false, 0), "none");
 });
 
-test("mount: the rider's figure on another seat rides that game's horse copy, at the copy's place and its own recorded offset", () => {
-  const p = as(mountPlacement(RIDER, riderRecord, ridden), "rider");
-  assert.equal(p.kind, "rider");
-  assert.deepEqual(p.target, [riderRecord[0] - horseRecord[0] + horsePlace[0], riderRecord[1] - horseRecord[1] + horsePlace[1], riderRecord[2] - horseRecord[2] + horsePlace[2]]);
-  // its collision is off for the ride: the pair is one body
-  assert.equal(p.collisionsDisabled, true);
+test("the rider's own seat and a horse's copy are nobody's figure to mount", () => {
+  setRidden(HORSE, LOCAL);
+  assert.equal(wantsHorse(RIDER), 0);
+  assert.equal(wantsHorse(LOCAL), HORSE);
+  assert.equal(figureMountAction(wantsHorse(LOCAL), false, 0), "none");
+  setRidden(HORSE, 0);
 });
 
-test("mount: with no horse copy in this engine yet, the rider's figure waits where it is", () => {
-  const p = mountPlacement(RIDER, riderRecord, ctx({ ...ridden, horsePlace: () => null }));
-  assert.equal(p.kind, "held");
-});
-
-test("ride: the horse's copy follows its own record, and a figure that is not the rider is kept clear of a ridden horse", () => {
-  assert.equal(mountPlacement(HORSE, horseRecord, ridden).kind, "asRecord");
-  // inside the radius: out to it, the way it came, its height its own
+test("a placement lands clear of a ridden horse: out to its radius, the way it came, its height its own", () => {
+  const horses = [{ id: HORSE, place: horsePlace }];
+  // a settle onto the horse's own spot: in front of the horse
+  const onIt = clearLanding(horsePlace, horses, MOUNT_CLEAR_RADIUS);
+  assert.deepEqual(onIt, [horsePlace[0], horsePlace[1] + MOUNT_CLEAR_RADIUS, horsePlace[2]]);
+  // 30 and 40 units from it: out along that line to the radius
   const near = place(horsePlace[0] + 30, horsePlace[1] + 40, horsePlace[2] + 130);
-  const p = as(mountPlacement(THIRD, near, ridden), "clear");
-  assert.equal(p.kind, "clear");
-  const d = Math.hypot(p.target[0] - horsePlace[0], p.target[1] - horsePlace[1]);
-  assert.ok(Math.abs(d - 180) < 0.001, `horizontal distance ${d}`);
-  assert.ok(p.target[0] > horsePlace[0] && p.target[1] > horsePlace[1]);
-  assert.equal(p.target[2], near[2]);
-  // a target on the horse's own spot goes to the radius in front of it
-  const onIt = as(mountPlacement(THIRD, horsePlace, ridden), "clear");
-  assert.equal(onIt.kind, "clear");
-  assert.ok(Math.abs(Math.hypot(onIt.target[0] - horsePlace[0], onIt.target[1] - horsePlace[1]) - 180) < 0.001);
-  // far from it: its record, as before
-  assert.equal(mountPlacement(THIRD, place(horsePlace[0] + 900, horsePlace[1], 0), ridden).kind, "asRecord");
-  // the rider itself is never pushed out of its own horse
-  assert.equal(mountPlacement(RIDER, riderRecord, ridden).kind, "rider");
-});
-
-test("dismount: with the word gone, the figure's record places it again and its collision is its record's", () => {
-  const p = mountPlacement(RIDER, riderRecord, ctx());
-  assert.equal(p.kind, "asRecord");
-  assert.equal(p.collisionsDisabled, false);
-});
-
-test("the player's own seat: the horse it rides is never moved by a record, and other figures are kept clear of it", () => {
-  const own: Ctx = ctx({
-    riderOf: (id) => (id === HORSE ? LOCAL : undefined),
-    horsePlace: () => horsePlace,
-    riddenHorses: () => [HORSE],
-  });
-  assert.equal(mountPlacement(HORSE, place(1, 2, 3), own).kind, "held");
-  assert.equal(mountPlacement(THIRD, horsePlace, own).kind, "clear");
-  // its own clone is nobody's to place
-  assert.equal(mountPlacement(LOCAL, place(1, 2, 3), own).kind, "held");
+  const out = clearLanding(near, horses, MOUNT_CLEAR_RADIUS);
+  assert.ok(Math.abs(Math.hypot(out[0] - horsePlace[0], out[1] - horsePlace[1]) - MOUNT_CLEAR_RADIUS) < 1e-9);
+  assert.ok(out[0] > horsePlace[0] && out[1] > horsePlace[1]);
+  assert.equal(out[2], near[2]);
+  // far from it, or high above or below it: where it was going
+  assert.deepEqual(clearLanding(place(horsePlace[0] + 900, horsePlace[1], 0), horses, MOUNT_CLEAR_RADIUS), place(horsePlace[0] + 900, horsePlace[1], 0));
+  assert.deepEqual(clearLanding(place(horsePlace[0], horsePlace[1], horsePlace[2] + 900), horses, MOUNT_CLEAR_RADIUS), place(horsePlace[0], horsePlace[1], horsePlace[2] + 900));
+  // no ridden horse in this game: the place itself
+  assert.deepEqual(clearLanding(horsePlace, [], MOUNT_CLEAR_RADIUS), horsePlace);
 });
 
 test("the word: an idx names the rider, 0 and anything else name none", () => {

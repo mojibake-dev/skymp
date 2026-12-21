@@ -30,6 +30,10 @@ const ridden = new Map<number, number>();
 
 // the word on a horse, or this seat's own mount: `riderId` 0 ends the ride
 export function setRidden(horseId: number, riderId: number): void {
+  const before = riderOf(horseId);
+  if (before !== undefined && before !== riderId && mountAsks.get(before) === horseId) {
+    mountAsks.delete(before);
+  }
   if (riderId === 0) {
     ridden.delete(horseId);
   } else {
@@ -40,6 +44,39 @@ export function setRidden(horseId: number, riderId: number): void {
 export function riderOf(horseId: number): number | undefined {
   return ridden.get(horseId);
 }
+// The rider's figure in a game that does not simulate the horse takes no
+// move of this client from its mount's ask to the word's end: the engine's
+// mount poses and carries it; a move of this client's that reached the figure
+// between the engine's submit and its mount body came with the engine backing
+// out in a forced dismount. `askMount` is the seat's ask of the engine (the native
+// mountActor); the hold stands while the word names that figure the rider of
+// that horse, and `endMountAsk` gives an ask up (the engine refused it)
+const mountAsks = new Map<number, number>();
+
+export function askMount(figureId: number, horseId: number): void {
+  mountAsks.set(figureId, horseId);
+}
+
+export function endMountAsk(figureId: number): boolean {
+  return mountAsks.delete(figureId);
+}
+
+export function mountHeld(figureId: number): boolean {
+  const horse = mountAsks.get(figureId);
+  return horse !== undefined && riderOf(horse) === figureId;
+}
+
+// this game's copy of a horse the word names as ridden by another game's
+// player: it stays live here (the engine's mount of the rider's figure is
+// asked of a live horse),
+// while this seat's own ride is the host's path
+export const OWN_PLAYER = 0x14;
+
+export function isRiddenCopy(horseId: number): boolean {
+  const rider = riderOf(horseId);
+  return rider !== undefined && rider !== OWN_PLAYER;
+}
+
 
 // every horse ridden in this game, by local id
 export function riddenHorses(): number[] {

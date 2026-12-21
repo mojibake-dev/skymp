@@ -1,7 +1,17 @@
 import { Actor, Game } from "skyrimPlatform";
 import { localIdToRemoteId } from "../../view/worldViewMisc";
 import { logLab } from "../../logging";
-import { figureMountAction, isPoseable, riderOf, riddenHorses, setRidden, wantsHorse } from "../../sync/mountPose";
+import {
+  askMount,
+  endMountAsk,
+  figureMountAction,
+  isPoseable,
+  MOUNT_TRIES,
+  riderOf,
+  riddenHorses,
+  setRidden,
+  wantsHorse,
+} from "../../sync/mountPose";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { CLAIM_MOUNT, claimMessage, claimOutbox } from "./claimRules";
 
@@ -147,12 +157,23 @@ export class MountClaimService extends ClientListener {
             const tries = this.tries.get(key) || 0;
             const action = figureMountAction(wants, mountedHere, tries);
             if (action === "none") {
-                return;
+              // ADR-073 decision 6: the engine was asked the mount's limit
+              // of times and never took the figure: the hold that kept this
+              // client's moves off the figure ends, and the record moves it
+              // again (sync/mountPose.ts)
+              if (wants !== 0 && !mountedHere && tries >= MOUNT_TRIES && endMountAsk(rider)) {
+                logLab(TAG, `figure ${hex(rider)}: the engine did not mount it on ${hex(wants)} in ${tries} asks; the record moves it again`);
+              }
+              return;
             }
             this.tries.set(key, tries + 1);
             if (action === "mount") {
                 this.posed.add(rider);
-                (mountActor as (riderId: number, horseId: number) => void)(rider, wants);
+                // the hold from this ask: no move of this client's touches
+              // the figure while the word names it the rider
+              // (sync/mountPose.ts)
+              askMount(rider, wants);
+              (mountActor as (riderId: number, horseId: number) => void)(rider, wants);
                 logLab(TAG, `the engine is asked to mount figure ${hex(rider)} on ${hex(wants)} (ask ${tries + 1})`);
                 return;
             }

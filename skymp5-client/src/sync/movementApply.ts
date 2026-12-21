@@ -13,7 +13,7 @@ import { puppetTurn } from "./puppetTurn";
 import { puppetStaleMs } from "./puppetFresh";
 import { farMovementMs } from "./movementSettings";
 import { lookDraws } from "./lookDraw";
-import { clearLanding, riddenHorses, MOUNT_CLEAR_RADIUS } from "./mountPose";
+import { clearLanding, mountHeld, riddenHorses, MOUNT_CLEAR_RADIUS } from "./mountPose";
 
 const sqr = (x: number) => x * x;
 
@@ -24,6 +24,13 @@ const collisionHolds = new CollisionHolds();
 // from the actor's game), which brings a standing figure or puppet back to
 // the record from one unit; a fresh sample keeps the eight-unit deadband
 export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: boolean, puppet?: boolean, settle?: boolean): void => {
+  // ADR-073 decision 6: a rider's figure this game has asked the engine to
+  // mount takes no move of ours while the word names it the rider (not a
+  // sample, a settle, a landing, a turn, a respawn or an activation block):
+  // the engine's mount poses and carries it (sync/mountPose.ts)
+  if (isMyClone !== true && puppet !== true && mountHeld(refr.getFormID())) {
+    return;
+  }
   if (teleportIfNeed(refr, m)) {
     return;
   }
@@ -604,11 +611,6 @@ const translateTo = (refr: ObjectReference, m: Movement, settle = false, figure 
   // own knock ends (sync/knockState.ts): no sample moves
   // or turns it, while its health and death words still apply
   if (isFollowedDown(refr.getFormID())) {
-    return;
-  }
-  // ADR-073 decision 6: a figure the engine has mounted on a horse copy
-  // here rides it; the engine carries it and it takes no record
-  if (figure && Actor.from(refr)?.isOnMount()) {
     return;
   }
   const knobs = movementKnobs();

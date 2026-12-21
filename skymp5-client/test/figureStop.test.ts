@@ -8,6 +8,7 @@ import * as assert from "node:assert/strict";
 import type * as MovementModule from "../src/sync/movement";
 import type { Movement, RunMode } from "../src/sync/movement";
 import { markKnockedDown } from "../src/sync/knockState";
+import { figureStops } from "../src/sync/figureStop";
 
 const TAMRIEL = 0x3c;
 
@@ -173,4 +174,18 @@ test("a figure's hold ends with its window so its own turn on the spot comes bac
   apply(rider, sample("Running", 1000));
   apply(rider, sample("Standing", 1030));
   assert.deepEqual([of(DEAD), of(KNOCKED), of(RIDER)], [[], [], []]);
+});
+
+test("a held figure the engine is asked to mount is released at once, outside the apply, and only once", () => {
+  const ID = 0xff000109;
+  const figure = figureAt(ID);
+  apply(figure, sample("Running", 1000));
+  apply(figure, sample("Standing", 1030));
+  assert.deepEqual(of(ID), [true]);
+  const released: boolean[] = [];
+  assert.equal(figureStops.release(ID, (hold) => { released.push(hold); }), true);
+  assert.equal(figureStops.release(ID, (hold) => { released.push(hold); }), false);
+  assert.deepEqual(released, [false]);
+  apply(figure, sample("Standing", 1030), 900);
+  assert.deepEqual(of(ID), [true], "the apply releases nothing it no longer holds");
 });

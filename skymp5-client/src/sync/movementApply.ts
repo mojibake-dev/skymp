@@ -1,5 +1,6 @@
 import { ObjectReference, Actor, Game, TESModPlatform, Debug, setPuppetLocomotion, printConsole, settings, getBodyClass, readBodies, once, setCollision, setFigureSneaking } from "skyrimPlatform";
 import { CollisionHolds } from "./collisionHold";
+import { figureStops, STOP_HOLD_MS } from "./figureStop";
 import { puppetGazeHeld } from "./puppetGaze";
 import { RespawnNeededError } from "../lib/errors";
 import { Movement, RunMode, AnimationVariables, Transform, NiPoint3 } from "./movement";
@@ -40,6 +41,17 @@ export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: bo
   // a hosted one)
   const figure = isMyClone !== true && puppet !== true && refr.getFormID() >= 0xff000000;
   translateTo(refr, m, settle === true, figure);
+  // a figure's own movement held still from its player's stop through its
+  // braking, and released first when anything else moves it
+  if (figure) {
+    const figureActor = Actor.from(refr);
+    const figureId = refr.getFormID();
+    const free = !!figureActor && !m.isDead && !m.isInJumpState && !isKnockedDown(figureId) && !isFollowedDown(figureId) &&
+      !figureActor.isDead() && !figureActor.isOnMount() && figureActor.getSitState() === 0 &&
+      figureActor.getActorValue("Variable10") >= -999;
+    figureStops.apply(figureId, { moving: m.runMode !== "Standing", free, now: Date.now() }, movementKnobs().stopHoldMs,
+      (hold) => figureActor?.setDontMove(hold));
+  }
   // a copy of another game's actor holds that engine's collisions-disabled
   // flag while its record carries it, so its own step holds it where the
   // record put it (this seat's clone is its own player's, untouched)
@@ -513,13 +525,14 @@ type MovementKnobs = {
   popWindowMs: number;      // how long after a pop a stale report is ignored
   jumpDistance: number;     // a report this far from the figure places, never translates
   localGazeRadius: number;  // a puppet with no relayed gaze looks at the local player within this (0 off)
+  stopHoldMs: number;       // how long a figure's own movement is held from its player's stop (sync/figureStop.ts)
 };
 let knobsCache: MovementKnobs | undefined;
 // the puppets looking at the local player right now (the local gaze, below)
 const localGaze = new Set<number>();
 const movementKnobs = (): MovementKnobs => {
   if (knobsCache) return knobsCache;
-  const defaults: MovementKnobs = { mode: "follow", leadSeconds: 0.2, leadDecay: 0.5, followMargin: 1.15, deadbandMoving: 8, deadbandStill: 4, popDistance: 256, popWindowMs: 600, jumpDistance: 1024, localGazeRadius: 450 };
+  const defaults: MovementKnobs = { mode: "follow", leadSeconds: 0.2, leadDecay: 0.5, followMargin: 1.15, deadbandMoving: 8, deadbandStill: 4, popDistance: 256, popWindowMs: 600, jumpDistance: 1024, localGazeRadius: 450, stopHoldMs: STOP_HOLD_MS };
   const s = settings["skymp5-client"] as Record<string, unknown> | undefined;
   const given = (s && typeof s["movement"] === "object" && s["movement"]) ? s["movement"] as Record<string, unknown> : {};
   const out = { ...defaults } as Record<string, unknown>;

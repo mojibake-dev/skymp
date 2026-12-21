@@ -5684,3 +5684,58 @@ TEST_CASE("A crime claim from inside an inn on an NPC on the street outside "
   actor->SetCellOrWorld(wasDesc);
   actor->SetPos(wasPos);
 }
+
+// A teleport lands a game in a cell with its roster already made: the
+// sightings reach the server before the cell's load, so each is held for
+// the grant and replayed to its host at once (OnActorSighting, the hold).
+// The host's game held each copy as a puppet while the cell was nobody's,
+// and it takes the actor up only on the word that it simulates it
+// (isHostedByOther false, in a CreateActor or a later property). The
+// grant's flip ran before the replay loaded the records, so the word has to
+// come from the replay or from the roster that follows, or every copy in
+// the cell stays a puppet: AI off, its activation blocked
+TEST_CASE("A roster held for its cell's grant leaves the host's game with "
+          "the word for each sighted actor",
+          "[CellHost][espm]")
+{
+  constexpr uint32_t kHorse = 0x68d74;
+  const NiPoint3 horsePos{ 18458.f, -11034.f, -4600.f };
+  const NiPoint3 rider{ 18610.f, -11262.f, -4590.f };
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  REQUIRE(p.worldState.LookupFormByIdNoLoad(kHorse) == nullptr);
+
+  Player(p, 0, kC1, rider);
+  const auto cell = p.worldState.CellOf(kTamriel, horsePos);
+  REQUIRE(cell.has_value());
+  REQUIRE(p.worldState.CellOf(kTamriel, rider) == cell);
+  REQUIRE_FALSE(p.GetCellHost(*cell).hosted);
+  p.Messages().clear();
+
+  DoMessage(
+    p, 0,
+    nlohmann::json{ { "t", MsgType::ActorSightings },
+                    { "sightings",
+                      nlohmann::json::array({ nlohmann::json{
+                        { "refrId", kHorse },
+                        { "worldOrCell", kTamriel },
+                        { "pos", { horsePos.x, horsePos.y, horsePos.z } },
+                        { "rot", { 0.f, 0.f, 0.f } } } }) } });
+  CellLoaded(p, 0, *cell);
+  REQUIRE(p.GetCellHost(*cell).player == kC1);
+  REQUIRE(p.worldState.LookupFormByIdNoLoad(kHorse) != nullptr);
+  auto& horse = p.worldState.GetFormAt<MpActor>(kHorse);
+  REQUIRE(p.worldState.HostOf(horse) == &p.worldState.GetFormAt<MpActor>(kC1));
+
+  // the word to the host, on any of its carriers
+  bool told = LastHostedWord(p, 0, horse) == "false";
+  for (const auto& m : SentTo<CreateActorMessage>(p, 0)) {
+    told =
+      told || (m.idx == horse.GetIdx() && m.props.isHostedByOther == false);
+  }
+  REQUIRE(told);
+
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kHorse);
+}

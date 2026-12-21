@@ -13,6 +13,7 @@ import { puppetTurn } from "./puppetTurn";
 import { puppetStaleMs } from "./puppetFresh";
 import { farMovementMs } from "./movementSettings";
 import { lookDraws } from "./lookDraw";
+import { mountPlacement, noteRecord, recordOf, riddenHorses, riderOf, horseOf, MOUNT_CLEAR_RADIUS, MountPlacement, Place } from "./mountPose";
 
 const sqr = (x: number) => x * x;
 
@@ -39,12 +40,16 @@ export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: bo
   // server-made actor this seat does not host (the view applies no record to
   // a hosted one)
   const figure = isMyClone !== true && puppet !== true && refr.getFormID() >= 0xff000000;
-  translateTo(refr, m, settle === true, figure);
+  // ADR-073 decision 6: a horse ridden in this game and the rider's figure on
+  // its copy are one body; no copy is placed inside a ridden horse
+  noteRecord(refr.getFormID(), m.pos);
+  const mount = placementAgainstMounts(refr.getFormID(), m.pos);
+  translateTo(refr, m, settle === true, figure, mount);
   // a copy of another game's actor holds that engine's collisions-disabled
   // flag while its record carries it, so its own step holds it where the
   // record put it (this seat's clone is its own player's, untouched)
   if (isMyClone !== true) {
-    collisionHolds.apply(refr.getFormID(), m.collisionsDisabled === true, setCollision);
+    collisionHolds.apply(refr.getFormID(), m.collisionsDisabled === true || mount.collisionsDisabled, setCollision);
   }
 
   const ac = Actor.from(refr);
@@ -598,7 +603,35 @@ const isStaleAfterPop = (refrId: number, real: NiPoint3, target: NiPoint3): bool
   return ObjectReferenceEx.getDistance(target, pop.from) < ObjectReferenceEx.getDistance(target, pop.pos);
 };
 
-const translateTo = (refr: ObjectReference, m: Movement, settle = false, figure = false) => {
+// A copy's placement against the horses ridden in this game (mountPose):
+// nothing to judge while no horse here is ridden
+const placementAgainstMounts = (refrId: number, target: [number, number, number]): MountPlacement => {
+  const horses = riddenHorses();
+  if (horses.length === 0) {
+    return { kind: "asRecord", collisionsDisabled: false };
+  }
+  return mountPlacement(refrId, target, {
+    radius: MOUNT_CLEAR_RADIUS,
+    riderOf,
+    horseOf,
+    horsePlace: horsePlaceInGame,
+    horseRecord: recordOf,
+    riddenHorses,
+  });
+};
+
+// a horse's place in this engine, its copy's or its own; none in it: null
+const horsePlaceInGame = (horseId: number): Place | null => {
+  const refr = ObjectReference.from(Game.getFormEx(horseId));
+  return refr ? ObjectReferenceEx.getPos(refr) : null;
+};
+
+const translateTo = (refr: ObjectReference, m: Movement, settle = false, figure = false, mount: MountPlacement = { kind: "asRecord", collisionsDisabled: false }) => {
+  // a body no record moves: the horse this seat's player rides, a rider
+  // whose horse copy is not in this engine yet, this seat's own clone
+  if (mount.kind === "held") {
+    return;
+  }
   // a copy that follows another seat's live body is the stream's until its
   // own knock ends (sync/knockState.ts): no sample moves
   // or turns it, while its health and death words still apply
@@ -667,6 +700,13 @@ const translateTo = (refr: ObjectReference, m: Movement, settle = false, figure 
     }
   }
 
+  // a rider posed on its horse copy, or a body kept out of a ridden horse:
+  // the pair's place stands in for the record's
+  if (mount.kind === "rider" || mount.kind === "clear") {
+    gTempTargetPos[0] = mount.target[0];
+    gTempTargetPos[1] = mount.target[1];
+    gTempTargetPos[2] = mount.target[2];
+  }
   const refrRealPos = ObjectReferenceEx.getPos(refr);
   const distance = ObjectReferenceEx.getDistance(refrRealPos, gTempTargetPos);
 

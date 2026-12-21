@@ -15,6 +15,9 @@ export const CLAIM_SCENE = 2;
 // since SCHEMA_VERSION 84: a crime's witness, or an actor whose host's engine
 // fights this player (CrimeWitnessService, ADR-063), no form
 export const CLAIM_CRIME = 4;
+// since SCHEMA_VERSION 96: a mount's rider (MountClaimService, ADR-073
+// decision 6), no form
+export const CLAIM_MOUNT = 5;
 
 // a lead's release's why (a lead also ends when its holder's game
 // stops running the actor, the holder's own report, R2): the package this
@@ -36,7 +39,8 @@ export function isRecordId(id: number): boolean {
 export type LeadForm = { purpose: typeof CLAIM_LEAD; quest: number; package: number };
 export type SceneForm = { purpose: typeof CLAIM_SCENE; quest: number; scene: number };
 export type CrimeForm = { purpose: typeof CLAIM_CRIME };
-export type ClaimForm = LeadForm | SceneForm | CrimeForm;
+export type MountForm = { purpose: typeof CLAIM_MOUNT };
+export type ClaimForm = LeadForm | SceneForm | CrimeForm | MountForm;
 
 // the message for a claim (claim true) or its release (claim false): a lead
 // names its quest and package, a scene its quest and scene, the release as

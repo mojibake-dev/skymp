@@ -14,6 +14,7 @@ import {
 } from "../../sync/mountPose";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { CLAIM_MOUNT, claimMessage, claimOutbox } from "./claimRules";
+import { figureStops } from "../../sync/figureStop";
 
 const TAG = "verb:npc-mount";
 // the movement cadence: a flip of the engine's mount flag is read within two
@@ -168,14 +169,16 @@ export class MountClaimService extends ClientListener {
             }
             this.tries.set(key, tries + 1);
             if (action === "mount") {
-                this.posed.add(rider);
-                // the hold from this ask: no move of this client's touches
-              // the figure while the word names it the rider
-              // (sync/mountPose.ts)
+              this.posed.add(rider);
+              // the hold from this ask: no move of this client's touches
+              // the figure while the word names it the rider, and a stop's
+              // hold on the figure (sync/figureStop.ts) ends first: the
+              // engine's mount moves it
               askMount(rider, wants);
+              figureStops.release(rider, (hold) => figure.setDontMove(hold));
               (mountActor as (riderId: number, horseId: number) => void)(rider, wants);
-                logLab(TAG, `the engine is asked to mount figure ${hex(rider)} on ${hex(wants)} (ask ${tries + 1})`);
-                return;
+              logLab(TAG, `the engine is asked to mount figure ${hex(rider)} on ${hex(wants)} (ask ${tries + 1})`);
+              return;
             }
             figure.dismount();
             logLab(TAG, `figure ${hex(rider)} is asked off its horse: nobody rides it now (ask ${tries + 1})`);

@@ -1037,6 +1037,74 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
            fmt::format("a why {} rides a lead's release alone", why));
     return;
   }
+  if (kind == 5) {
+    // ADR-073 decision 6: a mount's rider. The engine's own activation
+    // decided that the rider can mount the actor, so no record names a
+    // mountable one here; the server holds the row alone and tells every
+    // game that hears the actor who rides it. The talk's gates but its
+    // combat one (a horse under attack can be mounted): nobody's own
+    // player, alive, the rider's cell or world, and the activation's reach
+    if (actor->IsCreatedAsPlayer() ||
+        partOne.serverState.UserByActor(actor) != Networking::InvalidUserId) {
+      refuse("E_CLAIM_NPC", "a player's actor is nobody's to mount");
+      return;
+    }
+    if (actor->IsDead()) {
+      refuse("E_CLAIM_DEAD", "the actor is dead");
+      return;
+    }
+    if (myActor->GetCellOrWorld() != actor->GetCellOrWorld()) {
+      refuse("E_CLAIM_REACH", "another cell or world");
+      return;
+    }
+    if (msg.claim) {
+      const float distance = (myActor->GetPos() - actor->GetPos()).Length();
+      const auto reach = skymp::rules::activation_within_reach(
+        distance, ActivationTargetSize(*actor));
+      if (!reach.allowed) {
+        refuse("E_CLAIM_REACH",
+               fmt::format("{:.0f} units from its record, reach {:.0f}",
+                           distance, reach.bound));
+        return;
+      }
+    }
+    if (msg.claim) {
+      const auto verdict = partOne.ClaimMount(*myActor, *actor);
+      switch (verdict) {
+        case PartOne::ClaimVerdict::Granted:
+          spdlog::info("[verb:npc-mount] {:x} mounts {:x} in cell {:x}: its "
+                       "game simulates it for the ride",
+                       myActor->GetFormId(), actor->GetFormId(),
+                       partOne.worldState.CellOf(*actor).value_or(0));
+          break;
+        case PartOne::ClaimVerdict::Reclaimed:
+          spdlog::info("[verb:npc-mount] {:x} rides {:x} already",
+                       myActor->GetFormId(), actor->GetFormId());
+          break;
+        default:
+          refuse("E_CLAIM_MOUNT",
+                 verdict == PartOne::ClaimVerdict::Held
+                   ? "another rider, a command or a claim holds it"
+                   : verdict == PartOne::ClaimVerdict::Unloaded
+                   ? "the rider's game has not loaded its cell"
+                   : "refused by the owner table");
+          return;
+      }
+      return;
+    }
+    const auto released = partOne.ReleaseMount(*myActor, *actor);
+    if (released == PartOne::ClaimRelease::NotHeld) {
+      spdlog::info("[verb:npc-mount] {:x} rides no {:x}; its dismount "
+                   "releases nothing",
+                   myActor->GetFormId(), actor->GetFormId());
+      return;
+    }
+    spdlog::info("[verb:npc-mount] {:x} dismounts {:x}; the cell's rule "
+                 "names {:x}",
+                 myActor->GetFormId(), actor->GetFormId(),
+                 partOne.SimulatorOf(*actor));
+    return;
+  }
   if (!msg.claim) {
     // the holder's game no longer running her, its own report
     // (R2), one line per why (ADR-073 decision 7)

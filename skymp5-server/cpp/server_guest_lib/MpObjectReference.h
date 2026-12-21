@@ -443,6 +443,11 @@ public:
   void SetPrimitive(const NiPoint3& boundsDiv2, uint32_t primitiveType = 0);
   void UpdateHoster(uint32_t newHosterId);
   void TellHostedByOther(MpActor& game);
+  // ADR-073 decision 6: the word on the actor for every game that hears it
+  // (`riddenBy`): the idx of the player whose game rides it, 0 for none.
+  // RiderMessage is that word for one game.
+  void TellRider(uint32_t riderIdx);
+  UpdatePropertyMessage RiderMessage(uint32_t riderIdx);
   void SetPropertyValueDump(const std::string& propertyName,
                             const std::string& valueDump,
                             bool isVisibleByOwner, bool isVisibleByNeighbor);

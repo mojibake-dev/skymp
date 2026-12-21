@@ -1753,6 +1753,24 @@ void MpObjectReference::UpdateHoster(uint32_t newHosterId)
   }
 }
 
+// ADR-073 decision 6: the rider's word, sent as UpdateHoster sends its own
+// (reliable, to each listener with a user, the rider's own game among them)
+void MpObjectReference::TellRider(uint32_t riderIdx)
+{
+  const auto msg = RiderMessage(riderIdx);
+  for (auto listener : this->GetActorListeners()) {
+    if (listener->GetUserId() == Networking::InvalidUserId) {
+      continue;
+    }
+    listener->SendToUser(msg, true);
+  }
+}
+
+UpdatePropertyMessage MpObjectReference::RiderMessage(uint32_t riderIdx)
+{
+  return PreparePropertyMessage_(this, "riddenBy", std::to_string(riderIdx));
+}
+
 // a handoff through a door (ADR-047's note):
 // the word for a game the record's move is about to unsubscribe
 // (the old host outside the interior its actor just entered), sent before

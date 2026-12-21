@@ -557,6 +557,9 @@ struct PartOne::Impl
   // player's last grid square (worldOrCell, floor x, floor y), so its reach
   // is recomputed only when the square moves
   rust::Box<skymp::rules::Cells> cells = skymp::rules::new_cells();
+  // ADR-073 decision 6: each actor's rider as its games were last told (the
+  // rider's form id, 0 for none), so a word goes out once per change
+  std::unordered_map<uint32_t, uint32_t> riderTold;
   // each actor's last sit state its simulator reported (NoteSitState's lines)
   std::unordered_map<uint32_t, uint8_t> sitStates;
   // `mp host`'s note of how each cell's grant came (GetCellGrantKind): held
@@ -2293,6 +2296,20 @@ void PartOne::Init()
       }
     }
 
+    // ADR-073 decision 6: an actor another game rides, heard by this game
+    // for the first time, comes with who rides it
+    if (emitterAsActor) {
+      const uint32_t rider = pImpl->cells->rider_of(emitter->GetFormId());
+      if (rider) {
+        if (auto* riderForm = worldState.LookupFormByIdNoLoad(rider)) {
+          if (auto* riderActor = riderForm->AsActor()) {
+            sendTarget->Send(listenerUserId,
+                             emitter->RiderMessage(riderActor->GetIdx()),
+                             true);
+          }
+        }
+      }
+    }
     // a player's RaceMenu look comes
     // with its figure, after CreateActor on the same ordered channel; its
     // own client gets it after its login instead (ActionListener)
@@ -3577,6 +3594,11 @@ void ApplyHostDecisions(PartOne& partOne,
             partOne.SendActorKeyframe(*actor, *sim);
           }
           actor->UpdateHoster(simulator);
+        }
+        // a mount's row ends here too (the rider's departure, the horse's
+        // death): the games that heard who rode it hear that nobody does
+        if (actor) {
+          partOne.SyncRiderWord(*actor);
         }
         break;
       }
@@ -4972,6 +4994,69 @@ PartOne::ClaimRelease PartOne::ReleaseClaim(MpActor& claimant, MpActor& actor,
     actor.UpdateHoster(simulator);
   }
   return released;
+}
+
+PartOne::ClaimVerdict PartOne::ClaimMount(MpActor& rider, MpActor& actor)
+{
+  const auto cell = worldState.CellOf(actor);
+  if (!cell) {
+    return ClaimVerdict::Unloaded;
+  }
+  const uint32_t before = SimulatorOf(actor);
+  const auto verdict = static_cast<ClaimVerdict>(pImpl->cells->claim_mount(
+    actor.GetFormId(), rider.GetFormId(), *cell, SteadyNowMs()));
+  if (verdict == ClaimVerdict::Granted) {
+    // the record ahead of the word, then the word to every listening game
+    // (ClaimActor's order): the rider's game simulates it from now
+    if (SimulatorOf(actor) != before) {
+      SendActorKeyframe(actor, rider);
+      actor.UpdateHoster(rider.GetFormId());
+    }
+    SyncRiderWord(actor);
+  }
+  return verdict;
+}
+
+PartOne::ClaimRelease PartOne::ReleaseMount(MpActor& rider, MpActor& actor)
+{
+  const uint32_t before = SimulatorOf(actor);
+  const auto released = static_cast<ClaimRelease>(
+    pImpl->cells->release_mount(actor.GetFormId(), rider.GetFormId()));
+  if (released == ClaimRelease::Ended) {
+    const uint32_t simulator = SimulatorOf(actor);
+    if (simulator != before) {
+      if (auto* form = worldState.LookupFormByIdNoLoad(simulator)) {
+        if (auto* sim = form->AsActor()) {
+          SendActorKeyframe(actor, *sim);
+        }
+      }
+      actor.UpdateHoster(simulator);
+    }
+  }
+  if (released != ClaimRelease::NotHeld) {
+    SyncRiderWord(actor);
+  }
+  return released;
+}
+
+void PartOne::SyncRiderWord(MpActor& actor)
+{
+  const uint32_t rider = pImpl->cells->rider_of(actor.GetFormId());
+  if (pImpl->riderTold.count(actor.GetFormId()) &&
+      pImpl->riderTold[actor.GetFormId()] == rider) {
+    return;
+  }
+  uint32_t riderIdx = 0;
+  if (rider) {
+    auto* form = worldState.LookupFormByIdNoLoad(rider);
+    auto* riderActor = form ? form->AsActor() : nullptr;
+    if (!riderActor) {
+      return;
+    }
+    riderIdx = riderActor->GetIdx();
+  }
+  pImpl->riderTold[actor.GetFormId()] = rider;
+  actor.TellRider(riderIdx);
 }
 
 void PartOne::QuestStopped(uint32_t quest)

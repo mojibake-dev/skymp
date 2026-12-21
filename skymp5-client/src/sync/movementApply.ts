@@ -1,6 +1,6 @@
 import { ObjectReference, Actor, Game, TESModPlatform, Debug, setPuppetLocomotion, printConsole, settings, getBodyClass, readBodies, once, setCollision, setFigureSneaking } from "skyrimPlatform";
 import { CollisionHolds } from "./collisionHold";
-import { FigureStops, STOP_HOLD_MS } from "./figureStop";
+import { figureStops, STOP_HOLD_MS } from "./figureStop";
 import { puppetGazeHeld } from "./puppetGaze";
 import { RespawnNeededError } from "../lib/errors";
 import { Movement, RunMode, AnimationVariables, Transform, NiPoint3 } from "./movement";
@@ -19,8 +19,6 @@ const sqr = (x: number) => x * x;
 
 // the copies whose collisions their records disabled (sync/collisionHold.ts)
 const collisionHolds = new CollisionHolds();
-// the figures held still from their players' stops (sync/figureStop.ts)
-const figureStops = new FigureStops();
 
 // `settle`: the view's periodic re-apply of an unchanged record (no new sample
 // from the actor's game), which brings a standing figure or puppet back to

@@ -63,4 +63,18 @@ export class FigureStops {
     }
     return step;
   }
+
+  // a held figure released at once, for a path that moves it outside the
+  // apply (the engine's own mount of it): true when it was held
+  release(figureId: number, setDontMove: (hold: boolean) => void): boolean {
+    if (!this.held.has(figureId)) {
+      return false;
+    }
+    setDontMove(false);
+    this.held.delete(figureId);
+    return true;
+  }
 }
+
+// the client's one table of held figures, which the apply fills
+export const figureStops = new FigureStops();

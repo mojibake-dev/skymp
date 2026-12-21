@@ -465,6 +465,22 @@ Napi::Value CompleteDying(const Napi::CallbackInfo& info);
 // load and never moves in play
 Napi::Value PollLinkedDoors(const Napi::CallbackInfo& info);
 Napi::Value LinkedDoorOf(const Napi::CallbackInfo& info);
+// askMountOf(riderFormId) reads, on the game thread (one task per call; the
+// forms are looked up there, setPuppet's reason), the horse the engine has a
+// rider on (CommonLibSSE-NG include/RE/A/Actor.h:553, Actor::GetMount): its
+// form id, 0 for a rider on no mount. mountOf(riderFormId) answers the last
+// read: null before any
+Napi::Value AskMountOf(const Napi::CallbackInfo& info);
+Napi::Value MountOf(const Napi::CallbackInfo& info);
+// mountActor(riderFormId, horseFormId) seats a rider on a horse through the
+// engine's own mount (Actor::PutActorOnMount, Address Library 38704 on
+// 1.6.1170; the name is the engine read's, the arguments are the traces':
+// the rider, the horse, quick), on the game thread: the engine then poses
+// and carries the rider and owns its collision while it rides.
+// mountActorResult(riderFormId) answers the last call, true or false: null
+// before any
+Napi::Value MountActor(const Napi::CallbackInfo& info);
+Napi::Value MountActorResult(const Napi::CallbackInfo& info);
 // pollCellGrids(cellIds) reads, on the game thread (one
 // task per call), each named exterior cell's grid square (CommonLibSSE-NG
 // include/RE/T/TESObjectCELL.h:58-59, EXTERIOR_DATA's cellX and cellY,
@@ -723,6 +739,18 @@ inline void Register(Napi::Env env, Napi::Object& exports)
   exports.Set(
     "linkedDoorOf",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(LinkedDoorOf)));
+  exports.Set(
+    "askMountOf",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(AskMountOf)));
+  exports.Set(
+    "mountOf",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(MountOf)));
+  exports.Set(
+    "mountActor",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(MountActor)));
+  exports.Set(
+    "mountActorResult",
+    Napi::Function::New(env, NapiHelper::WrapCppExceptions(MountActorResult)));
   exports.Set(
     "pollCellGrids",
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(PollCellGrids)));

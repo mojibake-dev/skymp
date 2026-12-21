@@ -5199,6 +5199,98 @@ Napi::Value PuppetApi::ResetCellIfDue(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), true);
 }
 
+namespace {
+// each rider's horse as the engine's last read named it (0: on no mount),
+// and each rider's last mount's answer, by form id, bounded; written on the
+// game thread, read on the JS thread
+std::mutex g_mountsMutex;
+std::unordered_map<uint32_t, uint32_t> g_mountOf;
+std::unordered_map<uint32_t, bool> g_mountActorResult;
+constexpr size_t kMountsMax = 1024;
+}
+
+Napi::Value PuppetApi::AskMountOf(const Napi::CallbackInfo& info)
+{
+  const auto riderFormId = NapiHelper::ExtractUInt32(info[0], "riderFormId");
+  if (riderFormId == 0) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  g_nativeCallRequirements.gameThrQ->AddTask([riderFormId](Viet::Void) {
+    auto* rider = RE::TESForm::LookupByID<RE::Actor>(riderFormId);
+    uint32_t horse = 0;
+    if (rider) {
+      RE::NiPointer<RE::Actor> mount;
+      if (rider->GetMount(mount) && mount) {
+        horse = mount->GetFormID();
+      }
+    }
+    std::lock_guard<std::mutex> lock(g_mountsMutex);
+    if (g_mountOf.size() < kMountsMax || g_mountOf.count(riderFormId)) {
+      g_mountOf[riderFormId] = horse;
+    }
+  });
+  return info.Env().Undefined();
+}
+
+Napi::Value PuppetApi::MountOf(const Napi::CallbackInfo& info)
+{
+  const auto riderFormId = NapiHelper::ExtractUInt32(info[0], "riderFormId");
+  std::lock_guard<std::mutex> lock(g_mountsMutex);
+  const auto it = g_mountOf.find(riderFormId);
+  if (it == g_mountOf.end()) {
+    return info.Env().Null();
+  }
+  return Napi::Number::New(info.Env(), it->second);
+}
+
+Napi::Value PuppetApi::MountActor(const Napi::CallbackInfo& info)
+{
+  const auto riderFormId = NapiHelper::ExtractUInt32(info[0], "riderFormId");
+  const auto horseFormId = NapiHelper::ExtractUInt32(info[1], "horseFormId");
+  // a figure on a horse: this game's own player mounts by its own input
+  if (riderFormId == 0 || horseFormId == 0 || riderFormId == 0x14 ||
+      horseFormId == riderFormId) {
+    return Napi::Boolean::New(info.Env(), false);
+  }
+  g_nativeCallRequirements.gameThrQ->AddTask(
+    [riderFormId, horseFormId](Viet::Void) {
+      auto* rider = RE::TESForm::LookupByID<RE::Actor>(riderFormId);
+      auto* horse = RE::TESForm::LookupByID<RE::Actor>(horseFormId);
+      bool mounted = false;
+      if (rider && horse) {
+        // Address Library 38704 of the 1.6.1170 library (a runtime-only id,
+        // as the fork's other such calls name theirs); bool (Actor* rider,
+        // Actor* horse, bool quick)
+        using func_t = bool(RE::Actor*, RE::Actor*, bool);
+        REL::Relocation<func_t> func{ REL::ID(38704) };
+        mounted = func(rider, horse, false);
+        logger::info("[verb:npc-mount] mountActor {:x} on {:x}: the engine {}",
+                     riderFormId, horseFormId,
+                     mounted ? "took the mount" : "refused it");
+      } else {
+        logger::warn("[verb:npc-mount] mountActor {:x} on {:x}: no such actor",
+                     riderFormId, horseFormId);
+      }
+      std::lock_guard<std::mutex> lock(g_mountsMutex);
+      if (g_mountActorResult.size() < kMountsMax ||
+          g_mountActorResult.count(riderFormId)) {
+        g_mountActorResult[riderFormId] = mounted;
+      }
+    });
+  return info.Env().Undefined();
+}
+
+Napi::Value PuppetApi::MountActorResult(const Napi::CallbackInfo& info)
+{
+  const auto riderFormId = NapiHelper::ExtractUInt32(info[0], "riderFormId");
+  std::lock_guard<std::mutex> lock(g_mountsMutex);
+  const auto it = g_mountActorResult.find(riderFormId);
+  if (it == g_mountActorResult.end()) {
+    return info.Env().Null();
+  }
+  return Napi::Boolean::New(info.Env(), it->second);
+}
+
 Napi::Value PuppetApi::LinkedDoorOf(const Napi::CallbackInfo& info)
 {
   const auto id = NapiHelper::ExtractUInt32(info[0], "refrId");

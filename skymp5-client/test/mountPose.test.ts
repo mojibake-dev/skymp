@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import * as assert from "node:assert/strict";
-import { MOUNT_CLEAR_RADIUS, clearLanding, figureMountAction, riderIndexFromWord, setRidden, wantsHorse } from "../src/sync/mountPose";
+import { MOUNT_CLEAR_RADIUS, clearLanding, figureMountAction, isPoseable, riderIndexFromWord, setRidden, wantsHorse } from "../src/sync/mountPose";
 
 // A mount in a game that does not simulate the horse (src/sync/mountPose.ts):
 // the server's word names the rider of a horse, so this game mounts that
@@ -44,7 +44,10 @@ test("the rider's own seat and a horse's copy are nobody's figure to mount", () 
   setRidden(HORSE, LOCAL);
   assert.equal(wantsHorse(RIDER), 0);
   assert.equal(wantsHorse(LOCAL), HORSE);
-  assert.equal(figureMountAction(wantsHorse(LOCAL), false, 0), "none");
+  // the seat poses a figure alone: its own player's engine mounts its own horse
+  assert.equal(isPoseable(LOCAL), false);
+  assert.equal(isPoseable(RIDER), true);
+  assert.equal(isPoseable(HORSE), false);
   setRidden(HORSE, 0);
 });
 

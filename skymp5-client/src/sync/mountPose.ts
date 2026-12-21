@@ -20,9 +20,6 @@ export const MOUNT_CLEAR_RADIUS = 180;
 // judged against its radius; farther apart in height, the two cannot touch
 export const MOUNT_CLEAR_HEIGHT = 400;
 
-// this seat's own player, as the engine ids it
-const LOCAL_PLAYER = 0x14;
-
 // the engine's mount of a figure is asked this many times before the seat
 // stops and leaves the pair to the word's next change
 export const MOUNT_TRIES = 3;
@@ -51,12 +48,20 @@ export function riddenHorses(): number[] {
   return out;
 }
 
-// the horse the word has `riderId`'s figure ride in this game, 0 for none
-// and for this seat's own player, whose engine mounts its own horse
+// a copy's id: a figure of another player, not this seat's own player
+export const COPY_BASE = 0xff000000;
+
+// whether this game poses `riderId` itself: a figure of another player,
+// never this seat's own player, whose engine mounts its own horse
+export function isPoseable(riderId: number): boolean {
+  return riderId >= COPY_BASE;
+}
+
+// the horse the word has `riderId` ride in this game, 0 for none
 export function wantsHorse(riderId: number): number {
   let found = 0;
   ridden.forEach((rider, horse) => {
-    if (found === 0 && rider === riderId && riderId !== LOCAL_PLAYER) {
+    if (found === 0 && rider === riderId) {
       found = horse;
     }
   });
@@ -68,11 +73,15 @@ export type MountAction = "mount" | "dismount" | "none";
 // what this game does with `riderId`'s figure: the word names the horse it
 // rides and the engine has not mounted it here, so mount it; the word names
 // none and the engine has it mounted, so dismount it. `tries` counts the
-// mounts the engine did not take
+// asks the engine did not take; at MOUNT_TRIES the seat stops asking and
+// leaves the pair to the word's next change
 export function figureMountAction(wants: number, mountedHere: boolean, tries: number): MountAction {
-  void wants;
-  void mountedHere;
-  void tries;
+  if (wants !== 0) {
+    return mountedHere || tries >= MOUNT_TRIES ? "none" : "mount";
+  }
+  if (mountedHere && tries < MOUNT_TRIES) {
+    return "dismount";
+  }
   return "none";
 }
 
@@ -81,9 +90,22 @@ export function figureMountAction(wants: number, mountedHere: boolean, tries: nu
 // the radius along the line it came, or in front of a horse whose own spot it
 // took; its height is its own
 export function clearLanding(target: Place, horses: { id: number; place: Place }[], radius: number): Place {
-  void horses;
-  void radius;
-  return target;
+  let out: Place = target;
+  for (const horse of horses) {
+    const place = horse.place;
+    if (Math.abs(target[2] - place[2]) > MOUNT_CLEAR_HEIGHT) {
+      continue;
+    }
+    const dx = out[0] - place[0];
+    const dy = out[1] - place[1];
+    const d = Math.hypot(dx, dy);
+    if (d >= radius) {
+      continue;
+    }
+    const k = d > 0 ? radius / d : 0;
+    out = [place[0] + dx * k, place[1] + (d > 0 ? dy * k : radius), out[2]];
+  }
+  return out;
 }
 
 // The word's data: the rider's idx, or 0

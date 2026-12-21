@@ -13,6 +13,7 @@ import { puppetTurn } from "./puppetTurn";
 import { puppetStaleMs } from "./puppetFresh";
 import { farMovementMs } from "./movementSettings";
 import { lookDraws } from "./lookDraw";
+import { clearLanding, riddenHorses, MOUNT_CLEAR_RADIUS } from "./mountPose";
 
 const sqr = (x: number) => x * x;
 
@@ -605,6 +606,11 @@ const translateTo = (refr: ObjectReference, m: Movement, settle = false, figure 
   if (isFollowedDown(refr.getFormID())) {
     return;
   }
+  // ADR-073 decision 6: a figure the engine has mounted on a horse copy
+  // here rides it; the engine carries it and it takes no record
+  if (figure && Actor.from(refr)?.isOnMount()) {
+    return;
+  }
   const knobs = movementKnobs();
   const leadId = refr.getFormID();
   const interval = trackArrival(leadId, settle);
@@ -742,6 +748,25 @@ const translateTo = (refr: ObjectReference, m: Movement, settle = false, figure 
       // the teleport snap: a report the
       // server vouched for as a jump (ActorJump) places at any distance
       const teleport = distance > knobs.jumpDistance || m.placed;
+      // ADR-073 decision 6: a settle or a landing (a teleport, a copy's
+      // first place) never puts a figure inside a horse that is ridden in
+      // this game; a move between landings is the record's, as before
+      if (figure && (settle || teleport)) {
+        const horses: { id: number; place: [number, number, number] }[] = [];
+        for (const horse of riddenHorses()) {
+          if (horse === refrId0) {
+            continue;
+          }
+          const copy = ObjectReference.from(Game.getFormEx(horse));
+          if (copy) {
+            horses.push({ id: horse, place: ObjectReferenceEx.getPos(copy) });
+          }
+        }
+        const cleared = clearLanding(gTempTargetPos as [number, number, number], horses, MOUNT_CLEAR_RADIUS);
+        gTempTargetPos[0] = cleared[0];
+        gTempTargetPos[1] = cleared[1];
+        gTempTargetPos[2] = cleared[2];
+      }
       if (figure) {
         probeTail(refrId0, teleport ? "setPosition" : "translateTo", distance);
       }

@@ -5432,12 +5432,13 @@ TEST_CASE("A mount claims the horse for its rider and tells every game "
   p.CreateActor(kC1, kAt + NiPoint3{ 100.f, 0.f, 0.f }, 0, kWhiterun);
   p.SetUserActor(0, kC1);
   DoConnect(p, 1);
-  p.CreateActor(kC2, kAt + NiPoint3{ 2000.f, 0.f, 0.f }, 0, kWhiterun);
+  p.CreateActor(kC2, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
   p.SetUserActor(1, kC2);
   auto& c1 = p.worldState.GetFormAt<MpActor>(kC1);
   auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
-  // c2's game loads the cell first and hosts it; c1's has it loaded too,
-  // beside the horse
+  // c2's game hosts the cell: it loaded it first, and c1's stands in the
+  // horse's own grid square too, so it takes nothing from c2 in the cold
+  // start; c1's has it loaded, within the activation's reach of the horse
   CellLoaded(p, 1, *cell);
   CellLoaded(p, 0, *cell);
   p.TickCellHosts(static_cast<uint64_t>(

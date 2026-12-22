@@ -2301,7 +2301,7 @@ void PartOne::Init()
     if (emitterAsActor) {
       const uint32_t rider = pImpl->cells->rider_of(emitter->GetFormId());
       if (rider) {
-        if (auto* riderForm = worldState.LookupFormByIdNoLoad(rider)) {
+        if (const auto& riderForm = worldState.LookupFormByIdNoLoad(rider)) {
           if (auto* riderActor = riderForm->AsActor()) {
             sendTarget->Send(listenerUserId,
                              emitter->RiderMessage(riderActor->GetIdx()),
@@ -5025,7 +5025,7 @@ PartOne::ClaimRelease PartOne::ReleaseMount(MpActor& rider, MpActor& actor)
   if (released == ClaimRelease::Ended) {
     const uint32_t simulator = SimulatorOf(actor);
     if (simulator != before) {
-      if (auto* form = worldState.LookupFormByIdNoLoad(simulator)) {
+      if (const auto& form = worldState.LookupFormByIdNoLoad(simulator)) {
         if (auto* sim = form->AsActor()) {
           SendActorKeyframe(actor, *sim);
         }
@@ -5048,7 +5048,7 @@ void PartOne::SyncRiderWord(MpActor& actor)
   }
   uint32_t riderIdx = 0;
   if (rider) {
-    auto* form = worldState.LookupFormByIdNoLoad(rider);
+    const auto& form = worldState.LookupFormByIdNoLoad(rider);
     auto* riderActor = form ? form->AsActor() : nullptr;
     if (!riderActor) {
       return;

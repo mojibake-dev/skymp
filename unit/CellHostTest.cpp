@@ -4131,11 +4131,12 @@ TEST_CASE("A host's lead on a quest's alias actor is its claim, outlives a "
   // another seat's lead (c1's game runs her: E_CLAIM_NOT_SIMULATOR), a
   // package MS13 does not own (E_CLAIM_PACKAGE), a form that is no quest
   // (E_CLAIM_QUEST), a purpose the contract names none of (E_CLAIM_PURPOSE,
-  // past the validator; 3 is a force-greet's, 4 a crime witness's): no row
+  // past the validator; 3 is a force-greet's, 4 a crime witness's, 5 a
+  // mount's): no row
   claim(1, *actor, 1, kMs13, kTravel);
   claim(0, *actor, 1, kMs13, kWorkTrader);
   claim(0, *actor, 1, 0x3b, kTravel);
-  claim(0, *actor, 5, kMs13, kTravel);
+  claim(0, *actor, 6, kMs13, kTravel);
   REQUIRE(leadsOf(kCamilla).empty());
   REQUIRE_FALSE(rowed(kCamilla));
   // the host's own lead from its travel package: its claim, and no word,
@@ -5412,10 +5413,220 @@ TEST_CASE("A guest's theft in full view of an NPC the host's game runs "
   }
 }
 
+// A mount (ActorClaim purpose 5, ADR-073 decision 6): the player whose game
+// mounted the horse simulates it for the ride, wherever the ride goes, and
+// every game that hears the horse is told who rides it, so each seats the
+// rider's figure on its copy and none places a body inside the horse. The
+// dismount, and the rider's departure, end it and tell the same games nobody
+// rides it.
+TEST_CASE("A mount claims the horse for its rider and tells every game "
+          "that hears it who rides",
+          "[CellHost][Mount][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor& horse = p.worldState.GetFormAt<MpActor>(kCow);
+  const NiPoint3 kAt = horse.GetPos();
+  const auto cell = p.worldState.CellOf(horse);
+  REQUIRE(cell.has_value());
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 100.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  auto& c1 = p.worldState.GetFormAt<MpActor>(kC1);
+  auto& c2 = p.worldState.GetFormAt<MpActor>(kC2);
+  // c2's game hosts the cell: it loaded it first, and c1's stands in the
+  // horse's own grid square too, so it takes nothing from c2 in the cold
+  // start; c1's has it loaded, within the activation's reach of the horse
+  CellLoaded(p, 1, *cell);
+  CellLoaded(p, 0, *cell);
+  p.TickCellHosts(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count()));
+  REQUIRE(p.SimulatorOf(horse) == kC2);
+
+  // the last word on the horse that names its rider, as each game heard it
+  const auto riderWord = [&](Networking::UserId user) {
+    std::string word;
+    for (const auto& m : SentTo<UpdatePropertyMessage>(p, user)) {
+      if (m.propName == "riddenBy" && m.refrId == horse.GetFormId()) {
+        word = m.dataDump;
+      }
+    }
+    return word;
+  };
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  RawMessageData raw;
+  raw.userId = 0;
+  raw.unparsed = unparsed;
+  raw.unparsedLength = sizeof(unparsed);
+  ActorClaimMessage msg;
+  msg.idx = horse.GetIdx();
+  msg.claim = true;
+  msg.purpose = 5;
+
+  // the mount: c1's game simulates the horse, and both games are told that
+  // c1's idx rides it
+  p.Messages().clear();
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+  REQUIRE(p.worldState.HostOf(horse) == &c1);
+  REQUIRE(riderWord(1) == std::to_string(c1.GetIdx()));
+  REQUIRE(riderWord(0) == std::to_string(c1.GetIdx()));
+
+  // the same claim again: nothing moves and no second word
+  p.Messages().clear();
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+  REQUIRE(riderWord(1).empty());
+
+  // the ride: the cell's host's own talk claim on the horse is refused
+  ActorClaimMessage talk;
+  talk.idx = horse.GetIdx();
+  talk.claim = true;
+  raw.userId = 1;
+  p.GetActionListener().OnActorClaim(raw, talk);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+  // a game that has not loaded the cell cannot mount
+  DoConnect(p, 2);
+  p.CreateActor(kC3, kAt + NiPoint3{ 3000.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(2, kC3);
+  ActorClaimMessage far = msg;
+  raw.userId = 2;
+  p.GetActionListener().OnActorClaim(raw, far);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+
+  // the dismount: the cell's host simulates the horse again, and both games
+  // hear that nobody rides it
+  p.Messages().clear();
+  msg.claim = false;
+  raw.userId = 0;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(horse) == kC2);
+  REQUIRE(riderWord(1) == "0");
+  REQUIRE(riderWord(0) == "0");
+
+  // mounted again, then the rider leaves: the same end and the same word
+  msg.claim = true;
+  raw.userId = 0;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+  p.Messages().clear();
+  DoDisconnect(p, 0);
+  REQUIRE(p.SimulatorOf(horse) == kC2);
+  REQUIRE(riderWord(1) == "0");
+
+  DoDisconnect(p, 2);
+  DoDisconnect(p, 1);
+  p.DestroyActor(kC1);
+  p.DestroyActor(kC2);
+  p.DestroyActor(kC3);
+}
+
 // a crime's witness (ActorClaim purpose 4): the claimant's own alarm handed
 // its player's crime to its copy of the actor, and who saw is that alarm's
 // test (ADR-094); granted, the claimant's game simulates the actor while it
 // reacts, held as a talk is (ADR-063)
+// A horse the server placed (a copy of the saddled horse, made by a
+// seat's PlaceAtMe) has a server id, so each game knows it by its own copy:
+// the claim names it by its idx, and the rider's word reaches every game
+// that hears it with that idx
+TEST_CASE("A mount claims a horse the server placed, by its idx, and "
+          "tells every game that hears it who rides",
+          "[CellHost][Mount][espm]")
+{
+  enum
+  {
+    EncHorseSaddledBlack = 0x68cfa
+  };
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  DoConnect(p, 0);
+  p.CreateActor(kC1, { 18610.f, -11262.f, -4590.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, { 18610.f, -11062.f, -4590.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  auto& c1 = p.worldState.GetFormAt<MpActor>(kC1);
+
+  // c1's game places the horse beside it, with the console's PlaceAtMe
+  c1.SetConsoleCommandsAllowedFlag(true);
+  RawMessageData place;
+  place.userId = 0;
+  ConsoleCommandMessage placeAtMe;
+  placeAtMe.data.commandName = "placeatme";
+  placeAtMe.data.args = { int64_t(0x14), int64_t(EncHorseSaddledBlack) };
+  p.GetActionListener().OnConsoleCommand(place, placeAtMe);
+  // the copy the console made: the one runtime form with the saddle horse's
+  // base
+  MpActor* placed = nullptr;
+  for (const uint32_t id : p.worldState.LoadedFormIds(0xff)) {
+    const auto& form = p.worldState.LookupFormById(id);
+    auto* actor = form ? form->AsActor() : nullptr;
+    if (actor && actor->GetBaseId() == EncHorseSaddledBlack) {
+      placed = actor;
+    }
+  }
+  REQUIRE(placed != nullptr);
+  auto& horse = *placed;
+  REQUIRE(horse.GetIdx() != 0);
+  // both games have the horse's cell loaded: the rider's may mount, and the
+  // other hears the horse
+  const auto cell = p.worldState.CellOf(horse);
+  REQUIRE(cell.has_value());
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+
+  // the last word on the horse that names its rider, as each game heard it
+  const auto riderWord = [&](Networking::UserId user) {
+    std::string word;
+    bool byIdx = false;
+    for (const auto& m : SentTo<UpdatePropertyMessage>(p, user)) {
+      if (m.propName == "riddenBy" && m.idx == horse.GetIdx()) {
+        word = m.dataDump;
+        byIdx = true;
+      }
+    }
+    return std::make_pair(word, byIdx);
+  };
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  RawMessageData raw;
+  raw.userId = 0;
+  raw.unparsed = unparsed;
+  raw.unparsedLength = sizeof(unparsed);
+  ActorClaimMessage msg;
+  msg.idx = horse.GetIdx();
+  msg.claim = true;
+  msg.purpose = 5;
+
+  // the mount: c1's game simulates the placed horse, and c2's game is told
+  // the rider by the horse's idx
+  p.Messages().clear();
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(horse) == kC1);
+  REQUIRE(p.worldState.HostOf(horse) == &c1);
+  REQUIRE(riderWord(0).first == std::to_string(c1.GetIdx()));
+  REQUIRE(riderWord(1).first == std::to_string(c1.GetIdx()));
+  REQUIRE(riderWord(1).second);
+
+  // the dismount: nobody rides it, by the same idx
+  p.Messages().clear();
+  msg.claim = false;
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(riderWord(0).first == "0");
+  REQUIRE(riderWord(1).first == "0");
+  REQUIRE(riderWord(1).second);
+
+  p.worldState.DestroyForm(horse.GetFormId());
+  DoDisconnect(p, 1);
+  p.DestroyActor(kC2);
+  DoDisconnect(p, 0);
+  p.DestroyActor(kC1);
+}
+
 TEST_CASE("A guest's crime claim on a hosted NPC is granted with no "
           "detection report from its host",
           "[CellHost][Talk][espm]")

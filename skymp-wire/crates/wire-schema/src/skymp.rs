@@ -2442,6 +2442,10 @@ pub const CLAIM_FORCE_GREET: u8 = 3;
 /// fight's target owns the fight, ADR-063), to fight on the claimant's game,
 /// whose engine alone runs its player's yield.
 pub const CLAIM_CRIME: u8 = 4;
+/// An ActorClaim's purpose (SCHEMA_VERSION 96): a mount's rider, the player
+/// whose game mounted the horse (its engine's own mount, reported at the
+/// mount and released at the dismount). No form rides it.
+pub const CLAIM_MOUNT: u8 = 5;
 /// A lead's release `why` (SCHEMA_VERSION 49): the package
 /// the sender's engine started on the actor is not one of the lead's quest's
 /// own (its QNAM another quest, or none).
@@ -2505,8 +2509,8 @@ wire_struct! {
         /// True asks for the actor, false releases it.
         pub claim: bool,
         /// Since SCHEMA_VERSION 47: [`CLAIM_TALK`], [`CLAIM_LEAD`] or
-        /// [`CLAIM_SCENE`], since 76 [`CLAIM_FORCE_GREET`] and since 84
-        /// [`CLAIM_CRIME`]; absent means a talk.
+        /// [`CLAIM_SCENE`], since 76 [`CLAIM_FORCE_GREET`], since 84
+        /// [`CLAIM_CRIME`] and since 96 [`CLAIM_MOUNT`]; absent means a talk.
         pub purpose: Option<u8>,
         /// Since SCHEMA_VERSION 47: a lead's or a scene's QUST, its form id in
         /// the load order both ends share.

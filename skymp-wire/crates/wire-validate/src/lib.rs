@@ -1420,7 +1420,8 @@ fn check_prop_transform(m: &skymp::PropTransform) -> Result<(), Reject> {
 /// form, nonzero and under 0xff000000. Whether they hold (the package's
 /// QNAM, the alias the actor fills, the scene's PNAM) is the server's read.
 /// A `why` rides a lead's release alone, 0 to 2; that the
-/// sender's game stopped running the actor is its own report (R2).
+/// sender's game stopped running the actor is its own report (R2). Since
+/// SCHEMA_VERSION 96 a mount (5) names no form either (ADR-073 decision 6).
 fn check_actor_claim(m: &skymp::ActorClaim) -> Result<(), Reject> {
     if m.idx == u32::MAX {
         return Err(Reject::Range);
@@ -1433,6 +1434,7 @@ fn check_actor_claim(m: &skymp::ActorClaim) -> Result<(), Reject> {
         skymp::CLAIM_SCENE => form(m.quest) && form(m.scene) && m.package.is_none(),
         skymp::CLAIM_FORCE_GREET => form(m.package) && m.quest.is_none() && m.scene.is_none(),
         skymp::CLAIM_CRIME => m.quest.is_none() && m.package.is_none() && m.scene.is_none(),
+        skymp::CLAIM_MOUNT => m.quest.is_none() && m.package.is_none() && m.scene.is_none(),
         _ => false,
     };
     let why = m.why.is_none_or(|why| !m.claim && purpose == skymp::CLAIM_LEAD && why <= skymp::CLAIM_WHY_UNLOADED);
@@ -4518,7 +4520,7 @@ mod tests {
     // the actor's host's last word that it sees the claimant
     #[test]
     fn a_crime_claim_names_no_form() {
-        use wire_schema::skymp::CLAIM_CRIME;
+        use wire_schema::skymp::{CLAIM_CRIME, CLAIM_MOUNT};
         assert_eq!(validate_server(&purposed(Some(CLAIM_CRIME), None, None, None)), Ok(()));
         let release = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_CRIME), ..Default::default() });
         assert_eq!(validate_server(&release), Ok(()));
@@ -4526,12 +4528,33 @@ mod tests {
             purposed(Some(CLAIM_CRIME), Some(0x267eb), None, None),
             purposed(Some(CLAIM_CRIME), None, Some(0xd198b), None),
             purposed(Some(CLAIM_CRIME), None, None, Some(0x3839b)),
-            purposed(Some(CLAIM_CRIME + 1), None, None, None),
+            purposed(Some(CLAIM_MOUNT + 1), None, None, None),
         ];
         for m in refused {
             assert_eq!(validate_server(&m), Err(Reject::Range), "{m:?}");
         }
         let said = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_CRIME), why: Some(1), ..Default::default() });
+        assert_eq!(validate_server(&said), Err(Reject::Range));
+    }
+
+    // a mount's rider claims the horse with no form and releases it at the
+    // dismount (ADR-073 decision 6); a purpose past it is refused
+    #[test]
+    fn a_mount_claim_names_no_form() {
+        use wire_schema::skymp::CLAIM_MOUNT;
+        assert_eq!(validate_server(&purposed(Some(CLAIM_MOUNT), None, None, None)), Ok(()));
+        let release = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_MOUNT), ..Default::default() });
+        assert_eq!(validate_server(&release), Ok(()));
+        let refused = [
+            purposed(Some(CLAIM_MOUNT), Some(0x267eb), None, None),
+            purposed(Some(CLAIM_MOUNT), None, Some(0xd198b), None),
+            purposed(Some(CLAIM_MOUNT), None, None, Some(0x3839b)),
+            purposed(Some(CLAIM_MOUNT + 1), None, None, None),
+        ];
+        for m in refused {
+            assert_eq!(validate_server(&m), Err(Reject::Range), "{m:?}");
+        }
+        let said = Message::ActorClaim(wire_schema::skymp::ActorClaim { idx: 7, claim: false, purpose: Some(CLAIM_MOUNT), why: Some(1), ..Default::default() });
         assert_eq!(validate_server(&said), Err(Reject::Range));
     }
 

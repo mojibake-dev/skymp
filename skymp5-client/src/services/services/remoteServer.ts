@@ -4,6 +4,8 @@ import { contactHand, toldCastRoute } from "../../sync/hitEnchantment";
 import * as sp from 'skyrimPlatform';
 import { holdFigureAimOffset, releaseFigureAimOffset } from "../../sync/figureAim";
 import { landsOnItsTarget } from "../../sync/spellDelivery";
+import { RIDDEN_BY, riderIndexFromWord, setRidden } from "../../sync/mountPose";
+import { MountClaimService } from "./mountClaimService";
 import { localIdOf } from "../../sync/createdForms";
 import {
   Cell,
@@ -1630,6 +1632,17 @@ export class RemoteServer extends ClientListener {
     }
     const hostedBefore = form.isHostedByOther;
     (form as Record<string, unknown>)[msg.propName] = msgData;
+    // ADR-073 decision 6: who rides this horse in every game that hears
+    // it: the rider's copy by its idx, this seat's own player, or nobody
+    if (msg.propName === RIDDEN_BY && typeof form.refrId === "number" && form.isMyClone !== true) {
+      const riderIdx = riderIndexFromWord(msgData);
+      const riderLocal = riderIdx === 0 ? 0 : this.getIdManager().getId(riderIdx) === this.getMyActorIndex() ? 0x14 : getLocalRefrIdOfIndex(this.getIdManager().getId(riderIdx));
+      setRidden(form.refrId, riderLocal);
+      if (riderLocal === 0x14) {
+        this.controller.lookupListener(MountClaimService)?.ack(form.refrId);
+      }
+      logTrace(this, `mount: ${form.refrId.toString(16)} ${riderLocal === 0 ? "is ridden by nobody" : "is ridden by " + riderLocal.toString(16)} (the server's word)`);
+    }
 
     // the word's flip to "mine" is a
     // promotion, and the copy must STAND at the record BEFORE this seat's

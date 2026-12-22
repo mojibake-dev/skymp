@@ -409,14 +409,20 @@ pub enum FollowKind {
     /// lease, no claim: a dialogue's or a command's claim on the actor is
     /// refused while the summon lives (the row stands as it is).
     Summon,
+    /// A mount's rider (ADR-073 decision 6): the player
+    /// whose game mounted the horse simulates it wherever the ride goes,
+    /// until the dismount, the horse's death or the rider's departure. No
+    /// lease and no purpose: the row stands as it is for every claim and
+    /// command, and the rider's own claim on the horse gives way to it.
+    Mount,
 }
 
-/// A claim in either shape: a dialogue's (ADR-052), a commander's (ADR-060)
-/// or a summon's caster's. All travel with the actor; a
+/// A claim in either shape: a dialogue's (ADR-052), a commander's (ADR-060),
+/// a summon's caster's or a mount's rider's. All travel with the actor; a
 /// dialogue's ends by its lease, a command by its thrall's death, a
-/// summon's by its dispel.
+/// summon's by its dispel, a mount by its rider's dismount.
 const fn is_claim(kind: FollowKind) -> bool {
-    matches!(kind, FollowKind::Claim | FollowKind::Commanded | FollowKind::Summon)
+    matches!(kind, FollowKind::Claim | FollowKind::Commanded | FollowKind::Summon | FollowKind::Mount)
 }
 
 /// A host simulating an actor in a cell nobody hosts (ADR-047), or, within
@@ -769,6 +775,15 @@ impl Cells {
             self.follows.remove(&actor);
             out.push(Decision::SummonGone { actor, cell, player });
         }
+        // a rider left: the horse is its cell's host's again, the word first
+        // (ADR-073 decision 6)
+        let mut mounts: Vec<(u32, u32)> =
+            self.follows.iter().filter(|(_, f)| f.kind == FollowKind::Mount && f.player == player).map(|(&actor, f)| (actor, f.cell)).collect();
+        mounts.sort_unstable();
+        for (actor, cell) in mounts {
+            self.follows.remove(&actor);
+            out.push(Decision::ClaimGone { actor, cell, player });
+        }
         out.extend(self.holds_ended(true, |f| f.player == player));
         self.follows.retain(|_, f| f.kind == FollowKind::Claim || f.player != player);
         out.extend(self.end_purposes(ClaimEnd::Gone, |_, f| {
@@ -908,7 +923,7 @@ impl Cells {
         // thrall stands (ADR-060); or a summon's row, which names its caster
         // wherever it stands
         if let Some(f) = self.follows.get(&actor) {
-            if f.cell == cell || matches!(f.kind, FollowKind::Commanded | FollowKind::Summon) {
+            if f.cell == cell || matches!(f.kind, FollowKind::Commanded | FollowKind::Summon | FollowKind::Mount) {
                 return f.player;
             }
         }
@@ -1046,6 +1061,49 @@ impl Cells {
     }
 
     /// `player` claims `actor`, which stands in `cell`, for `purpose`
+    /// `player`'s game mounted `actor`, which stands in `cell` (ADR-073
+    /// decision 6): the rider simulates the horse wherever the ride goes,
+    /// until the dismount, the horse's death or the rider's departure. No lease
+    /// and no purpose: the row stands as it is for every claim and command, and
+    /// the rider's own claim on the horse gives way to it. Unloaded when the
+    /// rider has not loaded the cell; Reclaimed when the rider holds it already;
+    /// Held when another row holds the horse.
+    pub fn claim_mount(&mut self, actor: u32, player: u32, cell: u32, now_ms: u64) -> ClaimVerdict {
+        if !self.players.get(&player).is_some_and(|p| p.loaded.contains_key(&cell)) {
+            return ClaimVerdict::Unloaded;
+        }
+        match self.follows.get(&actor) {
+            Some(f) if f.kind == FollowKind::Mount && f.player == player => return ClaimVerdict::Reclaimed,
+            Some(f) if matches!(f.kind, FollowKind::Mount | FollowKind::Commanded | FollowKind::Summon) => return ClaimVerdict::Held,
+            Some(f) if f.kind == FollowKind::Claim && f.player != player => return ClaimVerdict::Held,
+            _ => {}
+        }
+        // the rider's own claim on the horse (the activation's) gives way to
+        // the mount; a follow or a margin row gives way as it does to a claim
+        let mut row = Follow::moved(player, cell, now_ms, FollowKind::Mount);
+        row.epoch = self.bump(actor);
+        self.follows.insert(actor, row);
+        ClaimVerdict::Granted
+    }
+
+    /// `player` dismounted `actor`: its mount row ends. NotHeld when the rider
+    /// holds no mount on it.
+    pub fn release_mount(&mut self, actor: u32, player: u32) -> Release {
+        let Some(f) = self.follows.get(&actor).filter(|f| f.kind == FollowKind::Mount && f.player == player) else {
+            return Release::NotHeld;
+        };
+        let cell = f.cell;
+        self.follows.remove(&actor);
+        let epoch = self.bump(actor);
+        Release::Ended(Decision::ClaimEnded { actor, cell, player, epoch, why: ClaimEnd::Release })
+    }
+
+    /// The player whose game `actor` is the mount of, 0 when none.
+    #[must_use]
+    pub fn rider_of(&self, actor: u32) -> u32 {
+        self.follows.get(&actor).filter(|f| f.kind == FollowKind::Mount).map_or(0, |f| f.player)
+    }
+
     /// (ADR-052, ADR-073 decision 6). A talk and a scene want the cell loaded
     /// by the claimant; a lead wants the claimant to be the actor's simulator
     /// there, loaded or not; a crime's witness wants neither. Another player's claim of any purpose
@@ -1069,6 +1127,9 @@ impl Cells {
             // the commander's own dialogue with its thrall: the commanded row
             // stands as it is, nothing to renew (ADR-060)
             Some(f) if f.kind == FollowKind::Commanded => return ClaimVerdict::Reclaimed,
+            // a mount's row stands as it is for its rider too: the press
+            // that is a dismount claims nothing (ADR-073 decision 6)
+            Some(f) if f.kind == FollowKind::Mount => return ClaimVerdict::Reclaimed,
             // a summon's row stands as it is for its caster too: a dialogue
             // or a lead never takes the summon its caster's engine placed
             // (the design's "refused by claim()")
@@ -1151,6 +1212,7 @@ impl Cells {
             // row (the engine refuses a reanimate on a living
             // actor, and the rule holds the same line)
             Some(f) if f.kind == FollowKind::Summon => return ClaimVerdict::Held,
+            Some(f) if f.kind == FollowKind::Mount => return ClaimVerdict::Held,
             _ => ClaimVerdict::Granted,
         };
         self.follows.insert(actor, Follow::moved(player, cell, now_ms, FollowKind::Commanded));
@@ -2867,6 +2929,86 @@ mod tests {
     const DEAD_THRALL_S: u32 = 86_313_600;
 
     // ADR-060: a reanimated actor is its commander's until its engine ends
+    // ADR-073 decision 6: a mount is its rider's with no lease (ADR-073
+    // decision 6); the talk claim that mounted it may end, the ride stands
+    #[test]
+    fn a_mount_is_its_riders_with_no_lease_and_a_talk_release_leaves_it_standing() {
+        const HORSE: u32 = 0x68d74;
+        const INN: u32 = 0x133c6;
+        let mut c = Cells::default();
+        c.reach(C1, &[RIVERWOOD], 1_000);
+        c.loaded(C1, RIVERWOOD, 1_000);
+        c.reach(C2, &[RIVERWOOD], 1_100);
+        c.loaded(C2, RIVERWOOD, 1_100);
+        c.tick(1_200);
+        assert_eq!(c.host_of(RIVERWOOD).map(|(p, _)| p), Some(C1));
+        // c2's E on the horse is a talk claim; the mount that follows gives
+        // the horse to her game as a mount
+        assert_eq!(c.claim(HORSE, C2, RIVERWOOD, Purpose::Talk, 2_000), ClaimVerdict::Granted);
+        assert_eq!(c.claim_mount(HORSE, C2, RIVERWOOD, 2_100), ClaimVerdict::Granted);
+        assert_eq!(c.rider_of(HORSE), C2);
+        assert_eq!(c.simulator_of(HORSE, RIVERWOOD), C2);
+        assert_eq!(c.claim_mount(HORSE, C2, RIVERWOOD, 2_200), ClaimVerdict::Reclaimed);
+        // the dialogue's release, its ten seconds with no menu, ends nothing
+        // of the ride
+        assert_eq!(c.release_claim(HORSE, C2, Purpose::Talk), Release::NotHeld);
+        assert_eq!(c.rider_of(HORSE), C2);
+        // no lease
+        assert_eq!(c.tick(2_100 + CLAIM_LEASE_MS * 10), vec![]);
+        assert_eq!(c.rider_of(HORSE), C2);
+        // another player's claim and a command change nothing; the rider's
+        // own talk claim renews nothing
+        assert_eq!(c.claim(HORSE, C1, RIVERWOOD, Purpose::Talk, 200_000), ClaimVerdict::Held);
+        assert_eq!(c.claim(HORSE, C2, RIVERWOOD, Purpose::Talk, 200_000), ClaimVerdict::Reclaimed);
+        assert_eq!(c.claim_commanded(HORSE, C1, RIVERWOOD, REANIMATE_CORPSE_S, 200_000), ClaimVerdict::Held);
+        assert_eq!(c.rider_of(HORSE), C2);
+        // the rider unloads the cell and rides through a door: the row follows
+        assert_eq!(c.unloaded(C2, RIVERWOOD, 201_000), vec![]);
+        assert_eq!(c.rider_of(HORSE), C2);
+        assert_eq!(
+            c.may_move(&CellMove { sender: C2, actor: HORSE, origin: RIVERWOOD, dest: INN, adjacent: false, door: true, edge_units: u32::MAX }, 202_000),
+            MoveVerdict::Accept
+        );
+        assert_eq!(c.claims(), vec![(HORSE, C2, INN)]);
+        // the dismount ends it, and the horse is its cell's rule again
+        assert!(matches!(
+            c.release_mount(HORSE, C2),
+            Release::Ended(Decision::ClaimEnded { actor: HORSE, cell: INN, player: C2, why: ClaimEnd::Release, .. })
+        ));
+        assert_eq!(c.rider_of(HORSE), 0);
+        assert_eq!(c.claims(), vec![]);
+        // a rider who has not loaded the cell mounts nothing
+        assert_eq!(c.claim_mount(HORSE, 0xff00_0009, INN, 203_000), ClaimVerdict::Unloaded);
+    }
+
+    // ADR-073 decision 6: a mount ends at the horse's death and at its
+    // rider's departure
+    #[test]
+    fn a_mount_ends_at_the_horses_death_and_its_riders_departure() {
+        const HORSE: u32 = 0x68d74;
+        let mut c = Cells::default();
+        c.reach(C1, &[RIVERWOOD], 1_000);
+        c.loaded(C1, RIVERWOOD, 1_000);
+        c.reach(C2, &[RIVERWOOD], 1_100);
+        c.loaded(C2, RIVERWOOD, 1_100);
+        c.tick(1_200);
+        assert_eq!(c.claim_mount(HORSE, C2, RIVERWOOD, 2_000), ClaimVerdict::Granted);
+        // the horse's death: any claim on it ends, its rider named
+        assert_eq!(c.release_any_claim(HORSE), C2);
+        assert_eq!(c.release_any_claim(HORSE), 0);
+        assert_eq!(c.rider_of(HORSE), 0);
+        assert_eq!(c.simulator_of(HORSE, RIVERWOOD), C1);
+        // again; the rider's departure ends the ride with a word, the horse
+        // left to its cell's host
+        assert_eq!(c.claim_mount(HORSE, C2, RIVERWOOD, 3_000), ClaimVerdict::Granted);
+        assert_eq!(c.gone(C2, 4_000), vec![Decision::ClaimGone { actor: HORSE, cell: RIVERWOOD, player: C2 }]);
+        assert_eq!(c.rider_of(HORSE), 0);
+        assert_eq!(c.simulator_of(HORSE, RIVERWOOD), C1);
+        // a command's row refuses a mount, as a mount's refuses a command
+        assert_eq!(c.claim_commanded(HORSE, C1, RIVERWOOD, REANIMATE_CORPSE_S, 5_000), ClaimVerdict::Granted);
+        assert_eq!(c.claim_mount(HORSE, C1, RIVERWOOD, 5_100), ClaimVerdict::Held);
+    }
+
     // the effect: no lease; the thrall's death or the
     // commander's departure ends it
     #[test]

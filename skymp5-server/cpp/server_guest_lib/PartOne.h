@@ -1437,6 +1437,18 @@ public:
   void NoteSitState(MpActor& actor, MpActor& reporter, uint8_t sit);
   ClaimRelease ReleaseClaim(MpActor& claimant, MpActor& actor,
                             const ClaimPurpose& purpose, uint8_t why = 0);
+  // ADR-073 decision 6: `rider`'s game mounted `actor`: it simulates the
+  // actor for the ride, wherever the ride goes, and every game that hears
+  // the actor is told who rides it (the word on the actor, `riddenBy`).
+  // `rider` dismounted: the row ends, the cell's rule names the simulator
+  // again and the same games hear that nobody rides it. A row that ends
+  // another way (the rider's departure, the actor's death) is told by
+  // SyncRiderWord.
+  ClaimVerdict ClaimMount(MpActor& rider, MpActor& actor);
+  ClaimRelease ReleaseMount(MpActor& rider, MpActor& actor);
+  // The word on `actor` as the owner table stands: who rides it, or nobody,
+  // to every game that hears it, once per change.
+  void SyncRiderWord(MpActor& actor);
   // ADR-073 decision 6: the world's record took `quest`'s stop, so its
   // leads and the claims of its scenes end; `quest`'s alias `alias` now names
   // `refr` (0 a clear), so a lead that read it on another actor ends. The

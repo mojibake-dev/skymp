@@ -10,6 +10,7 @@ import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { HostService } from "./hostService";
 import { PropService } from "./propService";
 import { placesAtPromote, runsActorHere } from "../../sync/hostPuppet";
+import { isRiddenCopy, riderOf } from "../../sync/mountPose";
 import { SEAT_WAIT_MS, seatVerdict, seated } from "../../sync/seatWait";
 import { RemoteServer } from "./remoteServer";
 import { levelFor } from "../../sync/detectionRelay";
@@ -209,6 +210,26 @@ export class PuppetService extends ClientListener {
             this.deferredKill.delete(localId);
         }
 
+        // ADR-073 decision 6: this game's copy of a horse another game's
+        // player rides stays live while the word names that rider: lifted
+        // here if the pass made it a puppet, demoted by no later pass, and
+        // hosted by nobody (the rider's stream still places it, as a
+        // puppet's); a copy this game still hosts by the server's word is
+        // left to that word. This seat's own ride is no such copy
+        // (sync/mountPose.ts)
+        if (!hostedHere && isRiddenCopy(localId)) {
+          if (flagged) {
+            ac.clearLookAt();
+            ac.setHeadTracking(true);
+            ac.clearExpressionOverride();
+            this.sp.setPuppet(localId, false);
+            this.puppets.delete(localId);
+            this.markLifted(localId);
+            logTrace(this, `live ${localId.toString(16)}: ridden by ${(riderOf(localId) ?? 0).toString(16)}, its rider's game simulates it`);
+          }
+          host.markHosted(localId, false);
+          return;
+        }
         if (!loadedHere) {
             // ADR-051: an actor this engine no longer loads
             // is simulated by

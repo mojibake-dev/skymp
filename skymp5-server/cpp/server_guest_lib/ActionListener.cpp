@@ -1025,8 +1025,9 @@ void ActionListener::OnActorClaim(const RawMessageData& rawMsgData,
     refuse("E_CLAIM_NO_ACTOR", "no such actor");
     return;
   }
-  if (kind > 4) {
-    // the validator refuses it first (wire-validate check_actor_claim)
+  if (kind > 5) {
+    // the validator refuses it first (wire-validate check_actor_claim,
+    // which admits 0 to 5)
     refuse("E_CLAIM_PURPOSE", fmt::format("no purpose {}", kind));
     return;
   }

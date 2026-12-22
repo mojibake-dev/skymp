@@ -89,7 +89,7 @@ const actorAt = (id: number, pos: [number, number, number]) => {
     blockActivation: () => done.push("blockActivation"),
     keepOffsetFromActor: () => done.push("keepOffset"),
     translateTo: () => done.push("translateTo"),
-    setPosition: () => done.push("setPosition"),
+    setPosition: (x: number, y: number) => done.push(`setPosition ${Math.round(x)} ${Math.round(y)}`),
     setAngle: () => done.push("setAngle"),
   });
   actors.set(id, ac);
@@ -208,5 +208,17 @@ test("this game's copy of a ridden horse stays live: never demoted by the puppet
   setRidden(HORSE, LOCAL);
   service.reconcile(HORSE);
   assert.deepEqual(setPuppetCalls().filter(([, puppet]) => !puppet), []);
+  setRidden(HORSE, 0);
+});
+
+test("another figure's landing never lands inside a ridden horse: the apply moves the landing out to the horse's radius", () => {
+  actorAt(HORSE, [1400, 2000, 400]);
+  setRidden(HORSE, RIDER);
+  // a third player's figure lands (a placed record) 100 units from the
+  // ridden horse's root, on the way to a point inside its radius
+  const third = actorAt(0xff000c07, [1000, 2000, 400]);
+  applyMovement(third, { ...record(), pos: [1300, 2000, 400], placed: true });
+  assert.equal(movesOf(0xff000c07)[0], "setPosition 1220 2000");
+  // a rider's own figure is never moved out of its own horse
   setRidden(HORSE, 0);
 });

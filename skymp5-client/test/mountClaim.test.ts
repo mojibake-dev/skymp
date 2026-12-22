@@ -38,6 +38,8 @@ const standIn = (own: Record<string, unknown>): any =>
 // stop hold, a dismount, and the claims sent (the horse's id at the server,
 // the claim, the purpose)
 const calls: string[] = [];
+// the calls as a fresh list, so no assertion's narrowing of the array follows the next read
+const made = (): string[] => calls.slice();
 const sent: Array<[number, boolean, number]> = [];
 const asked: number[] = [];
 const copies = new Map<number, any>();
@@ -141,7 +143,7 @@ test("a figure held at its player's stop is released before the engine is asked 
   tick();
   await pause();
   tick();
-  assert.equal(calls.filter((c) => c.startsWith("mount ")).length, 3);
+  assert.equal(made().filter((c) => c.startsWith("mount ")).length, 3);
   // the fourth pass gives the ask up: the hold ends
   await pause();
   tick();
@@ -152,7 +154,7 @@ test("a figure held at its player's stop is released before the engine is asked 
   pose.setRidden(HORSE, 0);
   await pause();
   tick();
-  assert.ok(calls.includes(`dismount ${RIDER_LOCAL.toString(16)}`));
+  assert.ok(made().includes(`dismount ${RIDER_LOCAL.toString(16)}`));
 });
 
 test("this seat's own mount claims the horse until the server's word names it, and releases it at the dismount", async () => {
@@ -252,6 +254,92 @@ test("a server-placed horse: the word on it seats the rider's figure on this sea
   await pause();
   ownTick();
   assert.deepEqual(sent, [[HORSE_REMOTE, true, 5]]);
+
+  // the server's word names this seat's own player as the rider: this game
+  // keeps its own pair, the mount's seat hears the word, and the copy is no
+  // live-ridden copy of another game's
+  const acked: number[] = [];
+  listeners.MountClaimService = { ack: (id: number) => acked.push(id) };
+  (platformStorage.worldModel as { playerCharacterFormIdx: number }).playerCharacterFormIdx = riderId;
+  word(riderIdx);
+  assert.equal(pose.riderOf(HORSE_LOCAL), LOCAL);
+  assert.deepEqual(acked, [HORSE_LOCAL]);
+  assert.equal(pose.isRiddenCopy(HORSE_LOCAL), false);
+  word(0);
+  assert.deepEqual(acked, [HORSE_LOCAL]);
   thisPlayer = player(false);
   platformStorage = {};
+});
+
+test("a seat with no mount natives, or no copy of the rider, asks nothing; a ride on a horse this seat cannot name at the server claims nothing", async () => {
+  const bare = (own: Record<string, unknown>) => standIn({ storage: {}, settings: {}, Game: platform.Game, Actor: platform.Actor, ...own });
+  const seat = (sp: any) => {
+    const { handlers, listeners, controller } = rig();
+    const service: any = new MountClaimService(sp, controller);
+    listeners.MountClaimService = service;
+    return () => handlers.update[handlers.update.length - 1]();
+  };
+
+  // this seat's player is mounted, but the platform has no mount natives
+  sent.length = 0;
+  asked.length = 0;
+  thisPlayer = player(true);
+  let tick = seat(bare({}));
+  await pause();
+  tick();
+  // a pass within the poll's interval asks nothing more
+  tick();
+  assert.deepEqual(asked, []);
+  thisPlayer = player(false);
+
+  // the word names a rider whose copy this seat does not hold
+  calls.length = 0;
+  tick = seat(bare({ mountActor: platform.mountActor }));
+  pose.setRidden(HORSE, RIDER_LOCAL);
+  await pause();
+  tick();
+  assert.deepEqual(made(), []);
+  // the copy is here and the engine is asked; the word then ends before the
+  // engine took it: nothing is asked of the engine
+  figure(RIDER_LOCAL, false);
+  await pause();
+  tick();
+  assert.equal(made().filter((c) => c.startsWith("mount ")).length, 1);
+  pose.setRidden(HORSE, 0);
+  await pause();
+  tick();
+  assert.equal(made().filter((c) => c.startsWith("mount ")).length, 1);
+  assert.ok(!made().some((c) => c.startsWith("dismount")));
+
+  // the seat's own mount reading, with no native to place a figure
+  sent.length = 0;
+  tick = seat(bare({ askMountOf: platform.askMountOf, mountOf: platform.mountOf }));
+  pose.setRidden(HORSE, RIDER_LOCAL);
+  const before = calls.length;
+  await pause();
+  tick();
+  assert.equal(calls.length, before);
+
+  // this seat's player rides a horse the server made and this seat's map
+  // does not name: the claim cannot name it at the server, and the
+  // dismount sends no release
+  sent.length = 0;
+  asked.length = 0;
+  horseRead = HORSE_LOCAL;
+  platformStorage = {};
+  thisPlayer = player(true);
+  tick = seat(platform);
+  await pause();
+  tick();
+  await pause();
+  tick();
+  await pause();
+  tick();
+  assert.deepEqual(sent, []);
+  thisPlayer = player(false);
+  await pause();
+  tick();
+  assert.deepEqual(sent, []);
+  assert.equal(pose.riderOf(HORSE_LOCAL), undefined);
+  pose.setRidden(HORSE, 0);
 });

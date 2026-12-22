@@ -4131,11 +4131,12 @@ TEST_CASE("A host's lead on a quest's alias actor is its claim, outlives a "
   // another seat's lead (c1's game runs her: E_CLAIM_NOT_SIMULATOR), a
   // package MS13 does not own (E_CLAIM_PACKAGE), a form that is no quest
   // (E_CLAIM_QUEST), a purpose the contract names none of (E_CLAIM_PURPOSE,
-  // past the validator; 3 is a force-greet's, 4 a crime witness's): no row
+  // past the validator; 3 is a force-greet's, 4 a crime witness's, 5 a
+  // mount's): no row
   claim(1, *actor, 1, kMs13, kTravel);
   claim(0, *actor, 1, kMs13, kWorkTrader);
   claim(0, *actor, 1, 0x3b, kTravel);
-  claim(0, *actor, 5, kMs13, kTravel);
+  claim(0, *actor, 6, kMs13, kTravel);
   REQUIRE(leadsOf(kCamilla).empty());
   REQUIRE_FALSE(rowed(kCamilla));
   // the host's own lead from its travel package: its claim, and no word,
@@ -5572,6 +5573,12 @@ TEST_CASE("A mount claims a horse the server placed, by its idx, and "
   REQUIRE(placed != nullptr);
   auto& horse = *placed;
   REQUIRE(horse.GetIdx() != 0);
+  // both games have the horse's cell loaded: the rider's may mount, and the
+  // other hears the horse
+  const auto cell = p.worldState.CellOf(horse);
+  REQUIRE(cell.has_value());
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
 
   // the last word on the horse that names its rider, as each game heard it
   const auto riderWord = [&](Networking::UserId user) {

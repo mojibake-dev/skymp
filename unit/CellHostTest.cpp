@@ -5558,12 +5558,13 @@ TEST_CASE("A mount claims a horse the server placed, by its idx, and "
   placeAtMe.data.commandName = "placeatme";
   placeAtMe.data.args = { int64_t(0x14), int64_t(EncHorseSaddledBlack) };
   p.GetActionListener().OnConsoleCommand(place, placeAtMe);
-  // the copy the console made: the one actor with the saddle horse's base
+  // the copy the console made: the one runtime form with the saddle horse's
+  // base
   MpActor* placed = nullptr;
-  for (auto& [id, form] : p.worldState.forms) {
+  for (const uint32_t id : p.worldState.LoadedFormIds(0xff)) {
+    const auto& form = p.worldState.LookupFormById(id);
     auto* actor = form ? form->AsActor() : nullptr;
-    if (actor && id >= 0xff000000 &&
-        actor->GetBaseId() == EncHorseSaddledBlack) {
+    if (actor && actor->GetBaseId() == EncHorseSaddledBlack) {
       placed = actor;
     }
   }

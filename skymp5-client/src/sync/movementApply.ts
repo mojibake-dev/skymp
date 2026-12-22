@@ -769,9 +769,6 @@ const translateTo = (refr: ObjectReference, m: Movement, settle = false, figure 
       if (figure && (settle || teleport)) {
         const horses: { id: number; place: [number, number, number] }[] = [];
         for (const horse of riddenHorses()) {
-          if (horse === refrId0) {
-            continue;
-          }
           const copy = ObjectReference.from(Game.getFormEx(horse));
           if (copy) {
             horses.push({ id: horse, place: ObjectReferenceEx.getPos(copy) });

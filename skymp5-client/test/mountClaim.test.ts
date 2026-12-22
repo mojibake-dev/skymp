@@ -272,7 +272,9 @@ test("a server-placed horse: the word on it seats the rider's figure on this sea
 });
 
 test("a seat with no mount natives, or no copy of the rider, asks nothing; a ride on a horse this seat cannot name at the server claims nothing", async () => {
-  const bare = (own: Record<string, unknown>) => standIn({ storage: {}, settings: {}, Game: platform.Game, Actor: platform.Actor, ...own });
+  // a platform without the natives this case leaves out: a plain object, so
+  // a native it does not hold reads undefined, never a stand-in's anything
+  const bare = (own: Record<string, unknown>): any => ({ storage: {}, settings: {}, Game: platform.Game, Actor: platform.Actor, ...own });
   const seat = (sp: any) => {
     const { handlers, listeners, controller } = rig();
     const service: any = new MountClaimService(sp, controller);
@@ -280,7 +282,8 @@ test("a seat with no mount natives, or no copy of the rider, asks nothing; a rid
     return () => handlers.update[handlers.update.length - 1]();
   };
 
-  // this seat's player is mounted, but the platform has no mount natives
+  // this seat's player is mounted, but the platform has no mount natives:
+  // the engine is not asked for the horse
   sent.length = 0;
   asked.length = 0;
   thisPlayer = player(true);
@@ -290,6 +293,7 @@ test("a seat with no mount natives, or no copy of the rider, asks nothing; a rid
   // a pass within the poll's interval asks nothing more
   tick();
   assert.deepEqual(asked, []);
+  assert.deepEqual(sent, []);
   thisPlayer = player(false);
 
   // the word names a rider whose copy this seat does not hold
@@ -305,13 +309,22 @@ test("a seat with no mount natives, or no copy of the rider, asks nothing; a rid
   await pause();
   tick();
   assert.equal(made().filter((c) => c.startsWith("mount ")).length, 1);
+  // the copy is gone from this game while the figure is still posed: the
+  // pass asks nothing and throws nothing
+  copies.delete(RIDER_LOCAL);
+  const posedCalls = calls.length;
+  await pause();
+  tick();
+  assert.equal(calls.length, posedCalls);
+  figure(RIDER_LOCAL, false);
   pose.setRidden(HORSE, 0);
   await pause();
   tick();
   assert.equal(made().filter((c) => c.startsWith("mount ")).length, 1);
   assert.ok(!made().some((c) => c.startsWith("dismount")));
 
-  // the seat's own mount reading, with no native to place a figure
+  // the seat's own mount reading, with no native to place a figure: the
+  // word's rider is not asked of the engine
   sent.length = 0;
   tick = seat(bare({ askMountOf: platform.askMountOf, mountOf: platform.mountOf }));
   pose.setRidden(HORSE, RIDER_LOCAL);
@@ -319,6 +332,37 @@ test("a seat with no mount natives, or no copy of the rider, asks nothing; a rid
   await pause();
   tick();
   assert.equal(calls.length, before);
+
+  // a new connection after a claim: the ride this game held is forgotten,
+  // and the mounted player's next pass reads and claims the horse again
+  sent.length = 0;
+  asked.length = 0;
+  horseRead = HORSE;
+  thisPlayer = player(true);
+  const { handlers, listeners, controller } = rig();
+  const again: any = new MountClaimService(platform as any, controller as any);
+  listeners.MountClaimService = again;
+  const reconnect = () => handlers.connectionAccepted[0]();
+  await pause();
+  handlers.update[handlers.update.length - 1]();
+  await pause();
+  handlers.update[handlers.update.length - 1]();
+  await pause();
+  handlers.update[handlers.update.length - 1]();
+  assert.deepEqual(sent, [[HORSE, true, 5]]);
+  assert.equal(pose.riderOf(HORSE), LOCAL);
+  reconnect();
+  assert.equal(pose.riderOf(HORSE), undefined);
+  asked.length = 0;
+  await pause();
+  handlers.update[handlers.update.length - 1]();
+  assert.equal(asked.length, 1);
+  await pause();
+  handlers.update[handlers.update.length - 1]();
+  await pause();
+  handlers.update[handlers.update.length - 1]();
+  assert.deepEqual(sent, [[HORSE, true, 5], [HORSE, true, 5]]);
+  thisPlayer = player(false);
 
   // this seat's player rides a horse the server made and this seat's map
   // does not name: the claim cannot name it at the server, and the

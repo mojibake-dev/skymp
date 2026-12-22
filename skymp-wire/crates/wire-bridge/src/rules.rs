@@ -5886,8 +5886,9 @@ impl Cells {
 
     fn release_mount(&mut self, actor: u32, player: u32) -> u8 {
         match self.0.release_mount(actor, player) {
-            cells::Release::NotHeld => 0,
-            cells::Release::Kept => 1,
+            // a mount's row is released by its rider alone: the rules answer
+            // NotHeld to any other player, and never Kept
+            cells::Release::NotHeld | cells::Release::Kept => 0,
             cells::Release::Ended(_) => 2,
         }
     }
@@ -8295,6 +8296,10 @@ mod tests {
         assert_eq!(c.claim_mount(horse, c2, street, 1_200), 0);
         assert_eq!(c.rider_of(horse), c2);
         assert_eq!(c.claim_mount(horse, c2, street, 1_300), 3);
+        // a release by a player who does not ride it is not held (0) and
+        // keeps the ride
+        assert_eq!(c.release_mount(horse, c1), 0);
+        assert_eq!(c.rider_of(horse), c2);
         assert!(c.reach(c1, &[street], 0).is_empty());
         c.loaded(c1, street, 1_400);
         assert_eq!(c.claim_mount(horse, c1, street, 1_450), 1);

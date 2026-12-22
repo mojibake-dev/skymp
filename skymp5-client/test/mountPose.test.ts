@@ -62,7 +62,10 @@ test("a placement lands clear of a ridden horse: out to its radius, the way it c
   assert.ok(Math.abs(Math.hypot(out[0] - horsePlace[0], out[1] - horsePlace[1]) - MOUNT_CLEAR_RADIUS) < 1e-9);
   assert.ok(out[0] > horsePlace[0] && out[1] > horsePlace[1]);
   assert.equal(out[2], near[2]);
-  // far from it, or high above or below it: where it was going
+  // far from it at its own height, or high above or below it: where it was
+  // going
+  const far = place(horsePlace[0] + 900, horsePlace[1], horsePlace[2]);
+  assert.deepEqual(clearLanding(far, horses, MOUNT_CLEAR_RADIUS), far);
   assert.deepEqual(clearLanding(place(horsePlace[0] + 900, horsePlace[1], 0), horses, MOUNT_CLEAR_RADIUS), place(horsePlace[0] + 900, horsePlace[1], 0));
   assert.deepEqual(clearLanding(place(horsePlace[0], horsePlace[1], horsePlace[2] + 900), horses, MOUNT_CLEAR_RADIUS), place(horsePlace[0], horsePlace[1], horsePlace[2] + 900));
   // no ridden horse in this game: the place itself

@@ -5627,6 +5627,68 @@ TEST_CASE("A mount claims a horse the server placed, by its idx, and "
   p.DestroyActor(kC1);
 }
 
+// A claim that is no mount's ends on an actor nobody ever rode: no rider's
+// word is sent for it (the word is the mount's alone)
+TEST_CASE("A claim that is no mount's ends on an actor nobody rode: no "
+          "rider's word is sent",
+          "[CellHost][Mount][espm]")
+{
+  auto& p = GetPartOne();
+  p.worldState.npcEnabled = true;
+  MpActor* actor = &p.worldState.GetFormAt<MpActor>(kCow);
+  const NiPoint3 kAt = actor->GetPos();
+  const auto cell = p.worldState.CellOf(*actor);
+  REQUIRE(cell.has_value());
+  DoConnect(p, 0);
+  p.CreateActor(kC1, kAt + NiPoint3{ 40.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(0, kC1);
+  DoConnect(p, 1);
+  p.CreateActor(kC2, kAt + NiPoint3{ 900.f, 0.f, 0.f }, 0, kWhiterun);
+  p.SetUserActor(1, kC2);
+  CellLoaded(p, 0, *cell);
+  CellLoaded(p, 1, *cell);
+  p.TickCellHosts(static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch())
+      .count()));
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+
+  const auto riderWords = [&](Networking::UserId user) {
+    size_t n = 0;
+    for (const auto& m : SentTo<UpdatePropertyMessage>(p, user)) {
+      if (m.propName == "riddenBy") {
+        n++;
+      }
+    }
+    return n;
+  };
+  static uint8_t unparsed[] = { Networking::MinPacketId, '{', '}' };
+  RawMessageData raw;
+  raw.userId = 1;
+  raw.unparsed = unparsed;
+  raw.unparsedLength = sizeof(unparsed);
+  ActorClaimMessage msg;
+  msg.idx = actor->GetIdx();
+  msg.claim = true;
+  msg.purpose = 4;
+
+  // a crime's witness, granted
+  p.Messages().clear();
+  p.GetActionListener().OnActorClaim(raw, msg);
+  REQUIRE(p.SimulatorOf(*actor) == kC2);
+  REQUIRE(riderWords(0) == 0);
+  REQUIRE(riderWords(1) == 0);
+
+  // the witness leaves: its claim ends inside its departure, and the actor
+  // nobody rode is sent no rider's word
+  p.Messages().clear();
+  DoDisconnect(p, 1);
+  REQUIRE(p.SimulatorOf(*actor) == kC1);
+  REQUIRE(riderWords(0) == 0);
+
+  DoDisconnect(p, 0);
+}
+
 TEST_CASE("A guest's crime claim on a hosted NPC is granted with no "
           "detection report from its host",
           "[CellHost][Talk][espm]")

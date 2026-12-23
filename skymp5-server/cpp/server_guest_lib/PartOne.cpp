@@ -5042,8 +5042,14 @@ PartOne::ClaimRelease PartOne::ReleaseMount(MpActor& rider, MpActor& actor)
 void PartOne::SyncRiderWord(MpActor& actor)
 {
   const uint32_t rider = pImpl->cells->rider_of(actor.GetFormId());
-  if (pImpl->riderTold.count(actor.GetFormId()) &&
-      pImpl->riderTold[actor.GetFormId()] == rider) {
+  const auto told = pImpl->riderTold.find(actor.GetFormId());
+  if (told != pImpl->riderTold.end() && told->second == rider) {
+    return;
+  }
+  // an actor nobody ever rode has no rider's word to hear: the word is a
+  // ride's (its start and its end), so a claim of another purpose that ends
+  // on it sends none
+  if (rider == 0 && told == pImpl->riderTold.end()) {
     return;
   }
   uint32_t riderIdx = 0;
